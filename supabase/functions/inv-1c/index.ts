@@ -318,7 +318,7 @@ Deno.serve(async (req) => {
       const tpl = await tplInv(), org = await orgKey(tpl), cp = await cpByBin();
       const contracts = cp ? await contractsOf(cp.Ref_Key) : [];
       const num = String(p.number || '').trim();
-      const dup = cp && num ? (await list('Document_СчетНаОплатуПоставщика?$format=json&$top=1&$select=Ref_Key,Number,Date&$filter=' + q("Контрагент_Key eq guid'" + cp.Ref_Key + "' and НомерВходящегоДокумента eq '" + num.replace(/'/g, "''") + "' and DeletionMark eq false")))[0] || null : null;
+      const dup = cp && num ? (await list('Document_СчетНаОплатуПоставщика?$format=json&$top=1&$select=Ref_Key,Number,Date,Товары,Услуги&$filter=' + q("Контрагент_Key eq guid'" + cp.Ref_Key + "' and (НомерВходящегоДокумента eq '" + num.replace(/'/g, "''") + "' or НомерВходящегоДокумента eq '" + num.replace(/'/g, "''").padStart(11, '0') + "') and DeletionMark eq false")))[0] || null : null;
       // номенклатура (все позиции, без папок) — для точного совпадения и 5 ближайших
       const nom: any[] = []; for (let s = 0; s < 40000; s += 5000) { const part = await list('Catalog_Номенклатура?$format=json&$top=5000&$skip=' + s + '&$select=Ref_Key,Description,Услуга,БазоваяЕдиницаИзмерения_Key&$filter=' + q('IsFolder eq false and DeletionMark eq false')); nom.push(...part); if (part.length < 5000) break; }
       const units = await list('Catalog_КлассификаторЕдиницИзмерения?$format=json&$select=Ref_Key,Description');
@@ -355,7 +355,9 @@ Deno.serve(async (req) => {
       const ref = t0 && guid(t0['Номенклатура_Key']) ? (await call(base, "Catalog_Номенклатура(guid'" + t0['Номенклатура_Key'] + "')?$format=json&$select=Parent_Key,ВидНоменклатуры_Key,НоменклатурнаяГруппа_Key,СтавкаНДС_Key,БазоваяЕдиницаИзмерения_Key")).js : null;
       const dict = { groups, kinds, ngroups, rates, units: units.map((x: any) => ({ key: x.Ref_Key, name: x.Description })), def: ref ? { parent: ref.Parent_Key, kind: ref['ВидНоменклатуры_Key'], ngroup: ref['НоменклатурнаяГруппа_Key'], rate: ref['СтавкаНДС_Key'], unit: ref['БазоваяЕдиницаИзмерения_Key'] } : {} };
       return j({ ok: true, dict, cp: cp ? { key: cp.Ref_Key, name: cp.Description } : null, contracts, contract_key: cp ? pickContract(contracts, String(p.contract_no || ''), cp['ОсновнойДоговорКонтрагента_Key']) : '',
-        dup: dup ? { key: dup.Ref_Key, number: String(dup.Number).replace(/^0+/, ''), date: String(dup.Date).slice(0, 10) } : null, items, stub: { goods: !!stubG, svc: !!stubS },
+        // счёт уже есть: номенклатура его строк — по порядку (кабинет подставит её в строки, чтобы не выбирать заново)
+        dup: dup ? { key: dup.Ref_Key, number: String(dup.Number).replace(/^0+/, ''), date: String(dup.Date).slice(0, 10), lines: [...(dup['Товары'] || []).map((l: any) => ({ ...l, svc: false })), ...(dup['Услуги'] || []).map((l: any) => ({ ...l, svc: true }))]
+          .map((l: any) => { const n = nom.find((x: any) => x.Ref_Key === l['Номенклатура_Key']); return { key: guid(l['Номенклатура_Key']) || '', name: n ? n.Description : '', content: String(l['Содержание'] || ''), sum: Number(l['Сумма']) || 0, svc: l.svc }; }) } : null, items, stub: { goods: !!stubG, svc: !!stubS },
         persons, ids: await idsOf(persons.map((x: any) => x.key)), firm_vat: firmVatOf(tpl), accs, acc_key: accKey,
         pp_ex: ex.pp, poa_ex: ex.poa, deleted: deleted.inv || deleted.pp || deleted.poa ? deleted : null, vat: tpl ? { use: tpl['УчитыватьНДС'] !== false, incl: tpl['СуммаВключаетНДС'] !== false } : null, has_tpl: !!tpl, iik_known: iiks.includes(String(p.iik || '').toUpperCase()), cp_accs: cpAccs, print: await printOf(org, accKey, cp ? cp.Ref_Key : '', '').catch(() => null) });
     }

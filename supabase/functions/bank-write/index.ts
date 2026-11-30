@@ -416,8 +416,9 @@ Deno.serve(async (req) => {
         for (const pfx of ['БУ', 'НУ']) for (let i = 1; i <= 3; i++) { const nmF = 'Субконто' + side + pfx + i, ty = String(doc[nmF + '_Type'] || '');
           if (/Контрагенты$/.test(ty)) doc[nmF] = cp.Ref_Key; else if (/ДоговорыКонтрагентов$/.test(ty)) { if (contract) doc[nmF] = contract; else { doc[nmF] = ''; doc[nmF + '_Type'] = 'StandardODATA.Undefined'; } } }
       }
-      if (guid(fill.cf_key)) doc['СтатьяДвиженияДенежныхСредств_Key'] = fill.cf_key;
-      l['СтатьяДвиженияДенежныхСредств_Key'] = ZERO;
+      // статья — и в шапке, и в строке: в форме 1С поле «Статья ДДС» у прочих операций берётся из строки (решение Жанны 30.11.2026)
+      if (guid(fill.cf_key)) { doc['СтатьяДвиженияДенежныхСредств_Key'] = fill.cf_key; l['СтатьяДвиженияДенежныхСредств_Key'] = fill.cf_key; }
+      else l['СтатьяДвиженияДенежныхСредств_Key'] = doc['СтатьяДвиженияДенежныхСредств_Key'] || ZERO;
     } else if (guid(fill.cf_key)) l['СтатьяДвиженияДенежныхСредств_Key'] = fill.cf_key;
     // к какому документу оплата: счёт на оплату или (если счёта нет) реализация / поступление
     const DT = ['СчетНаОплатуПокупателю', 'СчетНаОплатуПоставщика', 'РеализацияТоваровУслуг', 'ПоступлениеТоваровУслуг'], dtp = String(fill.doc_type || '');

@@ -118,7 +118,7 @@ Deno.serve(async (req) => {
       const l0: any = { ...(((cd['РасшифровкаПлатежа'] || [])[0]) || {}) }; delete l0.Ref_Key; Object.keys(l0).forEach((k) => { if (k.includes('@')) delete l0[k]; });
       Object.assign(l0, { LineNumber: '1', 'СуммаПлатежа': sum, 'СуммаВзаиморасчетов': sum, 'СуммаНДС': 0, 'ДоговорКонтрагента_Key': ZR });
       if (guid(fill.cf_key)) { cd['СтатьяДвиженияДенежныхСредств_Key'] = fill.cf_key; l0['СтатьяДвиженияДенежныхСредств_Key'] = fill.cf_key; }
-      Object.assign(cd, { 'ВидОперации': 'ПереводНаДругойСчет', Date: date + 'T12:00:00', Posted: false, DeletionMark: false, 'СуммаДокумента': sum, 'СчетОрганизации_Key': from.Ref_Key, 'СчетКонтрагента_Key': to.Ref_Key, 'Контрагент_Key': ZR,
+      Object.assign(cd, { 'ВидОперации': 'ПереводНаДругойСчет', Date: date + 'T' + tmOp, Posted: false, DeletionMark: false, 'СуммаДокумента': sum, 'СчетОрганизации_Key': from.Ref_Key, 'СчетКонтрагента_Key': to.Ref_Key, 'Контрагент_Key': ZR,
         'НомерВходящегоДокумента': n, 'ДатаВходящегоДокумента': date + 'T00:00:00', 'ДатаВыписки': date + 'T00:00:00', 'НазначениеПлатежа': String(row.purpose || '').slice(0, 1000), 'Оплачено': true, 'РННПолучателя': String(f.bin || ''),
         'Комментарий': [MADE, 'перевод на другой счёт фирмы' + (row.dir === 'in' ? ' (по выписке счёта-получателя)' : ''), built0 ? 'такого перевода в 1С не было — документ собран роботом, проверьте' : own0 ? '' : 'по образцу перевода с другого счёта'].filter(Boolean).join('; ') });
       if ('ДатаВалютирования' in cd || built0) cd['ДатаВалютирования'] = date + 'T00:00:00';
@@ -149,7 +149,7 @@ Deno.serve(async (req) => {
       if (!tp) return j({ ok: false, code: 'no_tpl', error: 'В 1С ещё нет проведённого документа «' + C.name + '» с операцией «' + (C.op === 'ВзносНаличнымиВБанк' ? 'взнос наличными в банк' : 'получение наличных в банке') + '». Создайте первый вручную — следующие робот сделает по его образцу.' });
       const cd: any = {};
       for (const [k, v] of Object.entries(tp)) { if (k.includes('@') || ['Ref_Key', 'DataVersion', 'Number', 'Posted', 'DeletionMark', 'РасшифровкаПлатежа', 'ВыплатаЗаработнойПлаты'].includes(k)) continue; cd[k] = v; }
-      cd.Date = date + 'T12:00:00'; cd['СуммаДокумента'] = sum; cd['СчетОрганизации_Key'] = acc.Ref_Key; cd['РучнаяКорректировка'] = false;
+      cd.Date = date + 'T' + tmOp; cd['СуммаДокумента'] = sum; cd['СчетОрганизации_Key'] = acc.Ref_Key; cd['РучнаяКорректировка'] = false;
       cd['Комментарий'] = (MADE + ': ' + String(row.purpose || '').replace(/\s+/g, ' ').trim()).slice(0, 250);
       const l0: any = { ...(((tp['РасшифровкаПлатежа'] || [])[0]) || {}) }; delete l0.Ref_Key; Object.keys(l0).forEach((k) => { if (k.includes('@')) delete l0[k]; });
       l0.LineNumber = '1'; l0['СуммаПлатежа'] = sum; l0['СуммаВзаиморасчетов'] = sum; if ('СуммаНДС' in l0) l0['СуммаНДС'] = 0;
@@ -433,7 +433,7 @@ Deno.serve(async (req) => {
         else {
           const t1 = await call(base, 'Document_КорректировкаДолга?$format=json&$top=1&$orderby=' + q('Date desc') + '&$select=ПодразделениеОрганизации_Key,ВидУчетаНУ_Key&$filter=' + q('Posted eq true and DeletionMark eq false'));
           const tk = t1.status === 200 ? (t1.js.value || [])[0] || {} : {};
-          const kd: any = { Date: date + 'T12:00:01', Posted: false, DeletionMark: false, 'ВидОперации': 'ПереносЗадолженности', 'Организация_Key': acc.Owner, 'ВалютаДокумента_Key': doc['ВалютаДокумента_Key'] || acc['ВалютаДенежныхСредств_Key'],
+          const kd: any = { Date: date + 'T' + tmOp, Posted: false, DeletionMark: false, 'ВидОперации': 'ПереносЗадолженности', 'Организация_Key': acc.Owner, 'ВалютаДокумента_Key': doc['ВалютаДокумента_Key'] || acc['ВалютаДенежныхСредств_Key'],
             'КурсДокумента': 1, 'КратностьДокумента': '1', 'КонтрагентДебитор_Key': cp.Ref_Key, 'КонтрагентКредитор_Key': sc.Ref_Key, 'ДоговорКонтрагента_Key': sct, 'ИспользоватьВспомогательныйСчет': false, 'РучнаяКорректировка': false,
             'УчитыватьКПН': doc['УчитыватьКПН'] !== false, 'СчетДт_Key': ak, 'СчетКт_Key': ak, 'СчетДтНУ_Key': nu, 'СчетКтНУ_Key': nu,
             'Комментарий': (MADE + ': оплата Kaspi QR в «' + shop + '» (платёжное поручение №' + String(r.Number || '').replace(/^0+/, '') + ') — перенос аванса с «' + cp.Description + '» на продавца' + (sc.Description !== shop && nz(sc.Description) !== key0 ? ' «' + shop + '» (в 1С его нет — заглушка «' + sc.Description + '»)' : '')).slice(0, 300) };

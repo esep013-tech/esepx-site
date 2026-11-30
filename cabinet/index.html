@@ -3931,10 +3931,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (r.exact) add(r.exact.key, '✓ ' + r.exact.name);
       (r.cand || []).forEach((c) => add(c.key, c.name + (c.unit ? ', ' + c.unit : '') + ' · ' + c.score + '%'));
       if (r.made) add(r.made.key, '✓ ' + r.made.name + ' (создана)');
+      if (r.pick && ![...s2.options].some((o) => o.value === r.pick.key)) add(r.pick.key, '✓ ' + r.pick.name + ' (как в строке ' + r.pick.from + ')');
       const sg = m.stub || {}; add('stub', 'Заглушка «ТМЦ на сумму»' + (sg.goods ? '' : ' (будет создана)')); add('stub_s', 'Заглушка «Услуга на сумму»' + (sg.svc ? '' : ' (будет создана)'));
       add('wiz', '+ Создать… (анкета)');
       s2.value = r.key; if (!r.exact && !r.key) s2.firstChild.textContent = '— выберите —';
-      s2.onchange = () => { if (s2.value === 'wiz') { s2.value = r.key; invWizard(i); return; } r.key = s2.value; invBtn(); };
+      s2.onchange = () => { if (s2.value === 'wiz') { s2.value = r.key; invWizard(i); return; } r.key = s2.value;
+        // такие же позиции (то же наименование без месяцев, дат и чисел: «услуги … за октябрь» / «за ноябрь») ещё без выбора — та же номенклатура (решение Жанны 30.11.2026)
+        const n = invSame(st, r, { key: r.key, name: (s2.selectedOptions[0] || {}).textContent ? s2.selectedOptions[0].textContent.replace(/^✓\s*/, '').replace(/\s·\s\d+%$/, '').replace(/\s\((создана|будет создана)\)$/, '') : '' }, i + 1);
+        if (n) { msg($('inv-msg'), 'Та же номенклатура подставлена ещё в ' + n + ' ' + (n === 1 ? 'такую же строку' : 'таких же строк') + ' — проверьте.', 'ok'); invDraw(); } else invBtn(); };
       td.append(s2); if (!r.exact && !r.key && !(r.cand || []).length) td.append(el('div', 'tiny muted', 'похожих в 1С нет'));
       tr.append(td); tb.append(tr);
     });
@@ -4237,6 +4241,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\r\n')], { type: 'text/plain;charset=utf-8' })); a.download = '1c_to_kl_' + D(today).replace(/\./g, '') + '.txt'; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
 
+  // одинаковые позиции счёта: наименование без месяцев, дат и годов (другие числа — размеры, количества — различают позиции) («…за октябрь 2026г. (1 пользователь…)» = «…за ноябрь…»)
+  const invSk = (t) => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/(январ|феврал|март|апрел|ма[йя]|июн|июл|август|сентябр|октябр|ноябр|декабр)[а-я]*/g, ' ').replace(/\d{1,2}[.\/]\d{1,2}[.\/]\d{2,4}/g, ' ').replace(/(19|20)\d\d\s*(г\.?|года?)?/g, ' ').replace(/[^a-zа-я0-9]+/g, '');
+  function invSame(st, r, pick, from) {
+    let n = 0; const sk = invSk(r.name); if (sk.length < 6) return 0;
+    st.rows.forEach((x) => { if (x === r || x.key || invSk(x.name) !== sk) return; x.key = pick.key; x.service = r.service; if (pick.made) x.made = r.made; else x.pick = { key: pick.key, name: pick.name, from }; n++; });
+    return n;
+  }
   // ----- анкета «Создать номенклатуру»: вопрос за вопросом, к ответу можно вернуться -----
   function invWizard(i) {
     const st = invSt, r = st.rows[i], dict = st.m.dict || {}, def = dict.def || {}, inv = st.inv;
@@ -4270,8 +4281,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           if (error || !data || !data.ok) { b.disabled = false; msg($('nom-msg'), (data && data.error) || errText(error), 'err'); return; }
           r.made = { key: data.key, name: data.name }; r.key = data.key; r.service = !!A.service;
           // такие же позиции в этом счёте (то же наименование) — сразу на эту номенклатуру, вторую анкету не открывать (решение Жанны 30.11.2026)
-          const nn = (x) => String(x || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ''), gk = (x) => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(x || ''));
-          let same = 0; st.rows.forEach((x) => { if (x !== r && nn(x.name) === nn(r.name) && !gk(x.key)) { x.made = r.made; x.key = data.key; x.service = r.service; same++; } });
+          const same = invSame(st, r, { key: data.key, name: data.name, made: true }, i + 1);
           dlg.close(); invDraw();
           msg($('inv-msg'), (data.existed ? 'Номенклатура «' + data.name + '» уже была в 1С — выбрана она.' : 'Номенклатура «' + data.name + '» создана в 1С.') + (same ? ' Она же подставлена ещё в ' + same + ' ' + (same === 1 ? 'такую же строку' : 'таких же строк') + ' счёта.' : ''), 'ok');
         };
@@ -4679,8 +4689,21 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (R.notes.length) { const ul = el('ol', 'small'); ul.style.margin = '0'; R.notes.forEach((x) => { const li = el('li', null, x.text); if (!x.hard) li.className = 'muted'; ul.append(li); }); c3.append(el('b', null, 'Замечания'), ul); }
     const bt = el('div', 'row'); bt.style.gap = '8px'; bt.style.flexWrap = 'wrap'; c3.append(bt);
     const pr = el('button', 'btn small', '🖨 Печать / PDF'); pr.type = 'button'; pr.onclick = () => aktPrint(st); bt.append(pr);
-    const mk = el('button', 'btn small ghost', 'Создать акт сверки в 1С'); mk.type = 'button'; mk.disabled = true; bt.append(mk);
-    bt.append(el('span', 'tiny muted', !R.ok ? 'акт в 1С создаётся только когда всё сошлось' : d.act_doc ? 'создание акта в 1С — в настройке' : 'документ «Акт сверки взаиморасчётов» в 1С пока не открыт для кабинета'));
+    // такой акт в 1С уже есть (тот же контрагент и период) — второй не создаём; показываем, совпадает ли он с проводками
+    const ex = (d.act_ex || [])[0];
+    if (ex) { const w = el('div', 'bk-w ' + (ex.same ? 'info' : 'yellow')); w.append('В 1С уже есть акт сверки за этот период: ', onecLink('Документ.АктСверкиВзаиморасчетов', ex.key, '№' + ex.number + ' от ' + bkD(ex.date)) || ('№' + ex.number + ' от ' + bkD(ex.date)),
+        ex.same ? ' — с теми же документами и суммами' + (ex.agreed ? ', сверка согласована.' : '.') : ' — но документы или суммы в нём другие: проверьте его в 1С (новый робот не создаёт).'); c3.insertBefore(w, bt); }
+    if (st.made) { const w = el('div', 'bk-w info'); w.append('✅ Акт сверки создан в 1С: ', onecLink('Документ.АктСверкиВзаиморасчетов', st.made.key, '№' + st.made.number) || ('№' + st.made.number), st.made.posted ? ', проведён.' : ' — не проведён: ' + (st.made.post_error || '')); c3.insertBefore(w, bt); }
+    const mk = el('button', 'btn small', 'Создать акт сверки в 1С'); mk.type = 'button'; mk.disabled = !R.ok || !d.act_doc || !!ex || !!st.made; bt.append(mk);
+    mk.onclick = async () => {
+      if (!confirm('Создать в 1С акт сверки с «' + d.cp.name + '» за ' + bkD(d.from) + ' – ' + bkD(d.to) + ' (сверка согласована) и провести его?')) return;
+      mk.disabled = true; mk.textContent = 'Создаю…';
+      let data = null, err = ''; try { const x = await sb.functions.invoke('akt-1c', { body: { action: 'make', company_id: st.firmId, cp_key: d.cp.key, bin: d.cp.bin, from: d.from, to: d.to, fname: st.fname } }); data = x.data; if (x.error) err = errText(x.error); } catch (e) { err = (e && e.message) || 'нет связи'; }
+      if (aktSt !== st) return;
+      if (!data || !data.ok) { if (data && data.act_ex) d.act_ex = data.act_ex; msg($('akt-msg'), 'Акт не создан: ' + ((data && data.error) || err || 'сервер не ответил'), 'err'); aktDraw(); return; }
+      st.made = data; msg($('akt-msg'), 'Акт сверки №' + data.number + ' создан в 1С.', 'ok'); aktDraw();
+    };
+    if (mk.disabled && !st.made) bt.append(el('span', 'tiny muted', !R.ok ? 'акт в 1С создаётся только когда всё сошлось' : !d.act_doc ? 'документ «Акт сверки взаиморасчётов» в 1С пока не открыт для кабинета' : ex ? 'такой акт в 1С уже есть' : ''));
     const cl = el('button', 'btn ghost small', 'Готово — очистить'); cl.type = 'button'; cl.onclick = () => { aktSt = null; msg($('akt-msg'), '', 'ok'); aktDraw(); }; bt.append(cl);
   }
   // строки сверки (экран и печать): наши слева, контрагента справа; расхождение — красная рамка, отличающиеся знаки подчёркнуты
@@ -7378,7 +7401,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.14';
+  const APP_VER = '2026-11-30.16';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -5038,7 +5038,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // своё правило важнее; но правило «только по БИН» не мешает распознать операции Kaspi — у них один БИН на всё
     if (!A && !r.own && d && (!(plan && plan.id) || plan.binOnly)) { const S = bankSense(r, d);
       if (S && (!(plan && plan.id) || S.strong)) { f.sense = S; f.op = S.op; if (!(BANK_USER[f.doc] || []).includes(S.op)) f.doc = r.dir === 'in' ? 'ppi' : 'ppo'; f.why.op = S.why + (S.strong ? '' : ' — проверьте');
-        if (S.qr) f.qr = S.qr; if (S.qrCancel) f.qrCancel = S.qrCancel; } }
+        if (S.qr) f.qr = S.qr; if (S.qrCancel) f.qrCancel = S.qrCancel;
+        // документ — как в прошлый раз с этим контрагентом и этим видом операции (продажи Kaspi у Мирас Строй — входящее поручение)
+        const c0 = r.bin ? (d.cps || {})[r.bin] : null, m0 = c0 ? ((d.hist || {})[c0.key] || []).find((x) => x.op === S.op) : null; if (m0 && (BANK_USER[m0.code] || []).includes(S.op)) f.doc = m0.code; } }
     if (!d) return f;
     const cp = r.bin ? (d.cps || {})[r.bin] : null;
     if (plan && plan.why && !r.own && !f.sense) f.why.op = 'вид операции — по назначению платежа, проверьте';
@@ -7349,7 +7351,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.4';
+  const APP_VER = '2026-11-30.5';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

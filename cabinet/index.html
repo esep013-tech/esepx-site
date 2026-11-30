@@ -7282,7 +7282,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-27.2';
+  const APP_VER = '2026-11-30.1';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -8868,8 +8868,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     { t: 'Начисление заработной платы за {этот месяц}', r: 'month:1', d: 25, dl: 31, dlt: '18:00', f: '1c', o: { pf: 10, back: true, last: true, lead: 0, at: '9', dom: 25 } },
     { t: 'Оплата налогов за {месяц}', r: 'month:1', d: 1, dl: 25, dlt: '18:00' },   // начало — 1-е, крайний срок — 25-е (или следующий рабочий день); {месяц} — прошлый: с 01.11 → «за октябрь»; появляется за 3 рабочих дня до 1-го
     { t: 'Выплата заработной платы', r: 'month:1', d: 30, f: '1c-emp' },
-    { t: 'Отправить ЭСФ за месяц', r: 'month:1', d: 30 },
-    { t: 'ЭАВР за месяц', r: 'month:1', d: 30 },
+    // конец месяца: крайний срок — последний день месяца 18:00 (выходной — последний рабочий день перед ним), появляется за 2 рабочих дня;
+    // в названии месяц и год срока, в последний месяц квартала — «за декабрь и 4 квартал 2026»
+    { t: 'Отправить ЭСФ за {месяц и квартал}', r: 'month:1', dl: 31, dlt: '18:00', o: { lead: 2, back: true, dom: 31, mq: '1' } },
+    { t: 'ЭАВР за {месяц и квартал}', r: 'month:1', dl: 31, dlt: '18:00', o: { lead: 2, back: true, dom: 31, mq: '1' } },
   ];
   // ближайший срок по шаблону: не раньше сегодня
   function tkTplDue(x) {
@@ -8914,11 +8916,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function tkRepHint() {
     tkMemoShow();
     if (tkOpts && $('tk-rep').value) { const h = $('tk-rep-hint'), n = document.querySelectorAll('#tk-firms input:checked').length, dom = tkOpts.dom || 25; h.hidden = false;
-      h.textContent = '↻ Повтор: каждый месяц. ' + (tkOpts.lead === 0 ? 'Задача появляется ' + dom + '-го числа' + (tkOpts.at === '9' ? ' в 9:00' : '') : 'Срок — ' + dom + '-го числа')
-        + (tkOpts.back ? '; если ' + dom + '-е — выходной или праздник, то в последний рабочий день перед ним' : '') + '.'
+      const last = dom >= 28, dayTxt = last ? 'последний день месяца' : dom + '-е число', lead = tkOpts.lead, dlOnly = !$('tk-due').value && !!$('tk-dl').value, tm = dlOnly ? $('tk-dl-time').value : '';
+      h.textContent = '↻ Повтор: каждый месяц. '
+        + (lead === 0 ? 'Задача появляется в свой день — ' + dayTxt + (tkOpts.at === '9' ? ', в 9:00' : '') : (dlOnly ? 'Крайний срок — ' : 'Срок — ') + dayTxt + (tm ? ', ' + tm : ''))
+        + (tkOpts.back ? '; если это выходной или праздник — последний рабочий день перед ним' : '') + '.'
+        + (lead > 0 ? ' Следующая задача появится сама за ' + lead + ' рабочих дня до срока.' : '')
         + (tkOpts.last ? ' Крайний срок — последний рабочий день месяца' + ($('tk-dl-time').value ? ', ' + $('tk-dl-time').value : '') + '.' : '')
         + (tkOpts.pf ? ' Время на задачу — ' + tkOpts.pf + ' минут на фирму' + (n ? ': отмечено ' + n + ' — ' + tkMin(n * tkOpts.pf) : '') + '; считается само.' : '')
-        + ' Месяц и год в названии меняются сами. Даты ставит кабинет по этим правилам.';
+        + (tkOpts.mq ? ' В названии месяц и год меняются сами; в последний месяц квартала добавляется квартал («за декабрь и 4 квартал»).' : ' Месяц и год в названии меняются сами.')
+        + ' Даты ставит кабинет по этим правилам.';
       return; }
     const rep = $('tk-rep').value, due = $('tk-due').value || $('tk-dl').value, h = $('tk-rep-hint'); h.hidden = !rep; if (!rep) return;
     h.textContent = due ? '↻ Повтор: ' + tkRepText(rep, due).trim() + ' — считается от срока. Следующая задача появится сама за 3 рабочих дня до своего срока' + (rep === 'day:1' ? ' (ежедневная — утром в день срока)' : '') + '.' + (/^month:/.test(rep) ? ' Если срок или крайний срок выпадает на выходной или праздник, он переносится на следующий рабочий день.' : '') : 'Для повтора укажите срок — от него считается расписание.';
@@ -8993,12 +8999,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const tkTplHidden = () => { const v = prefGet('tplHide', []); return new Set(Array.isArray(v) ? v : []); };
   const tkTplNorm = (u) => ({ t: u.title, r: u.repeat || '', wd: u.wd || 0, d: u.dom || 0, p: u.plan || 0, body: u.body || '', firms: u.firms || [], user: true });
   const TK_MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
-  const tkTitleFor = (t, due) => { if (/\{этот месяц\}/.test(t)) { const d = due ? new Date(due + 'T12:00:00') : new Date(); return t.replace('{этот месяц}', TK_MON[d.getMonth()] + ' ' + d.getFullYear()); } if (!/\{месяц\}/.test(t)) return t; const d = due ? new Date(due + 'T12:00:00') : new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return t.replace('{месяц}', TK_MON[d.getMonth()]); };
+  const tkTitleFor = (t, due) => { if (/\{месяц и квартал\}/.test(t)) { const d = due ? new Date(due + 'T12:00:00') : new Date(), m = d.getMonth(); return t.replace('{месяц и квартал}', TK_MON[m] + (m % 3 === 2 ? ' и ' + (Math.floor(m / 3) + 1) + ' квартал' : '') + ' ' + d.getFullYear()); } if (/\{этот месяц\}/.test(t)) { const d = due ? new Date(due + 'T12:00:00') : new Date(); return t.replace('{этот месяц}', TK_MON[d.getMonth()] + ' ' + d.getFullYear()); } if (!/\{месяц\}/.test(t)) return t; const d = due ? new Date(due + 'T12:00:00') : new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return t.replace('{месяц}', TK_MON[d.getMonth()]); };
   // шаблон с началом и крайним сроком: пока крайний срок этого месяца не прошёл — этот месяц (начало могло уже наступить), иначе — следующий
   const tkTplWin = (x) => { const n = new Date(); n.setHours(12, 0, 0, 0); for (let i = 0; i < 3; i++) { const y = n.getFullYear() + Math.floor((n.getMonth() + i) / 12), mo = (n.getMonth() + i) % 12, last = new Date(y, mo + 1, 0).getDate();
       const iso = (dd) => y + '-' + String(mo + 1).padStart(2, '0') + '-' + String(Math.min(dd, last)).padStart(2, '0'); if (new Date(iso(x.dl) + 'T12:00:00') >= n) return { due: x.d ? iso(x.d) : '', dl: iso(x.dl) }; } return { due: '', dl: '' }; };
   const tkTplDl = (x) => x.dl ? tkTplWin(x).dl : '';
-  const tkTplTxt = (x) => { const due = tkTplDue(x) || tkTplDl(x); return tkIcon(x.t) + tkTitleFor(x.t, due) + (x.r && due ? ' · ' + tkRepText(x.r, due).trim() + (x.dl && !x.d ? ' (крайний срок)' : x.o && x.o.last ? ', до последнего рабочего дня месяца' : x.dl ? ', крайний срок ' + x.dl + '-го' : '') : ''); };
+  const tkTplTxt = (x) => { const due = tkTplDue(x) || tkTplDl(x); return tkIcon(x.t) + tkTitleFor(x.t, due) + (x.r && due ? ' · ' + tkRepText(x.r, due).trim() + (x.o && x.o.mq ? ' — в последний день месяца, до ' + (x.dlt || '18:00') : x.dl && !x.d ? ' (крайний срок)' : x.o && x.o.last ? ', до последнего рабочего дня месяца' : x.dl ? ', крайний срок ' + x.dl + '-го' : '') : ''); };
   const tkTplGet = (v) => { if (/^s:/.test(v)) return TK_TPL[Number(v.slice(2))] || null; const u = /^u:/.test(v) ? tkTpls.find((z) => z.id === v.slice(2)) : null; return u ? tkTplNorm(u) : null; };
   function tkTplFill() {
     const sl = $('tk-tpl'); sl.replaceChildren(); const o = el('option', null, '— без шаблона —'); o.value = ''; sl.append(o);

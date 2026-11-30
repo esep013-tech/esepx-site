@@ -4718,6 +4718,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     try {
       const st = await bankParse(file);
       if (!currentFirm || currentFirm.id !== firmId) return;
+      // от самых ранних к самым поздним (решение Жанны 30.11.2026): в этом же порядке строки и записываются в 1С
+      { const R = st.rows || [], k = (r) => (r.date || '') + ' ' + String(r.time || '').replace(/^(\d):/, '0$1:'), desc = R.length > 1 && k(R[0]) > k(R[R.length - 1]);
+        R.forEach((r, i) => { r._i = desc ? -i : i; }); R.sort((a, b) => k(a).localeCompare(k(b)) || a._i - b._i); }
       bankSt = st; msg($('bank-msg'), '', 'ok');
       // выписка должна быть этой фирмы: сверяем БИН/ИИН из файла с профилем
       const fb = String(currentFirm.bin || '').replace(/\D/g, '');
@@ -4747,7 +4750,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // ----- печатная форма разноски: строка выписки → что в 1С (документ, к чему оплата) или почему не записано -----
   function bankRepRows(st) {
     return st.rows.map((r) => { const m = r.m, res = r.res;
-      const doc = res && res.ok ? (res.type || 'документ') + ' №' + res.number + (res.posted ? '' : ' (не проведён)') : m ? m.type + (m.number ? ' №' + m.number : '') + (m.posted ? '' : ' (не проведён)') : '';
+      const doc = res && res.ok ? (res.type || 'документ') + ' №' + res.number + (res.posted ? '' : ' (не проведён)') + (res.korr ? ' + корректировка долга №' + res.korr.number + ' на «' + res.korr.shop + '»' : '') : m ? m.type + (m.number ? ' №' + m.number : '') + (m.posted ? '' : ' (не проведён)') : '';
       const by = res && res.ok ? (res.paid_for || '') : m ? (m.basis || '') : '';
       const stt = res && res.ok ? 'записано роботом' : res && !res.ok ? 'не записано: ' + String(res.error || '').replace(/^не записано:\s*/, '') : r.ms === 'ok' ? 'есть в 1С' : r.ms === 'chk' ? 'проверить: ' + (r.why || '') : r.skip ? 'пропущено: ' + r.skip : 'нет в 1С';
       return { date: r.date || '', n: r.n || '', dir: r.dir, sum: Number(r.sum) || 0, name: r.name || '', bin: r.bin || '', purpose: String(r.purpose || '').slice(0, 160), doc, by, st: stt, bad: !!(res && !res.ok) || (!m && !(res && res.ok)) };
@@ -4801,15 +4804,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const ds = st.rows.map((r) => r.date).filter(Boolean).sort();
     const from = [st.from, ds[0]].filter(Boolean).sort()[0], to = [st.to, ds[ds.length - 1]].filter(Boolean).sort().pop();
     if (!from || !to) { bank1c = { skip: 'В выписке не найден период — сверить с 1С нельзя.' }; bankDraw(); return; }
-    bank1c = { loading: true }; bankDraw();
-    { const nd = await onecNeed(firmId, 'bank'); if (bankSt !== st) return; if (!nd.ok) { bank1c = { skip: (isAdmin ? 'Выписки банка: в 1С фирмы закрыт доступ к нужным данным — ' + nd.missing.map((x) => x.label).join('; ') + '. ' : 'Выписки банка: нужна настройка доступа к 1С. ') + (isAdmin ? 'Откройте их в 1С (Настройка стандартного интерфейса OData) и отметьте «Отработано» в «Управлении» → «Доступ к 1С».' : 'Администратор ESEP уже получил задачу; когда всё будет готово, придёт сообщение «Доступ к 1С открыт» — тогда загрузите выписку ещё раз.') }; bankDraw(); return; } }
+    bank1c = { loading: true }; bankDraw(); msg($('bank-msg'), 'Сверяю с 1С… Это может занять до минуты — таблица обновится сама.', 'tip');
+    const done = () => { const b = $('bank-msg'); if (/^Сверяю с 1С/.test(b.textContent || '')) msg(b, '', 'ok'); };
+    { const nd = await onecNeed(firmId, 'bank'); if (bankSt !== st) return; if (!nd.ok) { bank1c = { skip: (isAdmin ? 'Выписки банка: в 1С фирмы закрыт доступ к нужным данным — ' + nd.missing.map((x) => x.label).join('; ') + '. ' : 'Выписки банка: нужна настройка доступа к 1С. ') + (isAdmin ? 'Откройте их в 1С (Настройка стандартного интерфейса OData) и отметьте «Отработано» в «Управлении» → «Доступ к 1С».' : 'Администратор ESEP уже получил задачу; когда всё будет готово, придёт сообщение «Доступ к 1С открыт» — тогда загрузите выписку ещё раз.') }; done(); bankDraw(); return; } }
     let data = null, err = '';
     try { const r = await sb.functions.invoke('bank-1c', { body: { company_id: firmId, account: st.account, from, to, bins: [...new Set(st.rows.map((r) => r.bin).filter(Boolean))], ctr_nos: [...new Set(st.rows.map((r) => bankCtrNo(r.purpose)).filter(Boolean))] } }); data = r.data; if (r.error) err = errText(r.error); }
     catch (e) { err = (e && e.message) || 'нет связи'; }
     if (bankSt !== st || !currentFirm || currentFirm.id !== firmId) return;
     if (!data || !data.ok) bank1c = { error: 'Сверить с 1С не получилось: ' + ((data && data.error) || err || 'сервер не ответил') + '. Выписка показана без сверки.' };
     else { bank1c = data; bank1c.from = from; bank1c.to = to; bankMatch(); }
-    bankDraw();
+    done(); bankDraw();
   }
   // сопоставление строк выписки с движениями по счёту в 1С: направление + сумма + дата (сначала день в день, потом ±3 дня); номер платежа — в пользу совпадения
   function bankMatch() {
@@ -4919,7 +4923,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (u.word) { if (!nz(r.purpose).includes(nz(u.word))) return; sc += 1; }
       if (!sc) return; if (u.company_id) sc += 10;
       if (sc > bs) { bs = sc; best = u; } });
-    if (best) return { id: best.id, name: best.name, doc: best.doc, op: best.op, cash_flow: best.cash_flow };
+    if (best) return { id: best.id, name: best.name, doc: best.doc, op: best.op, cash_flow: best.cash_flow, binOnly: !!best.cp_bin && !String(best.knp || '').trim() && !best.word };
     // по смыслу назначения платежа: погашение кредита (основной долг, проценты, вознаграждение) и возврат денег от поставщика
     const pt = String(r.purpose || '').toLowerCase();
     if (r.dir === 'out' && /(погашен\S*|основн\S*\s+долг|вознагражден\S*|процент\S*\s+по\s+(кредит|займ)|по\s+кредит|займ\S*)/.test(pt) && !/(заработн|пенсион|налог|кбк)/.test(pt))
@@ -4937,6 +4941,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       r.skip = !r.plan ? 'нет правила' : r.plan.doc === 'skip' ? 'правило «не загружать»' : r.sal && !bankCfg.salary ? 'зарплата и отчисления выключены в настройках' : '';
       if (!r.f || !r.f.edited) r.f = bankFill(r, r.plan);
       r.sel = (!has1c || r.ms === 'no') && !r.skip && !bankRed(r).length; });
+    bankQrPair(st);
+  }
+  // оплата Kaspi QR и её отмена (та же сумма, тот же продавец, позже по времени): по отменённой оплате корректировка долга не нужна —
+  // деньги вернулись, долг продавца не возник. Пара — ближайшая оплата перед отменой
+  function bankQrPair(st) {
+    const k = (r) => (r.date || '') + ' ' + String(r.time || '').replace(/^(\d):/, '0$1:'), lo = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const pays = st.rows.filter((x) => x.f && x.f.qr); pays.forEach((x) => { x.f.korrOff = ''; });
+    st.rows.filter((x) => x.f && x.f.qrCancel).forEach((c) => {
+      const p = pays.filter((x) => !x.f.korrOff && lo(x.f.qr) === lo(c.f.qrCancel) && Math.abs(x.sum - c.sum) < 0.005 && k(x) <= k(c)).pop();
+      if (p) p.f.korrOff = 'оплата отменена ' + bkD(c.date) + (c.time ? ' в ' + c.time.slice(0, 5) : '') + ' — корректировка долга не нужна';
+    });
   }
   // поля для 1С: документ и вид операции — из правила; контрагент — по БИН (нет — «создать»); договор и статья — как в последнем таком же документе с этим контрагентом
   // номер договора из назначения платежа: «по договору OBZ100107100482N1», «договор № 12/2025 от …»
@@ -4974,6 +4989,44 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     return null;
   }
+  // самый вероятный смысл строки (решение Жанны 30.11.2026): сначала КНП, но это не железное правило — контрагент может ошибиться;
+  // затем назначение платежа (тоже бывает неточным) и история этого контрагента в 1С. Побеждает то, за что больше признаков.
+  // Kaspi: «<продавец>. Оплата с Kaspi QR» — оплата Kaspi Bank + корректировка долга на продавца; «Отмена …» — возврат от поставщика по тому же договору;
+  // «Продажи с Kaspi.kz» — эквайринг, оплата от покупателя
+  const BANK_QR = /^\s*(отмена\s+)?(.+?)\.?\s*оплата\s+с\s+kaspi\s*qr/i;
+  function bankSense(r, d) {
+    const t = String(r.purpose || '').replace(/\s+/g, ' '), lo = t.toLowerCase(), knp = String(r.knp || '').trim(), cp = r.bin ? (d.cps || {})[r.bin] : null, h = cp ? (d.hist || {})[cp.key] || [] : [];
+    const was = (...ops) => h.some((x) => ops.includes(x.op)), qr = t.match(BANK_QR);
+    if (qr) { const shop = qr[2].replace(/^["«'\s]+|["»'\s.]+$/g, '').trim();
+      if (shop && qr[1] && r.dir === 'in') return { op: 'ВозвратДенежныхСредствПоставщиком', strong: true, cf: 'ret_sup', ctr: 'noacq', qrCancel: shop, why: 'отмена оплаты Kaspi QR в «' + shop + '» — возврат от поставщика, договор как в оплате' };
+      if (shop && !qr[1] && r.dir === 'out') return { op: 'ОплатаПоставщику', strong: true, cf: 'sup', ctr: 'noacq', qr: shop, why: 'оплата Kaspi QR в «' + shop + '»' }; }
+    if (r.dir === 'in' && /(продаж\S*\s+(с|на|через)\s+kaspi|kaspi\.kz|kaspi\s+магазин)/i.test(t) && !/(возврат|отмен)/i.test(t)) return { op: 'ОплатаПокупателя', strong: true, cf: 'sale', ctr: 'acq', why: 'продажи с Kaspi — эквайринг, оплата от покупателя' };
+    if (/(заработн|зарплат|пенсион|социальн|осмс|налог|кбк|займ|заем|заём|кредит)/.test(lo)) return null;
+    const RET = /(возврат|отмен\S*\s+(оплат|покупк|платеж|заказ)|излишне\s+(оплач|перечисл|уплач)|ошибочно\s+(оплач|перечисл|зачисл)|переплат)/.test(lo);
+    const DEAL = /(товар|тмц|сч[её]т\S*\s+(на\s+оплату|№|n\s|\d)|согласно\s+сч|по\s+сч[её]т|продаж|реализац|услуг|работ|предоплат|аванс|договор|поставк)/.test(lo);
+    const kp = /^[78]\d\d$/.test(knp) ? 2 : 0, srv = /(услуг|работ)/.test(lo) && !/товар|тмц/.test(lo);
+    const why = (a) => [kp ? 'КНП ' + knp : '', a].filter(Boolean).join(', ');
+    if (r.dir === 'in') {
+      const sB = kp + (DEAL && !RET ? 2 : 0) + (was('ОплатаПокупателя') ? 1 : 0), sR = (RET ? 4 : 0) + (was('ОплатаПоставщику', 'ВозвратДенежныхСредствПоставщиком') ? 1 : 0);
+      if (!sB && !sR) return null;
+      return sR > sB ? { op: 'ВозвратДенежныхСредствПоставщиком', cf: 'ret_sup', why: why('в назначении возврат денег') + ' — возврат от поставщика' } : { op: 'ОплатаПокупателя', cf: srv ? 'svc' : 'sale', why: why(DEAL ? 'назначение платежа' : 'раньше платил как покупатель') + ' — оплата от покупателя' };
+    }
+    const sS = kp + (DEAL && !RET ? 2 : 0) + (was('ОплатаПоставщику') ? 1 : 0), sR = (RET ? 4 : 0) + (was('ОплатаПокупателя', 'ВозвратДенежныхСредствПокупателю') ? 1 : 0);
+    if (!sS && !sR) return null;
+    return sR > sS ? { op: 'ВозвратДенежныхСредствПокупателю', cf: 'ret_buy', why: why('в назначении возврат денег') + ' — возврат покупателю' } : { op: 'ОплатаПоставщику', cf: 'sup', why: why(DEAL ? 'назначение платежа' : 'раньше платили как поставщику') + ' — оплата поставщику' };
+  }
+  // статья по смыслу: возвраты — всегда «Возврат.…»; у оплат — как в прошлом документе, а если его нет — по названию
+  const bankCfBy = (d, kind) => { const L = d.cfs || [], n = (x) => String(x.name || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const pick = (re, not) => (L.find((x) => re.test(n(x)) && !(not && not.test(n(x)))) || {}).key || '';
+    return kind === 'ret_sup' ? pick(/^возврат.*поставщик/) : kind === 'ret_buy' ? pick(/^возврат.*реализац/) : kind === 'sale' ? pick(/^реализация готовой продукции/) : kind === 'svc' ? pick(/^реализация работ и услуг/) || pick(/^реализация готовой продукции/)
+      : kind === 'sup' ? pick(/^расчеты с поставщиками/) : ''; };
+  function bankSenseFix(f, d) {
+    const S = f.sense; if (!S || f.op !== S.op || !f.cp || f.cp === 'new') return;
+    const list = (d.contracts || {})[f.cp] || [], cpo = Object.values(d.cps || {}).find((c) => c.key === f.cp), acq = (c) => /эквайр/i.test(String(c.name || ''));
+    if (S.ctr === 'acq') { const c = list.find(acq); if (c) { f.contract = c.key; f.why.contract = ''; } }
+    if (S.ctr === 'noacq' && (!f.contract || list.some((c) => c.key === f.contract && acq(c)))) { const m = cpo && cpo.main ? list.find((c) => c.key === cpo.main && !acq(c)) : null, c = m || list.find((x) => !acq(x)); if (c) { f.contract = c.key; f.why.contract = ''; } }
+    const cf = bankCfBy(d, S.cf); if (cf && (/^ret/.test(S.cf) || S.strong || !f.cf)) { f.cf = cf; f.why.cf = ''; }
+  }
   function bankFill(r, plan) {
     const d = bank1c && bank1c.ok && bank1c.account_found ? bank1c : null, f = { doc: plan ? plan.doc : (r.dir === 'in' ? 'ppi' : 'ppo'), op: plan ? plan.op : '', cp: '', contract: '', cf: '', acc: '', pd: '', rule: false, why: {}, _p: r.purpose || '', _s: Number(r.sum) || 0, _dir: r.dir };
     // перевод между своими счетами (Kaspi Gold ↔ Kaspi Pay): всегда «прочее поступление / списание» по счёту 3387 (решение Жанны 24.11.2026)
@@ -4982,9 +5035,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const A = bankIsFee(r) ? { doc: 'poo', op: 'ПрочееСписаниеБезналичныхДенежныхСредств', fee: true, why: 'комиссия банка — платёжный ордер (списание)' } : d && !(plan && plan.id) ? bankAuto(r, d) : null;
     if (A) { f.doc = A.doc; f.op = A.op; f.why.op = A.why ? A.why + (A.fee ? '' : ' — проверьте') : ''; if (A.own) { f.own2 = A.own; return f; } if ('rate' in A) f.rate = A.rate; if ('cur2' in A) f.cur2 = A.cur2; f.fx1022 = !!A.acc1022; }
     else if (r.own) { f.own = true; f.doc = r.dir === 'in' ? 'ppi' : 'ppo'; f.op = r.dir === 'in' ? 'ПрочееПоступлениеБезналичныхДенежныхСредств' : 'ПрочееСписаниеБезналичныхДенежныхСредств'; }
+    // своё правило важнее; но правило «только по БИН» не мешает распознать операции Kaspi — у них один БИН на всё
+    if (!A && !r.own && d && (!(plan && plan.id) || plan.binOnly)) { const S = bankSense(r, d);
+      if (S && (!(plan && plan.id) || S.strong)) { f.sense = S; f.op = S.op; if (!(BANK_USER[f.doc] || []).includes(S.op)) f.doc = r.dir === 'in' ? 'ppi' : 'ppo'; f.why.op = S.why + (S.strong ? '' : ' — проверьте');
+        if (S.qr) f.qr = S.qr; if (S.qrCancel) f.qrCancel = S.qrCancel; } }
     if (!d) return f;
     const cp = r.bin ? (d.cps || {})[r.bin] : null;
-    if (plan && plan.why && !r.own) f.why.op = 'вид операции — по назначению платежа, проверьте';
+    if (plan && plan.why && !r.own && !f.sense) f.why.op = 'вид операции — по назначению платежа, проверьте';
     // контрагент — строго по БИН из выписки, другого выбрать нельзя (решение Жанны 21.11.2026)
     f.cp = cp ? cp.key : (r.bin ? 'new' : ''); if (!cp && r.bin) f.why.cp = 'нет в 1С — будет создан';
     bankFillCp(f, d);
@@ -5006,6 +5063,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (f.op === 'РасчетыПоКредитамИЗаймамСКонтрагентами') { f.cf = ''; f.why.cf = 'статья — как в прошлой платёжке того же вида (ОД или %)'; }
     bankPickDoc(f, d);
     bankFillAcc(f, d, m);
+    bankSenseFix(f, d);
   }
   // «прочие» операции: счёт учёта — как у этого контрагента раньше, иначе как разносили такую операцию с этой статьёй (или любой).
   // Отдельно от bankFillCp: при выборе статьи пересчитывается только счёт, сама статья и остальные поля не трогаются
@@ -5033,11 +5091,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!x) { x = L.find((y) => y.inv && eq(y.rest, f._s)); if (x) f.why.pd = 'счёт подобран по сумме — проверьте'; }
     if (!x) { x = L.find((y) => !y.inv && eq(y.rest, f._s)); if (x) f.why.pd = (f._dir === 'in' ? 'реализация' : 'поступление') + ' подобрана по сумме, счёта на оплату нет — проверьте'; }
     f.pd = x ? x.key : '';
+    // договор — из счёта на оплату или документа, к которому оплата (если он у этого контрагента)
+    if (x && x.ctr && ((d.contracts || {})[f.cp] || []).some((c) => c.key === x.ctr)) { f.contract = x.ctr; f.why.contract = ''; }
   }
   // выбор в строке → такие же строки (тот же контрагент по БИН или названию, то же направление), ещё не записанные и где это поле не меняли руками
   function bankSpread(r, key) {
     const st = bankSt, d = bank1c && bank1c.ok ? bank1c : null; if (!st || !r.f) return 0;
-    const same = (x) => x !== r && x.dir === r.dir && x.ms !== 'ok' && !(x.res && x.res.ok) && (r.bin ? x.bin === r.bin : x.name && x.name === r.name);
+    // такие же — тот же контрагент, направление, КНП и начало назначения платежа (у Kaspi Bank один БИН на продажи, оплаты QR и отмены — их не смешиваем)
+    const sk = (x) => String(x.knp || '') + '|' + String(x.purpose || '').toLowerCase().replace(/[^a-zа-яё]+/g, '').slice(0, 24);
+    const same = (x) => x !== r && x.dir === r.dir && x.ms !== 'ok' && !(x.res && x.res.ok) && (r.bin ? x.bin === r.bin : x.name && x.name === r.name) && sk(x) === sk(r);
     (r.f.man = r.f.man || {})[key] = true; let n = 0;
     st.rows.filter(same).forEach((x) => {
       const f = x.f || (x.f = bankFill(x, x.plan)); if ((f.man || {})[key]) return;
@@ -5070,18 +5132,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function bankWrite(btn) {
     const st = bankSt, firmId = currentFirm.id, rows = st.rows.filter((r) => r.sel && r.ms !== 'ok' && !bankRed(r).length); if (!rows.length) { alert('Нет отмеченных строк, которые можно записать: у отмеченных не выбран контрагент или договор.'); return; }
     if (!confirm('Записать в 1С документов: ' + rows.length + (bankCfg.post ? ' и провести их' : ', без проведения') + '?\nФирма: ' + currentFirm.name)) return;
-    btn.disabled = true; let ok = 0, bad = 0, rulesAdded = 0;
+    btn.disabled = true; let ok = 0, bad = 0, rulesAdded = 0, korrN = 0; const korrBad = [];
     for (const r of rows) {
       btn.textContent = 'Записываю ' + (ok + bad + 1) + ' из ' + rows.length + '…';
       let data = null, err = '';
-      try { const x = await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: { n: r.n, date: r.date, dir: r.dir, sum: r.sum, bin: r.bin, name: r.name, knp: r.knp, purpose: r.purpose, iik: r.iik || '', bik: r.bik || '' }, plan: { doc: r.f.doc, op: r.f.op, name: r.f.edited ? 'выбрано в таблице' : r.plan ? r.plan.name : '' }, fill: { cp_key: r.f.cp, contract_key: r.f.contract, cf_key: r.f.cf, acc_key: r.f.acc, doc_key: r.f.pd, doc_type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === r.f.pd)) || {}).t || '', own_key: r.f.own2 || '', rate: Number(r.f.rate) || 0, cur2: r.f.cur2 || '' } } }); data = x.data; if (x.error) err = errText(x.error); }
+      try { const x = await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: { n: r.n, date: r.date, dir: r.dir, sum: r.sum, bin: r.bin, name: r.name, knp: r.knp, purpose: r.purpose, iik: r.iik || '', bik: r.bik || '' }, plan: { doc: r.f.doc, op: r.f.op, name: r.f.edited ? 'выбрано в таблице' : r.plan ? r.plan.name : '' }, fill: { cp_key: r.f.cp, contract_key: r.f.contract, cf_key: r.f.cf, acc_key: r.f.acc, doc_key: r.f.pd, doc_type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === r.f.pd)) || {}).t || '', own_key: r.f.own2 || '', rate: Number(r.f.rate) || 0, cur2: r.f.cur2 || '', korr_shop: r.f.qr && r.f.op === 'ОплатаПоставщику' && !r.f.korrOff ? r.f.qr : '' } } }); data = x.data; if (x.error) err = errText(x.error); }
       catch (e) { err = (e && e.message) || 'нет связи'; }
       if (bankSt !== st) return;
       r.res = data && data.ok ? data : { ok: false, error: 'не записано: ' + ((data && data.error) || err || 'сервер не ответил') };
       if (r.res.ok && r.f.rule && r.bin) { const { error: re } = await sb.rpc('bank_rule_save', { p_id: null, p_company: firmId, p_rule: { name: (r.name || r.bin).slice(0, 80), dir: r.dir, knp: '', cp_bin: r.bin, word: '', doc: r.f.doc, op: r.f.op, cash_flow: '', enabled: true } }); if (!re) rulesAdded++; }
+      if (r.res.ok && r.res.korr) korrN++; if (r.res.ok && r.res.korr_error) korrBad.push((r.f.qr || '') + ': ' + r.res.korr_error);
       if (r.res.ok) { ok++; if (r.res.post_error) r.res = { ok: false, error: 'документ №' + r.res.number + ' создан, но не проведён: ' + r.res.post_error }; } else bad++;
     }
-    st.wlog = { bad, text: 'Записано в 1С: ' + ok + (bad ? ' · не записано: ' + bad + ' — причина под строкой (отбор «С замечаниями»)' : '') + (rulesAdded ? ' · создано правил: ' + rulesAdded : '') + '.' };
+    st.wlog = { bad: bad + korrBad.length, text: 'Записано в 1С: ' + ok + (bad ? ' · не записано: ' + bad + ' — причина под строкой (отбор «С замечаниями»)' : '') + (rulesAdded ? ' · создано правил: ' + rulesAdded : '') + (korrN ? ' · корректировок долга (Kaspi QR): ' + korrN : '') + '.' + (korrBad.length ? ' Корректировка долга не создана — ' + korrBad.join('; ') + '. Сделайте её в 1С вручную.' : '') };
     if (rulesAdded) bankLoadCfg();
     st.pickKey = ''; await bankCheck1c();
     if (ok) bankSaveRep(st, firmId);
@@ -5113,7 +5176,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     c.append(t);
     const warns = st.warns.slice();
     if (st.saldoOk === true && !warns.some((w) => w.level === 'red')) warns.unshift({ level: 'ok', text: '✓ Выписка прочитана полностью: сальдо на начало + поступления − списания = сальдо на конец.' });
-    if (bank1c && bank1c.loading) warns.push({ level: 'info', text: 'Сверяю с 1С…' });
+    if (bank1c && bank1c.loading) warns.unshift({ level: 'yellow', text: '⏳ Сверяю с 1С… Таблица обновится сама, когда 1С ответит.' });
     if (bank1c && bank1c.skip) warns.push({ level: 'yellow', text: bank1c.skip });
     if (bank1c && bank1c.error) warns.push({ level: 'yellow', text: bank1c.error });
     if (d && !d.account_found) warns.push({ level: 'yellow', text: 'В 1С у фирмы нет банковского счёта с номером ' + st.account + ' — сверить не с чем. Добавьте счёт в 1С (Организация → Банковские счета) и загрузите выписку ещё раз.' });
@@ -5232,7 +5295,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             const need = !f.acc && !bankHasSrc(f);
             fld('Счёт учёта', sel(ch, f.acc, (v) => { f.acc = v; f.edAcc = true; f.why.acc = ''; bankSpread(r, 'acc'); edited(); }), f.why.acc, need ? 'прошлого такого документа нет — выберите счёт' : '');
           }
-          if (r.bin) { const l = el('label', 'chk'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !!f.rule; cb.onchange = () => { f.rule = cb.checked; }; l.append(cb, 'Запомнить как правило для этого контрагента'); box.append(l); }
+          if (f.qr && f.op === 'ОплатаПоставщику') box.append(el('span', 'small ' + (f.korrOff ? 'muted' : ''), f.korrOff ? 'Kaspi QR: ' + f.korrOff + '.' : 'Kaspi QR: после оплаты робот создаст «Корректировку долга» — перенос задолженности с «' + ((known && known.name) || r.name || 'Kaspi Bank') + '» на «' + f.qr + '» (если такого продавца в 1С нет — заведёт его).'));
+          if (r.bin && !(f.sense && f.sense.strong)) { const l = el('label', 'chk'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !!f.rule; cb.onchange = () => { f.rule = cb.checked; }; l.append(cb, 'Запомнить как правило для этого контрагента'); box.append(l); }
         }
       }
       const msgs = [...red, ...r.notes.filter((x) => !/по БИН в 1С не найден/.test(x)), ...(has1c && f.doc !== 'skip' && !BANK_CASH[f.doc] && d.tpl && !bankHasTpl(f) && !red.length ? ['такого документа в 1С ещё не было — робот соберёт его сам, проверьте поля'] : [])];
@@ -7285,7 +7349,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.3';
+  const APP_VER = '2026-11-30.4';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

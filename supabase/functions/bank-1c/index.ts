@@ -210,12 +210,12 @@ Deno.serve(async (req) => {
       for (const k of [l['СчетНаОплату_Key'], l['Сделка']]) if (k && k !== ZERO && /^[0-9a-f-]{36}$/i.test(String(k))) paid[k] = r2((paid[k] || 0) + amt);
     })));
     const DOCS_FOR: [string, string, string, boolean][] = [['СчетНаОплатуПокупателю', 'in', 'Счёт на оплату', false], ['РеализацияТоваровУслуг', 'in', 'Реализация', true], ['СчетНаОплатуПоставщика', 'out', 'Счёт на оплату поставщика', false], ['ПоступлениеТоваровУслуг', 'out', 'Поступление', true]];
-    const forRes = await Promise.all(parts.flatMap((pp) => DOCS_FOR.map(([set, dir, name, posted]) => soft(odata(base, 'Document_' + set + '?$format=json&$top=500&$orderby=' + encodeURIComponent('Date desc') + '&$select=Ref_Key,Number,Date,СуммаДокумента,Контрагент_Key&$filter='
+    const forRes = await Promise.all(parts.flatMap((pp) => DOCS_FOR.map(([set, dir, name, posted]) => soft(odata(base, 'Document_' + set + '?$format=json&$top=500&$orderby=' + encodeURIComponent('Date desc') + '&$select=Ref_Key,Number,Date,СуммаДокумента,Контрагент_Key,ДоговорКонтрагента_Key&$filter='
       + encodeURIComponent('DeletionMark eq false' + (posted ? ' and Posted eq true' : '') + " and Date ge datetime'" + yearAgo + "T00:00:00' and (" + pp.map((x) => "Контрагент_Key eq guid'" + x + "'").join(' or ') + ')'))).then((v) => ({ set, dir, name, v })))));
-    const pdocs: Record<string, { key: string; t: string; name: string; dir: string; inv: boolean; no: string; date: string; sum: number; rest: number }[]> = {};
+    const pdocs: Record<string, { key: string; t: string; name: string; dir: string; inv: boolean; no: string; date: string; sum: number; rest: number; ctr: string }[]> = {};
     forRes.forEach((o: any) => ((o && o.v) || []).forEach((x: any) => {
       const sum = r2(Number(x['СуммаДокумента'] || 0)), rest = r2(sum - (paid[x.Ref_Key] || 0)); if (!(sum > 0) || rest <= 0.005) return;
-      (pdocs[x['Контрагент_Key']] = pdocs[x['Контрагент_Key']] || []).push({ key: x.Ref_Key, t: o.set, name: o.name, dir: o.dir, inv: /^СчетНаОплату/.test(o.set), no: String(x.Number || '').replace(/^0+(?=\d)/, '').trim(), date: String(x.Date || '').slice(0, 10), sum, rest });
+      (pdocs[x['Контрагент_Key']] = pdocs[x['Контрагент_Key']] || []).push({ key: x.Ref_Key, t: o.set, name: o.name, dir: o.dir, inv: /^СчетНаОплату/.test(o.set), no: String(x.Number || '').replace(/^0+(?=\d)/, '').trim(), date: String(x.Date || '').slice(0, 10), sum, rest, ctr: x['ДоговорКонтрагента_Key'] && x['ДоговорКонтрагента_Key'] !== ZERO ? String(x['ДоговорКонтрагента_Key']) : '' });
     }));
     Object.values(pdocs).forEach((l) => l.sort((a, b) => (a.date < b.date ? -1 : 1)));
 

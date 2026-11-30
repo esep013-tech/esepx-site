@@ -1,6 +1,7 @@
 // Робот «Выписки банка»: запись ОДНОГО банковского документа в 1С по строке выписки (POST через OData).
 // verify_jwt выключен: доступ проверяется внутри — вошедший пользователь с правом записи (bank_can_write) либо служебный ключ сервера.
-// Вызов: { company_id, account, post, row: { n, date, dir, sum, bin, name, knp, purpose }, plan: { doc, op, name }, fill?: { cp_key, contract_key, cf_key, acc_key, doc_key, doc_type, own_key, rate, cur2 } }
+// Вызов: { company_id, account, post, row: { n, date, dir, sum, bin, name, knp, purpose }, plan: { doc, op, name }, fill?: { cp_key, contract_key, cf_key, acc_key, doc_key, doc_type, own_key, rate, cur2, korr_shop } }
+// korr_shop — продавец из «<продавец>. Оплата с Kaspi QR»: после оплаты Kaspi Bank — «Корректировка долга» (перенос задолженности на продавца)
 // own_key — второй свой счёт фирмы (перевод на другой счёт); rate — курс банка, cur2 — проданная валюта (покупка/продажа валюты через 1022, по ИТС).
 // doc_key/doc_type — к какому документу оплата: счёт на оплату (→ «Счёт на оплату» в расшифровке) или реализация/поступление (→ «Документ расчётов»)
 // fill — что пользователь выбрал в таблице: cp_key (или 'new' — создать контрагента), contract_key (или 'new' — создать договор вида «Прочее»), cf_key, acc_key (счёт учёта у «прочих» операций).
@@ -369,7 +370,70 @@ Deno.serve(async (req) => {
     if (p.post) { const ps = await call(base, S.set + "(guid'" + key + "')/Post?PostingModeOperational=false", 'POST'); if (ps.status !== 200) postErr = ps.err || 'ошибка ' + ps.status; }
     const g = await call(base, S.set + "(guid'" + key + "')?$format=json&$select=Ref_Key,Number,Date,Posted,СуммаДокумента");
     const r = g.js || {};
-    return j({ ok: true, key, ot: S.set.replace('Document_', ''), type: S.name, number: String(r.Number || '').replace(/^0+/, ''), posted: !!r.Posted, sum: r['СуммаДокумента'], template: tpl ? String(tpl.Number || '').replace(/^0+/, '') : '', own_template: own, built, paid_for: paidFor, made, cp: cp.Description, cp_key: cp.Ref_Key, contract_key: contract, post_error: postErr, by: who });
+    // 7) оплата Kaspi QR: «Корректировка долга» — перенос задолженности (выданный аванс) с Kaspi Bank на продавца (решение Жанны 30.11.2026).
+    //    Продавец — по названию из назначения платежа; нет в 1С — заводим (без БИН). Договор продавца — основной, иначе любой, иначе «Без договора».
+    //    Шапка: КонтрагентДебитор — с кого переносим, КонтрагентКредитор и ДоговорКонтрагента — на кого (так в базах ИП Садуова и ТОО URDABAYEV).
+    let korr: any = null, korrErr = '';
+    const shop = String(fill.korr_shop || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (shop && op === 'ОплатаПоставщику' && S.dir === 'out') {
+      try {
+        const nz = (x: string) => String(x || '').toLowerCase().replace(/ё/g, 'е').replace(/(^|\s)(тоо|ип|ао|llp|ltd)(?=\s|$)/g, ' ').replace(/[^a-zа-я0-9]+/g, '');
+        const tc = shop.toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase()), vars = [...new Set([shop, tc, shop.toUpperCase(), shop.toLowerCase()])];
+        const cs = await call(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,ОсновнойДоговорКонтрагента_Key,IsFolder&$filter=' + q('DeletionMark eq false and IsFolder eq false and (' + vars.map((v) => "substringof('" + v.replace(/'/g, "''") + "', Description) eq true").join(' or ') + ')'));
+        const L = (cs.status === 200 ? cs.js.value || [] : []).filter((x: any) => x.Ref_Key !== cp.Ref_Key), key0 = nz(shop);
+        let sc: any = L.find((x: any) => nz(x.Description) === key0) || L.find((x: any) => nz(x.Description).includes(key0)) || null;
+        const km: string[] = [];
+        if (!sc) {
+          const w0 = await call(base, 'Catalog_Контрагенты?$format=json', 'POST', { Description: shop, 'НаименованиеПолное': shop, 'ЮрФизЛицо': 'ЮрЛицо', 'Комментарий': MADE + ': продавец из оплаты Kaspi QR, БИН неизвестен — заполните и отнесите в нужную папку' });
+          if ((w0.status !== 201 && w0.status !== 200) || !w0.js?.Ref_Key) throw new Error('1С не завела контрагента «' + shop + '»: ' + (w0.err || 'ошибка ' + w0.status));
+          sc = { Ref_Key: w0.js.Ref_Key, Description: shop, 'ОсновнойДоговорКонтрагента_Key': '' }; km.push('контрагент «' + shop + '» заведён');
+          await call(base, "Catalog_Контрагенты(guid'" + sc.Ref_Key + "')?$format=json", 'PATCH', { 'ГоловнойКонтрагент_Key': sc.Ref_Key });
+        }
+        let sct = guid(sc['ОсновнойДоговорКонтрагента_Key']) && sc['ОсновнойДоговорКонтрагента_Key'] !== ZERO ? sc['ОсновнойДоговорКонтрагента_Key'] : '';
+        if (!sct) { const cl = await call(base, 'Catalog_ДоговорыКонтрагентов?$format=json&$select=Ref_Key,Description&$filter=' + q("Owner_Key eq guid'" + sc.Ref_Key + "' and DeletionMark eq false")); sct = String(((cl.status === 200 ? cl.js.value || [] : [])[0] || {}).Ref_Key || ''); }
+        if (!sct) {
+          const nd: any = { Owner_Key: sc.Ref_Key, Description: 'Без договора', 'ВидДоговора': 'Прочее', 'Комментарий': MADE };
+          if (acc.Owner) nd['Организация_Key'] = acc.Owner; if (doc['ВалютаДокумента_Key']) nd['ВалютаВзаиморасчетов_Key'] = doc['ВалютаДокумента_Key'];
+          const w1 = await call(base, 'Catalog_ДоговорыКонтрагентов?$format=json', 'POST', nd);
+          if ((w1.status !== 201 && w1.status !== 200) || !w1.js?.Ref_Key) throw new Error('1С не создала договор продавцу: ' + (w1.err || 'ошибка ' + w1.status));
+          sct = w1.js.Ref_Key; km.push('договор «Без договора» создан');
+        }
+        // счёт задолженности — счёт авансов из оплаты (выданный аванс, 1710), иначе 1710 по плану счетов
+        const ak = guid(l['СчетУчетаРасчетовПоАвансам_Key']) && l['СчетУчетаРасчетовПоАвансам_Key'] !== ZERO ? l['СчетУчетаРасчетовПоАвансам_Key'] : await chart('1710');
+        if (!ak) throw new Error('в плане счетов 1С не найден счёт 1710');
+        const an = await call(base, "ChartOfAccounts_Типовой(guid'" + ak + "')?$format=json&$select=СчетНУ_Key"), nu = guid((an.js || {})['СчетНУ_Key']) || ZERO;
+        // уже есть такая корректировка в этот день (тот же Kaspi → тот же продавец, та же сумма) — второй раз не создаём
+        const dk = await call(base, 'Document_КорректировкаДолга?$format=json&$select=Ref_Key,Number,СуммыДолга&$filter=' + q("Date ge datetime'" + date + "T00:00:00' and Date le datetime'" + date + "T23:59:59' and DeletionMark eq false and ВидОперации eq 'ПереносЗадолженности' and КонтрагентДебитор_Key eq guid'" + cp.Ref_Key + "' and КонтрагентКредитор_Key eq guid'" + sc.Ref_Key + "'"));
+        const dup2 = (dk.status === 200 ? dk.js.value || [] : []).find((x: any) => (x['СуммыДолга'] || []).some((y: any) => Math.abs(Number(y['Сумма']) - sum) < 0.005));
+        if (dup2) korr = { key: dup2.Ref_Key, number: String(dup2.Number || '').replace(/^0+/, ''), posted: true, shop: sc.Description, made: ['уже была в 1С'] };
+        else {
+          const t1 = await call(base, 'Document_КорректировкаДолга?$format=json&$top=1&$orderby=' + q('Date desc') + '&$select=ПодразделениеОрганизации_Key,ВидУчетаНУ_Key&$filter=' + q('Posted eq true and DeletionMark eq false'));
+          const tk = t1.status === 200 ? (t1.js.value || [])[0] || {} : {};
+          const kd: any = { Date: date + 'T12:00:01', Posted: false, DeletionMark: false, 'ВидОперации': 'ПереносЗадолженности', 'Организация_Key': acc.Owner, 'ВалютаДокумента_Key': doc['ВалютаДокумента_Key'] || acc['ВалютаДенежныхСредств_Key'],
+            'КурсДокумента': 1, 'КратностьДокумента': '1', 'КонтрагентДебитор_Key': cp.Ref_Key, 'КонтрагентКредитор_Key': sc.Ref_Key, 'ДоговорКонтрагента_Key': sct, 'ИспользоватьВспомогательныйСчет': false, 'РучнаяКорректировка': false,
+            'УчитыватьКПН': doc['УчитыватьКПН'] !== false, 'СчетДт_Key': ak, 'СчетКт_Key': ak, 'СчетДтНУ_Key': nu, 'СчетКтНУ_Key': nu,
+            'Комментарий': (MADE + ': оплата Kaspi QR в «' + shop + '» (платёжное поручение №' + String(r.Number || '').replace(/^0+/, '') + ') — перенос аванса с «' + cp.Description + '» на продавца').slice(0, 300) };
+          const vu = doc['ВидУчетаНУ_Key'] || tk['ВидУчетаНУ_Key']; if (guid(vu)) kd['ВидУчетаНУ_Key'] = vu;
+          if (guid(tk['ПодразделениеОрганизации_Key'])) kd['ПодразделениеОрганизации_Key'] = tk['ПодразделениеОрганизации_Key'];
+          for (const sd of ['Дт', 'Кт']) {
+            kd['Субконто' + sd + '1'] = ZERO; kd['Субконто' + sd + '1_Type'] = 'StandardODATA.Catalog_Контрагенты';
+            kd['Субконто' + sd + '2'] = ZERO; kd['Субконто' + sd + '2_Type'] = 'StandardODATA.Catalog_ДоговорыКонтрагентов';
+            kd['Субконто' + sd + '3'] = ''; kd['Субконто' + sd + '3_Type'] = 'StandardODATA.Undefined';
+            for (let i = 1; i <= 3; i++) { kd['Субконто' + sd + 'НУ' + i] = ''; kd['Субконто' + sd + 'НУ' + i + '_Type'] = 'StandardODATA.Undefined'; }
+          }
+          kd['СуммыДолга'] = [{ LineNumber: '1', 'ДоговорКонтрагента_Key': contract || ZERO, 'Сделка': '', 'Сделка_Type': 'StandardODATA.Undefined', 'Сумма': sum, 'СуммаВзаиморасчетов': sum, 'КурсВзаиморасчетов': 1, 'КратностьВзаиморасчетов': '1', 'СчетУчетаРасчетов_Key': ak, 'ВидЗадолженности': 'Дебиторская', 'СуммаНУ': 0 }];
+          if (doc['Автор_Key']) { kd['Автор_Key'] = doc['Автор_Key']; kd['Ответственный_Key'] = doc['Ответственный_Key']; }
+          const wk = await call(base, 'Document_КорректировкаДолга?$format=json', 'POST', kd);
+          if ((wk.status !== 201 && wk.status !== 200) || !wk.js?.Ref_Key) throw new Error('1С не приняла корректировку долга: ' + (wk.err || 'ошибка ' + wk.status) + (km.length ? ' (' + km.join(', ') + ')' : ''));
+          const kk = wk.js.Ref_Key; let kpe = '';
+          if (p.post) { const ps = await call(base, "Document_КорректировкаДолга(guid'" + kk + "')/Post?PostingModeOperational=false", 'POST'); if (ps.status !== 200) kpe = ps.err || 'ошибка ' + ps.status; }
+          const gk = await call(base, "Document_КорректировкаДолга(guid'" + kk + "')?$format=json&$select=Number,Posted");
+          korr = { key: kk, number: String((gk.js || {}).Number || '').replace(/^0+/, ''), posted: !!(gk.js || {}).Posted, shop: sc.Description, made: km, post_error: kpe };
+          if (kpe) korrErr = 'корректировка №' + korr.number + ' создана, но не проведена: ' + kpe;
+        }
+      } catch (e) { korrErr = String((e as Error).message ?? e); }
+    }
+    return j({ ok: true, key, ot: S.set.replace('Document_', ''), type: S.name, number: String(r.Number || '').replace(/^0+/, ''), posted: !!r.Posted, sum: r['СуммаДокумента'], template: tpl ? String(tpl.Number || '').replace(/^0+/, '') : '', own_template: own, built, paid_for: paidFor, made, cp: cp.Description, cp_key: cp.Ref_Key, contract_key: contract, post_error: postErr, by: who, korr, korr_error: korrErr });
   } catch (e) {
     return j({ ok: false, error: String((e as Error).message ?? e) }, 200);
   }

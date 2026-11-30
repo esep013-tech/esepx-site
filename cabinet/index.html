@@ -4948,14 +4948,26 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function bankQrPair(st) {
     const k = (r) => (r.date || '') + ' ' + String(r.time || '').replace(/^(\d):/, '0$1:'), lo = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
     const at = (r) => bkD(r.date) + (r.time ? ' в ' + r.time.slice(0, 5) : ''), pays = st.rows.filter((x) => x.f && x.f.qr);
-    pays.forEach((x) => { x.f.korrOff = ''; x.f.korrNote = ''; });
+    pays.forEach((x) => { x.f.korrOff = ''; x.f.korrNote = ''; x._qrUsed = false; });
     st.rows.filter((x) => x.f && x.f.qrCancel).forEach((c) => { c.f.qrNote = '';
-      const p = pays.filter((x) => !x.f.korrOff && lo(x.f.qr) === lo(c.f.qrCancel) && Math.abs(x.sum - c.sum) < 0.005 && k(x) <= k(c) && st.rows.indexOf(x) < st.rows.indexOf(c)).pop();
+      // отменяемая оплата — ближайшая по времени (до или после отмены: Kaspi иногда ставит отмену на секунды раньше оплаты)
+      const ts = (r) => { const t = Date.parse((r.date || '') + 'T' + (String(r.time || '').replace(/^(\d):/, '0$1:') || '00:00:00')); return isNaN(t) ? 0 : t; };
+      const ci = st.rows.indexOf(c), cand = pays.filter((x) => !x._qrUsed && lo(x.f.qr) === lo(c.f.qrCancel) && Math.abs(x.sum - c.sum) < 0.005);
+      const p = cand.sort((a, b) => Math.abs(ts(a) - ts(c)) - Math.abs(ts(b) - ts(c)) || Math.abs(st.rows.indexOf(a) - ci) - Math.abs(st.rows.indexOf(b) - ci))[0];
       if (!p) { c.f.qrNote = 'Отмена Kaspi QR: оплату, которую она отменяет, в этой выписке не нашла — проверьте, была ли по ней корректировка долга.'; return; }
+      p._qrUsed = true;
+      // отмена в выписке раньше своей оплаты — меняем их дату и время местами: сначала оплата, потом возврат, иначе счёт возвратов не закроется (решение Жанны 30.11.2026)
+      if (!c._qrSw && (k(p) > k(c) || (k(p) === k(c) && st.rows.indexOf(p) > ci))) {
+        const t0 = [p.date, p.time]; p.date = c.date; p.time = c.time; c.date = t0[0]; c.time = t0[1];
+        const pi = st.rows.indexOf(p); if (pi > ci) { st.rows[ci] = p; st.rows[pi] = c; }
+        c._qrSw = p._qrSw = true;
+        c._qrSwNote = ' Время отмены и оплаты поменяны местами (в выписке отмена стояла раньше): оплата — ' + (p.time || at(p)) + ', возврат — ' + (c.time || at(c)) + ', чтобы счёт возвратов закрылся.';
+      }
       // есть отмена — корректировку долга не создаём ни по одной оплате этого продавца на эту сумму (решение Жанны 30.11.2026)
       const same = pays.filter((x) => lo(x.f.qr) === lo(p.f.qr) && Math.abs(x.sum - p.sum) < 0.005);
       same.forEach((x) => { x.f.korrOff = 'по этой покупке есть отмена ' + at(c) + ' — корректировка долга не создаётся'; });
-      c.f.qrNote = 'Отмена Kaspi QR: отменяет оплату ' + at(p) + (p.ms === 'ok' ? ' (она уже в 1С)' : '') + ' — корректировка долга по оплатам «' + p.f.qr + '» на эту сумму не создаётся; договор — как в оплате.';
+      c.f.qrNote = 'Отмена Kaspi QR: отменяет оплату ' + at(p) + (p.ms === 'ok' ? ' (она уже в 1С)' : '') + ' — корректировка долга по оплатам «' + p.f.qr + '» на эту сумму не создаётся; договор — как в оплате.'
+      if (c._qrSwNote) c.f.qrNote += c._qrSwNote;
     });
   }
   // поля для 1С: документ и вид операции — из правила; контрагент — по БИН (нет — «создать»); договор и статья — как в последнем таком же документе с этим контрагентом
@@ -7362,7 +7374,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.12';
+  const APP_VER = '2026-11-30.13';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

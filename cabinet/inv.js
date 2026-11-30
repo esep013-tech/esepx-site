@@ -140,7 +140,7 @@
     const ben = (T.match(/Бенефициар[^:\n]*:?\s*([\s\S]{0,300})/i) || [])[1] || '';
     o.supplier_bin = ((sl.match(BIN_RE) || ben.match(BIN_RE) || [])[1]) || '';
     o.buyer_bin = (bl.match(BIN_RE) || [])[1] || '';
-    let nm = sl.replace(/(?:БИН|ИИН)\s*\/?\s*(?:ИИН|БИН)?[^\d\n]{0,6}\d{12}\s*,?/i, '').split(/,|\n|\|/).map(clean).find((x) => /[A-Za-zА-Яа-я]{2}/.test(x) && !/^(Республика|г\.|город|ул|РК\b)/i.test(x)) || '';
+    let nm = sl.replace(/("[^"\n]*)\n\s*([^"\n]*")/, '$1 $2').replace(/(?:БИН|ИИН)\s*\/?\s*(?:ИИН|БИН)?[^\d\n]{0,6}\d{12}\s*,?/i, '').split(/,|\n|\|/).map(clean).find((x) => /[A-Za-zА-Яа-я]{2}/.test(x) && !/^(Республика|г\.|город|ул|РК\b)/i.test(x)) || '';
     if (!nm) nm = clean((ben.split('\n').find((x) => /(ТОО|ИП|АО|LLP|ЖШС|"|«)/.test(x)) || '').replace(BIN_RE, ''));
     o.supplier = nm.slice(0, 200);
     // ИИК поставщика всегда есть в шапке счёта («Образец платёжного поручения» / «Бенефициар»). Покупательский счёт не берём
@@ -155,9 +155,14 @@
     // банк бенефициара: строка с БИК под подписью «Банк бенефициара» — всё, что до БИК
     { const bm = T.match(/Банк\s+бенефициара[^\n]*\n?([\s\S]{0,400})/i), src = bm ? bm[1] : ben, ln = src.split('\n').find((x) => /\b[A-Z]{4}KZ[A-Z0-9]{2}/.test(lat(x)));
       const bn = ln ? clean(ln.slice(0, lat(ln).search(/\b[A-Z]{4}KZ[A-Z0-9]{2}/))) : ''; o.supplier_bank = bn.replace(/^Банк\s+бенефициара:?\s*/i, '').slice(0, 150); }
-    const tot = T.match(/(?:Всего\s+к\s+оплате|Итого)[^\d\n]{0,20}(\d{1,3}(?:[\s\u00a0,]\d{3})*[.,]\d{2})/i); o.total = tot ? num(tot[1]) : null;
+    // сумма к оплате: «Всего» (после «Итого» и «Сумма НДС»), «на сумму …», иначе «Итого»
+    const AM = '(\\d{1,3}(?:[\\s\\u00a0,]\\d{3})*[.,]\\d{2})', am = (re) => { const x = T.match(new RegExp(re + '[^\\d\\n]{0,20}' + AM, 'i')); return x ? num(x[1]) : null; };
+    const sItogo = am('Итого\\s*:?'), sVsego = am('(?:^|\\n)\\s*Всего\\s*:'), sNa = am('на\\s+сумму'), sTopVat = am('Сумма\\s+НДС\\s*:?');
+    o.total = sVsego || sNa || sItogo || am('Всего\\s+к\\s+оплате');
     const vat = T.match(/(?:в\s+том\s+числе|в\s+т\.\s?ч\.?)\s*НДС[^\d\n]{0,8}(?:(\d{1,2})\s*%)?[^\d\n]{0,10}(\d{1,3}(?:[\s\u00a0,]\d{3})*[.,]\d{2})?/i);
     if (vat) { o.vat_included = true; o.vat_sum = vat[2] ? num(vat[2]) : null; o.vat_rate = vat[1] ? Number(vat[1]) : null; }
+    // НДС сверху: строки и «Итого» без НДС, ниже «Сумма НДС» и «Всего» = Итого + НДС
+    else if (sTopVat && sItogo && o.total && Math.abs(sItogo + sTopVat - o.total) < 0.02) { o.vat_included = false; o.vat_sum = sTopVat; o.subtotal = sItogo; const r = sTopVat * 100 / sItogo; o.vat_rate = [16, 12, 10, 5].find((x) => Math.abs(r - x) < 0.3) || Math.round(r); }
     else if (/без\s+ндс/i.test(T)) { o.vat_rate = null; o.vat_sum = null; o.vat_included = true; }
     else { const v2 = T.match(/(?:Сумма\s+)?НДС[^\d\n]{0,8}(\d{1,2})\s*%/i); o.vat_rate = v2 ? Number(v2[1]) : null; o.vat_included = true; }
     if (o.vat_sum && !o.vat_rate && o.total) o.vat_rate = Math.abs(o.total * 16 / 116 - o.vat_sum) < Math.abs(o.total * 12 / 112 - o.vat_sum) ? 16 : 12;

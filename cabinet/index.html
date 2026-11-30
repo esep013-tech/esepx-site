@@ -3889,7 +3889,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (st.need) { head.append(needBox('Счета от поставщиков', st.need, 'тогда загрузите счёт ещё раз')); out.append(head); return; }
     { const fx = inv.items.filter((x) => x.qtyFixed); if (fx.length) head.append(el('div', 'tiny muted', 'Количество проверено по сумме строки: ' + fx.map((x) => x.qtyFixed + ' → ' + x.qty).join(', ') + '.')); }
     head.append(el('div', 'small', 'Поставщик: ' + (inv.supplier || '—') + (inv.supplier_bin ? ' · БИН/ИИН ' + inv.supplier_bin : '') + (inv.supplier_iik ? ' · ИИК ' + inv.supplier_iik : '') + (inv.supplier_bik ? ' · БИК ' + inv.supplier_bik : '')));
-    head.append(el('div', 'small', 'Сумма ' + ivM(inv.total) + (inv.vat_rate ? ' · в т.ч. НДС ' + inv.vat_rate + '%' + (inv.vat_sum ? ' ' + ivM(inv.vat_sum) : '') : ' · без НДС') + (inv.contract_no ? ' · договор № ' + inv.contract_no + (inv.contract_date ? ' от ' + bkD(inv.contract_date) : '') : ' · договор в счёте не указан')));
+    head.append(el('div', 'small', 'Сумма ' + ivM(inv.total) + (inv.vat_rate && inv.vat_included === false ? ' · НДС ' + inv.vat_rate + '% сверху ' + ivM(inv.vat_sum) + ' (без НДС ' + ivM(inv.subtotal) + ')' : '') + (inv.vat_rate && inv.vat_included !== false ? ' · в т.ч. НДС ' + inv.vat_rate + '%' + (inv.vat_sum ? ' ' + ivM(inv.vat_sum) : '') : (inv.vat_included === false ? '' : ' · без НДС')) + (inv.contract_no ? ' · договор № ' + inv.contract_no + (inv.contract_date ? ' от ' + bkD(inv.contract_date) : '') : ' · договор в счёте не указан')));
     head.append(el('div', 'tiny muted', inv.how === 'std' ? 'Счёт прочитан кабинетом (стандартная форма 1С), без ИИ.' : 'Счёт нестандартный — прочитан ИИ (реквизиты ИИ не видел). Проверьте позиции и суммы.'));
     const warn = (t, c) => { const w = el('div', 'bk-w ' + (c || 'yellow'), t); head.append(w); return w; };
     if (inv.buyer_bin && fb && inv.buyer_bin !== fb) warn('В счёте покупатель с БИН/ИИН ' + inv.buyer_bin + ', а у фирмы ' + fb + ' — проверьте, той ли фирме счёт.', 'red');
@@ -4041,7 +4041,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const inv = st.inv, F = P.firm, C = P.cp, n2 = (x) => Number(x || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/ /g, ' ');
     const stubs = st.rows.filter((r) => r.key === 'stub' || r.key === 'stub_s').map((r) => r.name);
     const css = '.b2 td,.b2 th{border:1px solid #000;padding:2px 4px}.b2 th{text-align:center;font-weight:700}.k{font-weight:700}.n{white-space:nowrap}.ttl{font-size:13pt;font-weight:700;border-bottom:2px solid #000;padding:10px 0 4px;margin-bottom:8px}.ln{display:flex;gap:12px;margin:6px 0}.ln>span:first-child{width:90px;flex:none}';
-    const rows = st.rows.map((r, i) => '<tr><td style="text-align:center">' + (i + 1) + '</td><td>' + (r.service || r.key === 'stub_s' ? esc(r.name) + '<div style="font-size:7.5pt;color:#777">номенклатура: ' + esc(invRowName(r)) + '</div>' : esc(invRowName(r))) + '</td><td class="n">' + esc(String(r.qty)) + '</td><td>' + esc(r.unit || '') + '</td><td class="n">' + n2(r.price) + '</td><td class="n">' + n2(r.sum) + '</td></tr>').join('');
+    // НДС сверху, фирма не плательщик — в 1С строки с НДС (как запишет робот)
+    const gx = o.noVat && inv.vat_included === false && Number(inv.vat_rate) ? (100 + Number(inv.vat_rate)) / 100 : 1, rs = (x) => Math.round(Number(x) * gx * 100) / 100;
+    const rows = st.rows.map((r, i) => '<tr><td style="text-align:center">' + (i + 1) + '</td><td>' + (r.service || r.key === 'stub_s' ? esc(r.name) + '<div style="font-size:7.5pt;color:#777">номенклатура: ' + esc(invRowName(r)) + '</div>' : esc(invRowName(r))) + '</td><td class="n">' + esc(String(r.qty)) + '</td><td>' + esc(r.unit || '') + '</td><td class="n">' + n2(rs(r.price)) + '</td><td class="n">' + n2(rs(r.sum)) + '</td></tr>').join('');
     invPrintDoc('Счёт на оплату поставщика № ' + inv.number,
       '<div class="k" style="margin-bottom:2px">Образец платежного поручения</div><table class="b2" style="table-layout:fixed"><colgroup><col style="width:56%"><col style="width:26%"><col style="width:18%"></colgroup>'
       + '<tr><td><span class="k">Бенефициар:</span><br>' + esc(C.full || C.name) + '<br>БИН: ' + esc(C.bin) + '</td><td style="text-align:center"><span class="k">ИИК</span><br><br>' + esc(C.iik) + '</td><td style="text-align:center"><span class="k">Кбе</span><br><br>' + esc(C.kbe || '') + '</td></tr>'
@@ -4051,9 +4053,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       + '<div class="ln"><span>Покупатель:</span><b>БИН / ИИН ' + esc(F.bin) + ', ' + esc(F.full || F.name) + '</b></div>'
       + '<div class="ln"><span>Договор:</span><b>' + esc(o.ctr || 'Без договора') + '</b></div>'
       + '<table class="b2" style="margin-top:6px;table-layout:fixed"><colgroup><col style="width:5%"><col style="width:47%"><col style="width:11%"><col style="width:7%"><col style="width:14%"><col style="width:16%"></colgroup><tr><th>№</th><th>Наименование (в 1С)</th><th>Кол-во</th><th>Ед.</th><th>Цена</th><th>Сумма</th></tr>' + rows + '</table>'
-      + '<table style="width:auto;margin:6px 0 0 auto"><tr><td class="k">Итого:</td><td class="k n">' + n2(inv.total) + '</td></tr><tr><td class="k">' + (o.vat ? 'В том числе НДС (' + o.rate + '%):' : 'Без НДС') + '</td><td class="k n">' + (o.vat ? n2(o.vat) : '') + '</td></tr></table>'
+      + '<table style="width:auto;margin:6px 0 0 auto"><tr><td class="k">Итого:</td><td class="k n">' + n2(inv.total) + '</td></tr><tr><td class="k">' + (o.vat ? (inv.vat_included === false ? 'НДС (' : 'В том числе НДС (') + o.rate + '%):' : 'Без НДС') + '</td><td class="k n">' + (o.vat ? n2(o.vat) : '') + '</td></tr></table>'
       + '<div style="margin-top:8px">Всего наименований ' + st.rows.length + ', на сумму ' + n2(inv.total) + ' теңге</div><div class="k">Всего к оплате: ' + esc(sumWords(inv.total).replace(' тенге ', ' теңге ')) + '</div>'
-      + (o.noVat && Number(inv.vat_sum) ? '<div style="margin-top:6px;font-size:8pt">В счёте поставщика НДС ' + n2(inv.vat_sum) + ' — фирма не плательщик НДС, в 1С ставка «без НДС».</div>' : '')
+      + (o.noVat && Number(inv.vat_sum) ? '<div style="margin-top:6px;font-size:8pt">В счёте поставщика НДС ' + n2(inv.vat_sum) + (inv.vat_included === false ? ' начислен сверху (итого без НДС ' + n2(inv.subtotal) + ')' : '') + ' — фирма не плательщик НДС: в 1С ставка «без НДС», НДС входит в стоимость строк, к оплате ' + n2(inv.total) + '.</div>' : '')
       + (stubs.length ? '<div style="margin-top:10px;border-top:1px solid #000;padding-top:4px;font-size:8pt"><b>Комментарий в 1С:</b> Создано роботом ESEP из счёта поставщика №' + esc(inv.number) + ' от ' + esc(bkD(inv.date)) + '; Внести исправление, в СНО другая информация: ' + esc(stubs.join('; ')) + '</div>' : ''), css);
   }
   function invBtn() {
@@ -7413,7 +7415,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.19';
+  const APP_VER = '2026-11-30.20';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

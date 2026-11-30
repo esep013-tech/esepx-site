@@ -402,7 +402,7 @@ Deno.serve(async (req) => {
     const rate = vr == null ? rates.find((x: any) => x['ДляОсвобожденногоОборота']) : rates.find((x: any) => Number(x['Ставка']) === vr && !x['ДляОсвобожденногоОборота'] && !x['МестоРеализацииНеРК']);
     // фирма не плательщик НДС — НДС из счёта поставщика в базе нигде не задействуем: ставка «без НДС», сумма НДС 0
     const firmVat = firmVatOf(tpl), noVat = rates.find((x: any) => x['ДляОсвобожденногоОборота']);
-    const incl = inv.vat_included !== false, vatOf = (s: number) => firmVat && vr ? r2(incl ? s * vr / (100 + vr) : s * vr / 100) : 0;
+    let incl = inv.vat_included !== false; const vatOf = (s: number) => firmVat && vr ? r2(incl ? s * vr / (100 + vr) : s * vr / 100) : 0;
     const lineRate = (n: any) => !firmVat ? noVat?.Ref_Key : rate ? rate.Ref_Key : n['СтавкаНДС_Key'];
     const units = await list('Catalog_КлассификаторЕдиницИзмерения?$format=json&$select=Ref_Key,Description,НаименованиеПолное');
     const unitKey = (u: string) => { const n = norm(u).replace(/\s/g, ''); if (!n) return ''; const m = units.find((x: any) => norm(x.Description).replace(/\s/g, '') === n || norm(x['НаименованиеПолное']).replace(/\s/g, '') === n) || units.find((x: any) => n.startsWith(norm(x.Description).replace(/\s/g, '')) && norm(x.Description).length >= 2); return m ? m.Ref_Key : ''; };
@@ -438,7 +438,16 @@ Deno.serve(async (req) => {
         lines.push({ n, name, qty, price, sum, unit: String(it.unit || ''), stub: it.key === 'stub' || it.key === 'stub_s', service: !!n['Услуга'] || it.key === 'stub_s' });
       }
     } catch (e) { return fail(String((e as Error).message || e)); }
+    // НДС в счёте сверху (строки без НДС, ниже «Сумма НДС» и «Всего»): фирма не плательщик НДС — НДС входит в стоимость, строки берём с НДС
+    // (сумма × (100 + ставка) / 100, копейки — на последнюю строку, чтобы итог совпал со «Всего» счёта); плательщик НДС — строки без НДС, НДС сверху (решение Жанны 30.11.2026)
+    if (!incl && vr && lines.length && !firmVat) {
+      lines.forEach((l) => { l.sum = r2(l.sum * (100 + vr) / 100); l.price = l.qty ? r2(l.sum / l.qty) : l.sum; });
+      const want = r2(inv.total), got = r2(lines.reduce((a, l) => a + l.sum, 0));
+      if (want > 0 && Math.abs(want - got) > 0.001 && Math.abs(want - got) < 1) { const L = lines[lines.length - 1]; L.sum = r2(L.sum + want - got); L.price = L.qty ? r2(L.sum / L.qty) : L.sum; }
+      incl = true; made.push('НДС из счёта (' + vr + '%) включён в стоимость: фирма не плательщик НДС');
+    }
     let total = r2(lines.reduce((a, l) => a + l.sum, 0)) || r2(inv.total), vatSum = r2(lines.reduce((a, l) => a + vatOf(l.sum), 0));
+    if (!incl && firmVat && lines.length) total = r2(total + vatSum);
     // счёт уже есть в 1С, позиции не разбирали — сумму и НДС берём из него
     if (!lines.length && invKey) { const ei = (await call(base, "Document_СчетНаОплатуПоставщика(guid'" + invKey + "')?$format=json&$select=СуммаДокумента,Товары,Услуги")).js || {};
       total = r2(ei['СуммаДокумента']) || total; vatSum = r2([...(ei['Товары'] || []), ...(ei['Услуги'] || [])].reduce((a: number, l: any) => a + (Number(l['СуммаНДС']) || 0), 0)); }

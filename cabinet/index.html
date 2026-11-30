@@ -4947,10 +4947,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // деньги вернулись, долг продавца не возник. Пара — ближайшая оплата перед отменой
   function bankQrPair(st) {
     const k = (r) => (r.date || '') + ' ' + String(r.time || '').replace(/^(\d):/, '0$1:'), lo = (x) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim();
-    const pays = st.rows.filter((x) => x.f && x.f.qr); pays.forEach((x) => { x.f.korrOff = ''; });
-    st.rows.filter((x) => x.f && x.f.qrCancel).forEach((c) => {
+    const at = (r) => bkD(r.date) + (r.time ? ' в ' + r.time.slice(0, 5) : ''), pays = st.rows.filter((x) => x.f && x.f.qr);
+    pays.forEach((x) => { x.f.korrOff = ''; x.f.korrNote = ''; });
+    st.rows.filter((x) => x.f && x.f.qrCancel).forEach((c) => { c.f.qrNote = '';
       const p = pays.filter((x) => !x.f.korrOff && lo(x.f.qr) === lo(c.f.qrCancel) && Math.abs(x.sum - c.sum) < 0.005 && k(x) <= k(c)).pop();
-      if (p) p.f.korrOff = 'оплата отменена ' + bkD(c.date) + (c.time ? ' в ' + c.time.slice(0, 5) : '') + ' — корректировка долга не нужна';
+      if (!p) { c.f.qrNote = 'Отмена Kaspi QR: оплату, которую она отменяет, в этой выписке не нашла — проверьте, была ли по ней корректировка долга.'; return; }
+      p.f.korrOff = 'покупка отменена ' + at(c) + ' — корректировка долга не создаётся';
+      c.f.qrNote = 'Отмена Kaspi QR: отменяет оплату ' + at(p) + (p.ms === 'ok' ? ' (она уже в 1С)' : '') + ' — по ней корректировка долга не создаётся; договор — как в оплате.';
+      // оставшаяся оплата того же продавца на ту же сумму — настоящая покупка: пояснить, почему по ней корректировка нужна
+      pays.filter((x) => x !== p && lo(x.f.qr) === lo(p.f.qr) && Math.abs(x.sum - p.sum) < 0.005).forEach((x) => { x.f.korrNote = 'Оплата ' + at(p) + ' на эту же сумму отменена ' + at(c) + ', а эта — настоящая покупка, поэтому корректировка нужна.'; });
     });
   }
   // поля для 1С: документ и вид операции — из правила; контрагент — по БИН (нет — «создать»); договор и статья — как в последнем таком же документе с этим контрагентом
@@ -5297,7 +5302,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             const need = !f.acc && !bankHasSrc(f);
             fld('Счёт учёта', sel(ch, f.acc, (v) => { f.acc = v; f.edAcc = true; f.why.acc = ''; bankSpread(r, 'acc'); edited(); }), f.why.acc, need ? 'прошлого такого документа нет — выберите счёт' : '');
           }
-          if (f.qr && f.op === 'ОплатаПоставщику') box.append(el('span', 'small ' + (f.korrOff ? 'muted' : ''), f.korrOff ? 'Kaspi QR: ' + f.korrOff + '.' : 'Kaspi QR: после оплаты робот создаст «Корректировку долга» — перенос задолженности с «' + ((known && known.name) || r.name || 'Kaspi Bank') + '» на «' + f.qr + '» (если такого продавца в 1С нет — заведёт его).'));
+          if (f.qr && f.op === 'ОплатаПоставщику') box.append(el('span', 'small ' + (f.korrOff ? 'muted' : ''), f.korrOff ? 'Kaspi QR: ' + f.korrOff + '.' : 'Kaspi QR: после оплаты робот создаст «Корректировку долга» — перенос задолженности с «' + ((known && known.name) || r.name || 'Kaspi Bank') + '» на «' + f.qr + '». Если такого продавца в 1С нет — на контрагента-заглушку «Х» (название продавца — в комментарии корректировки).' + (f.korrNote ? ' ' + f.korrNote : '')));
+          if (f.qrNote && f.op === 'ВозвратДенежныхСредствПоставщиком') box.append(el('span', 'small', f.qrNote));
           if (r.bin && !(f.sense && f.sense.strong)) { const l = el('label', 'chk'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !!f.rule; cb.onchange = () => { f.rule = cb.checked; }; l.append(cb, 'Запомнить как правило для этого контрагента'); box.append(l); }
         }
       }
@@ -7351,7 +7357,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.5';
+  const APP_VER = '2026-11-30.6';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

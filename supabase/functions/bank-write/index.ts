@@ -371,7 +371,7 @@ Deno.serve(async (req) => {
     const g = await call(base, S.set + "(guid'" + key + "')?$format=json&$select=Ref_Key,Number,Date,Posted,СуммаДокумента");
     const r = g.js || {};
     // 7) оплата Kaspi QR: «Корректировка долга» — перенос задолженности (выданный аванс) с Kaspi Bank на продавца (решение Жанны 30.11.2026).
-    //    Продавец — по названию из назначения платежа; нет в 1С — заводим (без БИН). Договор продавца — основной, иначе любой, иначе «Без договора».
+    //    Продавец — по названию из назначения платежа; нет в 1С — контрагент-заглушка «Х» (заводится один раз). Договор продавца — основной, иначе любой, иначе «Без договора».
     //    Шапка: КонтрагентДебитор — с кого переносим, КонтрагентКредитор и ДоговорКонтрагента — на кого (так в базах ИП Садуова и ТОО URDABAYEV).
     let korr: any = null, korrErr = '';
     const shop = String(fill.korr_shop || '').replace(/\s+/g, ' ').trim().slice(0, 100);
@@ -383,11 +383,18 @@ Deno.serve(async (req) => {
         const L = (cs.status === 200 ? cs.js.value || [] : []).filter((x: any) => x.Ref_Key !== cp.Ref_Key), key0 = nz(shop);
         let sc: any = L.find((x: any) => nz(x.Description) === key0) || L.find((x: any) => nz(x.Description).includes(key0)) || null;
         const km: string[] = [];
+        // продавца нет в 1С — по названию его не заводим (кроме названия ничего нет): контрагент-заглушка «Х», его видно в отчётах (решение Жанны 30.11.2026)
         if (!sc) {
-          const w0 = await call(base, 'Catalog_Контрагенты?$format=json', 'POST', { Description: shop, 'НаименованиеПолное': shop, 'ЮрФизЛицо': 'ЮрЛицо', 'Комментарий': MADE + ': продавец из оплаты Kaspi QR, БИН неизвестен — заполните и отнесите в нужную папку' });
-          if ((w0.status !== 201 && w0.status !== 200) || !w0.js?.Ref_Key) throw new Error('1С не завела контрагента «' + shop + '»: ' + (w0.err || 'ошибка ' + w0.status));
-          sc = { Ref_Key: w0.js.Ref_Key, Description: shop, 'ОсновнойДоговорКонтрагента_Key': '' }; km.push('контрагент «' + shop + '» заведён');
-          await call(base, "Catalog_Контрагенты(guid'" + sc.Ref_Key + "')?$format=json", 'PATCH', { 'ГоловнойКонтрагент_Key': sc.Ref_Key });
+          const xs = await call(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,ОсновнойДоговорКонтрагента_Key,IsFolder&$filter=' + q("DeletionMark eq false and IsFolder eq false and (Description eq 'Х' or Description eq 'X' or Description eq 'ХХХ' or Description eq 'XXX')"));
+          const XL = xs.status === 200 ? xs.js.value || [] : [];
+          sc = XL.find((x: any) => x.Description === 'Х') || XL[0] || null;
+          if (!sc) {
+            const w0 = await call(base, 'Catalog_Контрагенты?$format=json', 'POST', { Description: 'Х', 'НаименованиеПолное': 'Х', 'ЮрФизЛицо': 'ЮрЛицо', 'Комментарий': 'Заглушка ESEP: продавцы из оплат Kaspi QR, которых нет в 1С; название продавца — в комментарии корректировки долга' });
+            if ((w0.status !== 201 && w0.status !== 200) || !w0.js?.Ref_Key) throw new Error('1С не завела контрагента-заглушку «Х»: ' + (w0.err || 'ошибка ' + w0.status));
+            sc = { Ref_Key: w0.js.Ref_Key, Description: 'Х', 'ОсновнойДоговорКонтрагента_Key': '' }; km.push('контрагент-заглушка «Х» заведён');
+            await call(base, "Catalog_Контрагенты(guid'" + sc.Ref_Key + "')?$format=json", 'PATCH', { 'ГоловнойКонтрагент_Key': sc.Ref_Key });
+          }
+          km.push('продавца «' + shop + '» в 1С нет — долг перенесён на «' + sc.Description + '»');
         }
         let sct = guid(sc['ОсновнойДоговорКонтрагента_Key']) && sc['ОсновнойДоговорКонтрагента_Key'] !== ZERO ? sc['ОсновнойДоговорКонтрагента_Key'] : '';
         if (!sct) { const cl = await call(base, 'Catalog_ДоговорыКонтрагентов?$format=json&$select=Ref_Key,Description&$filter=' + q("Owner_Key eq guid'" + sc.Ref_Key + "' and DeletionMark eq false")); sct = String(((cl.status === 200 ? cl.js.value || [] : [])[0] || {}).Ref_Key || ''); }
@@ -412,7 +419,7 @@ Deno.serve(async (req) => {
           const kd: any = { Date: date + 'T12:00:01', Posted: false, DeletionMark: false, 'ВидОперации': 'ПереносЗадолженности', 'Организация_Key': acc.Owner, 'ВалютаДокумента_Key': doc['ВалютаДокумента_Key'] || acc['ВалютаДенежныхСредств_Key'],
             'КурсДокумента': 1, 'КратностьДокумента': '1', 'КонтрагентДебитор_Key': cp.Ref_Key, 'КонтрагентКредитор_Key': sc.Ref_Key, 'ДоговорКонтрагента_Key': sct, 'ИспользоватьВспомогательныйСчет': false, 'РучнаяКорректировка': false,
             'УчитыватьКПН': doc['УчитыватьКПН'] !== false, 'СчетДт_Key': ak, 'СчетКт_Key': ak, 'СчетДтНУ_Key': nu, 'СчетКтНУ_Key': nu,
-            'Комментарий': (MADE + ': оплата Kaspi QR в «' + shop + '» (платёжное поручение №' + String(r.Number || '').replace(/^0+/, '') + ') — перенос аванса с «' + cp.Description + '» на продавца').slice(0, 300) };
+            'Комментарий': (MADE + ': оплата Kaspi QR в «' + shop + '» (платёжное поручение №' + String(r.Number || '').replace(/^0+/, '') + ') — перенос аванса с «' + cp.Description + '» на продавца' + (sc.Description !== shop && nz(sc.Description) !== key0 ? ' «' + shop + '» (в 1С его нет — заглушка «' + sc.Description + '»)' : '')).slice(0, 300) };
           const vu = doc['ВидУчетаНУ_Key'] || tk['ВидУчетаНУ_Key']; if (guid(vu)) kd['ВидУчетаНУ_Key'] = vu;
           if (guid(tk['ПодразделениеОрганизации_Key'])) kd['ПодразделениеОрганизации_Key'] = tk['ПодразделениеОрганизации_Key'];
           for (const sd of ['Дт', 'Кт']) {

@@ -422,9 +422,11 @@ Deno.serve(async (req) => {
       const ak = guid(fill.acc_key) || (tpl && guid(tpl['СчетУчетаРасчетовСКонтрагентомБУ_Key']) && tpl['СчетУчетаРасчетовСКонтрагентомБУ_Key'] !== ZERO ? tpl['СчетУчетаРасчетовСКонтрагентомБУ_Key'] : '')
         || (src && guid(src['СчетУчетаРасчетовСКонтрагентомБУ_Key']) && src['СчетУчетаРасчетовСКонтрагентомБУ_Key'] !== ZERO ? src['СчетУчетаРасчетовСКонтрагентомБУ_Key'] : '');
       if (!ak) return j({ ok: false, code: 'need_acc', error: 'Прошлого такого документа в 1С нет — выберите в строке «Счёт учёта»' });
+      if (ak === doc['СчетБанк_Key'] || ak === (tpl || {})['СчетБанк_Key']) return j({ ok: false, code: 'need_acc', error: 'Счёт учёта совпадает со счётом денег (1030) — выберите в строке счёт расчётов (для своих переводов — 3387)' });
       if (!tpl || ak !== tpl['СчетУчетаРасчетовСКонтрагентомБУ_Key']) {
         const ca = await call(base, "ChartOfAccounts_Типовой(guid'" + ak + "')?$format=json&$select=Ref_Key,Code,СчетНУ_Key,ExtDimensionTypes");
         if (ca.status !== 200) return j({ ok: false, code: 'no_acc', error: 'Счёт учёта не найден в плане счетов 1С' });
+        if (/^10/.test(String(ca.js.Code || '').trim())) return j({ ok: false, code: 'need_acc', error: 'Счёт учёта ' + String(ca.js.Code).trim() + ' — это счёт денег; выберите в строке счёт расчётов (для своих переводов — 3387)' });
         doc['СчетУчетаРасчетовСКонтрагентомБУ_Key'] = ak; doc['СчетУчетаРасчетовСКонтрагентомНУ_Key'] = guid(ca.js['СчетНУ_Key']) || ZERO;
         const side = S.dir === 'out' ? 'Дт' : 'Кт', ed = ca.js.ExtDimensionTypes || [];
         // ключи видов субконто в каждой базе свои — берём по имени предопределённого (Контрагенты, Договоры)

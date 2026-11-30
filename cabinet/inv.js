@@ -150,7 +150,11 @@
     o.supplier_bik = bk(ben) || bk(T);
     const cl = (T.match(/Договор[^:\n]*:\s*([^\n]+)/i) || [])[1] || '';
     if (cl && !/без договора/i.test(cl)) { o.contract_no = ((cl.match(/№\s*([^\s,]+)/) || cl.match(/([^\s,№]*\d[^\s,]*)\s+от(?=\s|$)/i) || [])[1] || '').replace(/[.,]+$/, ''); const cd = cl.match(/от\s*(\d{1,2})[.\s]+(\d{1,2}|[а-яё]+)[.\s]+(\d{2,4})/i); o.contract_date = cd ? isoD(cd[1], cd[2], cd[3]) : ''; }
-    o.knp = ((T.match(/(?:КНП|Код\s+назначения\s+платежа)[^\d\n]{0,10}(\d{3})/i) || [])[1]) || '';
+    // КНП: рядом с подписью или в строке под ней, после БИК («АО "KASPI BANK" г. Алматы   CASPKZKA   851»)
+    o.knp = ((T.match(/(?:КНП|Код\s+назначения\s+платежа)[^\d\n]{0,10}(\d{3})(?!\d)/i) || lat((T.match(/Банк\s+бенефициара[\s\S]{0,400}/i) || [ben])[0]).match(/\b[A-Z]{4}KZ[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b[\s|]+(\d{3})(?!\d)/) || T.match(/(?:КНП|Код\s+назначения\s+платежа)[^\n]*\n[^\n]*?\b(\d{3})\s*$/im) || [])[1]) || '';
+    // банк бенефициара: строка с БИК под подписью «Банк бенефициара» — всё, что до БИК
+    { const bm = T.match(/Банк\s+бенефициара[^\n]*\n?([\s\S]{0,400})/i), src = bm ? bm[1] : ben, ln = src.split('\n').find((x) => /\b[A-Z]{4}KZ[A-Z0-9]{2}/.test(lat(x)));
+      const bn = ln ? clean(ln.slice(0, lat(ln).search(/\b[A-Z]{4}KZ[A-Z0-9]{2}/))) : ''; o.supplier_bank = bn.replace(/^Банк\s+бенефициара:?\s*/i, '').slice(0, 150); }
     const tot = T.match(/(?:Всего\s+к\s+оплате|Итого)[^\d\n]{0,20}(\d{1,3}(?:[\s\u00a0,]\d{3})*[.,]\d{2})/i); o.total = tot ? num(tot[1]) : null;
     const vat = T.match(/(?:в\s+том\s+числе|в\s+т\.\s?ч\.?)\s*НДС[^\d\n]{0,8}(?:(\d{1,2})\s*%)?[^\d\n]{0,10}(\d{1,3}(?:[\s\u00a0,]\d{3})*[.,]\d{2})?/i);
     if (vat) { o.vat_included = true; o.vat_sum = vat[2] ? num(vat[2]) : null; o.vat_rate = vat[1] ? Number(vat[1]) : null; }

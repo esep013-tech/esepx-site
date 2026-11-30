@@ -4011,7 +4011,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const P0 = m.print || { firm: { name: (currentFirm && currentFirm.name) || '', bin: (currentFirm && currentFirm.bin) || '' }, cp: {} };
     const acc = (m.accs || []).find((a) => a.key === st.acc);
     const own = (m.cp_accs || []).find((a) => a.iik === inv.supplier_iik) || {};
-    const P = { firm: Object.assign({}, P0.firm, acc && acc.no !== P0.firm.iik ? { iik: acc.no } : {}), cp: Object.assign({}, P0.cp, { name: P0.cp.name || inv.supplier, full: P0.cp.full || inv.supplier, bin: inv.supplier_bin, kbe: Number(String(inv.supplier_bin || '')[4]) >= 4 ? '17' : '19', iik: inv.supplier_iik || '', bik: inv.supplier_bik || own.bik || '', bank: own.bank || (P0.cp.iik === inv.supplier_iik ? P0.cp.bank : '') || '' }) };
+    const P = { firm: Object.assign({}, P0.firm, acc && acc.no !== P0.firm.iik ? { iik: acc.no } : {}), cp: Object.assign({}, P0.cp, { name: P0.cp.name || inv.supplier, full: P0.cp.full || inv.supplier, bin: inv.supplier_bin, kbe: Number(String(inv.supplier_bin || '')[4]) >= 4 ? '17' : '19', iik: inv.supplier_iik || '', bik: inv.supplier_bik || own.bik || '', bank: own.bank || (P0.cp.iik === inv.supplier_iik ? P0.cp.bank : '') || inv.supplier_bank || '' }) };
     const noVat = m.firm_vat === false, vat = noVat ? 0 : Number(inv.vat_sum) || 0, rate = noVat ? 0 : Number(inv.vat_rate) || 0;
     const ctr = st.contract === 'new' ? (inv.contract_no ? 'Договор №' + inv.contract_no + (inv.contract_date ? ' от ' + bkD(inv.contract_date) : '') : 'Без договора') : ((m.contracts || []).find((c) => c.key === st.contract) || {}).name || '';
     const dL = (d) => d ? d.slice(8, 10) + ' ' + MONTHS_G[Number(d.slice(5, 7)) - 1] + ' ' + d.slice(0, 4) + ' г.' : '';
@@ -7413,7 +7413,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.18';
+  const APP_VER = '2026-11-30.19';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -4041,7 +4041,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const inv = st.inv, F = P.firm, C = P.cp, n2 = (x) => Number(x || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/ /g, ' ');
     const stubs = st.rows.filter((r) => r.key === 'stub' || r.key === 'stub_s').map((r) => r.name);
     const css = '.b2 td,.b2 th{border:1px solid #000;padding:2px 4px}.b2 th{text-align:center;font-weight:700}.k{font-weight:700}.n{white-space:nowrap}.ttl{font-size:13pt;font-weight:700;border-bottom:2px solid #000;padding:10px 0 4px;margin-bottom:8px}.ln{display:flex;gap:12px;margin:6px 0}.ln>span:first-child{width:90px;flex:none}';
-    const rows = st.rows.map((r, i) => '<tr><td style="text-align:center">' + (i + 1) + '</td><td>' + esc(invRowName(r)) + '</td><td class="n">' + esc(String(r.qty)) + '</td><td>' + esc(r.unit || '') + '</td><td class="n">' + n2(r.price) + '</td><td class="n">' + n2(r.sum) + '</td></tr>').join('');
+    const rows = st.rows.map((r, i) => '<tr><td style="text-align:center">' + (i + 1) + '</td><td>' + (r.service || r.key === 'stub_s' ? esc(r.name) + '<div style="font-size:7.5pt;color:#777">номенклатура: ' + esc(invRowName(r)) + '</div>' : esc(invRowName(r))) + '</td><td class="n">' + esc(String(r.qty)) + '</td><td>' + esc(r.unit || '') + '</td><td class="n">' + n2(r.price) + '</td><td class="n">' + n2(r.sum) + '</td></tr>').join('');
     invPrintDoc('Счёт на оплату поставщика № ' + inv.number,
       '<div class="k" style="margin-bottom:2px">Образец платежного поручения</div><table class="b2" style="table-layout:fixed"><colgroup><col style="width:56%"><col style="width:26%"><col style="width:18%"></colgroup>'
       + '<tr><td><span class="k">Бенефициар:</span><br>' + esc(C.full || C.name) + '<br>БИН: ' + esc(C.bin) + '</td><td style="text-align:center"><span class="k">ИИК</span><br><br>' + esc(C.iik) + '</td><td style="text-align:center"><span class="k">Кбе</span><br><br>' + esc(C.kbe || '') + '</td></tr>'
@@ -7413,7 +7413,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.17';
+  const APP_VER = '2026-11-30.18';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

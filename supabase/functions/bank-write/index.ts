@@ -77,7 +77,7 @@ const cpBase = (raw: string, full: string) => {
 };
 const cpKbe = (bin: string, form: string, name: string, kbe: string) => /^\d{2}$/.test(String(kbe || '')) ? String(kbe)
   : (Number(bin[4]) < 4 || form === 'ИП' || form === 'КХ') ? '19' : /(^|\s)(банк|bank)/i.test(name) ? '14' : ['РГП', 'КГП'].includes(form) ? '16' : ['ОО', 'ОФ', 'ЧУ'].includes(form) ? '18' : form === 'ГУ' ? '' : '17';
-async function cpNew(base: string, bin: string, rawName: string, kbe: string, comment: string) {
+async function cpNew(base: string, bin: string, rawName: string, kbe: string, comment: string, ex: { addr?: string; phone?: string } = {}) {
   const KT = Deno.env.get('KGD_TOKEN') || '', ul = Number(bin[4]) >= 4;
   let full = '', nds = '';
   const kgd = async (path: string) => { if (!KT) return null; try { const ctl = new AbortController(), tt = setTimeout(() => ctl.abort(), 15000);
@@ -87,11 +87,16 @@ async function cpNew(base: string, bin: string, rawName: string, kbe: string, co
   if (tp && tp.messageResult === 'SUCCESS') full = String(tp.name || (tp.fullName && typeof tp.fullName === 'object' ? [tp.fullName.lastName, tp.fullName.firstName, tp.fullName.middleName].filter(Boolean).join(' ') : tp.fullName) || '').trim();
   const np = await kgd('search-payer-data?taxpayerCode=' + bin), nr = np && (np.ndsRegistrationDate || np[0]?.ndsRegistrationDate), nd = np && (np.ndsDeregistrationDate || np[0]?.ndsDeregistrationDate);
   if (nr && !nd) nds = String(nr).slice(0, 10);
+  // налоговый режим (КГД snr-search, сведения с 01.01.2026) — в карточке контрагента 1С для него поля нет, пишем в комментарий
+  const sr = await kgd('snr-search/search?uin=' + bin), cur = sr && sr.status === 'SUCCESS' && Array.isArray(sr.stmList) ? sr.stmList.filter((x: any) => !x.endDate).sort((a: any, b: any) => String(b.beginDate).localeCompare(String(a.beginDate)))[0] : null;
+  const regime = cur ? String(cur.typeNameRu || '').trim() + (cur.beginDate ? ' с ' + String(cur.beginDate).slice(0, 10).split('-').reverse().join('.') : '') : '';
   const form = cpForm(rawName, full) || (!ul && full ? 'ИП' : ''), b = cpBase(rawName, full) || String(rawName || '').trim() || bin;
   const short = (b + (form ? ' ' + form : '')).slice(0, 100);
   const fullName = (full ? (ul || /^ип\b|индивидуальн/i.test(full) ? full : 'ИП ' + full) : String(rawName || '').trim() || short).slice(0, 300);
   const ip = !ul && (form === 'ИП' || /(^|\s)(ип|индивидуальн)/i.test(String(rawName) + ' ' + full));
-  const nc: any = { Description: short, 'НаименованиеПолное': fullName, 'ИдентификационныйКодЛичности': bin, 'ЮрФизЛицо': ul || ip ? 'ЮрЛицо' : 'ФизЛицо', 'Комментарий': comment };
+  // ИП — физическое лицо с галочкой «Является ИП» (решение Жанны 30.11.2026)
+  const info = [nds ? 'плательщик НДС с ' + nds.split('-').reverse().join('.') : (np ? 'не плательщик НДС' : ''), regime ? 'режим: ' + regime : ''].filter(Boolean).join('; ');
+  const nc: any = { Description: short, 'НаименованиеПолное': fullName, 'ИдентификационныйКодЛичности': bin, 'ЮрФизЛицо': ul ? 'ЮрЛицо' : 'ФизЛицо', 'Комментарий': (comment + (info ? '. По данным КГД: ' + info : '')).slice(0, 1000) };
   const k = cpKbe(bin, form, rawName + ' ' + full, kbe); if (k) nc['КБЕ'] = k;
   if (ip) nc['ИндивидуальныйПредпринимательАдвокатЧастныйНотариус'] = true;
   if (nds) nc['ДатаСвидетельстваПоНДС'] = nds + 'T00:00:00';
@@ -100,7 +105,17 @@ async function cpNew(base: string, bin: string, rawName: string, kbe: string, co
   const w = await call(base, 'Catalog_Контрагенты?$format=json', 'POST', nc);
   if ((w.status !== 201 && w.status !== 200) || !w.js?.Ref_Key) return { ok: false, error: w.err || 'ошибка ' + w.status };
   await call(base, "Catalog_Контрагенты(guid'" + w.js.Ref_Key + "')?$format=json", 'PATCH', { 'ГоловнойКонтрагент_Key': w.js.Ref_Key });
-  return { ok: true, key: String(w.js.Ref_Key), name: short, kgd: !!full };
+  // юридический адрес и телефон из документа — в регистр «Контактная информация» (как у контрагентов, заведённых вручную)
+  const ci: string[] = [];
+  const addr = String(ex.addr || '').replace(/\s+/g, ' ').trim(), phone = String(ex.phone || '').replace(/\s+/g, ' ').trim();
+  if (addr || phone) {
+    const vk = await call(base, 'Catalog_ВидыКонтактнойИнформации?$format=json&$select=Ref_Key,PredefinedDataName');
+    const V = (n: string) => String(((vk.status === 200 ? vk.js.value || [] : []).find((x: any) => x.PredefinedDataName === n) || {}).Ref_Key || '');
+    const put = async (tp: string, vid: string, val: string) => { if (!vid || !val) return; const e: any = { 'Объект': w.js.Ref_Key, 'Объект_Type': 'StandardODATA.Catalog_Контрагенты', 'Тип': tp, 'Вид': vid, 'Вид_Type': 'StandardODATA.Catalog_ВидыКонтактнойИнформации', 'Представление': val.slice(0, 500), 'ЗначениеПоУмолчанию': true };
+      const r = await call(base, 'InformationRegister_КонтактнаяИнформация?$format=json', 'POST', e); if (r.status === 201 || r.status === 200) ci.push(tp === 'Адрес' ? 'адрес' : 'телефон'); };
+    await put('Адрес', V('ЮрАдресКонтрагента'), addr); await put('Телефон', V('ТелефонКонтрагента'), phone);
+  }
+  return { ok: true, key: String(w.js.Ref_Key), name: short, kgd: !!full, ci };
 }
 
 Deno.serve(async (req) => {
@@ -241,7 +256,7 @@ Deno.serve(async (req) => {
       if (bin.length !== 12) return j({ ok: false, code: 'no_cp', error: 'Создать контрагента нельзя: в выписке нет БИН/ИИН' });
       const nw = await cpNew(base, bin, String(row.name || ''), String(row.kbe || ''), MADE + ' — отнесите в нужную папку');
       if (!nw.ok) return j({ ok: false, code: 'cp_write', error: '1С не создала контрагента: ' + nw.error });
-      cp = { Ref_Key: nw.key, Description: nw.name, 'ОсновнойДоговорКонтрагента_Key': '' }; cpMade = true; made.push('контрагент «' + nw.name + '» создан' + (nw.kgd ? ' (полное наименование и НДС — из КГД)' : ''));
+      cp = { Ref_Key: nw.key, Description: nw.name, 'ОсновнойДоговорКонтрагента_Key': '' }; cpMade = true; made.push('контрагент «' + nw.name + '» создан' + (nw.kgd ? ' (полное наименование, НДС и режим — из КГД)' : ''));
     }
     if (!cp) return j({ ok: false, code: 'no_cp', error: bin.length === 12 ? 'Контрагента с БИН/ИИН ' + bin + ' нет в 1С' : 'Не выбран контрагент' });
     // 4) образец для счетов учёта: прошлый проведённый документ с этим контрагентом и видом операции; если нет — такой же документ с любым контрагентом

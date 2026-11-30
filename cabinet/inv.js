@@ -135,14 +135,20 @@
   function reqs(text) {
     const T = String(text || ''), o = {};
     const m = T.match(/Сч[её]т\s+на\s+оплату\s*№\s*([0-9A-Za-zА-Яа-я\-\/.]+)\s*от\s*(\d{1,2})[\s.]+(\d{1,2}|[а-яё]+)[\s.]+(\d{2,4})/i);
-    if (m) { o.number = m[1].replace(/[.\-\/]+$/, ''); o.date = isoD(m[2], m[3], m[4]); }
-    const sl = (T.match(/Поставщик[^:\n]*:\s*([^\n]+(?:\n[^\n:]{0,120})?)/i) || [])[1] || '', bl = (T.match(/Покупатель[^:\n]*:\s*([^\n]+)/i) || [])[1] || '';
+    if (m) { o.number = m[1].replace(/[.\-\/]+$/, '').replace(/^0+(?=\d)/, ''); o.date = isoD(m[2], m[3], m[4]); }
+    const sl = (T.match(/Поставщик[^:\n]*:\s*([^\n]+(?:\n(?!\s*(?:Покупатель|Договор|Получатель))[^\n]{0,160})?)/i) || [])[1] || '', bl = (T.match(/Покупатель[^:\n]*:\s*([^\n]+)/i) || [])[1] || '';
     const ben = (T.match(/Бенефициар[^:\n]*:?\s*([\s\S]{0,300})/i) || [])[1] || '';
     o.supplier_bin = ((sl.match(BIN_RE) || ben.match(BIN_RE) || [])[1]) || '';
     o.buyer_bin = (bl.match(BIN_RE) || [])[1] || '';
     let nm = sl.replace(/("[^"\n]*)\n\s*([^"\n]*")/, '$1 $2').replace(/(?:БИН|ИИН)\s*\/?\s*(?:ИИН|БИН)?[^\d\n]{0,6}\d{12}\s*,?/i, '').split(/,|\n|\|/).map(clean).find((x) => /[A-Za-zА-Яа-я]{2}/.test(x) && !/^(Республика|г\.|город|ул|РК\b)/i.test(x)) || '';
     if (!nm) nm = clean((ben.split('\n').find((x) => /(ТОО|ИП|АО|LLP|ЖШС|"|«)/.test(x)) || '').replace(BIN_RE, ''));
     o.supplier = nm.slice(0, 200);
+    // адрес и телефон поставщика — то, что в строке «Поставщик» после названия (в 1С — юридический адрес и телефон контрагента)
+    { const one = sl.replace(/\s*\n\s*/g, ' '), i = nm ? one.indexOf(nm.split(' ').slice(-1)[0]) : -1;
+      let rest = i >= 0 ? one.slice(i + nm.split(' ').slice(-1)[0].length) : '';
+      rest = rest.replace(/^["»\s,]+/, '').trim();
+      const ph = rest.match(/,?\s*тел\S*\s*:?\s*([+\d][\d\s()\-]{6,}\d)/i); o.supplier_phone = ph ? ph[1].trim() : '';
+      o.supplier_addr = (ph ? rest.replace(ph[0], '') : rest).replace(/[\s,;]+$/, '').slice(0, 300); }
     // ИИК поставщика всегда есть в шапке счёта («Образец платёжного поручения» / «Бенефициар»). Покупательский счёт не берём
     const buy = iiks(bl), mine = (x) => !buy.includes(x);
     o.supplier_iik = iiks(ben).find(mine) || iiks(sl).find(mine) || iiks(T).find(mine) || '';

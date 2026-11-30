@@ -276,7 +276,9 @@ Deno.serve(async (req) => {
     const noteOf = () => [lkNote, MADE, ...made, plan.name ? 'правило: ' + String(plan.name).slice(0, 80) : '', built ? 'прошлого такого документа в 1С не было — документ собран роботом, проверьте счета учёта' : own ? '' : 'счета учёта взяты из другого такого же документа — проверьте', p.note ? String(p.note).slice(0, 150) : ''].filter(Boolean).join('; ');
     doc['Контрагент_Key'] = cp.Ref_Key; doc['СчетКонтрагента_Key'] = own && tpl && tpl['СчетКонтрагента_Key'] ? tpl['СчетКонтрагента_Key'] : ZERO;
     // счёт контрагента — по ИИК из выписки: есть у контрагента в 1С — ставим; нет — заводим, если банк с таким БИК есть в справочнике
-    const iik = String(row.iik || '').toUpperCase().replace(/\s/g, ''), bik = String(row.bik || '').toUpperCase().replace(/\s/g, '');
+    // БИК: из выписки, а если его там нет (Kaspi PDF) — по коду банка в ИИК (5–7-й знаки)
+    const BIKS: Record<string, string> = { '722': 'CASPKZKA', '601': 'HSBKKZKX', '856': 'KCJBKZKX', '965': 'IRTYKZKA', '998': 'TSESKZKA', '948': 'EURIKZKA', '551': 'KSNVKZKA', '821': 'KINCKZKA', '849': 'NURSKZKX', '914': 'BRKEKZKA', '949': 'ATYNKZKA', '886': 'INLMKZKA', '913': 'BKCHKZKA' };
+    const iik = String(row.iik || '').toUpperCase().replace(/\s/g, ''), bik = String(row.bik || '').toUpperCase().replace(/\s/g, '') || BIKS[iik.slice(4, 7)] || '';
     if (/^KZ[0-9A-Z]{18}$/.test(iik)) {
       const ca = await call(base, 'Catalog_БанковскиеСчета?$format=json&$select=Ref_Key,Owner,DeletionMark&$filter=' + q("НомерСчета eq '" + iik + "'"));
       const has = ca.status === 200 ? (ca.js.value || []).find((x: any) => x.Owner === cp.Ref_Key && !x.DeletionMark) : null;
@@ -303,6 +305,12 @@ Deno.serve(async (req) => {
       'СчетУчетаРасчетовСКонтрагентомБУ_Key': ZERO, 'СчетУчетаРасчетовПоАвансам_Key': ZERO, 'СчетУчетаРасчетовСКонтрагентомНУ_Key': ZERO, 'СтатьяДвиженияДенежныхСредств_Key': ZERO };
     delete l.Ref_Key; const os = Number(l0 && l0['СуммаПлатежа']) || 0, ov = Number(l0 && l0['СуммаНДС']) || 0;
     Object.assign(l, { LineNumber: '1', 'СуммаПлатежа': sum, 'СуммаВзаиморасчетов': sum, 'СуммаНДС': own && os && ov ? Math.round(sum * ov / os * 100) / 100 : 0, 'СчетНаОплату_Key': ZERO, 'ДоговорКонтрагента_Key': contract || ZERO });
+    // НДС — по ставке строки (16% → сумма × 16 / 116), как 1С считает сама; ставки нет — пропорция из образца
+    if (!PROCH && !FX.includes(op) && guid(l['СтавкаНДС_Key']) && l['СтавкаНДС_Key'] !== ZERO) {
+      const sv = await call(base, "Catalog_СтавкиНДС(guid'" + l['СтавкаНДС_Key'] + "')?$format=json&$select=Ставка");
+      const rt = sv.status === 200 ? Number(String((sv.js || {})['Ставка'] || '').replace(',', '.')) : NaN;
+      if (rt >= 0) l['СуммаНДС'] = Math.round(sum * rt / (100 + rt) * 100) / 100;
+    }
     if (FX.includes(op)) {
       // покупка: сумма платежа — валюта, взаиморасчёты — тенге по курсу банка; продажа: платёж — тенге, взаиморасчёты — проданная валюта
       l['КурсВзаиморасчетов'] = rate; l['КратностьВзаиморасчетов'] = '1'; l['СуммаНДС'] = 0;
@@ -335,9 +343,13 @@ Deno.serve(async (req) => {
         if (ca.status !== 200) return j({ ok: false, code: 'no_acc', error: 'Счёт учёта не найден в плане счетов 1С' });
         doc['СчетУчетаРасчетовСКонтрагентомБУ_Key'] = ak; doc['СчетУчетаРасчетовСКонтрагентомНУ_Key'] = guid(ca.js['СчетНУ_Key']) || ZERO;
         const side = S.dir === 'out' ? 'Дт' : 'Кт', ed = ca.js.ExtDimensionTypes || [];
+        // ключи видов субконто в каждой базе свои — берём по имени предопределённого (Контрагенты, Договоры)
+        const vt = await call(base, 'ChartOfCharacteristicTypes_ВидыСубконтоТиповые?$format=json&$select=Ref_Key,PredefinedDataName');
+        const vk = (nm: string) => String(((vt.status === 200 ? vt.js.value || [] : []).find((x: any) => x.PredefinedDataName === nm) || {}).Ref_Key || '');
+        const kCP = vk('Контрагенты') || SUB_CP, kCT = vk('Договоры') || SUB_CT;
         for (const pfx of ['БУ', 'НУ']) for (let i = 1; i <= 3; i++) {
           const tk = (ed[i - 1] || {}).ExtDimensionType_Key, nmF = 'Субконто' + side + pfx + i;
-          const val = tk === SUB_CP ? [cp.Ref_Key, 'StandardODATA.Catalog_Контрагенты'] : tk === SUB_CT && contract ? [contract, 'StandardODATA.Catalog_ДоговорыКонтрагентов'] : ['', 'StandardODATA.Undefined'];
+          const val = tk === kCP ? [cp.Ref_Key, 'StandardODATA.Catalog_Контрагенты'] : tk === kCT && contract ? [contract, 'StandardODATA.Catalog_ДоговорыКонтрагентов'] : ['', 'StandardODATA.Undefined'];
           doc[nmF] = val[0]; doc[nmF + '_Type'] = val[1];
         }
       } else {
@@ -357,6 +369,8 @@ Deno.serve(async (req) => {
       if (g0.status !== 200 || !g0.js) return j({ ok: false, code: 'no_doc', error: 'Документ, к которому относится оплата, не найден в 1С' });
       if (g0.js['Контрагент_Key'] !== cp.Ref_Key) return j({ ok: false, code: 'no_doc', error: 'Выбранный документ расчётов — другого контрагента' });
       if (/^СчетНаОплату/.test(dtp)) l['СчетНаОплату_Key'] = fill.doc_key; else { l['Сделка'] = fill.doc_key; l['Сделка_Type'] = 'StandardODATA.Document_' + dtp; }
+      // и в шапке «Документ-основание» (под назначением платежа) — тот же документ
+      if ('ДокументОснование' in (tpl || hdr || {})) { doc['ДокументОснование'] = fill.doc_key; doc['ДокументОснование_Type'] = 'StandardODATA.Document_' + dtp; }
       paidFor = (/^СчетНаОплату/.test(dtp) ? 'счёт на оплату' : /^Реализация/.test(dtp) ? 'реализация' : 'поступление') + ' №' + String(g0.js.Number || '').replace(/^0+(?=\d)/, '') + ' от ' + String(g0.js.Date || '').slice(0, 10).split('-').reverse().join('.');
       doc['Комментарий'] = String(doc['Комментарий'] || '') + '; оплата по: ' + paidFor;
     }

@@ -52,6 +52,56 @@ async function call(base: string, path: string, method = 'GET', body?: unknown) 
   } finally { clearTimeout(t); }
 }
 const q = (s: string) => encodeURIComponent(s);
+// ---------- новый контрагент (решение Жанны 30.11.2026): краткое наименование «Название ФОРМА» («Мечта Маркет ТОО», «Усманов Абдуали ИП»),
+// полное — из КГД, КБе — из выписки или по виду лица (ТОО/АО 17, ИП и физлица 19, банки 14, гос. предприятия 16, общественные 18),
+// страна — Казахстан, дата свидетельства НДС — из КГД (search-payer-data). Общий кусок для bank-write и inv-1c — держать одинаковым.
+const CP_FORMS: [RegExp, string][] = [
+  [/товарищество\s+с\s+ограниченной\s+ответственностью|(?:^|[^а-яёa-z])(?:тоо|too|llp)(?![а-яёa-z])/i, 'ТОО'],
+  [/акционерное\s+общество|(?:^|[^а-яёa-z])(?:ао|jsc)(?![а-яёa-z])/i, 'АО'],
+  [/индивидуальный\s+предприниматель|(?:^|[^а-яёa-z])ип(?![а-яёa-z])/i, 'ИП'],
+  [/производственный\s+кооператив|(?:^|[^а-яёa-z])пк(?![а-яёa-z])/i, 'ПК'],
+  [/крестьянское\s+(?:\(фермерское\)\s+)?хозяйство|фермерское\s+хозяйство|(?:^|[^а-яёa-z])(?:кх|фх)(?![а-яёa-z])/i, 'КХ'],
+  [/республиканское\s+государственное\s+предприятие|(?:^|[^а-яёa-z])ргп(?![а-яёa-z])/i, 'РГП'],
+  [/коммунальное\s+государственное\s+(?:казенное\s+)?предприятие|(?:^|[^а-яёa-z])(?:кгп|гкп|кгкп)(?![а-яёa-z])/i, 'КГП'],
+  [/государственное\s+учреждение|(?:^|[^а-яёa-z])(?:ргу|кгу|гу)(?![а-яёa-z])/i, 'ГУ'],
+  [/общественное\s+объединение|(?:^|[^а-яёa-z])оо(?![а-яёa-z])/i, 'ОО'],
+  [/общественный\s+фонд|(?:^|[^а-яёa-z])оф(?![а-яёa-z])/i, 'ОФ'],
+  [/частное\s+учреждение|(?:^|[^а-яёa-z])чу(?![а-яёa-z])/i, 'ЧУ'],
+];
+const cpForm = (...t: string[]) => { for (const s of t) for (const [re, f] of CP_FORMS) if (s && re.test(s)) return f; return ''; };
+const cpBase = (raw: string, full: string) => {
+  const qt = (s: string) => ((String(s || '').match(/[«"“„']\s*([^«»"“”„']{2,})\s*[»"”“']/) || [])[1] || '').trim();
+  let b = qt(full) || qt(raw);
+  if (!b) { b = String(raw || full || ''); for (const [re] of CP_FORMS) b = b.replace(new RegExp(re.source, 'gi'), ' '); b = b.replace(/[«»"“”„']/g, ' '); }
+  return b.replace(/\s+/g, ' ').trim();
+};
+const cpKbe = (bin: string, form: string, name: string, kbe: string) => /^\d{2}$/.test(String(kbe || '')) ? String(kbe)
+  : (Number(bin[4]) < 4 || form === 'ИП' || form === 'КХ') ? '19' : /(^|\s)(банк|bank)/i.test(name) ? '14' : ['РГП', 'КГП'].includes(form) ? '16' : ['ОО', 'ОФ', 'ЧУ'].includes(form) ? '18' : form === 'ГУ' ? '' : '17';
+async function cpNew(base: string, bin: string, rawName: string, kbe: string, comment: string) {
+  const KT = Deno.env.get('KGD_TOKEN') || '', ul = Number(bin[4]) >= 4;
+  let full = '', nds = '';
+  const kgd = async (path: string) => { if (!KT) return null; try { const ctl = new AbortController(), tt = setTimeout(() => ctl.abort(), 15000);
+    const r = await fetch('https://kgd.gov.kz/services/isnaportalsync/public/' + path, { headers: { 'X-Portal-Token': KT, Accept: 'application/json' }, signal: ctl.signal }); clearTimeout(tt);
+    const t = await r.text(); return t ? JSON.parse(t) : null; } catch { return null; } };
+  const tp = (await kgd('taxpayer-data?taxpayerCode=' + bin + '&taxpayerType=' + (ul ? 'UL' : 'IP')))?.taxpayerPortalSearchResponses?.[0];
+  if (tp && tp.messageResult === 'SUCCESS') full = String(tp.name || (tp.fullName && typeof tp.fullName === 'object' ? [tp.fullName.lastName, tp.fullName.firstName, tp.fullName.middleName].filter(Boolean).join(' ') : tp.fullName) || '').trim();
+  const np = await kgd('search-payer-data?taxpayerCode=' + bin), nr = np && (np.ndsRegistrationDate || np[0]?.ndsRegistrationDate), nd = np && (np.ndsDeregistrationDate || np[0]?.ndsDeregistrationDate);
+  if (nr && !nd) nds = String(nr).slice(0, 10);
+  const form = cpForm(rawName, full) || (!ul && full ? 'ИП' : ''), b = cpBase(rawName, full) || String(rawName || '').trim() || bin;
+  const short = (b + (form ? ' ' + form : '')).slice(0, 100);
+  const fullName = (full ? (ul || /^ип\b|индивидуальн/i.test(full) ? full : 'ИП ' + full) : String(rawName || '').trim() || short).slice(0, 300);
+  const ip = !ul && (form === 'ИП' || /(^|\s)(ип|индивидуальн)/i.test(String(rawName) + ' ' + full));
+  const nc: any = { Description: short, 'НаименованиеПолное': fullName, 'ИдентификационныйКодЛичности': bin, 'ЮрФизЛицо': ul || ip ? 'ЮрЛицо' : 'ФизЛицо', 'Комментарий': comment };
+  const k = cpKbe(bin, form, rawName + ' ' + full, kbe); if (k) nc['КБЕ'] = k;
+  if (ip) nc['ИндивидуальныйПредпринимательАдвокатЧастныйНотариус'] = true;
+  if (nds) nc['ДатаСвидетельстваПоНДС'] = nds + 'T00:00:00';
+  const cn = await call(base, 'Catalog_КлассификаторСтранМира?$format=json&$select=Ref_Key&$filter=' + q("Code eq '398'"));
+  const ck = cn.status === 200 ? String(((cn.js.value || [])[0] || {}).Ref_Key || '') : ''; if (ck) nc['СтранаРезидентства_Key'] = ck;
+  const w = await call(base, 'Catalog_Контрагенты?$format=json', 'POST', nc);
+  if ((w.status !== 201 && w.status !== 200) || !w.js?.Ref_Key) return { ok: false, error: w.err || 'ошибка ' + w.status };
+  await call(base, "Catalog_Контрагенты(guid'" + w.js.Ref_Key + "')?$format=json", 'PATCH', { 'ГоловнойКонтрагент_Key': w.js.Ref_Key });
+  return { ok: true, key: String(w.js.Ref_Key), name: short, kgd: !!full };
+}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -186,20 +236,12 @@ Deno.serve(async (req) => {
       }
     }
     const made: string[] = [];
+    let cpMade = false;
     if (!cp && fill.cp_key === 'new') {
       if (bin.length !== 12) return j({ ok: false, code: 'no_cp', error: 'Создать контрагента нельзя: в выписке нет БИН/ИИН' });
-      const ul = Number(bin[4]) >= 4, short = String(row.name || '').replace(/\s+/g, ' ').trim().slice(0, 100) || bin;
-      let full = '';
-      if (KGD_TOKEN) { try { const ctl = new AbortController(), tt = setTimeout(() => ctl.abort(), 15000);
-        const r = await fetch('https://kgd.gov.kz/services/isnaportalsync/public/taxpayer-data?taxpayerCode=' + bin + '&taxpayerType=' + (ul ? 'UL' : 'IP'), { headers: { 'X-Portal-Token': KGD_TOKEN, Accept: 'application/json' }, signal: ctl.signal }); clearTimeout(tt);
-        const x = (await r.json())?.taxpayerPortalSearchResponses?.[0]; if (x && x.messageResult === 'SUCCESS') full = String(x.name || (x.fullName && typeof x.fullName === 'object' ? [x.fullName.lastName, x.fullName.firstName, x.fullName.middleName].filter(Boolean).join(' ') : x.fullName) || ''); } catch { /* КГД не ответил — берём из выписки */ } }
-      const ip = !ul && /(^|\s)(ИП|индивидуальн)/i.test(short + ' ' + full);
-      const nc: any = { Description: short, 'НаименованиеПолное': (full || short).slice(0, 300), 'ИдентификационныйКодЛичности': bin, 'ЮрФизЛицо': ul || ip ? 'ЮрЛицо' : 'ФизЛицо', 'Комментарий': MADE + (full ? '; полное наименование из КГД' : '') + ' — отнесите в нужную папку' };
-      if (ip) nc['ИндивидуальныйПредпринимательАдвокатЧастныйНотариус'] = true;
-      const w0 = await call(base, 'Catalog_Контрагенты?$format=json', 'POST', nc);
-      if ((w0.status !== 201 && w0.status !== 200) || !w0.js?.Ref_Key) return j({ ok: false, code: 'cp_write', error: '1С не создала контрагента: ' + (w0.err || 'ошибка ' + w0.status) });
-      cp = { Ref_Key: w0.js.Ref_Key, Description: short, 'ОсновнойДоговорКонтрагента_Key': '' }; made.push('контрагент создан');
-      await call(base, "Catalog_Контрагенты(guid'" + cp.Ref_Key + "')?$format=json", 'PATCH', { 'ГоловнойКонтрагент_Key': cp.Ref_Key });
+      const nw = await cpNew(base, bin, String(row.name || ''), String(row.kbe || ''), MADE + ' — отнесите в нужную папку');
+      if (!nw.ok) return j({ ok: false, code: 'cp_write', error: '1С не создала контрагента: ' + nw.error });
+      cp = { Ref_Key: nw.key, Description: nw.name, 'ОсновнойДоговорКонтрагента_Key': '' }; cpMade = true; made.push('контрагент «' + nw.name + '» создан' + (nw.kgd ? ' (полное наименование и НДС — из КГД)' : ''));
     }
     if (!cp) return j({ ok: false, code: 'no_cp', error: bin.length === 12 ? 'Контрагента с БИН/ИИН ' + bin + ' нет в 1С' : 'Не выбран контрагент' });
     // 4) образец для счетов учёта: прошлый проведённый документ с этим контрагентом и видом операции; если нет — такой же документ с любым контрагентом
@@ -287,7 +329,8 @@ Deno.serve(async (req) => {
         const bk = await call(base, 'Catalog_Банки?$format=json&$select=Ref_Key,Code,Description,БИК&$filter=' + q("БИК eq '" + bik + "' and DeletionMark eq false"));
         const b0 = bk.status === 200 ? (bk.js.value || [])[0] : null;
         if (b0) { const w2 = await call(base, 'Catalog_БанковскиеСчета?$format=json', 'POST', { Owner: cp.Ref_Key, Owner_Type: 'StandardODATA.Catalog_Контрагенты', Description: (iik + ' в ' + String(b0.Description || '')).slice(0, 100), 'НомерСчета': iik, 'Банк_Key': b0.Ref_Key, 'ВидСчета': 'Расчетный', 'ВалютаДенежныхСредств_Key': doc['ВалютаДокумента_Key'] || acc['ВалютаДенежныхСредств_Key'] });
-          if ((w2.status === 201 || w2.status === 200) && w2.js?.Ref_Key) { doc['СчетКонтрагента_Key'] = w2.js.Ref_Key; made.push('счёт контрагента ' + iik + ' заведён'); } else made.push('счёт контрагента ' + iik + ' не удалось завести — заполните вручную'); }
+          if ((w2.status === 201 || w2.status === 200) && w2.js?.Ref_Key) { doc['СчетКонтрагента_Key'] = w2.js.Ref_Key; made.push('счёт контрагента ' + iik + ' заведён');
+            if (cpMade) await call(base, "Catalog_Контрагенты(guid'" + cp.Ref_Key + "')?$format=json", 'PATCH', { 'ОсновнойБанковскийСчет_Key': w2.js.Ref_Key }); } else made.push('счёт контрагента ' + iik + ' не удалось завести — заполните вручную'); }
         else made.push('счёт контрагента не заполнен: банка с БИК ' + bik + ' нет в справочнике «Банки»');
       } else made.push('счёт контрагента не заполнен: в выписке нет БИК');
     } else if (doc['СчетКонтрагента_Key'] === ZERO) made.push('счёт контрагента не заполнен: в выписке нет его ИИК');

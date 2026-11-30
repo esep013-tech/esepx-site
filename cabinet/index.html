@@ -4268,8 +4268,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           b.disabled = true; msg($('nom-msg'), 'Создаю карточку в 1С…', 'tip');
           const { data, error } = await sb.functions.invoke('inv-1c', { body: { action: 'nom', company_id: st.firmId, fields: A } });
           if (error || !data || !data.ok) { b.disabled = false; msg($('nom-msg'), (data && data.error) || errText(error), 'err'); return; }
-          r.made = { key: data.key, name: data.name }; r.key = data.key; r.service = !!A.service; dlg.close(); invDraw();
-          msg($('inv-msg'), data.existed ? 'Номенклатура «' + data.name + '» уже была в 1С — выбрана она.' : 'Номенклатура «' + data.name + '» создана в 1С.', 'ok');
+          r.made = { key: data.key, name: data.name }; r.key = data.key; r.service = !!A.service;
+          // такие же позиции в этом счёте (то же наименование) — сразу на эту номенклатуру, вторую анкету не открывать (решение Жанны 30.11.2026)
+          const nn = (x) => String(x || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ''), gk = (x) => /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(x || ''));
+          let same = 0; st.rows.forEach((x) => { if (x !== r && nn(x.name) === nn(r.name) && !gk(x.key)) { x.made = r.made; x.key = data.key; x.service = r.service; same++; } });
+          dlg.close(); invDraw();
+          msg($('inv-msg'), (data.existed ? 'Номенклатура «' + data.name + '» уже была в 1С — выбрана она.' : 'Номенклатура «' + data.name + '» создана в 1С.') + (same ? ' Она же подставлена ещё в ' + same + ' ' + (same === 1 ? 'такую же строку' : 'таких же строк') + ' счёта.' : ''), 'ok');
         };
         const r2 = el('div', 'row'); r2.style.gap = '8px'; r2.append(b); sp.append(r2); return;
       }

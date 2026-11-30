@@ -185,7 +185,7 @@ Deno.serve(async (req) => {
       const rows = await soft(odata(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description&$filter=' + encodeURIComponent(miss.slice(i, i + 25).map((x) => "Ref_Key eq guid'" + x + "'").join(' or '))));
       (rows || []).forEach((c: any) => (names[c.Ref_Key] = c.Description));
     }
-    docs.forEach((d) => { d.cp_name = names[d.cp] || ''; delete d.cp; });
+    docs.forEach((d) => { d.cp_name = names[d.cp] || ''; });   // ключ контрагента нужен кабинету: неоплаченная платёжка ищется по получателю
     // к какому документу прикреплена оплата в 1С (счёт на оплату или документ расчётов) — номер и дата для таблицы
     { const BN: Record<string, string> = { СчетНаОплатуПокупателю: 'счёт на оплату', СчетНаОплатуПоставщика: 'счёт на оплату', РеализацияТоваровУслуг: 'реализация', ПоступлениеТоваровУслуг: 'поступление' };
       const byT: Record<string, string[]> = {}; docs.forEach((d) => { if (d._b && BN[d._b[1]]) (byT[d._b[1]] = byT[d._b[1]] || []).push(d._b[0]); });

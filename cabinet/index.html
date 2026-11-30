@@ -4750,7 +4750,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // ----- печатная форма разноски: строка выписки → что в 1С (документ, к чему оплата) или почему не записано -----
   function bankRepRows(st) {
     return st.rows.map((r) => { const m = r.m, res = r.res;
-      const doc = res && res.ok ? (res.type || 'документ') + ' №' + res.number + (res.posted ? '' : ' (не проведён)') + (res.korr ? ' + корректировка долга №' + res.korr.number + ' на «' + res.korr.shop + '»' : '') : m ? m.type + (m.number ? ' №' + m.number : '') + (m.posted ? '' : ' (не проведён)') : '';
+      const doc = res && res.ok ? (res.type || 'документ') + ' №' + res.number + (res.posted ? '' : ' (не проведён)') + (res.korr ? ' + корректировка долга №' + res.korr.number + ' на «' + res.korr.shop + '»' : '') + (res.card ? ' + оплата платёжной картой №' + res.card.number : '') : m ? m.type + (m.number ? ' №' + m.number : '') + (m.posted ? '' : ' (не проведён)') : '';
       const by = res && res.ok ? (res.paid_for || '') : m ? (m.basis || '') : '';
       const stt = res && res.ok ? 'записано роботом' : res && !res.ok ? 'не записано: ' + String(res.error || '').replace(/^не записано:\s*/, '') : r.ms === 'ok' ? 'есть в 1С' : r.ms === 'chk' ? 'проверить: ' + (r.why || '') : r.skip ? 'пропущено: ' + r.skip : 'нет в 1С';
       return { date: r.date || '', n: r.n || '', dir: r.dir, sum: Number(r.sum) || 0, name: r.name || '', bin: r.bin || '', purpose: String(r.purpose || '').slice(0, 160), doc, by, st: stt, bad: !!(res && !res.ok) || (!m && !(res && res.ok)) };
@@ -5139,19 +5139,20 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function bankWrite(btn) {
     const st = bankSt, firmId = currentFirm.id, rows = st.rows.filter((r) => r.sel && r.ms !== 'ok' && !bankRed(r).length); if (!rows.length) { alert('Нет отмеченных строк, которые можно записать: у отмеченных не выбран контрагент или договор.'); return; }
     if (!confirm('Записать в 1С документов: ' + rows.length + (bankCfg.post ? ' и провести их' : ', без проведения') + '?\nФирма: ' + currentFirm.name)) return;
-    btn.disabled = true; let ok = 0, bad = 0, rulesAdded = 0, korrN = 0; const korrBad = [];
+    btn.disabled = true; let ok = 0, bad = 0, rulesAdded = 0, korrN = 0, cardN = 0; const korrBad = [];
     for (const r of rows) {
       btn.textContent = 'Записываю ' + (ok + bad + 1) + ' из ' + rows.length + '…';
       let data = null, err = '';
-      try { const x = await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: { n: r.n, date: r.date, dir: r.dir, sum: r.sum, bin: r.bin, name: r.name, knp: r.knp, purpose: r.purpose, iik: r.iik || '', bik: r.bik || '' }, plan: { doc: r.f.doc, op: r.f.op, name: r.f.edited ? 'выбрано в таблице' : r.plan ? r.plan.name : '' }, fill: { cp_key: r.f.cp, contract_key: r.f.contract, cf_key: r.f.cf, acc_key: r.f.acc, doc_key: r.f.pd, doc_type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === r.f.pd)) || {}).t || '', own_key: r.f.own2 || '', rate: Number(r.f.rate) || 0, cur2: r.f.cur2 || '', korr_shop: r.f.qr && r.f.op === 'ОплатаПоставщику' && !r.f.korrOff ? r.f.qr : '' } } }); data = x.data; if (x.error) err = errText(x.error); }
+      try { const x = await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: { n: r.n, date: r.date, time: r.time || '', dir: r.dir, sum: r.sum, bin: r.bin, name: r.name, knp: r.knp, purpose: r.purpose, iik: r.iik || '', bik: r.bik || '' }, plan: { doc: r.f.doc, op: r.f.op, name: r.f.edited ? 'выбрано в таблице' : r.plan ? r.plan.name : '' }, fill: { cp_key: r.f.cp, contract_key: r.f.contract, cf_key: r.f.cf, acc_key: r.f.acc, doc_key: r.f.pd, doc_type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === r.f.pd)) || {}).t || '', own_key: r.f.own2 || '', rate: Number(r.f.rate) || 0, cur2: r.f.cur2 || '', korr_shop: r.f.qr && r.f.op === 'ОплатаПоставщику' && !r.f.korrOff ? r.f.qr : '', card: !!(r.f.sense && r.f.sense.ctr === 'acq' && r.f.op === 'ОплатаПокупателя') } } }); data = x.data; if (x.error) err = errText(x.error); }
       catch (e) { err = (e && e.message) || 'нет связи'; }
       if (bankSt !== st) return;
       r.res = data && data.ok ? data : { ok: false, error: 'не записано: ' + ((data && data.error) || err || 'сервер не ответил') };
       if (r.res.ok && r.f.rule && r.bin) { const { error: re } = await sb.rpc('bank_rule_save', { p_id: null, p_company: firmId, p_rule: { name: (r.name || r.bin).slice(0, 80), dir: r.dir, knp: '', cp_bin: r.bin, word: '', doc: r.f.doc, op: r.f.op, cash_flow: '', enabled: true } }); if (!re) rulesAdded++; }
+      if (r.res.ok && r.res.card && !(r.res.card.made || []).length) cardN++; if (r.res.ok && r.res.card_error) korrBad.push('оплата картой: ' + r.res.card_error);
       if (r.res.ok && r.res.korr) korrN++; if (r.res.ok && r.res.korr_error) korrBad.push((r.f.qr || '') + ': ' + r.res.korr_error);
       if (r.res.ok) { ok++; if (r.res.post_error) r.res = { ok: false, error: 'документ №' + r.res.number + ' создан, но не проведён: ' + r.res.post_error }; } else bad++;
     }
-    st.wlog = { bad: bad + korrBad.length, text: 'Записано в 1С: ' + ok + (bad ? ' · не записано: ' + bad + ' — причина под строкой (отбор «С замечаниями»)' : '') + (rulesAdded ? ' · создано правил: ' + rulesAdded : '') + (korrN ? ' · корректировок долга (Kaspi QR): ' + korrN : '') + '.' + (korrBad.length ? ' Корректировка долга не создана — ' + korrBad.join('; ') + '. Сделайте её в 1С вручную.' : '') };
+    st.wlog = { bad: bad + korrBad.length, text: 'Записано в 1С: ' + ok + (bad ? ' · не записано: ' + bad + ' — причина под строкой (отбор «С замечаниями»)' : '') + (rulesAdded ? ' · создано правил: ' + rulesAdded : '') + (korrN ? ' · корректировок долга (Kaspi QR): ' + korrN : '') + (cardN ? ' · оплат от покупателя платёжной картой: ' + cardN : '') + '.' + (korrBad.length ? ' Не создано — ' + korrBad.join('; ') + '. Сделайте это в 1С вручную.' : '') };
     if (rulesAdded) bankLoadCfg();
     st.pickKey = ''; await bankCheck1c();
     if (ok) bankSaveRep(st, firmId);
@@ -5304,6 +5305,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           }
           if (f.qr && f.op === 'ОплатаПоставщику') box.append(el('span', 'small ' + (f.korrOff ? 'muted' : ''), f.korrOff ? 'Kaspi QR: ' + f.korrOff + '.' : 'Kaspi QR: после оплаты робот создаст «Корректировку долга» — перенос задолженности с «' + ((known && known.name) || r.name || 'Kaspi Bank') + '» на «' + f.qr + '». Если такого продавца в 1С нет — на контрагента-заглушку «Контрагент Х — изменить» (название продавца — в комментарии корректировки; потом замените на настоящего).' + (f.korrNote ? ' ' + f.korrNote : '')));
           if (f.qrNote && f.op === 'ВозвратДенежныхСредствПоставщиком') box.append(el('span', 'small', f.qrNote));
+          if (f.sense && f.sense.ctr === 'acq' && f.op === 'ОплатаПокупателя') box.append(el('span', 'small', 'Эквайринг: вместе с поступлением робот создаст «Оплату от покупателя платёжной картой» на ' + bkM(r.sum) + ' — дата и время операции ' + bkD(r.date) + (r.time ? ' ' + r.time.slice(0, 5) : '') + ', остальное как в прошлой такой оплате.'));
           if (r.bin && !(f.sense && f.sense.strong)) { const l = el('label', 'chk'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !!f.rule; cb.onchange = () => { f.rule = cb.checked; }; l.append(cb, 'Запомнить как правило для этого контрагента'); box.append(l); }
         }
       }
@@ -7357,7 +7359,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.8';
+  const APP_VER = '2026-11-30.9';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

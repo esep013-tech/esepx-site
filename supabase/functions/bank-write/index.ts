@@ -1,6 +1,7 @@
 // Робот «Выписки банка»: запись ОДНОГО банковского документа в 1С по строке выписки (POST через OData).
 // verify_jwt выключен: доступ проверяется внутри — вошедший пользователь с правом записи (bank_can_write) либо служебный ключ сервера.
 // Вызов: { company_id, account, post, row: { n, date, dir, sum, bin, name, knp, purpose }, plan: { doc, op, name }, fill?: { cp_key, contract_key, cf_key, acc_key, doc_key, doc_type, own_key, rate, cur2, korr_shop } }
+// card — продажи Kaspi (эквайринг): ещё «Оплата от покупателя платёжной картой» на те же сумму, дату и время (по образцу последней такой)
 // korr_shop — продавец из «<продавец>. Оплата с Kaspi QR»: после оплаты Kaspi Bank — «Корректировка долга» (перенос задолженности на продавца)
 // own_key — второй свой счёт фирмы (перевод на другой счёт); rate — курс банка, cur2 — проданная валюта (покупка/продажа валюты через 1022, по ИТС).
 // doc_key/doc_type — к какому документу оплата: счёт на оплату (→ «Счёт на оплату» в расшифровке) или реализация/поступление (→ «Документ расчётов»)
@@ -78,6 +79,8 @@ Deno.serve(async (req) => {
     const op = String(plan.op || '').replace(/[^A-Za-zА-Яа-яЁё]/g, ''), bin = String(row.bin || '').replace(/\D/g, ''), n = String(row.n || '').trim().slice(0, 30);
     if (LATER.includes(op)) return j({ ok: false, code: 'later', error: 'Этот вид операции (зарплата, отчисления, налоги, исполнительные листы, их возвраты) робот пока не записывает — оформите в 1С' });
     const rate = Number(fill.rate) || 0;
+    // время операции из выписки (чч:мм[:сс]) — у документа оплаты и у оплаты картой; нет времени — 12:00:00, как раньше
+    const tmOp = (() => { const m = String(row.time || '').match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/); return m && Number(m[1]) < 24 ? m[1].padStart(2, '0') + ':' + m[2] + ':' + (m[3] || '00') : '12:00:00'; })();
     if (FX.includes(op) && !(rate > 0)) return j({ ok: false, code: 'bad', error: 'Укажите курс банка' });
 
     // 1) счёт фирмы
@@ -291,7 +294,7 @@ Deno.serve(async (req) => {
     if (op) doc['ВидОперации'] = op;
     if (acc['ВалютаДенежныхСредств_Key']) doc['ВалютаДокумента_Key'] = acc['ВалютаДенежныхСредств_Key'];
     if (FX.includes(op)) doc['КурсНаДатуПриобретенияРеализацииВалюты'] = rate;
-    Object.assign(doc, { Date: date + 'T12:00:00', Posted: false, DeletionMark: false, 'СуммаДокумента': sum, 'НомерВходящегоДокумента': n, 'ДатаВходящегоДокумента': date + 'T00:00:00', 'НазначениеПлатежа': String(row.purpose || '').slice(0, 1000), 'Комментарий': noteOf(), 'Оплачено': true, 'СчетОрганизации_Key': acc.Ref_Key });
+    Object.assign(doc, { Date: date + 'T' + tmOp, Posted: false, DeletionMark: false, 'СуммаДокумента': sum, 'НомерВходящегоДокумента': n, 'ДатаВходящегоДокумента': date + 'T00:00:00', 'НазначениеПлатежа': String(row.purpose || '').slice(0, 1000), 'Комментарий': noteOf(), 'Оплачено': true, 'СчетОрганизации_Key': acc.Ref_Key });
     doc['ДатаВыписки'] = date + 'T00:00:00'; for (const k of ['ДатаВалютирования', 'ДатаОплаты']) if (k in doc) doc[k] = date + 'T00:00:00';
     if (row.knp && has('КодНазначенияПлатежа')) doc['КодНазначенияПлатежа'] = String(row.knp).slice(0, 3);
     // строка расшифровки
@@ -440,7 +443,39 @@ Deno.serve(async (req) => {
         }
       } catch (e) { korrErr = String((e as Error).message ?? e); }
     }
-    return j({ ok: true, key, ot: S.set.replace('Document_', ''), type: S.name, number: String(r.Number || '').replace(/^0+/, ''), posted: !!r.Posted, sum: r['СуммаДокумента'], template: tpl ? String(tpl.Number || '').replace(/^0+/, '') : '', own_template: own, built, paid_for: paidFor, made, cp: cp.Description, cp_key: cp.Ref_Key, contract_key: contract, post_error: postErr, by: who, korr, korr_error: korrErr });
+    // 8) продажи Kaspi (эквайринг): «Оплата от покупателя платёжной картой» на ту же сумму, дату и время операции (решение Жанны 30.11.2026).
+    //    Только по образцу — последняя проведённая такая оплата с этим эквайрером: покупатель, договоры, вид оплаты, счета, статья — как в ней
+    let card: any = null, cardErr = '';
+    if (fill.card && op === 'ОплатаПокупателя' && S.dir === 'in') {
+      try {
+        const CS = 'Document_ОплатаОтПокупателяПлатежнойКартой', tm = tmOp;
+        const dc = await call(base, CS + '?$format=json&$select=Ref_Key,Number&$filter=' + q("Date ge datetime'" + date + "T00:00:00' and Date le datetime'" + date + "T23:59:59' and DeletionMark eq false and СуммаДокумента eq " + sum));
+        const dc0 = dc.status === 200 ? (dc.js.value || [])[0] : null;
+        if (dc0) card = { key: dc0.Ref_Key, number: String(dc0.Number || '').replace(/^0+/, ''), posted: true, made: ['уже была в 1С'] };
+        else {
+          const tq2 = (f2: string) => CS + '?$format=json&$top=1&$orderby=' + q('Date desc') + '&$filter=' + q("Posted eq true and DeletionMark eq false and ВидОперации eq 'ОплатаПокупателя'" + f2);
+          let t2 = await call(base, tq2(" and Эквайрер_Key eq guid'" + cp.Ref_Key + "'")); if (t2.status === 200 && !(t2.js.value || []).length) t2 = await call(base, tq2(''));
+          const tp2 = t2.status === 200 ? (t2.js.value || [])[0] : null;
+          if (!tp2) throw new Error('в 1С ещё нет ни одной проведённой «Оплаты от покупателя платёжной картой» — создайте первую вручную, следующие робот сделает по её образцу');
+          const cd2: any = {};
+          for (const [k2, v2] of Object.entries(tp2)) { if (k2.includes('@') || ['Ref_Key', 'DataVersion', 'Number', 'Posted', 'DeletionMark', 'Автор_Key', 'Ответственный_Key'].includes(k2)) continue; cd2[k2] = v2; }
+          const ln: any = { ...(((tp2['РасшифровкаПлатежа'] || [])[0]) || {}) }; delete ln.Ref_Key; Object.keys(ln).forEach((k2) => { if (k2.includes('@')) delete ln[k2]; });
+          const os2 = Number(ln['СуммаПлатежа']) || 0, ov2 = Number(ln['СуммаНДС']) || 0;
+          Object.assign(ln, { LineNumber: '1', 'СуммаПлатежа': sum, 'СуммаВзаиморасчетов': sum, 'СуммаНДС': os2 && ov2 ? Math.round(sum * ov2 / os2 * 100) / 100 : 0, 'Сделка': '', 'Сделка_Type': 'StandardODATA.Undefined', 'СчетНаОплату_Key': ZERO });
+          Object.assign(cd2, { Date: date + 'T' + tm, Posted: false, DeletionMark: false, 'СуммаДокумента': sum, 'ДокументОснование': '', 'ДокументОснование_Type': 'StandardODATA.Undefined', 'РасшифровкаПлатежа': [ln],
+            'Комментарий': (MADE + ': ' + String(row.purpose || '').replace(/\s+/g, ' ').trim() + ' (поступление на счёт — платёжный документ №' + String(r.Number || '').replace(/^0+/, '') + ')').slice(0, 300) });
+          if (doc['Автор_Key']) { cd2['Автор_Key'] = doc['Автор_Key']; cd2['Ответственный_Key'] = doc['Ответственный_Key']; }
+          const w3 = await call(base, CS + '?$format=json', 'POST', cd2);
+          if ((w3.status !== 201 && w3.status !== 200) || !w3.js?.Ref_Key) throw new Error('1С не приняла оплату платёжной картой: ' + (w3.err || 'ошибка ' + w3.status));
+          const ck = w3.js.Ref_Key; let cpe = '';
+          if (p.post) { const ps = await call(base, CS + "(guid'" + ck + "')/Post?PostingModeOperational=false", 'POST'); if (ps.status !== 200) cpe = ps.err || 'ошибка ' + ps.status; }
+          const gc = await call(base, CS + "(guid'" + ck + "')?$format=json&$select=Number,Posted");
+          card = { key: ck, number: String((gc.js || {}).Number || '').replace(/^0+/, ''), posted: !!(gc.js || {}).Posted, template: String(tp2.Number || '').replace(/^0+/, ''), post_error: cpe };
+          if (cpe) cardErr = 'оплата картой №' + card.number + ' создана, но не проведена: ' + cpe;
+        }
+      } catch (e) { cardErr = String((e as Error).message ?? e); }
+    }
+    return j({ ok: true, key, ot: S.set.replace('Document_', ''), type: S.name, number: String(r.Number || '').replace(/^0+/, ''), posted: !!r.Posted, sum: r['СуммаДокумента'], template: tpl ? String(tpl.Number || '').replace(/^0+/, '') : '', own_template: own, built, paid_for: paidFor, made, cp: cp.Description, cp_key: cp.Ref_Key, contract_key: contract, post_error: postErr, by: who, korr, korr_error: korrErr, card, card_error: cardErr });
   } catch (e) {
     return j({ ok: false, error: String((e as Error).message ?? e) }, 200);
   }

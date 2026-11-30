@@ -136,6 +136,37 @@ Deno.serve(async (req) => {
     const { data: f } = await sbSrv.from('companies').select('id,name,full_name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
     if (!USER || !PASS) return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
+    // счёт денег в документе — по правилу, а не из прошлого документа (решение Жанны 30.11.2026):
+    // «депозит» в назначении платежа — 1050, валютный счёт фирмы — 1040, иначе 1030
+    const chC: Record<string, string> = {};
+    const chK = async (b0: string, code: string) => { if (code in chC) return chC[code]; const c = await call(b0, 'ChartOfAccounts_Типовой?$format=json&$select=Ref_Key&$filter=' + q("Code eq '" + code + "'")); return (chC[code] = c.status === 200 ? String(((c.js.value || [])[0] || {}).Ref_Key || '') : ''); };
+    const moneyAcc = async (b0: string, bankAcc: any, purpose: string) => {
+      if (/депозит/i.test(String(purpose || ''))) { const d = await chK(b0, '1050'); if (d) return d; }
+      const cur = guid(bankAcc && bankAcc['ВалютаДенежныхСредств_Key']);
+      if (cur) { const c = await call(b0, "Catalog_Валюты(guid'" + cur + "')?$format=json&$select=Code"); const code = c.status === 200 ? String(c.js.Code || '').trim() : '';
+        if (code && code !== '398') { const v = await chK(b0, '1040'); if (v) return v; } }
+      return await chK(b0, '1030');
+    };
+    // исправить счёт денег в уже записанных документах (по просьбе пользователя): ставим по правилу и перепроводим проведённые
+    if (p.action === 'fix_money') {
+      const b0 = f.onec_url as string, out: any[] = [];
+      for (const d0 of (Array.isArray(p.docs) ? p.docs : []).slice(0, 20)) {
+        const set = (SETS[String(d0 && d0.doc)] || {}).set, k = guid(d0 && d0.key);
+        if (!set || !k) { out.push({ key: d0 && d0.key, ok: false, error: 'не указан документ' }); continue; }
+        const g = await call(b0, set + "(guid'" + k + "')?$format=json&$select=Number,Posted,DeletionMark,СчетБанк_Key,СчетОрганизации_Key,НазначениеПлатежа");
+        if (g.status !== 200 || !g.js) { out.push({ key: k, ok: false, error: g.err || 'ошибка ' + g.status }); continue; }
+        const nmb = String(g.js.Number || '').replace(/^0+/, '');
+        const ba = await call(b0, "Catalog_БанковскиеСчета(guid'" + g.js['СчетОрганизации_Key'] + "')?$format=json&$select=Ref_Key,ВалютаДенежныхСредств_Key");
+        const want = await moneyAcc(b0, ba.status === 200 ? ba.js : {}, g.js['НазначениеПлатежа']);
+        if (!want || want === g.js['СчетБанк_Key']) { out.push({ number: nmb, ok: true, changed: false }); continue; }
+        const w = await call(b0, set + "(guid'" + k + "')?$format=json", 'PATCH', { 'СчетБанк_Key': want });
+        if (w.status !== 200 && w.status !== 204) { out.push({ number: nmb, ok: false, error: w.err || 'ошибка ' + w.status }); continue; }
+        let pe = '';
+        if (g.js.Posted && !g.js.DeletionMark) { const ps = await call(b0, set + "(guid'" + k + "')/Post?PostingModeOperational=false", 'POST'); if (ps.status !== 200) pe = ps.err || 'ошибка ' + ps.status; }
+        out.push({ number: nmb, ok: !pe, changed: true, error: pe });
+      }
+      return j({ ok: true, docs: out, by: who });
+    }
     const base = f.onec_url as string, S = SETS[String(plan.doc || '')], sum = Math.round(Number(row.sum) * 100) / 100, date = String(row.date || ''), account = String(p.account || '').toUpperCase();
     const C = CASH[String(plan.doc || '')];
     const XFER = String(plan.op || '') === 'ПереводНаДругойСчет';
@@ -201,7 +232,7 @@ Deno.serve(async (req) => {
         const h0 = await call(base, PS + '?$format=json&$top=1&$orderby=' + q('Date desc') + '&$filter=' + q("Posted eq true and DeletionMark eq false and СчетОрганизации_Key eq guid'" + from.Ref_Key + "'"));
         const h = h0.status === 200 ? (h0.js.value || [])[0] || {} : {}, a1030 = await (async () => { const c = await call(base, 'ChartOfAccounts_Типовой?$format=json&$select=Ref_Key&$filter=' + q("Code eq '1030'")); return c.status === 200 ? String(((c.js.value || [])[0] || {}).Ref_Key || '') : ''; })();
         if (!a1030) return j({ ok: false, code: 'no_acc', error: 'В плане счетов 1С не найден счёт 1030' });
-        Object.assign(cd, { 'Организация_Key': from.Owner, 'ВалютаДокумента_Key': from['ВалютаДенежныхСредств_Key'], 'УчитыватьКПН': h['УчитыватьКПН'] !== false, 'СчетБанк_Key': h['СчетБанк_Key'] || a1030, 'СчетУчетаРасчетовСКонтрагентомБУ_Key': a1030, 'РННПлательщика': String(f.bin || ''), 'ТекстПлательщика': String(f.full_name || f.name || '').slice(0, 200) });
+        Object.assign(cd, { 'Организация_Key': from.Owner, 'ВалютаДокумента_Key': from['ВалютаДенежныхСредств_Key'], 'УчитыватьКПН': h['УчитыватьКПН'] !== false, 'СчетБанк_Key': await moneyAcc(base, from, row.purpose) || a1030, 'СчетУчетаРасчетовСКонтрагентомБУ_Key': a1030, 'РННПлательщика': String(f.bin || ''), 'ТекстПлательщика': String(f.full_name || f.name || '').slice(0, 200) });
         if (h['ВидУчетаНУ_Key']) cd['ВидУчетаНУ_Key'] = h['ВидУчетаНУ_Key'];
         cd['РасшифровкаПлатежа'] = [{ 'Сделка': '', 'Сделка_Type': 'StandardODATA.Undefined', 'КурсВзаиморасчетов': 1, 'КратностьВзаиморасчетов': '1', 'СчетУчетаРасчетовСКонтрагентомБУ_Key': a1030, 'СтатьяДвиженияДенежныхСредств_Key': ZR }];
         built0 = true;
@@ -218,6 +249,7 @@ Deno.serve(async (req) => {
       { const u = await call(base, 'Catalog_Пользователи?$format=json&$select=Ref_Key,Description,DeletionMark&$filter=' + q("substringof('Робот', Description) eq true and DeletionMark eq false"));
         const rb = u.status === 200 ? (u.js.value || []).find((x: any) => /^робот/i.test(String(x.Description || '').trim())) || (u.js.value || [])[0] : null;
         if (rb) { cd['Автор_Key'] = rb.Ref_Key; cd['Ответственный_Key'] = rb.Ref_Key; } }
+      { const mk = await moneyAcc(base, from, row.purpose); if (mk) cd['СчетБанк_Key'] = mk; }
       const w = await call(base, PS + '?$format=json', 'POST', cd);
       if (w.status !== 201 && w.status !== 200) return j({ ok: false, code: 'write', error: '1С не приняла перевод: ' + (w.err || 'ошибка ' + w.status) });
       const key = w.js && w.js.Ref_Key; if (!key) return j({ ok: false, code: 'write', error: '1С не вернула ссылку на документ' });
@@ -356,19 +388,8 @@ Deno.serve(async (req) => {
       if (S.dir === 'out') { doc['РННПлательщика'] = String(f.bin || ''); doc['ТекстПлательщика'] = hdrSame && h['ТекстПлательщика'] ? h['ТекстПлательщика'] : String(f.full_name || f.name || '').slice(0, 200); }
       if (has('ДатаВалютирования')) doc['ДатаВалютирования'] = date + 'T00:00:00';
     }
-    // счёт денег (1030 и т. п.) — по этому банковскому счёту фирмы, а не из образца с другого счёта: образец по сберегательному счёту
-    // давал 1050, и поступления выпадали из ОСВ по 1030 (ошибка 30.11.2026)
-    if (tpl && tpl['СчетОрганизации_Key'] !== acc.Ref_Key) {
-      let sbk = '';
-      for (const set of [S.set, (SETS[SIB[String(plan.doc)]] || {}).set, SETS.ppi.set, SETS.ppo.set, SETS.poi.set, SETS.poo.set]) {
-        if (!set) continue;
-        const h = await call(base, set + '?$format=json&$top=1&$select=СчетБанк_Key&$orderby=' + q('Date desc') + '&$filter=' + q("Posted eq true and DeletionMark eq false and СчетОрганизации_Key eq guid'" + acc.Ref_Key + "'"));
-        const v = h.status === 200 ? String(((h.js.value || [])[0] || {})['СчетБанк_Key'] || '') : '';
-        if (guid(v) && v !== ZERO) { sbk = v; break; }
-      }
-      doc['СчетБанк_Key'] = sbk || await chart('1030');
-      if (!doc['СчетБанк_Key']) return j({ ok: false, code: 'no_acc', error: 'В плане счетов 1С не найден счёт 1030' });
-    }
+    // счёт денег — по правилу (moneyAcc), не из образца: образец со сберегательного счёта давал 1050 (решение Жанны 30.11.2026)
+    { const mk = await moneyAcc(base, acc, String(row.purpose || '')); if (!mk) return j({ ok: false, code: 'no_acc', error: 'В плане счетов 1С не найден счёт 1030' }); doc['СчетБанк_Key'] = mk; }
     const noteOf = () => [lkNote, MADE, ...made, plan.name ? 'правило: ' + String(plan.name).slice(0, 80) : '', built ? 'прошлого такого документа в 1С не было — документ собран роботом, проверьте счета учёта' : own ? '' : 'счета учёта взяты из другого такого же документа — проверьте', p.note ? String(p.note).slice(0, 150) : ''].filter(Boolean).join('; ');
     doc['Контрагент_Key'] = cp.Ref_Key; doc['СчетКонтрагента_Key'] = own && tpl && tpl['СчетКонтрагента_Key'] ? tpl['СчетКонтрагента_Key'] : ZERO;
     // счёт контрагента — по ИИК из выписки: есть у контрагента в 1С — ставим; нет — заводим, если банк с таким БИК есть в справочнике

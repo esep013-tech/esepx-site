@@ -53,7 +53,8 @@ Deno.serve(async (req) => {
     const p = await req.json().catch(() => ({} as any));
     const id = String(p.company_id || ''), account = String(p.account || '').toUpperCase().trim(), from = String(p.from || ''), to = String(p.to || '');
     if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
-    if (!/^[A-Z0-9]{10,34}$/.test(account)) return j({ ok: false, error: 'Не указан номер счёта' }, 400);
+    const osv = p.action === 'osv';   // ОСВ по счёту 1030 за месяц — для печати из кабинета
+    if (!osv && !/^[A-Z0-9]{10,34}$/.test(account)) return j({ ok: false, error: 'Не указан номер счёта' }, 400);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return j({ ok: false, error: 'Не указан период выписки' }, 400);
     if (Date.parse(to) - Date.parse(from) > 400 * 86400e3) return j({ ok: false, error: 'Период выписки больше года — загрузите выписку по частям' }, 400);
     // кто спрашивает: пользователь кабинета (RLS: фирму видит только её участник или администратор) либо сам сервер по служебному ключу (проверки)
@@ -73,6 +74,24 @@ Deno.serve(async (req) => {
     if (!f.onec_url) return j({ ok: false, code: 'no_1c', error: 'В профиле фирмы не указан адрес 1С — сверить выписку с 1С нельзя' });
     if (!USER || !PASS) return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
     const base = f.onec_url as string;
+    if (osv) {
+      const ch = await odata(base, "ChartOfAccounts_Типовой?$format=json&$select=Ref_Key,Code,Description&$filter=" + encodeURIComponent("Code eq '1030'"));
+      const a30 = ch[0]; if (!a30) return j({ ok: false, error: 'В плане счетов 1С нет счёта 1030' });
+      const fa = encodeURIComponent("Account_Key eq guid'" + a30.Ref_Key + "'"), bq = (d: string) => "AccountingRegister_Типовой/Balance(Period=datetime'" + d + "T00:00:00')?$format=json&$select=ExtDimension1,СуммаBalance&$filter=" + fa;
+      const [o0, o1, tu, bl] = await Promise.all([odata(base, bq(from)), odata(base, bq(nextDay(to))),
+        odata(base, "AccountingRegister_Типовой/Turnovers(StartPeriod=datetime'" + from + "T00:00:00',EndPeriod=datetime'" + to + "T23:59:59')?$format=json&$select=ExtDimension1,СуммаTurnoverDr,СуммаTurnoverCr&$filter=" + fa),
+        soft(odata(base, 'Catalog_БанковскиеСчета?$format=json&$select=Ref_Key,Description,НомерСчета'))]);
+      const by: Record<string, { b0: number; dr: number; cr: number; b1: number }> = {}, at = (k: string) => by[k || ''] || (by[k || ''] = { b0: 0, dr: 0, cr: 0, b1: 0 });
+      o0.forEach((x: any) => { at(x.ExtDimension1).b0 += Number(x['СуммаBalance'] || 0); });
+      o1.forEach((x: any) => { at(x.ExtDimension1).b1 += Number(x['СуммаBalance'] || 0); });
+      tu.forEach((x: any) => { const a = at(x.ExtDimension1); a.dr += Number(x['СуммаTurnoverDr'] || 0); a.cr += Number(x['СуммаTurnoverCr'] || 0); });
+      const nm: Record<string, any> = {}; (bl || []).forEach((x: any) => { nm[x.Ref_Key] = x; });
+      const tot = { b0: 0, dr: 0, cr: 0, b1: 0 };
+      const rows = Object.entries(by).map(([k, v]) => { const c = nm[k] || {}; (['b0', 'dr', 'cr', 'b1'] as const).forEach((q) => { v[q] = r2(v[q]); tot[q] = r2(tot[q] + v[q]); });
+        return { name: String(c.Description || '').trim() || String(c['НомерСчета'] || '').trim() || (k && k !== ZERO ? 'счёт ' + k.slice(0, 8) : 'без банковского счёта'), iik: String(c['НомерСчета'] || '').replace(/\s/g, ''), ...v }; })
+        .filter((x) => x.b0 || x.dr || x.cr || x.b1).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+      return j({ ok: true, code: String(a30.Code || '1030').trim(), name: a30.Description || '', from, to, rows, tot });
+    }
 
     // 1) банковский счёт фирмы в 1С
     const accs = await odata(base, "Catalog_БанковскиеСчета?$format=json&$select=Ref_Key,Description,Owner,Owner_Type,DeletionMark,НомерСчета&$filter=" + encodeURIComponent("НомерСчета eq '" + account + "'"));
@@ -115,6 +134,17 @@ Deno.serve(async (req) => {
           : l['Сделка'] && /Document_/.test(String(l['Сделка_Type'] || '')) ? [l['Сделка'], String(l['Сделка_Type']).replace('StandardODATA.Document_', '')] : null).filter(Boolean)[0]) || null };
       docs.push(o); docBy[o.key] = o;
     }));
+    // неоплаченные исходящие платёжки (робот «Счета от поставщиков» создаёт их без «Оплачено») — за 60 дней до конца выписки;
+    // при разноске выписки робот находит такую платёжку и отмечает её оплаченной (решение Жанны 30.11.2026)
+    { const d60 = new Date(Date.parse(to) - 60 * 864e5).toISOString().slice(0, 10);
+      const up = await soft(odata(base, 'Document_ПлатежноеПоручениеИсходящее?$format=json&$select=Ref_Key,Number,Date,Posted,СуммаДокумента,НазначениеПлатежа,Контрагент_Key,НомерВходящегоДокумента,РасшифровкаПлатежа&$filter='
+        + encodeURIComponent("Оплачено eq false and DeletionMark eq false and СчетОрганизации_Key eq guid'" + k + "' and Date ge datetime'" + d60 + "T00:00:00' and Date le datetime'" + to + "T23:59:59'")));
+      (up || []).forEach((d: any) => { const o = docBy[d.Ref_Key];
+        if (o) { o.unpaid = true; return; }
+        const n = { code: 'ppo', type: DOCS.ppo ? DOCS.ppo.name : 'Платёжное поручение исходящее', ot: 'ПлатежноеПоручениеИсходящее', dir: 'out', key: d.Ref_Key, number: String(d.Number || '').replace(/^0+/, ''), date: String(d.Date || '').slice(0, 10), posted: !!d.Posted, sum: Number(d['СуммаДокумента'] || 0),
+          in_no: String(d['НомерВходящегоДокумента'] || '').trim(), in_date: '', op: 'ОплатаПоставщику', purpose: String(d['НазначениеПлатежа'] || '').replace(/\s+/g, ' ').trim().slice(0, 300), cp: d['Контрагент_Key'] || '', unpaid: true,
+          _b: ((d['РасшифровкаПлатежа'] || []).map((l: any) => l['СчетНаОплату_Key'] && l['СчетНаОплату_Key'] !== ZERO ? [l['СчетНаОплату_Key'], 'СчетНаОплатуПоставщика'] : null).filter(Boolean)[0]) || null };
+        docs.push(n); docBy[n.key] = n; }); }
     // движения: один документ + направление = одна сумма (зарплатные платёжки дают много проводок)
     const mv: Record<string, any> = {};
     (recs || []).forEach((x: any) => {

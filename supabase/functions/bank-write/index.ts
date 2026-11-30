@@ -153,6 +153,32 @@ Deno.serve(async (req) => {
     if (a.status !== 200) return j({ ok: false, error: '1С: ' + (a.err || 'ошибка ' + a.status) });
     const acc = (a.js.value || []).find((x: any) => /Организации/.test(x.Owner_Type || '') && !x.DeletionMark);
     if (!acc) return j({ ok: false, code: 'no_acc', error: 'В 1С нет банковского счёта ' + account });
+    // готовая неоплаченная исходящая платёжка (создана роботом «Счета от поставщиков» без «Оплачено»): новую не создаём —
+    // отмечаем «Оплачено», дата и время оплаты, номер и дата по банку — из выписки (решение Жанны 30.11.2026)
+    if (guid(fill.pay_key)) {
+      const PS = SETS.ppo.set, pk = guid(fill.pay_key);
+      const g0 = await call(base, PS + "(guid'" + pk + "')?$format=json&$select=Ref_Key,Number,Posted,DeletionMark,Оплачено,СуммаДокумента,СчетОрганизации_Key,Контрагент_Key,ДатаВыписки,ДатаВалютирования");
+      if (g0.status !== 200 || !g0.js) return j({ ok: false, error: '1С: платёжка не найдена — ' + (g0.err || 'ошибка ' + g0.status) });
+      const pd = g0.js, pn = String(pd.Number || '').replace(/^0+/, '');
+      if (pd.DeletionMark) return j({ ok: false, code: 'bad', error: 'Платёжка №' + pn + ' помечена на удаление' });
+      if (pd['Оплачено']) return j({ ok: false, code: 'dup', key: pk, error: 'Платёжка №' + pn + ' уже отмечена оплаченной' });
+      if (pd['СчетОрганизации_Key'] !== acc.Ref_Key || Math.abs(Number(pd['СуммаДокумента'] || 0) - sum) > 0.005) return j({ ok: false, code: 'bad', error: 'Платёжка №' + pn + ' не совпадает с выпиской по счёту или сумме' });
+      if (bin.length === 12 && guid(pd['Контрагент_Key'])) {
+        const c = await call(base, "Catalog_Контрагенты(guid'" + pd['Контрагент_Key'] + "')?$format=json&$select=ИдентификационныйКодЛичности");
+        const cb = c.status === 200 ? String(c.js['ИдентификационныйКодЛичности'] || '').replace(/\D/g, '') : '';
+        if (cb && cb !== bin) return j({ ok: false, code: 'bad', error: 'Получатель в платёжке №' + pn + ' другой (БИН ' + cb + '), чем в выписке' });
+      }
+      const patch: any = { 'Оплачено': true, 'ДатаВыписки': date + 'T' + tmOp, 'ДатаВходящегоДокумента': date + 'T00:00:00' };
+      if ('ДатаВалютирования' in pd) patch['ДатаВалютирования'] = date + 'T00:00:00';
+      if (n) patch['НомерВходящегоДокумента'] = n;
+      const w = await call(base, PS + "(guid'" + pk + "')?$format=json", 'PATCH', patch);
+      if (w.status !== 200 && w.status !== 204) return j({ ok: false, code: 'write', error: '1С не приняла отметку «Оплачено»: ' + (w.err || 'ошибка ' + w.status) });
+      let postErr = '';
+      if (p.post || pd.Posted) { const ps = await call(base, PS + "(guid'" + pk + "')/Post?PostingModeOperational=false", 'POST'); if (ps.status !== 200) postErr = ps.err || 'ошибка ' + ps.status; }
+      const g = await call(base, PS + "(guid'" + pk + "')?$format=json&$select=Ref_Key,Number,Posted,СуммаДокумента"), r = g.js || {};
+      return j({ ok: true, key: pk, ot: 'ПлатежноеПоручениеИсходящее', type: 'Платёжное поручение исходящее (отмечено «Оплачено»)', number: pn, posted: !!r.Posted, sum: r['СуммаДокумента'], template: '', own_template: false, built: false, paid_for: '', paid: true,
+        made: ['в платёжке №' + pn + ' отмечено «Оплачено» ' + date.split('-').reverse().join('.') + ' ' + tmOp.slice(0, 5) + (n ? ', номер по банку ' + n : '')], cp: '', cp_key: pd['Контрагент_Key'] || '', contract_key: '', post_error: postErr, by: who });
+    }
     // перевод между своими счетами фирмы: исходящее поручение «Перевод на другой счёт» со счёта-отправителя на счёт-получатель, без контрагента (как в базах фирм и по ИТС)
     if (XFER) {
       const ok0 = guid(fill.own_key); if (!ok0 || ok0 === acc.Ref_Key) return j({ ok: false, code: 'bad', error: 'Не выбран второй счёт фирмы' });

@@ -1062,10 +1062,9 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div id="robots-msg" class="msg" hidden></div>
       <div id="firm-bank" class="stack" hidden>
         <div class="card stack" id="bank-card" style="gap:10px">
-          <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>Выписки банка</b><span class="tchip">сверка с 1С</span><a id="bank-1c" class="btn ghost small" style="margin-left:auto" hidden>Открыть 1С ↗</a><button type="button" class="btn ghost small" id="bank-tog" style=";font-size:13px;padding:4px 8px">Подробнее ▾</button></div>
+          <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>Выписки банка</b><span class="tchip">сверка с 1С</span><a id="bank-osv" class="btn ghost small" style="margin-left:auto" hidden title="Открыть в 1С отчёт «Оборотно-сальдовая ведомость по счёту» — 1С подставит счёт и период, с которыми вы формировали его в прошлый раз">ОСВ по 1030 в 1С ↗</a><a id="bank-1c" class="btn ghost small" hidden>Открыть 1С ↗</a><button type="button" class="btn ghost small" id="bank-tog" style=";font-size:13px;padding:4px 8px">Подробнее ▾</button></div>
           <div class="bk-upto" id="bank-upto" hidden></div>
           <div class="small muted">Загрузите выписку из банк-клиента — кабинет проверит сальдо и покажет, какие платежи уже есть в 1С, а каких нет.</div>
-          <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><span class="small">Оборотно-сальдовая ведомость по счёту 1030 за</span><input type="month" id="bank-osv-m" style="width:auto"><button type="button" class="btn ghost small" id="bank-osv-b" title="Остатки и обороты по банковским счетам фирмы за месяц — из 1С, на печать">🖨 ОСВ по 1030</button><span class="small" id="bank-osv-msg"></span></div>
           <div id="bank-more" class="stack" style="gap:10px" hidden>
             <div class="small muted">Лучше всего загружать <b>формат 1С (txt)</b>: в нём самые подробные сведения. Подойдут также Excel и PDF Kaspi, PDF Народного банка и Банка ЦентрКредит.</div>
             <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
@@ -3636,41 +3635,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   let bankOpen = false, bankDir = '', bankNote = false, bankQ = '';
   const bankSet = (o) => { bankOpen = o; $('bank-more').hidden = !o; $('bank-out').hidden = !o; $('bank-tog').textContent = o ? 'Свернуть ▴' : 'Открыть →'; };
-  // ОСВ по счёту 1030 за месяц: остатки и обороты по каждому банковскому счёту фирмы — из 1С, сразу на печать (просьба Жанны 30.11.2026)
-  $('bank-osv-b').onclick = () => bankOsv();
-  async function bankOsv() {
-    const b = $('bank-osv-b'), out = $('bank-osv-msg'), firm = currentFirm, mi = $('bank-osv-m');
-    if (!mi.value) { const t = new Date(); mi.value = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0'); }
-    const [y, m] = mi.value.split('-').map(Number), from = mi.value + '-01', to = mi.value + '-' + String(new Date(y, m, 0).getDate()).padStart(2, '0');
-    b.disabled = true; out.className = 'small muted'; out.textContent = 'Беру данные из 1С…';
-    let data = null, err = '';
-    try { const x = await sb.functions.invoke('bank-1c', { body: { action: 'osv', company_id: firm.id, from, to } }); data = x.data; if (x.error) err = errText(x.error); } catch (e) { err = (e && e.message) || 'нет связи'; }
-    b.disabled = false;
-    if (!data || !data.ok) { out.className = 'small err-text'; out.textContent = (data && data.error) || err || '1С не ответила'; return; }
-    out.textContent = ''; bankOsvPrint(data, firm.name, mi.value);
-  }
-  function bankOsvPrint(d, firmName, ym) {
-    const M = (v) => v ? Number(v).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '', D = (x) => String(x || '').slice(0, 10).split('-').reverse().join('.');
-    const mon = new Date(ym + '-15').toLocaleString('ru-RU', { month: 'long', year: 'numeric' });
-    const row = (name, sub, x, cls) => '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + esc(name) + (sub ? '<div class="g">' + esc(sub) + '</div>' : '') + '</td><td class="s">' + M(x.b0 > 0 ? x.b0 : 0) + '</td><td class="s">' + M(x.b0 < 0 ? -x.b0 : 0) + '</td><td class="s">' + M(x.dr) + '</td><td class="s">' + M(x.cr) + '</td><td class="s">' + M(x.b1 > 0 ? x.b1 : 0) + '</td><td class="s">' + M(x.b1 < 0 ? -x.b1 : 0) + '</td></tr>';
-    const body = (d.rows || []).map((x) => row(x.name, x.iik && x.iik !== x.name ? x.iik : '', x)).join('') + row('Итого', '', d.tot, 'tot');
-    const w = printFrame(); w.document.open();
-    w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>ОСВ по счёту ' + esc(d.code) + ' — ' + esc(firmName) + ' ' + esc(mon) + '</title><style>'
-      + '@page{size:A4 landscape;margin:10mm 9mm}body{font-family:Segoe UI,Arial,sans-serif;font-size:9pt;color:#222;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}h1{font-size:15pt;margin:0}.sub{color:#555;margin:2px 0 10px}'
-      + 'table{width:100%;border-collapse:collapse;table-layout:fixed}th{background:#f1f1f1;text-align:left;padding:4px 6px;border:1px solid #ccc;font-weight:600;font-size:8.5pt}td{padding:4px 6px;border:1px solid #ddd;vertical-align:top;text-align:left;word-wrap:break-word}'
-      + '.s{white-space:nowrap;font-variant-numeric:tabular-nums}.g{color:#777;font-size:8pt}tr.tot td{font-weight:700;background:#f7f7f7}tr{page-break-inside:avoid}thead{display:table-header-group}.foot{color:#888;font-size:8pt;margin-top:10px}</style></head><body>' + LOGO_HTML
-      + '<h1>' + esc(firmName) + '</h1><div class="sub">Оборотно-сальдовая ведомость по счёту ' + esc(d.code) + ' «' + esc(d.name || '') + '» за ' + esc(mon) + ' (' + D(d.from) + ' – ' + D(d.to) + '), KZT</div>'
-      + '<table><colgroup><col style="width:28%"><col><col><col><col><col><col></colgroup><thead><tr><th rowspan="2">Банковский счёт</th><th colspan="2">Сальдо на начало периода</th><th colspan="2">Обороты за период</th><th colspan="2">Сальдо на конец периода</th></tr>'
-      + '<tr><th>Дебет</th><th>Кредит</th><th>Дебет</th><th>Кредит</th><th>Дебет</th><th>Кредит</th></tr></thead><tbody>' + body + '</tbody></table>'
-      + ((d.rows || []).length ? '' : '<div class="sub" style="margin-top:8px">За этот месяц по счёту ' + esc(d.code) + ' в 1С нет ни остатков, ни оборотов.</div>')
-      + '<div class="foot">Данные 1С на ' + new Date().toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) + ' · сформировано в кабинете ESEP.</div>'
-      + '<script>setTimeout(function(){print();setTimeout(function(){var f=parent.document.getElementById("print-frame");if(f)f.remove()},500)},400)<\/script></body></html>');
-    w.document.close();
-  }
   $('bank-tog').onclick = () => { if (!$('v-firm').classList.contains('bank-page')) { location.hash = '#f-' + currentFirm.id + '/bank'; return; } bankSet(!bankOpen); };
   function renderBank(open) {
     if (!bankOn()) return;
     if (bankFirmId !== currentFirm.id) { bankFirmId = currentFirm.id; bankSt = null; bank1c = null; bankFilter = 'all'; bankDir = ''; bankNote = false; bankQ = ''; $('bank-fname').textContent = ''; msg($('bank-msg'), '', 'ok'); if (!open) bankSet(false); }
+    // ОСВ по счёту 1030 — сам отчёт 1С (просьба Жанны 30.11.2026); счёт и период ссылкой не передаются — 1С берёт настройки прошлого формирования
+    { const h = onecHref('@Отчет.ОборотноСальдоваяВедомостьПоСчету'), a = $('bank-osv'); a.hidden = !h; if (h) { a.href = h.href; if (h.app) a.removeAttribute('target'); else { a.target = '_blank'; a.rel = 'noopener'; } } }
     { const h = onecHref(null), a = $('bank-1c'); a.hidden = !h; if (h) { a.href = h.href; if (h.app) a.removeAttribute('target'); else { a.target = '_blank'; a.rel = 'noopener'; } a.title = h.app ? 'Открыть базу 1С этой фирмы в программе на этом компьютере' : 'Открыть базу 1С этой фирмы в новой вкладке'; } }
     bankLoadCfg();
     if (open) bankSet(true);
@@ -4798,7 +4768,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // от самых ранних к самым поздним (решение Жанны 30.11.2026): в этом же порядке строки и записываются в 1С
       { const R = st.rows || [], k = (r) => (r.date || '') + ' ' + String(r.time || '').replace(/^(\d):/, '0$1:'), desc = R.length > 1 && k(R[0]) > k(R[R.length - 1]);
         R.forEach((r, i) => { r._i = desc ? -i : i; }); R.sort((a, b) => k(a).localeCompare(k(b)) || a._i - b._i); }
-      bankSt = st; msg($('bank-msg'), '', 'ok'); if (st.to) $('bank-osv-m').value = String(st.to).slice(0, 7);
+      bankSt = st; msg($('bank-msg'), '', 'ok');
       // выписка должна быть этой фирмы: сверяем БИН/ИИН из файла с профилем
       const fb = String(currentFirm.bin || '').replace(/\D/g, '');
       st.wrongFirm = !!(st.ownerBin && fb && st.ownerBin !== fb);
@@ -7462,7 +7432,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.25';
+  const APP_VER = '2026-11-30.26';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

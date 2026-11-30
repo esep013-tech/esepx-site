@@ -356,6 +356,19 @@ Deno.serve(async (req) => {
       if (S.dir === 'out') { doc['РННПлательщика'] = String(f.bin || ''); doc['ТекстПлательщика'] = hdrSame && h['ТекстПлательщика'] ? h['ТекстПлательщика'] : String(f.full_name || f.name || '').slice(0, 200); }
       if (has('ДатаВалютирования')) doc['ДатаВалютирования'] = date + 'T00:00:00';
     }
+    // счёт денег (1030 и т. п.) — по этому банковскому счёту фирмы, а не из образца с другого счёта: образец по сберегательному счёту
+    // давал 1050, и поступления выпадали из ОСВ по 1030 (ошибка 30.11.2026)
+    if (tpl && tpl['СчетОрганизации_Key'] !== acc.Ref_Key) {
+      let sbk = '';
+      for (const set of [S.set, (SETS[SIB[String(plan.doc)]] || {}).set, SETS.ppi.set, SETS.ppo.set, SETS.poi.set, SETS.poo.set]) {
+        if (!set) continue;
+        const h = await call(base, set + '?$format=json&$top=1&$select=СчетБанк_Key&$orderby=' + q('Date desc') + '&$filter=' + q("Posted eq true and DeletionMark eq false and СчетОрганизации_Key eq guid'" + acc.Ref_Key + "'"));
+        const v = h.status === 200 ? String(((h.js.value || [])[0] || {})['СчетБанк_Key'] || '') : '';
+        if (guid(v) && v !== ZERO) { sbk = v; break; }
+      }
+      doc['СчетБанк_Key'] = sbk || await chart('1030');
+      if (!doc['СчетБанк_Key']) return j({ ok: false, code: 'no_acc', error: 'В плане счетов 1С не найден счёт 1030' });
+    }
     const noteOf = () => [lkNote, MADE, ...made, plan.name ? 'правило: ' + String(plan.name).slice(0, 80) : '', built ? 'прошлого такого документа в 1С не было — документ собран роботом, проверьте счета учёта' : own ? '' : 'счета учёта взяты из другого такого же документа — проверьте', p.note ? String(p.note).slice(0, 150) : ''].filter(Boolean).join('; ');
     doc['Контрагент_Key'] = cp.Ref_Key; doc['СчетКонтрагента_Key'] = own && tpl && tpl['СчетКонтрагента_Key'] ? tpl['СчетКонтрагента_Key'] : ZERO;
     // счёт контрагента — по ИИК из выписки: есть у контрагента в 1С — ставим; нет — заводим, если банк с таким БИК есть в справочнике

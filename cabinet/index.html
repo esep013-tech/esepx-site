@@ -880,7 +880,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div class="card stack" id="akh-card" hidden>
       <b>Акты сверки</b>
       <span class="small muted">сверка с 1С: расхождения обведены, печать с замечаниями</span>
-      <label class="btn small" style="cursor:pointer;width:max-content;justify-self:start;align-self:flex-start">Загрузить акт<input type="file" id="akh-file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls" hidden></label>
+      <label class="btn small" style="cursor:pointer;width:max-content;justify-self:start;align-self:flex-start">Загрузить акт сверки<input type="file" id="akh-file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls" hidden></label>
       <div class="bkh-drop small muted">или перетащите файл сюда (PDF, скан, фото, Excel)</div>
       <div id="akh-msg" class="msg" hidden></div>
     </div>
@@ -1095,7 +1095,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div id="firm-akt" class="stack" hidden>
         <div class="card stack" id="akt-card" style="gap:10px">
           <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>Акты сверки</b><span class="tchip">сверка с 1С</span>
-            <label class="btn small" style="cursor:pointer;margin-left:auto">Загрузить акт<input type="file" id="akt-file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls" hidden></label></div>
+            <label class="btn small" style="cursor:pointer;margin-left:auto">Загрузить акт сверки<input type="file" id="akt-file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls" hidden></label></div>
           <div class="small muted">Акт сверки от контрагента → сверка с данными 1С: что не сходится — обведено красным, отличающиеся цифры подчёркнуты; печать с замечаниями. Подойдёт PDF, скан, фото или Excel.</div>
           <div class="bkh-drop small muted">или перетащите файл акта сюда</div>
           <div class="tiny muted">Файл читается и распознаётся на вашем компьютере и никуда не отправляется; из 1С берутся только проводки по этому контрагенту. После работы всё стирается.</div>
@@ -3618,7 +3618,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
 
   // ---------- «Выписки банка»: файл читается на компьютере пользователя (cabinet/bank.js), с 1С сверяет функция bank-1c (только чтение)
-  const bankOn = () => isAdmin;   // пока идёт настройка — раздел видит только администратор ESEP
+  const bankOn = () => true;   // «Выписки банка» и «Акты сверки» видят все пользователи (решение Жанны 30.11.2026); запись в 1С — по правам фирмы (bank_can_write)
   let myFeat = [];                  // разделы, открытые этому пользователю отдельно (user_features): 'inv' — «Счета от поставщиков»
   const invOn = () => isAdmin || myFeat.includes('inv');
   let bankSt = null, bank1c = null, bankFilter = 'all', bankFirmId = null;
@@ -7282,7 +7282,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.1';
+  const APP_VER = '2026-11-30.2';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -4409,13 +4409,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // PDF из формы: html2pdf загружается внутри отдельного окна-рамки, чтобы стили кабинета не смешивались с формой
   const PDF_LIB = 'https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.2/dist/html2pdf.bundle.min.js';
   async function docPdf(d) {
-    const box = el('iframe'); box.style.cssText = 'position:fixed;left:-10000px;top:0;width:718px;height:1060px;border:0'; document.body.append(box);
+    const L = !!d.landscape, W = L ? 1060 : 718;   // альбомный лист — для широких таблиц (реквизиты)
+    const box = el('iframe'); box.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + W + 'px;height:' + (L ? 718 : 1060) + 'px;border:0'; document.body.append(box);
     try {
       box.srcdoc = d.html.replace('</head>', '<script src="' + PDF_LIB + '"><\/script></head>');
       await new Promise((ok) => { box.onload = ok; });
       const w = box.contentWindow; if (!w.html2pdf) throw new Error('библиотека не загрузилась');
       const name = d.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.pdf';
-      const blob = await w.html2pdf().set({ margin: 10, image: { type: 'jpeg', quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: '#ffffff', windowWidth: 718 }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } }).from(box.contentDocument.body).outputPdf('blob');
+      const blob = await w.html2pdf().set({ margin: 10, image: { type: 'jpeg', quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: '#ffffff', windowWidth: W }, jsPDF: { unit: 'mm', format: 'a4', orientation: L ? 'landscape' : 'portrait' }, ...(L ? { pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' } } : {}) }).from(box.contentDocument.body).outputPdf('blob');
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
     } finally { setTimeout(() => box.remove(), 1500); }
   }
@@ -7400,12 +7401,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       d.head.forEach((h, i) => { const col = ws.getColumn(i + 1); col.width = Math.min(60, Math.max(12, h.length + 2, ...d.rows.map((r) => Math.max(...String(r[i]).split('\n').map((x) => x.length)) + 2))); col.alignment = { vertical: 'top', wrapText: true }; col.numFmt = '@'; });
       const buf = await wb.xlsx.writeBuffer(); bulkSave(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Реквизиты моих фирм ' + new Date().toLocaleDateString('ru-RU') + '.xlsx');
     } catch (e) { alert('Не удалось сохранить Excel: ' + ((e && e.message) || e)); } b.disabled = false; };
+  // PDF «Реквизитов»: столбцы разбиваются по листам (по 5 на лист), «Фирма» повторяется на каждом листе, шрифт читаемый (решение Жанны 01.12.2026)
   $('rq-pdf').onclick = () => { const d = rqExpRows(); if (!d || !d.rows.length) return;
     const e = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
-    const html = '<!doctype html><html><head><meta charset="utf-8"><title>Реквизиты моих фирм</title><style>@page{size:A4 landscape;margin:10mm}body{font:9px/1.35 Arial,sans-serif;color:#111}h1{font-size:14px;margin:0 0 6px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:3px 4px;text-align:left;vertical-align:top;word-break:break-word}th{background:#eee}</style></head><body>'
-      + '<h1>Реквизиты моих фирм — ' + new Date().toLocaleDateString('ru-RU') + ' · фирм: ' + d.rows.length + '</h1><table><thead><tr>' + d.head.map((h) => '<th>' + e(h) + '</th>').join('') + '</tr></thead><tbody>'
-      + d.rows.map((r) => '<tr>' + r.map((v, i) => (i ? '<td>' : '<td><b>') + e(v) + (i ? '</td>' : '</b></td>')).join('') + '</tr>').join('') + '</tbody></table></body></html>';
-    docPreview([{ title: 'Реквизиты моих фирм ' + new Date().toLocaleDateString('ru-RU'), html }], { note: 'Выгружаются только показанные фирмы и столбцы. Широкую таблицу удобнее печатать альбомно: «🖨 Печать» → «Сохранить как PDF».' }); };
+    const PER = 5, cols = d.head.slice(1).map((h, i) => i + 1), parts = []; for (let i = 0; i < cols.length; i += PER) parts.push(cols.slice(i, i + PER));
+    if (!parts.length) parts.push([]);
+    const today = new Date().toLocaleDateString('ru-RU');
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>Реквизиты моих фирм</title><style>@page{size:A4 landscape;margin:10mm}body{font:11px/1.4 Arial,sans-serif;color:#111}h1{font-size:15px;margin:0 0 4px}.p{font-size:11px;color:#555;margin:0 0 8px}.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto;break-after:auto}table{border-collapse:collapse;width:100%;table-layout:fixed}thead{display:table-header-group}tr{page-break-inside:avoid;break-inside:avoid}th,td{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere}th{background:#eee}td.f,th.f{width:22%;font-weight:700}</style></head><body>'
+      + parts.map((pc, k) => '<div class="pg"><h1>Реквизиты моих фирм — ' + today + '</h1><p class="p">Фирм: ' + d.rows.length + (parts.length > 1 ? ' · лист ' + (k + 1) + ' из ' + parts.length + ': ' + pc.map((i) => e(d.head[i])).join(', ') : '') + '</p><table><thead><tr><th class="f">Фирма</th>' + pc.map((i) => '<th>' + e(d.head[i]) + '</th>').join('') + '</tr></thead><tbody>'
+        + d.rows.map((r) => '<tr><td class="f">' + e(r[0]) + '</td>' + pc.map((i) => '<td>' + e(r[i]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>').join('') + '</body></html>';
+    docPreview([{ title: 'Реквизиты моих фирм ' + today, html, landscape: true }], { note: 'Столбцы разбиты по листам по 5, «Фирма» — на каждом листе. Выгружаются только показанные фирмы и столбцы.' }); };
   // сортировка любого столбца: даты — по времени, числа — по величине, текст — по алфавиту; пустые всегда внизу
   const rqKey = (v) => { const t = String(v || '').trim().toLowerCase(), m = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(t); return m ? m[3] + m[2] + m[1] : t; };
   const rqCmp = (a, b) => { const x = rqKey(a), y = rqKey(b); if (!x || !y) return x ? -1 : y ? 1 : 0; return x.localeCompare(y, 'ru', { numeric: true }) * rqSort.dir; };
@@ -7581,7 +7586,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.37';
+  const APP_VER = '2026-12-01.38';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

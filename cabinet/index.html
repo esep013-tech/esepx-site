@@ -7112,7 +7112,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       f.vat_payer == null ? null : (f.vat_payer ? 'плательщик НДС' + ((q.f || {}).vat_date ? ' с ' + q.f.vat_date.split('-').reverse().join('.') : '') : 'не плательщик НДС'), f.eds_valid_until ? 'ЭЦП до ' + f.eds_valid_until.split('-').reverse().join('.') : null, f.onec_url ? '1С: ' + f.onec_url : null,
       f.has_employees == null ? null : (f.has_employees ? 'есть работники' : 'без работников'), f.reports_suspended ? 'сдача отчётности приостановлена' : null].filter(Boolean).join(' · ');
     // в окне «Реквизитов» профиля фирмы нет — ссылка туда: адрес 1С, режим, НДС, работники
-    if ($('rq-dialog').open || $('rq-dialog-box').contains($('f-firm-req'))) { const lk = el('button', 'btn ghost small', 'Профиль фирмы: адрес 1С, режим, НДС, работники →'); lk.type = 'button'; lk.style.marginBottom = '6px'; lk.onclick = () => { $('rq-dialog').close(); location.hash = '#f-' + f.id + '/team'; }; $('rq-from').prepend(lk, el('br')); }
+    if ($('rq-dialog').open || $('rq-dialog-box').contains($('f-firm-req'))) { const lk = el('button', 'btn ghost small', 'Профиль фирмы: адрес 1С, режим, НДС, работники →'); lk.type = 'button'; lk.style.marginBottom = '6px'; lk.onclick = () => { $('rq-dialog').close(); location.hash = '#f-' + f.id + '/team'; };
+      // роботы фирмы: какие подключены и кнопка — подключить (вкладка «Роботы» фирмы: доступы, пробный период, проверка 1С)
+      const on = (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled && x.robots).map((x) => x.robots.name);
+      const rb = el('button', 'btn small', on.length ? 'Роботы фирмы (' + on.length + '): подключить ещё →' : '+ Подключить роботов →'); rb.type = 'button'; rb.style.marginBottom = '6px'; rb.title = on.length ? 'Подключены: ' + on.join(', ') : 'У фирмы пока нет подключённых роботов';
+      rb.onclick = () => { $('rq-dialog').close(); location.hash = '#f-' + f.id + '/robots'; };
+      const bar = el('div', 'row'); bar.style.gap = '8px'; bar.style.flexWrap = 'wrap'; bar.append(rb, lk); $('rq-from').prepend(bar); }
     { const fl = rgFlags(f.registry); if (fl.length) $('rq-from').append(el('div', 'rq-flags', '⚠ ' + fl.join(' · '))); $('rq-reg-at').textContent = f.registry_at ? 'сверено ' + rqDmy(String(f.registry_at).slice(0, 10)) : 'ещё не сверялось'; }
     body.replaceChildren();
     let grid = null; const vals = q.f || {};
@@ -7541,7 +7546,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.15';
+  const APP_VER = '2026-12-01.16';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

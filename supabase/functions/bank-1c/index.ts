@@ -263,13 +263,18 @@ Deno.serve(async (req) => {
     const forRes = await Promise.all(parts.flatMap((pp) => DOCS_FOR.map(([set, dir, name, posted]) => soft(odata(base, 'Document_' + set + '?$format=json&$top=500&$orderby=' + encodeURIComponent('Date desc') + '&$select=Ref_Key,Number,Date,СуммаДокумента,Контрагент_Key,ДоговорКонтрагента_Key&$filter='
       + encodeURIComponent('DeletionMark eq false' + (posted ? ' and Posted eq true' : '') + " and Date ge datetime'" + yearAgo + "T00:00:00' and (" + pp.map((x) => "Контрагент_Key eq guid'" + x + "'").join(' or ') + ')'))).then((v) => ({ set, dir, name, v })))));
     const pdocs: Record<string, { key: string; t: string; name: string; dir: string; inv: boolean; no: string; date: string; sum: number; rest: number; ctr: string }[]> = {};
-    // статус оплаты счёта — как в списке счетов 1С (регистр «Статусы документов»): счёт «Оплачен» не предлагаем, даже если оплата
-    // не была привязана к нему в платёжке (одинаковые ежемесячные счета, ошибка 01.12.2026). Берём только неоплаченные — их немного.
-    const stq = await soft(odata(base, 'InformationRegister_СтатусыДокументов?$format=json&$select=Документ,Документ_Type,Статус&$filter=' + encodeURIComponent("Статус ne 'Оплачен'")));
-    const openInv = new Set<string>(), stTypes = new Set<string>();
-    (stq || []).forEach((x: any) => { openInv.add(String(x['Документ'] || '')); stTypes.add(String(x['Документ_Type'] || '').replace(/^StandardODATA\.Document_/, '')); });
+    // статус оплаты счёта — как в списке счетов 1С (регистр «Статусы документов»): счёт с записанным статусом «Оплачен» не предлагаем,
+    // даже если оплата не была привязана к нему в платёжке (одинаковые ежемесячные счета, 01.12.2026). Нет записи — счёт не оплачен
+    // (в списке 1С такой «Не оплачен» чёрный), его оставляем.
+    const invC: [string, string][] = [];
+    forRes.forEach((o: any) => { if (/^СчетНаОплату/.test(o.set)) ((o && o.v) || []).forEach((x: any) => { if (r2(Number(x['СуммаДокумента'] || 0) - (paid[x.Ref_Key] || 0)) > 0.005) invC.push([x.Ref_Key, o.set]); }); });
+    const paidInv = new Set<string>();
+    { const term = (k: string) => { const [key, set] = k.split('|'); return "Документ eq cast(guid'" + key + "', 'Document_" + set + "')"; };
+      const parts2 = byLen(invC.map(([k, t]) => k + '|' + t), term, 1300);
+      const res = await Promise.all(parts2.map((pp) => soft(odata(base, 'InformationRegister_СтатусыДокументов?$format=json&$select=Документ,Статус&$filter=' + encodeURIComponent("Статус eq 'Оплачен' and (" + pp.map(term).join(' or ') + ')')))));
+      res.forEach((v) => (v || []).forEach((x: any) => paidInv.add(String(x['Документ'] || '')))); }
     forRes.forEach((o: any) => ((o && o.v) || []).forEach((x: any) => {
-      if (stq && /^СчетНаОплату/.test(o.set) && stTypes.has(o.set) && !openInv.has(x.Ref_Key)) return;
+      if (/^СчетНаОплату/.test(o.set) && paidInv.has(x.Ref_Key)) return;
       const sum = r2(Number(x['СуммаДокумента'] || 0)), rest = r2(sum - (paid[x.Ref_Key] || 0)); if (!(sum > 0) || rest <= 0.005) return;
       (pdocs[x['Контрагент_Key']] = pdocs[x['Контрагент_Key']] || []).push({ key: x.Ref_Key, t: o.set, name: o.name, dir: o.dir, inv: /^СчетНаОплату/.test(o.set), no: String(x.Number || '').replace(/^0+(?=\d)/, '').trim(), date: String(x.Date || '').slice(0, 10), sum, rest, ctr: x['ДоговорКонтрагента_Key'] && x['ДоговорКонтрагента_Key'] !== ZERO ? String(x['ДоговорКонтрагента_Key']) : '' });
     }));

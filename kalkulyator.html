@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/theme.css?v=20261124c">
 <link rel="stylesheet" href="/brand.css?v=20261124d">
 <script src="/theme.js?v=20261113"></script>
+<script>if (/[?&]embed=1/.test(location.search)) document.documentElement.classList.add("embed");</script>
 <title>Калькулятор роботов — ESEP</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -71,6 +72,12 @@ footer{background:var(--bg-3);border-top:4px solid transparent;border-image:var(
  .bar{display:flex;position:fixed;left:0;right:0;bottom:0;justify-content:space-between;align-items:center;padding:12px 18px calc(12px + env(safe-area-inset-bottom,0px));background:var(--bg-3);border-top:1px solid var(--line);font-weight:700;z-index:5}
  .bar b{font-size:20px;white-space:nowrap}
 }
+/* внутри кабинета: без шапки, подвала, заголовка и нижней строки; высоту сообщаем кабинету */
+html.embed header,html.embed footer,html.embed h1,html.embed .draft,html.embed .bar{display:none!important}
+html.embed body{background:transparent}
+html.embed main{padding-block:0 8px}
+html.embed .in{max-width:none;padding-left:0;padding-right:0}
+html.embed .res{position:static}
 </style>
 </head>
 <body>
@@ -218,6 +225,10 @@ function calc(){
  save();
 }
 calc();
+if (document.documentElement.classList.contains('embed') && window.parent !== window) {
+ const tell=()=>{try{window.parent.postMessage({esepCalcH:document.body.offsetHeight+8},location.origin)}catch(e){}};
+ const ro=new ResizeObserver(tell);ro.observe(document.body);tell();
+}
 }
 </script>
 </body>

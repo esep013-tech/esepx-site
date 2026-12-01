@@ -994,7 +994,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <h2>Реквизиты моих фирм</h2>
         <div class="msg tip">🔒 Пароли в кабинете не храним — ни от порталов, ни от ЭЦП, только логины. Для паролей скачайте шаблон и держите его на своём компьютере, под паролем. <button class="btn small" type="button" id="rq-tpl" style="margin-left:6px">⇩ Скачать шаблон для паролей (Excel)</button></div>
         <div id="rq-page-msg" class="msg" hidden></div>
-        <div class="row"><input type="search" id="rq-q" placeholder="Поиск по всему, что есть в таблице: логин, адрес, «без НДС»… Несколько условий — через запятую" style="flex:1 1 260px"><span class="small muted" id="rq-count"></span><button class="btn ghost small" type="button" id="rq-sync-all" title="Сверить с КГД и реестром юридических лиц все фирмы, которые сейчас показаны в таблице">⟳ Сверить показанные с госпорталами</button></div>
+        <div class="row"><input type="search" id="rq-q" placeholder="Поиск по всему, что есть в таблице: логин, адрес, «без НДС»… Несколько условий — через запятую" style="flex:1 1 260px"><span class="small muted" id="rq-count"></span><button class="btn ghost small" type="button" id="rq-xlsx" title="Скачать таблицу в Excel — те фирмы и столбцы, что показаны сейчас">⬇ Excel</button><button class="btn ghost small" type="button" id="rq-pdf" title="Печать или PDF — те фирмы и столбцы, что показаны сейчас">🖨 PDF</button><button class="btn ghost small" type="button" id="rq-sync-all" title="Сверить с КГД и реестром юридических лиц все фирмы, которые сейчас показаны в таблице">⟳ Сверить показанные с госпорталами</button></div>
         <div class="fg-bar" id="rq-fg" hidden></div>
         <div class="fg-mini" id="rq-ftags" hidden></div>
         <div id="rq-topscroll" style="overflow-x:auto;overflow-y:hidden"><div style="height:1px"></div></div>
@@ -7388,7 +7388,22 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const canon = new Map(); C.forEach((c) => { const k = low(c.tag); if (!canon.has(k)) canon.set(k, c.tag); c.tag = canon.get(k); });
     return C;
   }
-  let rqTagsOn = new Set(), rqSort = { col: 'Фирма', dir: 1 };
+  let rqTagsOn = new Set(), rqSort = { col: 'Фирма', dir: 1 }, rqExp = null;
+  // выгрузка «Реквизитов моих фирм»: ровно то, что на экране (отбор, поиск, столбцы, сортировка) — Excel или печать/PDF (решение Жанны 01.12.2026)
+  const rqExpRows = () => { if (!rqExp) return null; const L = rqExp.list.slice(); const head = ['Фирма', ...rqExp.show.map((c) => c.title)]; return { head, rows: L.map((f) => [f.name, ...rqExp.show.map((c) => String(c.get(f) || ''))]) }; };
+  $('rq-xlsx').onclick = async () => { const d = rqExpRows(); if (!d || !d.rows.length) return; const b = $('rq-xlsx'); b.disabled = true;
+    try { const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP'; const ws = wb.addWorksheet('Реквизиты', { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
+      ws.addRow(d.head); d.rows.forEach((r) => ws.addRow(r));
+      ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }; ws.getRow(1).eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF37474F' } }; c.alignment = { vertical: 'middle', wrapText: true }; });
+      d.head.forEach((h, i) => { const col = ws.getColumn(i + 1); col.width = Math.min(60, Math.max(12, h.length + 2, ...d.rows.map((r) => Math.max(...String(r[i]).split('\n').map((x) => x.length)) + 2))); col.alignment = { vertical: 'top', wrapText: true }; col.numFmt = '@'; });
+      const buf = await wb.xlsx.writeBuffer(); bulkSave(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Реквизиты моих фирм ' + new Date().toLocaleDateString('ru-RU') + '.xlsx');
+    } catch (e) { alert('Не удалось сохранить Excel: ' + ((e && e.message) || e)); } b.disabled = false; };
+  $('rq-pdf').onclick = () => { const d = rqExpRows(); if (!d || !d.rows.length) return;
+    const e = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>Реквизиты моих фирм</title><style>@page{size:A4 landscape;margin:10mm}body{font:9px/1.35 Arial,sans-serif;color:#111}h1{font-size:14px;margin:0 0 6px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:3px 4px;text-align:left;vertical-align:top;word-break:break-word}th{background:#eee}</style></head><body>'
+      + '<h1>Реквизиты моих фирм — ' + new Date().toLocaleDateString('ru-RU') + ' · фирм: ' + d.rows.length + '</h1><table><thead><tr>' + d.head.map((h) => '<th>' + e(h) + '</th>').join('') + '</tr></thead><tbody>'
+      + d.rows.map((r) => '<tr>' + r.map((v, i) => (i ? '<td>' : '<td><b>') + e(v) + (i ? '</td>' : '</b></td>')).join('') + '</tr>').join('') + '</tbody></table></body></html>';
+    docPreview([{ title: 'Реквизиты моих фирм ' + new Date().toLocaleDateString('ru-RU'), html }], { note: 'Выгружаются только показанные фирмы и столбцы. Широкую таблицу удобнее печатать альбомно: «🖨 Печать» → «Сохранить как PDF».' }); };
   // сортировка любого столбца: даты — по времени, числа — по величине, текст — по алфавиту; пустые всегда внизу
   const rqKey = (v) => { const t = String(v || '').trim().toLowerCase(), m = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(t); return m ? m[3] + m[2] + m[1] : t; };
   const rqCmp = (a, b) => { const x = rqKey(a), y = rqKey(b); if (!x || !y) return x ? -1 : y ? 1 : 0; return x.localeCompare(y, 'ru', { numeric: true }) * rqSort.dir; };
@@ -7417,6 +7432,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     const base = gpk.ids ? rqAll.filter((f) => gpk.ids.has(f.id)) : rqAll;
     const list = base.filter((f) => !q.length || q.every((w) => text(f).includes(w)));
+    rqExp = { list, show };
     rqShownList = list.filter((f) => ['owner', 'chief_accountant', 'service'].includes(f.role)); $('rq-sync-all').hidden = !rqShownList.length;
     $('rq-count').textContent = list.length === rqAll.length ? 'Фирм: ' + rqAll.length : 'Показано ' + list.length + ' из ' + rqAll.length;
     const sc = rqSort.col === 'Фирма' ? null : cols.find((c) => c.title === rqSort.col);
@@ -7563,7 +7579,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.24';
+  const APP_VER = '2026-12-01.25';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

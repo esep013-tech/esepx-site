@@ -2992,7 +2992,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // только обязательное (решение Жанны 01.12.2026): БИН/ИИН, «Есть работники» (для ИП), адрес облачной 1С — для 1С-роботов.
     // Название — по желанию (нет — возьмём из КГД); режим, НДС, дата регистрации, адрес и руководитель приходят со сверки с госпорталами
     ['bin', 'БИН / ИИН *', 16], ['name', 'Краткое наименование', 34], ['has_employees', 'Есть работники *', 15],
-    ['onec_url', 'Адрес облачной 1С', 40]];
+    ['onec_url', 'Адрес облачной 1С', 40],
+    // по желанию — то, что вносите вы (с госпорталов и от роботов приходит само, в шаблоне не нужно)
+    ['kbe', 'КБе', 8], ['addr_fact', 'Фактический адрес', 40], ['dir_pos', 'Должность руководителя', 24], ['dir_phone', 'Телефон руководителя', 18], ['dir_email', 'E-mail руководителя', 24],
+    ['acc_name', 'Бухгалтер / контактное лицо', 26], ['acc_phone', 'Телефон контактного лица', 18], ['acc_email', 'E-mail контактного лица', 24],
+    ['bank_name', 'Банк (основной счёт)', 22], ['bank_bik', 'БИК', 12], ['bank_iik', 'ИИК (счёт)', 24]];
+  const BULK_RQ = ['kbe', 'addr_fact', 'dir_pos', 'dir_phone', 'dir_email', 'acc_name', 'acc_phone', 'acc_email'], BULK_REQ = new Set(['bin', 'has_employees']);
   // старые шаблоны: эти колонки ещё читаем, если они есть в файле
   const BULK_OLD = [['full_name', 'Полное наименование'], ['vat_payer', 'Плательщик НДС'], ['tax_regime', 'Налоговый режим']];
   // отметка робота: любой знак (✓, х, +, 1, да) — подключить; пусто, «нет», 0 — не подключать
@@ -3020,7 +3025,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // названия роботов — вертикально, чтобы колонки-отметки были узкими и текст помещался в шапку
     ws.getRow(1).height = Math.min(200, Math.max(60, ...RB.map((r) => r.name.length * 6.5)));
     ws.getRow(1).eachCell((c, i) => { const rb = i > BULK_COLS.length && !(i === cols.length && rows);
-      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: i === 1 ? 'FF2E7D32' : i === cols.length && rows ? 'FFC62828' : rb ? 'FF1565C0' : 'FF37474F' } };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: i <= BULK_COLS.length && BULK_REQ.has(BULK_COLS[i - 1][0]) ? 'FF2E7D32' : i === cols.length && rows ? 'FFC62828' : rb ? 'FF1565C0' : 'FF37474F' } };
       c.alignment = rb ? { textRotation: 90, vertical: 'bottom', horizontal: 'center', wrapText: true } : { vertical: 'middle', wrapText: true }; });
     RB.forEach((r, i) => { ws.getColumn(BULK_COLS.length + 1 + i).alignment = { horizontal: 'center', vertical: 'middle' }; });
     ws.getColumn('bin').numFmt = '@';
@@ -3034,7 +3039,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       ['БИН / ИИН *', 'обязательно, 12 цифр. Ячейка текстовая — нули в начале ИИН не пропадут. Одна и та же фирма в кабинете ESEP может быть только одна.'],
       ['Краткое наименование', 'по желанию. Пусто — кабинет возьмёт название из КГД по БИН/ИИН (ТОО «…», ИП …).'],
       ['Есть работники *', 'Да / Нет — обязательно для ИП: от этого зависит список налоговых отчётов. У ТОО и других юрлиц работники есть всегда (директор) — можно не заполнять.'],
-      ['Адрес облачной 1С', 'ссылка, по которой открывается база, начинается с https://. Только для облачной 1С'],
+      ['Адрес облачной 1С', 'ссылка, по которой открывается база, начинается с https://. Нужен для роботов, которые работают с 1С'],
+      ['Остальные серые колонки', 'по желанию: КБе, фактический адрес, контакты руководителя и бухгалтера, основной банковский счёт. Можно оставить пустыми и заполнить потом в «Реквизитах». Режим, НДС, дату регистрации, юр. адрес, руководителя и ОКЭД заполнять не нужно — придут со сверки с госпорталами.'],
       ['Роботы', 'синие узкие колонки — по одной на робота. Поставьте отметку (✓, х, + или 1) — робот подключится к фирме; пусто — не подключать. Роботам с 1С нужна облачная 1С и её адрес. Подключённый робот начнёт работать после настройки доступов (в карточке фирмы будет видно, что ему нужно).'],
       ['Чего в шаблоне нет', 'полное наименование, НДС, дата регистрации, адрес, руководитель, вид деятельности — их не нужно заполнять: после загрузки нажмите на странице «Реквизиты» кнопку «Сверить все с госпорталами» — кабинет возьмёт их из КГД и реестра юрлиц.'],
       ['', ''], ['После загрузки', 'роботов можно добавить или убрать в карточке фирмы. Запустить робота сразу по многим фирмам — во вкладке «Запуск и отчёты».']]
@@ -3087,6 +3093,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const url = v.onec_url.replace(/^#+|#+$/g, '').replace(/\/+$/, '');
         if (url) { if (!/^https?:\/\//i.test(url)) e.push('адрес 1С должен начинаться с https://');
           else { rec.onec_type = 'cloud'; rec.onec_url = url; } }
+        { const f = {}; BULK_RQ.forEach((k) => { if (v[k]) f[k] = v[k]; }); const q = {}; if (Object.keys(f).length) q.f = f;
+          if (v.bank_iik) { const iik = v.bank_iik.replace(/\s+/g, '').toUpperCase(); if (!/^KZ[0-9A-Z]{18}$/.test(iik)) r.warns.push('ИИК «' + v.bank_iik + '» не похож на казахстанский счёт (KZ и 18 знаков) — проверьте'); q.banks = [[v.bank_name || '', v.bank_bik.replace(/\s+/g, '').toUpperCase(), iik, true]]; }
+          if (Object.keys(q).length) rec.requisites = q; }
         RB.forEach((rb) => { if (bulkMark(r.rv[rb.code])) r.robots.push(rb); });
         const need = r.robots.filter((rb) => rb.needs_cloud_1c);
         if (need.length && rec.onec_type !== 'cloud') e.push('роботам ' + need.map((rb) => '«' + rb.name + '»').join(', ') + ' нужна облачная 1С — укажите адрес облачной 1С');
@@ -7615,7 +7624,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.42';
+  const APP_VER = '2026-12-01.43';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -5902,6 +5902,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     w.append(ta, st); return w;
   }
   const canMarkNow = () => !!currentFirm && ['owner', 'chief_accountant', 'operator_1c', 'service'].includes(currentFirm.role);
+  let rbResRefresh = null;   // пересчёт строки-итога роботов после галочки (задаёт renderRobots)
   function markBox(ev, key, onChange) {
     const set = evMarks[ev.id] || (evMarks[ev.id] = new Set());
     const b = el('input', 'mk'); b.type = 'checkbox'; b.checked = set.has(key);
@@ -5915,6 +5916,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (error) { b.checked = !v; alert(errText(error)); return; }
       if (v) set.add(key); else set.delete(key);
       onChange && onChange(v);
+      try { rbResRefresh && rbResRefresh(ev.id, key, v); } catch (e) { /* итог обновится при следующем открытии */ }
     };
     return b;
   }
@@ -6529,7 +6531,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             add(!d.kgd ? 'Новых сообщений нет' : kLeft ? 'Новых сообщений КГД: ' + d.kgd : 'Сообщения КГД: ' + d.kgd + ' — отработано', !!d.kgd && !!kLeft); }
           add(d.new_docs ? 'Новых уведомлений: ' + d.new_docs : 'Новых уведомлений нет', !!d.new_docs);
           // документы с галочками: отметили все — пункт зелёный
-          const its = d.items || [], left = its.length ? undone(E.kn_check, its) : (d.docs_2m || 0);
+          // «за 2 месяца не исполнено» — только уведомления и документы; сообщения КГД информационные и сюда не входят (решение Жанны 01.12.2026)
+          const its = (d.items || []).filter((u) => !/^kgd\|/.test(String(u.key || ''))), left = its.length ? undone(E.kn_check, its) : (d.docs_2m || 0);
           add(left ? 'За 2 месяца не исполнено: ' + left : its.length ? 'Документы за 2 месяца отработаны' : 'За 2 месяца всё исполнено', !!left);
         }
         at = [E.kn_check, E.ls_balances].filter(Boolean).map((e) => e.created_at).sort().pop();
@@ -6667,6 +6670,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!setup) {
       const lastAt = (id) => { const o = over[id] || {}; return [o.run && (o.run.finished_at || o.run.started_at || o.run.created_at), o.event && o.event.created_at, ...(markBy[id] || []).map((m) => m.at)].filter(Boolean).sort().pop() || ''; };
       // сначала роботы, где есть что сделать (оранжевая плашка или ошибка запуска), внутри — свежий сверху; потом остальные, тоже свежий сверху
+      // после галочки итог робота пересчитывается на месте, без перерисовки страницы
+      rbResRefresh = (evId, key, v) => { if (evId) { const st = doneBy[evId] || (doneBy[evId] = new Set()); if (v) st.add(key); else st.delete(key); } conn.forEach((rb) => { const old = document.querySelector('[data-rbres="' + rb.id + '"]'); if (!old) return; const nw = resultOf(rb); if (nw) { nw.dataset.rbres = rb.id; old.replaceWith(nw); } }); };
       conn.forEach((rb) => { const r = resultOf(rb), o = over[rb.id] || {}; attn[rb.id] = !!((r && r.classList.contains('res-warn')) || (o.run && o.run.status === 'error')); });
       conn.sort((a, b) => (attn[b.id] - attn[a.id]) || lastAt(b.id).localeCompare(lastAt(a.id)));
     }
@@ -6703,7 +6708,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       } else if (i.status !== 'active') {
         body.append(el('div', 'small muted', 'Робот настраивается. Когда всё будет готово, здесь появится отметка «Готов к работе» и кнопка запуска.'));
       } else {
-        const res = resultOf(rb); if (res) body.append(res);
+        const res = resultOf(rb); if (res) { res.dataset.rbres = rb.id; body.append(res); }
         const ml = monLine(markBy[rb.id] || [], rb.run_mode === 'schedule', rb.code); if (ml) body.append(ml);
         const lastSlot = el('div'); body.append(lastSlot);
         const runTop = el('div', 'stack runtop'); body.append(runTop);   // кнопка запуска и замечание — сразу под главной строкой
@@ -7504,7 +7509,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.10';
+  const APP_VER = '2026-12-01.11';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -5157,17 +5157,42 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // счёт на оплату с остатком ровно на сумму платежа → реализация/поступление с таким остатком; не нашли — аванс (выбрать можно вручную)
   const BANK_PAYOPS = ['ОплатаПокупателя', 'ОплатаПоставщику'];
   const bankPdocs = (f, d) => BANK_PAYOPS.includes(f.op) && f.cp && f.cp !== 'new' ? ((d.pdocs || {})[f.cp] || []).filter((x) => x.dir === f._dir) : [];
+  // документы расчётов строки: f.pda = [{ key, sum }] — один или несколько счетов на одну оплату (решение Жанны 01.12.2026); f.pd — первый
+  const bankPda = (f) => (f.pda || []).filter((x) => x && x.key);
+  // уже распределено на документ в других строках выписки (ещё не записанных): одинаковые ежемесячные оплаты получают разные счета по порядку
+  function bankUsed(f) { const u = {}; ((bankSt && bankSt.rows) || []).forEach((r2) => { if (!r2.f || r2.f === f || r2.res && r2.res.ok === false) return; bankPda(r2.f).forEach((x) => { u[x.key] = (u[x.key] || 0) + Number(x.sum || 0); }); }); return u; }
+  // список документов для строки: по договору строки (если договор выбран), остаток — за вычетом распределённого в других строках
+  function bankAvail(f, d, all) {
+    const u = bankUsed(f), byCtr = f.contract && f.contract !== 'new';
+    return bankPdocs(f, d).filter((x) => all || !byCtr || !x.ctr || x.ctr === f.contract).map((x) => ({ ...x, avail: Math.round((x.rest - (u[x.key] || 0)) * 100) / 100 })).filter((x) => x.avail > 0.005);
+  }
+  // раздать сумму оплаты по выбранным документам по порядку: каждому — его остаток, последнему — сколько осталось
+  function bankSplit(f, d, keys) {
+    const L = bankAvail(f, d, true); let left = Math.round(f._s * 100) / 100; f.pda = [];
+    keys.forEach((k) => { const x = L.find((y) => y.key === k); if (!x || left <= 0.005) return; const v = Math.min(x.avail, left); f.pda.push({ key: k, sum: Math.round(v * 100) / 100 }); left = Math.round((left - v) * 100) / 100; });
+    f.pd = f.pda.length ? f.pda[0].key : '';
+    // договор — из документа расчётов
+    const x0 = f.pd ? L.find((y) => y.key === f.pd) : null;
+    if (x0 && x0.ctr && ((d.contracts || {})[f.cp] || []).some((c) => c.key === x0.ctr)) { f.contract = x0.ctr; f.why.contract = ''; }
+  }
   function bankPickDoc(f, d) {
-    const L = bankPdocs(f, d), eq = (a, b) => Math.abs(a - b) < 0.01; f.pd = ''; f.why.pd = '';
-    if (!L.length) return;
+    const eq = (a, b) => Math.abs(a - b) < 0.01, s0 = f._s; f.pd = ''; f.pda = []; f.why.pd = '';
+    let L = bankAvail(f, d, !f.edCtr); if (!L.length) return;
     const txt = String(f._p || '').toLowerCase();
-    let x = L.find((y) => y.inv && y.no && new RegExp('сч[^0-9]{0,30}№?\\s*0*' + y.no.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![0-9])', 'i').test(txt));
-    if (x) f.why.pd = 'счёт найден по номеру в назначении платежа';
-    if (!x) { x = L.find((y) => y.inv && eq(y.rest, f._s)); if (x) f.why.pd = 'счёт подобран по сумме — проверьте'; }
-    if (!x) { x = L.find((y) => !y.inv && eq(y.rest, f._s)); if (x) f.why.pd = (f._dir === 'in' ? 'реализация' : 'поступление') + ' подобрана по сумме, счёта на оплату нет — проверьте'; }
-    f.pd = x ? x.key : '';
-    // договор — из счёта на оплату или документа, к которому оплата (если он у этого контрагента)
-    if (x && x.ctr && ((d.contracts || {})[f.cp] || []).some((c) => c.key === x.ctr)) { f.contract = x.ctr; f.why.contract = ''; }
+    // 1) номера счетов из назначения платежа (их может быть несколько)
+    const byNo = L.filter((y) => y.inv && y.no && new RegExp('(сч|№)[^0-9]{0,40}?0*' + y.no.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![0-9./])', 'i').test(txt));
+    if (byNo.length) { bankSplit(f, d, byNo.map((y) => y.key)); f.why.pd = byNo.length > 1 ? 'счета найдены по номерам в назначении платежа' : 'счёт найден по номеру в назначении платежа'; return; }
+    // 2) один счёт с остатком на всю сумму — самый ранний (следующая такая же оплата получит следующий счёт)
+    let x = L.find((y) => y.inv && eq(y.avail, s0));
+    if (x) { bankSplit(f, d, [x.key]); f.why.pd = 'счёт подобран по сумме — проверьте'; return; }
+    // 3) несколько счетов одного договора, вместе ровно на сумму оплаты (до 4 счетов из 14 ранних)
+    const inv = L.filter((y) => y.inv), groups = {}; inv.forEach((y) => { (groups[y.ctr || ''] = groups[y.ctr || ''] || []).push(y); });
+    for (const g of Object.values(groups)) { const a = g.slice(0, 14); let hit = null;
+      const go = (i, acc, pick) => { if (hit || pick.length > 4) return; if (pick.length > 1 && eq(acc, s0)) { hit = pick.slice(); return; } if (acc > s0 + 0.005) return; for (let k = i; k < a.length && !hit; k++) { pick.push(a[k]); go(k + 1, acc + a[k].avail, pick); pick.pop(); } };
+      go(0, 0, []); if (hit) { bankSplit(f, d, hit.map((y) => y.key)); f.why.pd = 'оплата сразу по ' + hit.length + ' счетам — по сумме, проверьте'; return; } }
+    // 4) реализация / поступление с остатком на сумму
+    x = L.find((y) => !y.inv && eq(y.avail, s0));
+    if (x) { bankSplit(f, d, [x.key]); f.why.pd = (f._dir === 'in' ? 'реализация' : 'поступление') + ' подобрана по сумме, счёта на оплату нет — проверьте'; }
   }
   // выбор в строке → такие же строки (тот же контрагент по БИН или названию, то же направление), ещё не записанные и где это поле не меняли руками
   function bankSpread(r, key) {
@@ -5212,7 +5237,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       btn.textContent = 'Записываю ' + (ok + bad + 1) + ' из ' + rows.length + '…';
       let data = null, err = '';
       const rw = { n: r.n, date: r.date, time: r.time || '', dir: r.dir, sum: r.sum, bin: r.bin, name: r.name, knp: r.knp, purpose: r.purpose, iik: r.iik || '', bik: r.bik || '', kbe: r.kbe || '' };
-      try { const x = r.ms === 'pay' ? await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: 'ppo', op: 'ОплатаПоставщику', name: 'отметка «Оплачено»' }, fill: { pay_key: r.m.key } } }) : await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: r.f.doc, op: r.f.op, name: r.f.edited ? 'выбрано в таблице' : r.plan ? r.plan.name : '' }, fill: { cp_key: r.f.cp, contract_key: r.f.contract, cf_key: r.f.cf, acc_key: r.f.acc, doc_key: r.f.pd, doc_type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === r.f.pd)) || {}).t || '', own_key: r.f.own2 || '', rate: Number(r.f.rate) || 0, cur2: r.f.cur2 || '', korr_shop: r.f.qr && r.f.op === 'ОплатаПоставщику' && !r.f.korrOff ? r.f.qr : '', card: !!(r.f.sense && r.f.sense.ctr === 'acq' && r.f.op === 'ОплатаПокупателя') } } }); data = x.data; if (x.error) err = errText(x.error); }
+      try { const x = r.ms === 'pay' ? await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: 'ppo', op: 'ОплатаПоставщику', name: 'отметка «Оплачено»' }, fill: { pay_key: r.m.key } } }) : await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: r.f.doc, op: r.f.op, name: r.f.edited ? 'выбрано в таблице' : r.plan ? r.plan.name : '' }, fill: { cp_key: r.f.cp, contract_key: r.f.contract, cf_key: r.f.cf, acc_key: r.f.acc, doc_key: r.f.pd, doc_type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === r.f.pd)) || {}).t || '', docs: bankPda(r.f).map((c) => ({ key: c.key, sum: c.sum, type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === c.key)) || {}).t || '' })), own_key: r.f.own2 || '', rate: Number(r.f.rate) || 0, cur2: r.f.cur2 || '', korr_shop: r.f.qr && r.f.op === 'ОплатаПоставщику' && !r.f.korrOff ? r.f.qr : '', card: !!(r.f.sense && r.f.sense.ctr === 'acq' && r.f.op === 'ОплатаПокупателя') } } }); data = x.data; if (x.error) err = errText(x.error); }
       catch (e) { err = (e && e.message) || 'нет связи'; }
       if (bankSt !== st) return;
       r.res = data && data.ok ? data : { ok: false, error: 'не записано: ' + ((data && data.error) || err || 'сервер не ответил') };
@@ -5356,17 +5381,38 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           if (BANK_NEEDC.includes(f.op) || f.contract) {
             const list = f.cp && f.cp !== 'new' ? (d.contracts || {})[f.cp] || [] : [];
             const ch = [['', '— выберите договор —'], ...list.map((x) => [x.key, x.name]), ['new', '+ Создать: ' + (bankCtrNo(r.purpose) ? 'Договор №' + bankCtrNo(r.purpose) : 'Договор (прочее)') + ', вид «Прочее»']];
-            const cs = el('span', 'bk-cp'); cs.append(sel(ch, f.contract, (v) => { f.contract = v; f.why.contract = ''; bankSpread(r, 'contract'); edited(); }));
+            const cs = el('span', 'bk-cp'); cs.append(sel(ch, f.contract, (v) => { f.contract = v; f.why.contract = ''; f.edCtr = !!v && v !== 'new';
+              // договор выбран руками — документы расчётов только этого договора: подходящие оставляем, иначе подбираем заново
+              if (BANK_PAYOPS.includes(f.op)) { const ok = bankPda(f).filter((c) => { const x = bankPdocs(f, d).find((y) => y.key === c.key); return !f.edCtr || !x || !x.ctr || x.ctr === v; }).map((c) => c.key);
+                if (ok.length) bankSplit(f, d, ok); else bankPickDoc(f, d); f.contract = v; }
+              bankSpread(r, 'contract'); edited(); }));
             if (f.contract && f.contract !== 'new') { const a = onecLink('Справочник.ДоговорыКонтрагентов', f.contract, '↗'); if (a) { a.title = 'Открыть договор в 1С'; cs.append(a); } }
             fld('Договор', cs, f.why.contract, BANK_NEEDC.includes(f.op) && !f.contract ? 'выберите договор' : '');
           }
           // документ, к которому относится оплата
           if (BANK_PAYOPS.includes(f.op) && f.cp && f.cp !== 'new') {
-            const L = bankPdocs(f, d), fm = (v) => Number(v).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            const ch = [['', L.length ? '— без документа (аванс) —' : '— открытых счетов и документов нет (аванс) —'], ...L.map((x) => [x.key, x.name + ' №' + x.no + ' от ' + bkD(x.date) + ' · ' + fm(x.sum) + (x.rest < x.sum - 0.005 ? ' (осталось ' + fm(x.rest) + ')' : '')])];
-            const ds = el('span', 'bk-cp'); ds.append(sel(ch, f.pd, (v) => { f.pd = v; f.why.pd = ''; edited(); }));
-            const cur = L.find((x) => x.key === f.pd); if (cur) { const a = onecLink('Документ.' + cur.t, cur.key, '↗'); if (a) { a.title = 'Открыть документ в 1С'; ds.append(a); } }
-            fld('Документ расчётов', ds, f.why.pd || (!f.pd ? 'оплата пойдёт авансом, без документа' : ''));
+            // список — по договору строки; поиск по номеру и сумме (поле с подсказками); несколько документов на одну оплату
+            const fm = (v) => Number(v).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const all = bankAvail(f, d, true), L = bankAvail(f, d, false), chosen = bankPda(f), byKey = {}; bankPdocs(f, d).forEach((x) => { byKey[x.key] = x; });
+            const lab = (x) => x.name + ' №' + x.no + ' от ' + bkD(x.date) + ' · ' + fm(x.sum) + (x.avail < x.sum - 0.005 ? ' (свободно ' + fm(x.avail) + ')' : '');
+            const ds = el('div', 'bk-pd'); ds.style.display = 'flex'; ds.style.flexDirection = 'column'; ds.style.gap = '4px';
+            chosen.forEach((c, i) => { const x = byKey[c.key] || {}, rw2 = el('span', 'bk-cp');
+              rw2.append(el('span', null, (x.name || 'документ') + ' №' + (x.no || '') + ' от ' + bkD(x.date || '') + ' — ' + fm(c.sum)));
+              const a = x.t ? onecLink('Документ.' + x.t, c.key, '↗') : null; if (a) { a.title = 'Открыть документ в 1С'; rw2.append(a); }
+              const del = el('button', 'btn ghost small', '×'); del.type = 'button'; del.title = 'Убрать документ';
+              del.onclick = () => { bankSplit(f, d, chosen.filter((_, k) => k !== i).map((y) => y.key)); f.why.pd = ''; edited(); };
+              rw2.append(del); ds.append(rw2); });
+            const used = chosen.reduce((a, c) => a + Number(c.sum || 0), 0), free = Math.round((f._s - used) * 100) / 100;
+            const opts = L.filter((x) => !chosen.some((c) => c.key === x.key));
+            if (free > 0.005 && opts.length) {
+              const inp = el('input'); inp.type = 'search'; inp.placeholder = chosen.length ? '+ ещё документ: номер или сумма' : 'номер или сумма — выберите из списка'; inp.style.minWidth = '320px';
+              const dl = el('datalist'); dl.id = 'bkpd-' + Math.random().toString(36).slice(2); inp.setAttribute('list', dl.id);
+              opts.forEach((x) => { const o = el('option'); o.value = lab(x); dl.append(o); });
+              inp.onchange = () => { const x = opts.find((y) => lab(y) === inp.value); if (!x) return; bankSplit(f, d, [...chosen.map((c) => c.key), x.key]); f.why.pd = ''; edited(); };
+              ds.append(inp, dl);
+            }
+            const note = f.why.pd || (!chosen.length ? (L.length ? 'оплата пойдёт авансом, без документа' : all.length ? 'по этому договору открытых документов нет — оплата пойдёт авансом' : 'открытых счетов и документов нет — оплата пойдёт авансом') : free > 0.005 ? 'не распределено ' + fm(free) + ' — пойдёт авансом' : '');
+            fld('Документ расчётов', ds, note);
           }
           const cfs = d.cfs || [];
           if (cfs.length) fld('Статья движения денег', sel([['', bankHasTpl(f) ? '— как в прошлом документе —' : '— не указана —'], ...cfs.map((x) => [x.key, x.name])], f.cf, (v) => { f.cf = v; f.why.cf = ''; if (/^Прочее/.test(f.op) && !f.edAcc) bankFillAcc(f, d); bankSpread(r, 'cf'); edited(); }), f.cf ? '' : '');
@@ -7435,7 +7481,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-11-30.30';
+  const APP_VER = '2026-12-01.1';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

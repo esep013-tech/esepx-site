@@ -495,7 +495,35 @@ Deno.serve(async (req) => {
       paidFor = (/^СчетНаОплату/.test(dtp) ? 'счёт на оплату' : /^Реализация/.test(dtp) ? 'реализация' : 'поступление') + ' №' + String(g0.js.Number || '').replace(/^0+(?=\d)/, '') + ' от ' + String(g0.js.Date || '').slice(0, 10).split('-').reverse().join('.');
       doc['Комментарий'] = String(doc['Комментарий'] || '') + '; оплата по: ' + paidFor;
     }
-    doc['РасшифровкаПлатежа'] = [l];
+    // одной оплатой — несколько счетов (решение Жанны 01.12.2026): по строке на каждый документ с его суммой, остаток — строкой без документа (аванс)
+    const lines: any[] = [l];
+    if (!PROCH && Array.isArray(fill.docs) && fill.docs.length > 1) {
+      const list = fill.docs.slice(0, 20).map((x: any) => ({ key: guid(x && x.key), type: String(x && x.type || ''), sum: Math.round(Number(x && x.sum) * 100) / 100 }))
+        .filter((x: any) => x.key && DT.includes(x.type) && x.sum > 0);
+      const tot = Math.round(list.reduce((a: number, x: any) => a + x.sum, 0) * 100) / 100;
+      if (list.length > 1 && tot <= sum + 0.005) {
+        const names: string[] = [];
+        for (const x of list) {
+          const g1 = await call(base, 'Document_' + x.type + "(guid'" + x.key + "')?$format=json&$select=Number,Date,Контрагент_Key");
+          if (g1.status !== 200 || !g1.js) return j({ ok: false, code: 'no_doc', error: 'Документ расчётов не найден в 1С' });
+          if (g1.js['Контрагент_Key'] !== cp.Ref_Key) return j({ ok: false, code: 'no_doc', error: 'Один из документов расчётов — другого контрагента' });
+          names.push('№' + String(g1.js.Number || '').replace(/^0+(?=\d)/, '') + ' от ' + String(g1.js.Date || '').slice(0, 10).split('-').reverse().join('.'));
+        }
+        const vat = Number(l['СуммаНДС']) || 0, part = (v: number) => Math.round(vat * v / sum * 100) / 100;
+        lines.length = 0;
+        list.forEach((x: any) => { const k: any = { ...l, 'СуммаПлатежа': x.sum, 'СуммаВзаиморасчетов': x.sum, 'СуммаНДС': part(x.sum), 'СчетНаОплату_Key': ZERO, 'Сделка': '', 'Сделка_Type': 'StandardODATA.Undefined' };
+          if (/^СчетНаОплату/.test(x.type)) k['СчетНаОплату_Key'] = x.key; else { k['Сделка'] = x.key; k['Сделка_Type'] = 'StandardODATA.Document_' + x.type; }
+          lines.push(k); });
+        const restSum = Math.round((sum - tot) * 100) / 100;
+        if (restSum > 0.005) lines.push({ ...l, 'СуммаПлатежа': restSum, 'СуммаВзаиморасчетов': restSum, 'СуммаНДС': part(restSum), 'СчетНаОплату_Key': ZERO, 'Сделка': '', 'Сделка_Type': 'StandardODATA.Undefined' });
+        // копейки НДС — на последнюю строку, чтобы сумма НДС совпала с общей
+        const vs = Math.round(lines.reduce((a, k) => a + Number(k['СуммаНДС'] || 0), 0) * 100) / 100; if (vat && Math.abs(vs - vat) > 0.001) lines[lines.length - 1]['СуммаНДС'] = Math.round((Number(lines[lines.length - 1]['СуммаНДС']) + vat - vs) * 100) / 100;
+        lines.forEach((k, i) => { k.LineNumber = String(i + 1); });
+        paidFor = (/^СчетНаОплату/.test(list[0].type) ? 'счета на оплату ' : 'документы ') + names.join(', ') + (restSum > 0.005 ? ' и аванс ' + restSum : '');
+        doc['Комментарий'] = String(doc['Комментарий'] || '').replace(/; оплата по: [^;]*$/, '') + '; оплата по: ' + paidFor;
+      }
+    }
+    doc['РасшифровкаПлатежа'] = lines;
     // автор и ответственный — пользователь «Робот» этой базы (из образца не копируем — там тот, кто делал образец)
     { const u = await call(base, 'Catalog_Пользователи?$format=json&$select=Ref_Key,Description,DeletionMark&$filter=' + q("substringof('Робот', Description) eq true and DeletionMark eq false"));
       const rb = u.status === 200 ? (u.js.value || []).find((x: any) => /^робот/i.test(String(x.Description || '').trim())) || (u.js.value || [])[0] : null;

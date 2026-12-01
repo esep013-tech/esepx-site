@@ -188,18 +188,20 @@ Deno.serve(async (req) => {
     // отмечаем «Оплачено», дата и время оплаты, номер и дата по банку — из выписки (решение Жанны 30.11.2026)
     if (guid(fill.pay_key)) {
       const PS = SETS.ppo.set, pk = guid(fill.pay_key);
-      const g0 = await call(base, PS + "(guid'" + pk + "')?$format=json&$select=Ref_Key,Number,Posted,DeletionMark,Оплачено,СуммаДокумента,СчетОрганизации_Key,Контрагент_Key,ДатаВыписки,ДатаВалютирования");
+      const g0 = await call(base, PS + "(guid'" + pk + "')?$format=json&$select=Ref_Key,Number,Posted,DeletionMark,Оплачено,СуммаДокумента,СчетОрганизации_Key,Контрагент_Key,ДатаВыписки,ДатаВалютирования,Date");
       if (g0.status !== 200 || !g0.js) return j({ ok: false, error: '1С: платёжка не найдена — ' + (g0.err || 'ошибка ' + g0.status) });
       const pd = g0.js, pn = String(pd.Number || '').replace(/^0+/, '');
       if (pd.DeletionMark) return j({ ok: false, code: 'bad', error: 'Платёжка №' + pn + ' помечена на удаление' });
-      if (pd['Оплачено']) return j({ ok: false, code: 'dup', key: pk, error: 'Платёжка №' + pn + ' уже отмечена оплаченной' });
+      // уже оплачена и дата та же — делать нечего; оплачена раньше другой датой — переносим на дату оплаты по выписке (решение Жанны 01.12.2026)
+      if (pd['Оплачено'] && String(pd.Date || '').slice(0, 10) === date) return j({ ok: false, code: 'dup', key: pk, error: 'Платёжка №' + pn + ' уже отмечена оплаченной этой датой' });
       if (pd['СчетОрганизации_Key'] !== acc.Ref_Key || Math.abs(Number(pd['СуммаДокумента'] || 0) - sum) > 0.005) return j({ ok: false, code: 'bad', error: 'Платёжка №' + pn + ' не совпадает с выпиской по счёту или сумме' });
       if (bin.length === 12 && guid(pd['Контрагент_Key'])) {
         const c = await call(base, "Catalog_Контрагенты(guid'" + pd['Контрагент_Key'] + "')?$format=json&$select=ИдентификационныйКодЛичности");
         const cb = c.status === 200 ? String(c.js['ИдентификационныйКодЛичности'] || '').replace(/\D/g, '') : '';
         if (cb && cb !== bin) return j({ ok: false, code: 'bad', error: 'Получатель в платёжке №' + pn + ' другой (БИН ' + cb + '), чем в выписке' });
       }
-      const patch: any = { 'Оплачено': true, 'ДатаВыписки': date + 'T' + tmOp, 'ДатаВходящегоДокумента': date + 'T00:00:00' };
+      const moved = String(pd.Date || '').slice(0, 10) !== date;
+      const patch: any = { 'Date': date + 'T' + tmOp, 'Оплачено': true, 'ДатаВыписки': date + 'T' + tmOp, 'ДатаВходящегоДокумента': date + 'T00:00:00' };
       if ('ДатаВалютирования' in pd) patch['ДатаВалютирования'] = date + 'T00:00:00';
       if (n) patch['НомерВходящегоДокумента'] = n;
       const w = await call(base, PS + "(guid'" + pk + "')?$format=json", 'PATCH', patch);
@@ -207,8 +209,8 @@ Deno.serve(async (req) => {
       let postErr = '';
       if (p.post || pd.Posted) { const ps = await call(base, PS + "(guid'" + pk + "')/Post?PostingModeOperational=false", 'POST'); if (ps.status !== 200) postErr = ps.err || 'ошибка ' + ps.status; }
       const g = await call(base, PS + "(guid'" + pk + "')?$format=json&$select=Ref_Key,Number,Posted,СуммаДокумента"), r = g.js || {};
-      return j({ ok: true, key: pk, ot: 'ПлатежноеПоручениеИсходящее', type: 'Платёжное поручение исходящее (отмечено «Оплачено»)', number: pn, posted: !!r.Posted, sum: r['СуммаДокумента'], template: '', own_template: false, built: false, paid_for: '', paid: true,
-        made: ['в платёжке №' + pn + ' отмечено «Оплачено» ' + date.split('-').reverse().join('.') + ' ' + tmOp.slice(0, 5) + (n ? ', номер по банку ' + n : '')], cp: '', cp_key: pd['Контрагент_Key'] || '', contract_key: '', post_error: postErr, by: who });
+      return j({ ok: true, key: pk, ot: 'ПлатежноеПоручениеИсходящее', type: moved ? 'Платёжное поручение исходящее (перенесено на дату оплаты)' : 'Платёжное поручение исходящее (отмечено «Оплачено»)', number: pn, posted: !!r.Posted, sum: r['СуммаДокумента'], template: '', own_template: false, built: false, paid_for: '', paid: true,
+        made: ['платёжка №' + pn + (moved ? ' перенесена с ' + String(pd.Date || '').slice(0, 10).split('-').reverse().join('.') + ' на дату оплаты' : '') + ': «Оплачено» ' + date.split('-').reverse().join('.') + ' ' + tmOp.slice(0, 5) + (n ? ', номер по банку ' + n : '')], cp: '', cp_key: pd['Контрагент_Key'] || '', contract_key: '', post_error: postErr, by: who });
     }
     // перевод между своими счетами фирмы: исходящее поручение «Перевод на другой счёт» со счёта-отправителя на счёт-получатель, без контрагента (как в базах фирм и по ИТС)
     if (XFER) {

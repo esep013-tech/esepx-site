@@ -154,13 +154,15 @@ Deno.serve(async (req) => {
     }));
     // неоплаченные исходящие платёжки (робот «Счета от поставщиков» создаёт их без «Оплачено») — за 60 дней до конца выписки;
     // при разноске выписки робот находит такую платёжку и отмечает её оплаченной (решение Жанны 30.11.2026)
-    { const d60 = new Date(Date.parse(to) - 60 * 864e5).toISOString().slice(0, 10);
-      const up = await soft(odata(base, 'Document_ПлатежноеПоручениеИсходящее?$format=json&$select=Ref_Key,Number,Date,Posted,СуммаДокумента,НазначениеПлатежа,Контрагент_Key,НомерВходящегоДокумента,РасшифровкаПлатежа&$filter='
-        + encodeURIComponent("Оплачено eq false and DeletionMark eq false and СчетОрганизации_Key eq guid'" + k + "' and Date ge datetime'" + d60 + "T00:00:00' and Date le datetime'" + to + "T23:59:59'")));
+    // + платёжки, созданные раньше начала выписки (до 60 дней), оплаченные или нет: клиент заплатил позже — робот перенесёт такую платёжку
+    //   на дату оплаты, а не создаст новую (налоги и т. п., решение Жанны 01.12.2026)
+    { const d60 = new Date(Date.parse(from) - 60 * 864e5).toISOString().slice(0, 10);
+      const up = await soft(odata(base, 'Document_ПлатежноеПоручениеИсходящее?$format=json&$select=Ref_Key,Number,Date,Posted,Оплачено,СуммаДокумента,НазначениеПлатежа,Контрагент_Key,НомерВходящегоДокумента,РасшифровкаПлатежа&$filter='
+        + encodeURIComponent("DeletionMark eq false and СчетОрганизации_Key eq guid'" + k + "' and Date ge datetime'" + d60 + "T00:00:00' and Date le datetime'" + to + "T23:59:59' and (Оплачено eq false or Date lt datetime'" + from + "T00:00:00')")));
       (up || []).forEach((d: any) => { const o = docBy[d.Ref_Key];
-        if (o) { o.unpaid = true; return; }
+        if (o) { if (!d['Оплачено']) o.unpaid = true; return; }
         const n = { code: 'ppo', type: DOCS.ppo ? DOCS.ppo.name : 'Платёжное поручение исходящее', ot: 'ПлатежноеПоручениеИсходящее', dir: 'out', key: d.Ref_Key, number: String(d.Number || '').replace(/^0+/, ''), date: String(d.Date || '').slice(0, 10), posted: !!d.Posted, sum: Number(d['СуммаДокумента'] || 0),
-          in_no: String(d['НомерВходящегоДокумента'] || '').trim(), in_date: '', op: 'ОплатаПоставщику', purpose: String(d['НазначениеПлатежа'] || '').replace(/\s+/g, ' ').trim().slice(0, 300), cp: d['Контрагент_Key'] || '', unpaid: true,
+          in_no: String(d['НомерВходящегоДокумента'] || '').trim(), in_date: '', op: 'ОплатаПоставщику', purpose: String(d['НазначениеПлатежа'] || '').replace(/\s+/g, ' ').trim().slice(0, 300), cp: d['Контрагент_Key'] || '', unpaid: !d['Оплачено'], early: String(d.Date || '').slice(0, 10) < from,
           _b: ((d['РасшифровкаПлатежа'] || []).map((l: any) => l['СчетНаОплату_Key'] && l['СчетНаОплату_Key'] !== ZERO ? [l['СчетНаОплату_Key'], 'СчетНаОплатуПоставщика'] : null).filter(Boolean)[0]) || null };
         docs.push(n); docBy[n.key] = n; }); }
     // движения: один документ + направление = одна сумма (зарплатные платёжки дают много проводок)

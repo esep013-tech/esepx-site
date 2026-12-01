@@ -75,7 +75,11 @@ async function check(bin: string) {
       if (g.status === 200 && row) {
         out.addr = String(row.addressru || '').replace(/,?\s*тел\.?\s*[:+\d(].*$/i, '').trim() || null;
         out.oked = row.okedru ? sentence(String(row.okedru)) : null;
-        if (out.oked) { const { data: ok } = await adm.from('oked').select('code,name').ilike('name', out.oked.replace(/[%_]/g, '')).limit(1); if (ok && ok[0]) { out.oked_code = ok[0].code; out.oked = ok[0].name; } }
+        // код ОКЭД по справочнику (public.oked): название сравниваем без регистра, пробелов и знаков («какойлибо» = «какой-либо»); берём, только если код один
+        if (out.oked) { const nk = (t: string) => t.toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]/g, ''); const want = nk(out.oked);
+          const { data: all } = await adm.from('oked').select('code,name'); const hit = (all || []).filter((o: any) => nk(String(o.name)) === want);
+          if (hit.length === 1) { out.oked_code = hit[0].code; out.oked = hit[0].name; }
+          else if (!hit.length) { const near = (all || []).filter((o: any) => nk(String(o.name)).startsWith(want)); if (near.length) out.oked_near = near.slice(0, 5).map((o: any) => o.code + ' — ' + o.name); } }
         out.director = row.director ? title(String(row.director)) : null;
         out.status = row.statusru || null; out.name_reg = row.nameru || null;
         if (!out.reg_date) out.reg_date = day(row.datereg);

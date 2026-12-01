@@ -7128,7 +7128,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (kind === 'wide') l.classList.add('span2');
       l.dataset.k = k;
       if (kind === 'ip' && binLbl(f) !== 'ИИН') l.hidden = true;
-      l.append(inp); grid.append(l);
+      l.append(inp);
+      // код УГД, заполненный роботом из принятого отчёта (kgd_src / kgd2_src — откуда взят): предупредить, что его нужно сверить (решение Жанны 01.12.2026)
+      if ((k === 'kgd' || k === 'kgd2') && vals[k + '_src'] && vals[k]) { const w = el('span', 'tiny', '⚠ Взято из ' + vals[k + '_src'] + '. Перед сдачей отчётности или оплатой налогов сверьте код с профилем компании в кабинете налогоплательщика.'); w.style.color = 'var(--warn,#e8b100)'; w.style.whiteSpace = 'normal'; w.style.fontWeight = '400'; inp.addEventListener('input', () => { w.hidden = true; }); l.append(w); }
+      grid.append(l);
     });
     RQ_LISTS.forEach(([k, title, cols, add]) => body.append(rqList(k, title, cols, add, q[k], can)));
     rqOkedHook(body);

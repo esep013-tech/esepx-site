@@ -124,20 +124,30 @@ Deno.serve(async (req) => {
       }
     };
     // заявка администратору: одна открытая на фирму и автоматизацию; ждущие пользователи добавляются
-    const report = async (f: any, feature: string, missing: string[]) => {
+    // несколько автоматизаций за одну проверку — ОДНО сообщение в Telegram на фирму (решение Жанны 01.12.2026)
+    type Buf = { f: any; who: string; items: { name: string; missing: string[]; upd: boolean }[] };
+    const PATH = 'Открыть в 1С: Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав»';
+    const flush = async (b: Buf) => {
+      if (!b.items.length) return;
+      const upd = b.items.every((x) => x.upd);
+      await tgAdmins('🔑 Нужен доступ к 1С' + (upd ? ' (обновлено)' : '') + '\nФирма: ' + b.f.name + (b.who ? '\nЖдёт: ' + b.who : '') + '\n' + PATH + ':\n'
+        + b.items.map((x) => '\n«' + x.name + '»:\n' + vis(x.missing).map((m) => '• ' + label(m)).join('\n')).join('\n') + '\n\nКогда откроете — отметьте «Отработано» в «Управлении».');
+    };
+    const report = async (f: any, feature: string, missing: string[], buf?: Buf) => {
       const need = NEEDS[feature];
       const { data: ex } = await db.from('onec_issues').select('id,missing,waiting').eq('company_id', f.id).eq('feature', feature).eq('status', 'open').maybeSingle();
       if (ex) {
         const waiting = uid && !adm && !ex.waiting.includes(uid) ? [...ex.waiting, uid] : ex.waiting, changed = missing.join('|') !== (ex.missing || []).join('|');
         await db.from('onec_issues').update({ missing, waiting, updated_at: new Date().toISOString() }).eq('id', ex.id);
         if (changed) { try { await taskAdd(f, need, missing); } catch { /* не критично */ } }
-        if (changed) await tgAdmins('🔑 Нужен доступ к 1С (обновлено)\nФирма: ' + f.name + '\nАвтоматизация: ' + need.name + '\nОткрыть в «Настройке стандартного интерфейса OData»:\n' + vis(missing).map((x) => '• ' + label(x)).join('\n'));
+        if (changed) { if (buf) buf.items.push({ name: need.name, missing, upd: true }); else await tgAdmins('🔑 Нужен доступ к 1С (обновлено)\nФирма: ' + f.name + '\nАвтоматизация: ' + need.name + '\nОткрыть в «Настройке стандартного интерфейса OData»:\n' + vis(missing).map((x) => '• ' + label(x)).join('\n')); }
         return ex.id;
       }
       const { data: ins } = await db.from('onec_issues').insert({ company_id: f.id, feature, feature_name: need.name, missing, waiting: uid && !adm ? [uid] : [] }).select('id').single();
       // задача администраторам ESEP — ОДНА на все фирмы: фирма — пункт, под ней чек-лист объектов, которые открыть в 1С (решение Жанны 26.11.2026)
       try { const tids = await taskAdd(f, need, missing); if (ins?.id && tids.length) await db.from('onec_issues').update({ task_ids: tids }).eq('id', ins.id); } catch { /* задача не создалась — заявка и Telegram остаются */ }
       let who = ''; if (uid) { const { data: pr } = await db.from('profiles').select('full_name').eq('id', uid).maybeSingle(); who = pr?.full_name || ''; }
+      if (buf) { buf.items.push({ name: need.name, missing, upd: false }); if (who && !adm) buf.who = who; return ins?.id || null; }
       await tgAdmins('🔑 Нужен доступ к 1С\nФирма: ' + f.name + '\nАвтоматизация: ' + need.name + (who ? '\nЖдёт: ' + who : '') + '\nОткрыть в 1С: Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав»:\n' + vis(missing).map((x) => '• ' + label(x)).join('\n') + '\nКогда откроете — отметьте «Отработано» в «Управлении».');
       return ins?.id || null;
     };
@@ -153,12 +163,13 @@ Deno.serve(async (req) => {
       const feats = act === 'check' ? [String(p.feature || '')] : (Array.isArray(p.codes) ? p.codes.map(String) : []).filter((c: string) => NEEDS[c]);
       if (act === 'check' && !NEEDS[feats[0]]) return j({ ok: false, error: 'Неизвестная автоматизация' }, 400);
       const sets = await metaOf(f); if (!sets) return j({ ok: true, skip: true, missing: [], note: '1С не ответила — проверка пропущена' });
-      const out: any[] = [];
+      const out: any[] = [], buf: Buf = { f, who: '', items: [] };
       for (const ft of feats) {
         let miss = missingOf(sets, NEEDS[ft]);
         if (miss.length) { const fresh = await metaOf(f, true); if (fresh) miss = missingOf(fresh, NEEDS[ft]); }   // кэш мог устареть — проверить заново
-        if (miss.length) out.push({ feature: ft, name: NEEDS[ft].name, missing: vis(miss).map((x) => ({ set: x, label: label(x) })), issue_id: p.dry && srv ? null : await report(f, ft, miss) });
+        if (miss.length) out.push({ feature: ft, name: NEEDS[ft].name, missing: vis(miss).map((x) => ({ set: x, label: label(x) })), issue_id: p.dry && srv ? null : await report(f, ft, miss, buf) });
       }
+      await flush(buf);
       if (act === 'check') return j({ ok: true, missing: out[0]?.missing || [], issue_id: out[0]?.issue_id || null });
       return j({ ok: true, robots: out });
     }
@@ -170,8 +181,9 @@ Deno.serve(async (req) => {
       const sets = await metaOf(f, true); if (!sets) return j({ ok: true, skip: true, robots: [], note: '1С не ответила' });
       const { data: rs } = await db.from('company_robots').select('robots(code)').eq('company_id', f.id).eq('enabled', true);
       const feats = ['bank', 'bank_docs', 'bank_cash', 'inv', 'inv_pp', 'inv_poa', 'inv_poa_extra', 'akt', 'akt_make', ...((rs || []).map((r: any) => r.robots?.code).filter((c: string) => NEEDS[c]).flatMap((c: string) => NEEDS[c + '_docs'] ? [c, c + '_docs'] : [c]))];
-      const out: any[] = [];
-      for (const ft of [...new Set(feats)]) { const miss = missingOf(sets, NEEDS[ft]); if (miss.length) out.push({ feature: ft, name: NEEDS[ft].name, missing: vis(miss).map((x) => ({ set: x, label: label(x) })), issue_id: await report(f, ft, miss) }); }
+      const out: any[] = [], buf: Buf = { f, who: '', items: [] };
+      for (const ft of [...new Set(feats)]) { const miss = missingOf(sets, NEEDS[ft]); if (miss.length) out.push({ feature: ft, name: NEEDS[ft].name, missing: vis(miss).map((x) => ({ set: x, label: label(x) })), issue_id: await report(f, ft, miss, buf) }); }
+      await flush(buf);
       return j({ ok: true, robots: out });
     }
     if (act === 'done') {

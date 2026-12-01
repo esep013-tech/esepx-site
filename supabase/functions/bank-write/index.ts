@@ -298,7 +298,10 @@ Deno.serve(async (req) => {
     // 3) контрагент — строго по БИН из выписки (решение Жанны 21.11.2026: другого выбрать нельзя); выбранный ключ — только когда БИН в выписке нет
     let cp: any = null;
     if (bin.length !== 12 && guid(fill.cp_key)) { const c = await call(base, "Catalog_Контрагенты(guid'" + fill.cp_key + "')?$format=json&$select=Ref_Key,Description,ОсновнойДоговорКонтрагента_Key"); cp = c.status === 200 ? c.js : null; }
-    if (bin.length === 12) { const c = await call(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,ОсновнойДоговорКонтрагента_Key&$filter=' + q("ИдентификационныйКодЛичности eq '" + bin + "' and DeletionMark eq false")); cp = c.status === 200 ? (c.js.value || [])[0] : null; }
+    // свой перевод ИП (ИИН в строке = ИИН самого ИП, «свой Kaspi Gold»): контрагент — только сам ИП как физлицо; юрлицо с этим ИИН —
+    // ошибка в карточке 1С (у CREATIVE HOME так стоял «АО Банк Центр Кредит»), его не берём (решение Жанны 01.12.2026)
+    const ownBin = bin.length === 12 && bin === String(f.bin || '').replace(/\D/g, '');
+    if (bin.length === 12) { const c = await call(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,ЮрФизЛицо,ОсновнойДоговорКонтрагента_Key&$filter=' + q("ИдентификационныйКодЛичности eq '" + bin + "' and DeletionMark eq false")); const L0 = c.status === 200 ? (c.js.value || []) : []; cp = ownBin ? (L0.find((x: any) => x['ЮрФизЛицо'] === 'ФизЛицо') || null) : L0[0] || null; }
     // по ИИН контрагента нет — физическое лицо с этим ИИН и контрагент-физлицо с тем же ФИО (как в bank-1c): нового не создаём
     if (!cp && bin.length === 12 && Number(bin[4]) < 4) {
       const f = await call(base, 'Catalog_ФизическиеЛица?$format=json&$select=Description&$filter=' + q("ИдентификационныйКодЛичности eq '" + bin + "' and DeletionMark eq false"));

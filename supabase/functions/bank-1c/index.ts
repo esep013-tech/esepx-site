@@ -196,10 +196,11 @@ Deno.serve(async (req) => {
     // 3) контрагенты из выписки по БИН/ИИН: есть ли в 1С
     const bins = [...new Set((Array.isArray(p.bins) ? p.bins : []).map((b: unknown) => String(b).replace(/\D/g, '')).filter((b: string) => b.length === 12))].slice(0, 400) as string[];
     const cps: Record<string, { key: string; name: string; main?: string }> = {};
+    const ownBin = String(f.bin || '').replace(/\D/g, '');   // свой перевод ИП: контрагент — только физлицо ИП (решение Жанны 01.12.2026)
     for (const part of byLen(bins, (b) => "ИдентификационныйКодЛичности eq '" + b + "'", 1300)) {
       const flt = part.map((b) => "ИдентификационныйКодЛичности eq '" + b + "'").join(' or ');
-      const rows = await soft(odata(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,DeletionMark,ИдентификационныйКодЛичности,ОсновнойДоговорКонтрагента_Key&$filter=' + encodeURIComponent(flt)));
-      (rows || []).forEach((c: any) => { const b = String(c['ИдентификационныйКодЛичности'] || '').trim(); if (b && (!cps[b] || !c.DeletionMark)) cps[b] = { key: c.Ref_Key, name: c.Description, main: c['ОсновнойДоговорКонтрагента_Key'] && c['ОсновнойДоговорКонтрагента_Key'] !== ZERO ? c['ОсновнойДоговорКонтрагента_Key'] : '' }; });
+      const rows = await soft(odata(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,DeletionMark,ЮрФизЛицо,ИдентификационныйКодЛичности,ОсновнойДоговорКонтрагента_Key&$filter=' + encodeURIComponent(flt)));
+      (rows || []).forEach((c: any) => { const b = String(c['ИдентификационныйКодЛичности'] || '').trim(); if (b && b === ownBin && c['ЮрФизЛицо'] !== 'ФизЛицо') return; /* свой ИИН у юрлица — ошибка карточки, не берём */ if (b && (!cps[b] || !c.DeletionMark)) cps[b] = { key: c.Ref_Key, name: c.Description, main: c['ОсновнойДоговорКонтрагента_Key'] && c['ОсновнойДоговорКонтрагента_Key'] !== ZERO ? c['ОсновнойДоговорКонтрагента_Key'] : '' }; });
     }
     // контрагента с таким ИИН нет — ищем физическое лицо с этим ИИН и контрагента-физлицо с тем же ФИО (в его карточке ИИН бывает не заполнен).
     // Так перевод между своими счетами ИП попадает на самого предпринимателя, а не на нового контрагента (решение Жанны 24.11.2026)

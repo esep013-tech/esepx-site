@@ -46,7 +46,8 @@ function front(base, before) {
     }
     var pid = hit.length ? hit[0] : fresh.length ? fresh[0] : list.length === 1 ? list[0].pid : 0;
     if (!pid) continue;
-    act(pid); WScript.Sleep(1500); act(pid);
+    // 1C opens a report a few seconds after the link (it only blinks in the taskbar) - keep bringing it forward for ~8 s
+    for (var n = 0; n < 8; n++) { act(pid); WScript.Sleep(1000); }
     return;
   }
 }

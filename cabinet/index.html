@@ -1221,7 +1221,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <label class="f">Роль<select id="inv-role"></select></label>
         <div class="f" id="inv-robots-box"><span>Каких роботов будет видеть</span><div id="inv-robots" class="rpick"></div><span class="small muted">Снимите галочки с роботов, работу которых человеку видеть не нужно. Если отмечены все — он будет видеть и роботов, которых подключат позже.</span></div>
         <div class="row"><button class="btn small" type="submit">Пригласить</button></div>
-        <div id="inv-msg" class="msg" hidden></div>
+        <div id="invite-msg" class="msg" hidden></div>
         <div id="invites" class="stack" style="gap:8px"></div>
       </form>
 
@@ -3595,7 +3595,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const txt = 'Здравствуйте! Приглашаю вас в кабинет ESEP. Откройте ' + location.origin + '/cabinet/ и зарегистрируйтесь по почте ' + mail + ' — фирмы (' + list.map((i) => (byId[i.company_id] || {}).name).join(', ') + ') появятся у вас автоматически.';
       const act = el('span', 'row'); act.style.gap = '6px';
       const cp = el('button', 'btn ghost small', 'Текст приглашения'); cp.type = 'button';
-      cp.onclick = async () => { try { await navigator.clipboard.writeText(txt); msg($('pp-msg'), 'Текст скопирован — отправьте его сотруднику.', 'ok'); } catch (e) { msg($('pp-msg'), txt, 'tip'); } };
+      cp.onclick = () => invCopy(cp, r, txt);
       const wa = el('a', 'btn ghost small', 'В WhatsApp'); wa.href = 'https://wa.me/?text=' + encodeURIComponent(txt); wa.target = '_blank'; wa.rel = 'noopener'; wa.style.textDecoration = 'none';
       const del = el('button', 'btn ghost small', 'Отменить'); del.type = 'button';
       del.onclick = async () => { if (!confirm('Отменить приглашение ' + mail + '?')) return; await sb.from('company_invites').delete().in('id', list.map((i) => i.id)); renderFirms(); };
@@ -7018,7 +7018,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return s;
   }
   async function renderTeam() {
-    ['fp-msg','members-msg','inv-msg'].forEach((id) => msg($(id), '', 'ok'));
+    ['fp-msg','members-msg','invite-msg'].forEach((id) => msg($(id), '', 'ok'));
     $('fp-name').value = currentFirm.name || '';
     $('fp-full').value = currentFirm.full_name || '';
     $('fp-bin').value = currentFirm.bin || '';
@@ -7580,7 +7580,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.31';
+  const APP_VER = '2026-12-01.32';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -7900,10 +7900,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const who = el('div'); who.append(el('div', null, i.email), el('div', 'small muted', ROLE[i.role]));
       const act = el('div', 'row');
       const cp = el('button', 'btn ghost small', 'Текст приглашения'); cp.type = 'button';
-      cp.onclick = async () => {
-        try { await navigator.clipboard.writeText(inviteText()); msg($('inv-msg'), 'Текст скопирован — отправьте его сотруднику в WhatsApp или на почту.', 'ok'); }
-        catch (e) { msg($('inv-msg'), inviteText(), 'tip'); }
-      };
+      cp.onclick = () => invCopy(cp, row, inviteText());
       const wa = el('a', 'btn ghost small', 'В WhatsApp'); wa.href = 'https://wa.me/?text=' + encodeURIComponent(inviteText()); wa.target = '_blank'; wa.rel = 'noopener'; wa.style.textDecoration = 'none';
       const del = el('button', 'btn ghost small', 'Отменить'); del.type = 'button';
       del.onclick = async () => { await sb.from('company_invites').delete().eq('id', i.id); renderInvites(); };
@@ -7965,11 +7962,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     e.preventDefault();
     const email = $('inv-email').value.trim().toLowerCase();
     const rids = pickValue($('inv-robots'));
-    if (rids && !rids.length && $('inv-role').value !== 'owner') { msg($('inv-msg'), 'Отметьте хотя бы одного робота, которого человек будет видеть.', 'err'); return; }
+    if (rids && !rids.length && $('inv-role').value !== 'owner') { msg($('invite-msg'), 'Отметьте хотя бы одного робота, которого человек будет видеть.', 'err'); return; }
     const { error } = await sb.from('company_invites').insert({ company_id: currentFirm.id, email, role: $('inv-role').value, robot_ids: $('inv-role').value === 'owner' ? null : rids });
-    if (error) { msg($('inv-msg'), /duplicate|unique/i.test(error.message) ? 'Этот человек уже приглашён.' : errText(error), 'err'); return; }
+    if (error) { msg($('invite-msg'), /duplicate|unique/i.test(error.message) ? 'Этот человек уже приглашён.' : errText(error), 'err'); return; }
     $('inv-email').value = ''; fillInvRobots();
-    msg($('inv-msg'), 'Приглашение создано. Нажмите «В WhatsApp» или «Текст приглашения» и отправьте сотруднику. Когда он войдёт по этой почте, фирма появится у него сама.', 'ok');
+    msg($('invite-msg'), 'Приглашение создано. Нажмите «В WhatsApp» или «Текст приглашения» и отправьте сотруднику. Когда он войдёт по этой почте, фирма появится у него сама.', 'ok');
     renderInvites();
   });
   $('leave-firm').onclick = async () => {
@@ -9072,6 +9069,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function tkSeenSet(t) { const last = (t.comments || []).map((c) => c.at).sort().pop(); if (!last || last <= tkSeenAt(t.id)) return; const o = { ...(prefGet('tkSeen', {}) || {}) }; o[t.id] = last; const ks = Object.keys(o); if (ks.length > 300) ks.slice(0, ks.length - 300).forEach((k) => delete o[k]); prefSet('tkSeen', o); }
   const tkCmTime = (iso) => { const d = new Date(iso); return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
   // текст задачи: ссылки [текст](#раздел) и https://… кликабельны — из задачи сразу в нужное место кабинета (решение Жанны 01.12.2026)
+  // «Текст приглашения»: копируем и сразу показываем текст под строкой, на кнопке — «✓ Скопировано» (раньше сообщение уходило в другое место страницы)
+  async function invCopy(btn, row, text) {
+    let ok = false; try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { /* буфер недоступен — покажем текст */ }
+    const t0 = btn.dataset.t0 || (btn.dataset.t0 = btn.textContent); btn.textContent = ok ? '✓ Скопировано' : 'Скопируйте текст ниже'; setTimeout(() => { btn.textContent = t0; }, 2500);
+    let box = row.querySelector('.inv-txt'); if (!box) { box = el('textarea', 'inv-txt'); box.readOnly = true; box.rows = 4; box.style.cssText = 'width:100%;grid-column:1/-1;margin-top:6px;font:13px/1.4 var(--body);border-radius:10px;padding:8px;border:1px solid var(--line);background:var(--bg-2);color:var(--fg);resize:vertical'; row.append(box); }
+    box.value = text; box.hidden = false; if (!ok) { box.focus(); box.select(); }
+  }
   function tkBody(text) {
     const d = el('div', 'tk-body'), re = /\[([^\]]+)\]\((#[^\s)]+|https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>«»]+[^\s<>«».,;:!?)])/g; let i = 0, m;
     while ((m = re.exec(text))) { if (m.index > i) d.append(text.slice(i, m.index)); const href = m[2] || m[3], a = el('a', null, m[1] || m[3]); a.href = href;

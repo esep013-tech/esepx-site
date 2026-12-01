@@ -44,15 +44,7 @@ async function check(bin: string) {
       const fn = r.name || (r.fullName && typeof r.fullName === 'object' ? [r.fullName.lastName, r.fullName.firstName, r.fullName.middleName].filter(Boolean).join(' ') : r.fullName);
       out.name = fn || null; out.reg_date = day(r.beginDate); out.end_date = day(r.endDate); out.end_reason = r.additionalInfo || r.endReasonCode || null; out.ugd = r.taxOrg || null;
       out.sources.push('КГД');
-      // код УГД: в ответе КГД его нет, берём орган, куда чаще всего платились налоги и взносы за последние 2 года (КБК 1… и 9…)
-      const pay = tp.body?.paymentAnswer?.payment;
-      if (Array.isArray(pay)) {
-        const since = new Date(Date.now() - 730 * 864e5).toISOString().slice(0, 10), cnt: Record<string, { n: number; name: string }> = {};
-        pay.filter((x: any) => /^[19]/.test(String(x.kbk)) && /^2/.test(String(x.payStatus)) && String(x.receiptDate) >= since && /^\d{6}$/.test(String(x.taxOrgCode)))
-          .forEach((x: any) => { const k = String(x.taxOrgCode); (cnt[k] ||= { n: 0, name: x.nameTaxRu || '' }).n++; });
-        const best = Object.entries(cnt).sort((a, b) => b[1].n - a[1].n)[0];
-        if (best) { out.ugd_code = best[0].slice(0, 4); out.ugd_name = String(best[1].name).replace(/\s+КГД МФ РК$/, '').trim(); }
-      }
+      // код УГД по платежам не определяем (решение Жанны 01.12.2026): источник — принятые отчёты в кабинете налогоплательщика (робот КН)
     } else out.errors.push('КГД, поиск налогоплательщика: ' + (r?.errorMessage || tp.error || 'ответ ' + tp.status));
     if (nds.status === 200) {
       const b = nds.body;

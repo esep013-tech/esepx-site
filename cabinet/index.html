@@ -7111,6 +7111,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('rq-from').textContent = 'Из профиля фирмы (меняется выше, в «Профиле»): ' + [f.full_name || f.name, f.bin ? binLbl(f) + ' ' + f.bin : null, RQ_REGIME() || null,
       f.vat_payer == null ? null : (f.vat_payer ? 'плательщик НДС' + ((q.f || {}).vat_date ? ' с ' + q.f.vat_date.split('-').reverse().join('.') : '') : 'не плательщик НДС'), f.eds_valid_until ? 'ЭЦП до ' + f.eds_valid_until.split('-').reverse().join('.') : null, f.onec_url ? '1С: ' + f.onec_url : null,
       f.has_employees == null ? null : (f.has_employees ? 'есть работники' : 'без работников'), f.reports_suspended ? 'сдача отчётности приостановлена' : null].filter(Boolean).join(' · ');
+    // в окне «Реквизитов» профиля фирмы нет — ссылка туда: адрес 1С, режим, НДС, работники
+    if ($('rq-dialog').open || $('rq-dialog-box').contains($('f-firm-req'))) { const lk = el('button', 'btn ghost small', 'Профиль фирмы: адрес 1С, режим, НДС, работники →'); lk.type = 'button'; lk.style.marginBottom = '6px'; lk.onclick = () => { $('rq-dialog').close(); location.hash = '#f-' + f.id + '/team'; }; $('rq-from').prepend(lk, el('br')); }
     { const fl = rgFlags(f.registry); if (fl.length) $('rq-from').append(el('div', 'rq-flags', '⚠ ' + fl.join(' · '))); $('rq-reg-at').textContent = f.registry_at ? 'сверено ' + rqDmy(String(f.registry_at).slice(0, 10)) : 'ещё не сверялось'; }
     body.replaceChildren();
     let grid = null; const vals = q.f || {};
@@ -7125,7 +7127,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         inp.value = vals[k] || ''; if (vals[k] && inp.value !== vals[k]) opt(vals[k], vals[k]), inp.value = vals[k];
       } else { inp.type = kind === 'date' ? 'date' : 'text'; inp.value = vals[k] || ''; }
       if (k === 'kgd' || k === 'kgd2') { rqUgdList(); inp.setAttribute('list', 'ugd-list'); inp.placeholder = 'Начните печатать код, район или город'; inp.autocomplete = 'off'; }
-      if (kind === 'wide') l.classList.add('span2');
+      if (kind === 'wide' || kind === 'kbe') l.classList.add('span2');   // КБе: «Автоматически — 17 (ТОО, АО)» целиком, без обрезки
       l.dataset.k = k;
       if (kind === 'ip' && binLbl(f) !== 'ИИН') l.hidden = true;
       l.append(inp);
@@ -7539,7 +7541,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.14';
+  const APP_VER = '2026-12-01.15';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

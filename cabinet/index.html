@@ -379,7 +379,7 @@ label.f{align-content:start}
 #rq-sync:disabled{opacity:.45;cursor:not-allowed}
 #rq-page table.t{min-width:760px}#rq-page table.t td:first-child{min-width:170px}#rq-page tbody tr:hover{background:var(--bg-3)}
 .fg-mini{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
-th.src-gov{background:rgba(46,191,145,.16)!important}th.src-robot{background:rgba(131,96,195,.18)!important}th[data-src]{cursor:help}.rq-legend{display:flex;gap:6px;flex-wrap:wrap;width:100%;margin-top:4px}.rq-legend span{padding:2px 10px;border-radius:999px;border:1px solid var(--line)}.rq-legend .src-gov{background:rgba(46,191,145,.16)}.rq-legend .src-robot{background:rgba(131,96,195,.18)}.fg-mini .fg-chip{font-size:12px;padding:3px 10px}
+th.rq-grp{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);text-align:left;border-bottom:2px solid var(--line);padding-top:6px;padding-bottom:4px}th.rq-grp+th.rq-grp{border-left:1px solid var(--line)}
 #vat-box .vat-wrap:last-child{margin-bottom:0}
 #vat-box .ctl-row{padding:6px 2px;font-size:14px;line-height:1.6}.ctl-z{position:relative;text-decoration:underline dotted;text-underline-offset:3px;cursor:help;outline:none}.ctl-z.none{text-decoration:none;cursor:default}.ctl-tip{display:none;position:absolute;left:-8px;top:100%;z-index:30;padding-top:6px;width:max-content;max-width:min(560px,86vw);white-space:normal}.ctl-tip>i{display:block;columns:2 150px;column-gap:18px;background:var(--bg);color:var(--fg);border:1px solid var(--violet);border-radius:10px;box-shadow:0 10px 26px rgba(10,5,25,.35);padding:8px 12px;font-size:13px;line-height:1.45;font-style:normal}.ctl-tip span{display:block;padding:1px 0;break-inside:avoid}.ctl-z:hover .ctl-tip,.ctl-z:focus .ctl-tip,.ctl-z:focus-within .ctl-tip{display:block}.ctl-re{display:inline-flex;align-items:center;gap:4px;vertical-align:1px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--muted);cursor:pointer;font:inherit;font-size:.75rem;font-weight:500;padding:1px 9px;margin-left:4px}.ctl-re:hover{color:var(--fg);border-color:var(--muted)}.ctl-re.spin .vat-re-i{animation:vatspin 1s linear infinite}.ctl-st{margin-top:2px}#vat-box .ctl-row b{font-weight:600}#vat-box .ctl-row+.vat-wrap,#vat-box .ctl-row+.vat-alert{margin-top:6px}
 .nbadge{display:inline-block;min-width:18px;height:18px;line-height:18px;padding:0 5px;margin-left:5px;border-radius:9px;background:var(--grad);color:#fff;font-size:11px;font-weight:700;text-align:center;vertical-align:1px}
@@ -7405,19 +7405,23 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return C;
   }
   let rqTagsOn = new Set(), rqSort = { col: 'Фирма', dir: 1 }, rqExp = null;
-  // откуда берётся поле: gov — сверка с госпорталами (КГД, реестр), robot — заполняет робот, own — вносите вы (решение Жанны 01.12.2026)
+  // группы столбцов над шапкой (решение Жанны 01.12.2026): обязательно заполнить · с госпорталов · заполняет робот · по желанию
+  const RQ_REQ = new Set(['БИН / ИИН', 'Есть работники', '1С: адрес базы']);
   const RQ_GOV = new Set(['Режим', 'НДС', 'Дата регистрации', 'Юридический адрес', 'На учёте по НДС с', 'Руководитель: ФИО', 'ОКЭД', 'Сверено с госпорталами']);
   const RQ_ROB = new Set(['ЭЦП действует до', 'ЭЦП: когда проверено', 'Код УГД по месту нахождения', 'Код УГД по месту жительства (ИП)']);
-  const rqSrc = (t) => RQ_GOV.has(t) ? 'gov' : RQ_ROB.has(t) ? 'robot' : 'own';
-  const RQ_SRC_TXT = { gov: 'с госпорталов — «Сверить с госпорталами»', robot: 'заполняет робот', own: 'вносите вы' };
-  const RQ_SRC_XL = { gov: 'FF2E7D5B', robot: 'FF6A48B3', own: 'FF37474F' }, RQ_SRC_PDF = { gov: '#d7f0e5', robot: '#e6dcf6', own: '#eeeeee' };
+  const rqSrc = (t) => RQ_REQ.has(t) ? 'req' : RQ_GOV.has(t) ? 'gov' : RQ_ROB.has(t) ? 'robot' : 'opt';
+  const RQ_GRP = ['req', 'gov', 'robot', 'opt'], RQ_GRP_TXT = { req: 'Обязательно заполнить', gov: 'С госпорталов (сверка)', robot: 'Заполняет робот', opt: 'Вносите по желанию' };
+  // подряд идущие столбцы одной группы: [[группа, сколько], …]
+  const rqSpans = (titles) => { const out = []; titles.forEach((t) => { const g = rqSrc(t); if (out.length && out[out.length - 1][0] === g) out[out.length - 1][1]++; else out.push([g, 1]); }); return out; };
   // выгрузка «Реквизитов моих фирм»: ровно то, что на экране (отбор, поиск, столбцы, сортировка) — Excel или печать/PDF (решение Жанны 01.12.2026)
   const rqExpRows = () => { if (!rqExp) return null; const L = rqExp.list.slice(); const head = ['Фирма', ...rqExp.show.map((c) => c.title)]; return { head, rows: L.map((f) => [f.name, ...rqExp.show.map((c) => String(c.get(f) || ''))]) }; };
   $('rq-xlsx').onclick = async () => { const d = rqExpRows(); if (!d || !d.rows.length) return; const b = $('rq-xlsx'); b.disabled = true;
-    try { const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP'; const ws = wb.addWorksheet('Реквизиты', { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
-      ws.addRow(d.head); d.rows.forEach((r) => ws.addRow(r));
-      ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }; ws.getRow(1).eachCell((c, i) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: i === 1 ? 'FF37474F' : RQ_SRC_XL[rqSrc(d.head[i - 1])] } }; c.alignment = { vertical: 'middle', wrapText: true }; if (i > 1) c.note = 'Источник: ' + RQ_SRC_TXT[rqSrc(d.head[i - 1])]; });
-      { const lg = wb.addWorksheet('Цвета'); lg.columns = [{ width: 28 }, { width: 50 }]; [['Цвет заголовка', 'Откуда данные'], ['зелёный', 'с госпорталов — «Сверить с госпорталами»'], ['фиолетовый', 'заполняет робот'], ['серый', 'вносите вы']].forEach((r, k) => { const x = lg.addRow(r); if (k) x.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: [, 'FF2E7D5B', 'FF6A48B3', 'FF37474F'][k] } }; if (k) x.getCell(1).font = { color: { argb: 'FFFFFFFF' }, bold: true }; }); }
+    try { const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP'; const ws = wb.addWorksheet('Реквизиты', { views: [{ state: 'frozen', xSplit: 1, ySplit: 2 }] });
+      // строка 1 — группы столбцов (объединённые ячейки), строка 2 — названия столбцов
+      const gRow = ['Фирма']; rqSpans(d.head.slice(1)).forEach(([g, n]) => { gRow.push(RQ_GRP_TXT[g]); for (let k = 1; k < n; k++) gRow.push(''); });
+      ws.addRow(gRow); ws.addRow(d.head); d.rows.forEach((r) => ws.addRow(r));
+      ws.mergeCells(1, 1, 2, 1); { let c0 = 2; rqSpans(d.head.slice(1)).forEach(([, n]) => { if (n > 1) ws.mergeCells(1, c0, 1, c0 + n - 1); c0 += n; }); }
+      [1, 2].forEach((rn) => { const row = ws.getRow(rn); row.font = { bold: true, color: { argb: 'FFFFFFFF' } }; row.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rn === 1 ? 'FF263238' : 'FF37474F' } }; c.alignment = { vertical: 'middle', wrapText: true }; c.border = { left: { style: 'thin', color: { argb: 'FF90A4AE' } } }; }); });
       d.head.forEach((h, i) => { const col = ws.getColumn(i + 1); col.width = Math.min(60, Math.max(12, h.length + 2, ...d.rows.map((r) => Math.max(...String(r[i]).split('\n').map((x) => x.length)) + 2))); col.alignment = { vertical: 'top', wrapText: true }; col.numFmt = '@'; });
       const buf = await wb.xlsx.writeBuffer(); bulkSave(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Реквизиты моих фирм ' + new Date().toLocaleDateString('ru-RU') + '.xlsx');
     } catch (e) { alert('Не удалось сохранить Excel: ' + ((e && e.message) || e)); } b.disabled = false; };
@@ -7427,8 +7431,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const PER = 5, cols = d.head.slice(1).map((h, i) => i + 1), parts = []; for (let i = 0; i < cols.length; i += PER) parts.push(cols.slice(i, i + PER));
     if (!parts.length) parts.push([]);
     const today = new Date().toLocaleDateString('ru-RU');
-    const html = '<!doctype html><html><head><meta charset="utf-8"><title>Реквизиты моих фирм</title><style>@page{size:A4 landscape;margin:10mm}body{font:11px/1.4 Arial,sans-serif;color:#111}h1{font-size:15px;margin:0 0 4px}.p{font-size:11px;color:#555;margin:0 0 8px}.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto;break-after:auto}table{border-collapse:collapse;width:100%;table-layout:fixed}thead{display:table-header-group}tr{page-break-inside:avoid;break-inside:avoid}th,td{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere}th{background:#eee}td.f,th.f{width:22%;font-weight:700}@media screen{body{background:#d9d9de;margin:0;padding:12px}.pg{background:#fff;width:277mm;min-height:190mm;margin:0 auto 14px;padding:10mm;box-shadow:0 2px 8px rgba(0,0,0,.25)}}</style></head><body>'
-      + parts.map((pc, k) => '<div class="pg"><h1>Реквизиты моих фирм — ' + today + '</h1><p class="p">Фирм: ' + d.rows.length + (parts.length > 1 ? ' · лист ' + (k + 1) + ' из ' + parts.length + ': ' + pc.map((i) => e(d.head[i])).join(', ') : '') + ' · цвет заголовка: <span style="background:#d7f0e5;padding:0 4px">с госпорталов</span> <span style="background:#e6dcf6;padding:0 4px">заполняет робот</span> <span style="background:#eee;padding:0 4px">вносите вы</span></p><table><thead><tr><th class="f">Фирма</th>' + pc.map((i) => '<th style="background:' + RQ_SRC_PDF[rqSrc(d.head[i])] + '">' + e(d.head[i]) + '</th>').join('') + '</tr></thead><tbody>'
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>Реквизиты моих фирм</title><style>@page{size:A4 landscape;margin:10mm}body{font:11px/1.4 Arial,sans-serif;color:#111}h1{font-size:15px;margin:0 0 4px}.p{font-size:11px;color:#555;margin:0 0 8px}.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto;break-after:auto}table{border-collapse:collapse;width:100%;table-layout:fixed}thead{display:table-header-group}tr{page-break-inside:avoid;break-inside:avoid}th,td{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere}th{background:#eee}td.f,th.f{width:22%;font-weight:700}th.g{background:#dfe3e8;font-size:10px;text-transform:uppercase;letter-spacing:.03em}@media screen{body{background:#d9d9de;margin:0;padding:12px}.pg{background:#fff;width:277mm;min-height:190mm;margin:0 auto 14px;padding:10mm;box-shadow:0 2px 8px rgba(0,0,0,.25)}}</style></head><body>'
+      + parts.map((pc, k) => '<div class="pg"><h1>Реквизиты моих фирм — ' + today + '</h1><p class="p">Фирм: ' + d.rows.length + (parts.length > 1 ? ' · лист ' + (k + 1) + ' из ' + parts.length + ': ' + pc.map((i) => e(d.head[i])).join(', ') : '') + '</p><table><thead><tr><th class="f" rowspan="2">Фирма</th>' + rqSpans(pc.map((i) => d.head[i])).map(([g, n]) => '<th class="g" colspan="' + n + '">' + RQ_GRP_TXT[g] + '</th>').join('') + '</tr><tr>' + pc.map((i) => '<th>' + e(d.head[i]) + '</th>').join('') + '</tr></thead><tbody>'
         + d.rows.map((r) => '<tr><td class="f">' + e(r[0]) + '</td>' + pc.map((i) => '<td>' + e(r[i]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>').join('') + '</body></html>';
     docPreview([{ title: 'Реквизиты моих фирм ' + today, html, landscape: true }], { note: 'Столбцы разбиты по листам по 5, «Фирма» — на каждом листе. Выгружаются только показанные фирмы и столбцы.' }); };
   // сортировка любого столбца: даты — по времени, числа — по величине, текст — по алфавиту; пустые всегда внизу
@@ -7443,9 +7447,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     tb.append(el('span', 'small muted', 'Показать столбцы:'), chip('Основные', !rqTagsOn.size, () => { rqTagsOn = new Set(); rqPageDraw(); }, 'БИН, режим, НДС, срок ЭЦП, УГД, адрес, руководитель, ОКЭД'),
       ...tags.map((t) => chip(t, rqTagsOn.has(t), () => { if (rqTagsOn.has(t)) rqTagsOn.delete(t); else rqTagsOn.add(t); rqPageDraw(); }, 'Всё по теме «' + t + '» по всем фирмам; можно включить несколько тем')),
       chip('Всё сразу', rqTagsOn.size === tags.length && tags.length > 0, () => { rqTagsOn = new Set(tags); rqPageDraw(); }));
-    { const lg = el('div', 'rq-legend small'); lg.append(el('span', 'src-gov', 'с госпорталов'), el('span', 'src-robot', 'заполняет робот'), el('span', 'src-own', 'вносите вы')); tb.append(lg); }
     const show = rqTagsOn.size ? cols.filter((c) => rqTagsOn.has(c.tag)) : cols.filter((c) => c.main);
-    { const ord = [...new Set(cols.map((c) => c.tag))]; show.sort((x, y) => ord.indexOf(x.tag) - ord.indexOf(y.tag)); }   // столбцы одной темы рядом: «НДС» и «На учёте по НДС с», оба адреса… (решение Жанны 01.12.2026)
+    { const ord = [...new Set(cols.map((c) => c.tag))]; show.sort((x, y) => RQ_GRP.indexOf(rqSrc(x.title)) - RQ_GRP.indexOf(rqSrc(y.title)) || ord.indexOf(x.tag) - ord.indexOf(y.tag)); }   // столбцы одной темы рядом: «НДС» и «На учёте по НДС с», оба адреса… (решение Жанны 01.12.2026)
     const text = (f) => [f.name, f.full_name, ...cols.map((c) => c.get(f) || '')].join(' | ').toLowerCase().replace(/\s+/g, ' ');
     // группы фирм — те же, что на «Моих фирмах», и выбор общий
     const gb = $('rq-fg'), groups = fgList(rqAll), gpk = fgPick(rqAll);
@@ -7467,10 +7470,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const sc = rqSort.col === 'Фирма' ? null : cols.find((c) => c.title === rqSort.col);
     if (!sc) rqSort.col = 'Фирма';
     list.sort((a, b) => (sc ? rqCmp(sc.get(a), sc.get(b)) : 0) || a.name.localeCompare(b.name, 'ru', { numeric: true }) * (sc ? 1 : rqSort.dir));
-    const hr = el('tr');
-    ['Фирма', ...show.map((c) => c.title)].forEach((t) => { const on = rqSort.col === t, th = el('th', t === 'Фирма' ? null : 'src-' + rqSrc(t), t + (on ? (rqSort.dir > 0 ? ' ▲' : ' ▼') : '')); if (t !== 'Фирма') { th.dataset.src = RQ_SRC_TXT[rqSrc(t)]; th.title = 'Источник: ' + RQ_SRC_TXT[rqSrc(t)] + '. Нажмите — сортировать'; } th.style.cursor = 'pointer'; th.title = 'Сортировать: нажмите ещё раз — в обратном порядке';
+    const gr = el('tr'), hr = el('tr');
+    { const f0 = el('th', null, 'Фирма' + (rqSort.col === 'Фирма' ? (rqSort.dir > 0 ? ' ▲' : ' ▼') : '')); f0.rowSpan = 2; f0.style.cursor = 'pointer'; f0.title = 'Сортировать: нажмите ещё раз — в обратном порядке';
+      f0.onclick = () => { rqSort = rqSort.col === 'Фирма' ? { col: 'Фирма', dir: -rqSort.dir } : { col: 'Фирма', dir: 1 }; rqPageDraw(); }; gr.append(f0); }
+    rqSpans(show.map((c) => c.title)).forEach(([g, n]) => { const x = el('th', 'rq-grp', RQ_GRP_TXT[g]); x.colSpan = n; gr.append(x); });
+    { const e0 = el('th'); e0.rowSpan = 2; gr.append(e0); }
+    show.map((c) => c.title).forEach((t) => { const on = rqSort.col === t, th = el('th', null, t + (on ? (rqSort.dir > 0 ? ' ▲' : ' ▼') : '')); th.style.cursor = 'pointer'; th.title = 'Сортировать: нажмите ещё раз — в обратном порядке';
       th.onclick = () => { rqSort = on ? { col: t, dir: -rqSort.dir } : { col: t, dir: 1 }; rqPageDraw(); }; hr.append(th); });
-    hr.append(el('th')); $('rq-thead').replaceChildren(hr);
+    $('rq-thead').replaceChildren(gr, hr);
     const body = $('rq-tbody'); body.replaceChildren();
     list.forEach((f) => {
       const tr = el('tr'); tr.style.cursor = 'pointer'; tr.title = 'Открыть реквизиты фирмы';
@@ -7608,7 +7615,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.41';
+  const APP_VER = '2026-12-01.42';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -7579,7 +7579,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.26';
+  const APP_VER = '2026-12-01.27';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9041,6 +9041,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const tkNewCm = (t) => (t.comments || []).filter((c) => !c.mine && c.item !== 'sys' && c.at > tkSeenAt(t.id)).length;
   function tkSeenSet(t) { const last = (t.comments || []).map((c) => c.at).sort().pop(); if (!last || last <= tkSeenAt(t.id)) return; const o = { ...(prefGet('tkSeen', {}) || {}) }; o[t.id] = last; const ks = Object.keys(o); if (ks.length > 300) ks.slice(0, ks.length - 300).forEach((k) => delete o[k]); prefSet('tkSeen', o); }
   const tkCmTime = (iso) => { const d = new Date(iso); return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
+  // текст задачи: ссылки [текст](#раздел) и https://… кликабельны — из задачи сразу в нужное место кабинета (решение Жанны 01.12.2026)
+  function tkBody(text) {
+    const d = el('div', 'tk-body'), re = /\[([^\]]+)\]\((#[^\s)]+|https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>«»]+[^\s<>«».,;:!?)])/g; let i = 0, m;
+    while ((m = re.exec(text))) { if (m.index > i) d.append(text.slice(i, m.index)); const href = m[2] || m[3], a = el('a', null, m[1] || m[3]); a.href = href;
+      if (/^https?:/.test(href)) { a.target = '_blank'; a.rel = 'noopener'; } a.onclick = (e) => e.stopPropagation(); d.append(a); i = re.lastIndex; }
+    if (i < text.length) d.append(text.slice(i)); return d;
+  }
   function tkCmLine(t, c) {
     const l = el('div', 'tk-cm' + (c.mine ? ' mine' : '') + (!c.mine && c.at > tkSeenAt(t.id) ? ' new' : ''));
     l.append(el('b', null, c.mine ? 'Вы' : c.by), el('span', 'tk-cm-t', c.text), el('span', 'tiny muted', tkCmTime(c.at)));
@@ -9095,7 +9102,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (tkInFull || (tkOpen.has(t.id) && !tkPhone())) {
       const x = el('div', 'tk-x');
       { const mm = tkMemo(t.title, t.due); if (mm && t.status !== 'done') { const d = el('div', 'msg tip', '💡 ' + mm); d.style.margin = '0 0 6px'; x.append(d); } }
-      if (t.body) x.append(el('div', 'tk-body', t.body));
+      if (t.body) x.append(tkBody(t.body));
       // регламент задачи — отдельным блоком: шаги по порядку; постановщик может изменить
       if (t.reg) { const rb = el('div', 'tk-reg'), hd = el('div', 'tk-reg-h'); hd.append(el('b', null, '📋 Регламент'));
         if (t.created_by === user.id) { const ed = el('button', 'linkbtn', 'изменить'); ed.type = 'button'; ed.onclick = () => { taskDialog(t); setTimeout(() => { $('tk-reg').scrollIntoView({ block: 'center' }); $('tk-reg').focus(); }, 60); }; hd.append(ed); }

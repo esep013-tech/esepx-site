@@ -3592,14 +3592,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     Object.entries(byMail).forEach(([mail, list]) => {
       const r = el('div', 'urow');
       r.append(el('span', null, '✉️ ' + mail));
-      const txt = 'Здравствуйте! Приглашаю вас в кабинет ESEP. Откройте ' + location.origin + '/cabinet/ и зарегистрируйтесь по почте ' + mail + ' — фирмы (' + list.map((i) => (byId[i.company_id] || {}).name).join(', ') + ') появятся у вас автоматически.';
+      const txt = 'Здравствуйте! Приглашаю вас в кабинет ESEP.\n\nОткройте ' + location.origin + '/cabinet/ и зарегистрируйтесь именно с почтой ' + mail + ' — на неё оформлено приглашение. С другой почтой фирмы не появятся.\n\nФирмы: ' + list.map((i) => (byId[i.company_id] || {}).name).join(', ') + '.\n\nЕсли на ' + mail + ' пришло письмо от ESEP — можно просто нажать ссылку в нём.';
       const act = el('span', 'row'); act.style.gap = '6px';
       const cp = el('button', 'btn ghost small', 'Текст приглашения'); cp.type = 'button';
       cp.onclick = () => invCopy(cp, r, txt);
-      const wa = el('a', 'btn ghost small', 'В WhatsApp'); wa.href = 'https://wa.me/?text=' + encodeURIComponent(txt); wa.target = '_blank'; wa.rel = 'noopener'; wa.style.textDecoration = 'none';
       const del = el('button', 'btn ghost small', 'Отменить'); del.type = 'button';
       del.onclick = async () => { if (!confirm('Отменить приглашение ' + mail + '?')) return; await sb.from('company_invites').delete().in('id', list.map((i) => i.id)); renderFirms(); };
-      act.append(cp, wa, del); r.append(act);
+      act.append(cp, del); r.append(act);
       r.append(el('span', 'small muted', list.map((i) => (byId[i.company_id] || {}).name + ' (' + (ROLE[i.role] || i.role) + ')').join(', ')), el('span'));
       ib.append(r);
     });
@@ -3615,7 +3614,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { error } = await sb.from('company_invites').upsert(ids.map((c) => ({ company_id: c, email, role: $('pp-role').value })), { onConflict: 'company_id,email', ignoreDuplicates: true });
     $('pp-go').disabled = false;
     if (error) { msg($('pp-msg'), errText(error), 'err'); return; }
-    msg($('pp-msg'), 'Готово. Если ' + email + ' уже зарегистрирован — фирмы у него появились. Если нет — отправьте ему текст приглашения ниже.', 'ok');
+    msg($('pp-msg'), 'Приглашение записано, отправляю письмо…', 'tip'); { const r = await invMail(email); msg($('pp-msg'), r.t, r.k); }
     $('pp-email').value = ''; $('pp-firms')._picker.boxes.forEach((b) => { b.checked = false; });
     renderFirms();
   });
@@ -7582,7 +7581,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.35';
+  const APP_VER = '2026-12-01.36';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -7889,8 +7888,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     await openFirm(currentFirm.id, 'team');
     msg($('members-msg'), 'Права владельца переданы. Ваша роль теперь — ' + ROLE[me] + '.', 'ok');
   };
-  function inviteText() {
-    return 'Здравствуйте! Приглашаю вас в кабинет ESEP, фирма «' + currentFirm.name + '». Откройте ' + location.origin + '/cabinet/ и войдите по этой почте — фирма появится у вас автоматически.';
+  function inviteText(email) {
+    return 'Здравствуйте! Приглашаю вас в кабинет ESEP, фирма «' + currentFirm.name + '».\n\nОткройте ' + location.origin + '/cabinet/ и зарегистрируйтесь именно с почтой ' + email + ' — на неё оформлено приглашение. С другой почтой фирма не появится.\n\nЕсли на ' + email + ' пришло письмо от ESEP — можно просто нажать ссылку в нём.';
   }
   async function renderInvites() {
     const box = fresh('invites');
@@ -7902,11 +7901,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const who = el('div'); who.append(el('div', null, i.email), el('div', 'small muted', ROLE[i.role]));
       const act = el('div', 'row');
       const cp = el('button', 'btn ghost small', 'Текст приглашения'); cp.type = 'button';
-      cp.onclick = () => invCopy(cp, row, inviteText());
-      const wa = el('a', 'btn ghost small', 'В WhatsApp'); wa.href = 'https://wa.me/?text=' + encodeURIComponent(inviteText()); wa.target = '_blank'; wa.rel = 'noopener'; wa.style.textDecoration = 'none';
+      cp.onclick = () => invCopy(cp, row, inviteText(i.email));
       const del = el('button', 'btn ghost small', 'Отменить'); del.type = 'button';
       del.onclick = async () => { await sb.from('company_invites').delete().eq('id', i.id); renderInvites(); };
-      act.append(cp, wa, del);
+      act.append(cp, del);
       row.append(who, act);
       box.append(row);
     });
@@ -7969,7 +7967,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { error } = await sb.from('company_invites').insert({ company_id: currentFirm.id, email, role: $('inv-role').value, robot_ids: $('inv-role').value === 'owner' ? null : rids });
     if (error) { msg($('invite-msg'), /duplicate|unique/i.test(error.message) ? 'Этот человек уже приглашён.' : errText(error), 'err'); return; }
     $('inv-email').value = ''; $('inv-role').value = ''; fillInvRobots();
-    msg($('invite-msg'), 'Приглашение создано. Нажмите «В WhatsApp» или «Текст приглашения» и отправьте сотруднику. Когда он войдёт по этой почте, фирма появится у него сама.', 'ok');
+    msg($('invite-msg'), 'Приглашение записано, отправляю письмо…', 'tip'); { const r = await invMail(email); msg($('invite-msg'), r.t, r.k); }
     renderInvites();
   });
   $('leave-firm').onclick = async () => {
@@ -9077,10 +9075,21 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const tkCmTime = (iso) => { const d = new Date(iso); return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
   // текст задачи: ссылки [текст](#раздел) и https://… кликабельны — из задачи сразу в нужное место кабинета (решение Жанны 01.12.2026)
   // «Текст приглашения»: копируем и сразу показываем текст под строкой, на кнопке — «✓ Скопировано» (раньше сообщение уходило в другое место страницы)
+  // письмо-приглашение (как в «Управлении»): после записи приглашения в фирму — функция admin-users, действие firm_invite
+  async function invMail(email) {
+    try { const { data, error } = await sb.functions.invoke('admin-users', { body: { action: 'firm_invite', email } });
+      if (error || !data || !data.ok) return { t: 'Приглашение записано, но письмо не ушло: ' + ((data && data.error) || errText(error)) + '. Отправьте текст приглашения вручную.', k: 'err' };
+      if (data.exists) return { t: email + ' уже зарегистрирован в кабинете — письмо не нужно, фирма появится у него при следующем входе.', k: 'ok' };
+      if (data.already) return { t: 'Письмо на ' + email + ' уже отправлялось раньше. Если не дошло — пусть проверит «Спам» или отправьте текст приглашения.', k: 'ok' };
+      return { t: 'Письмо-приглашение отправлено на ' + email + '. Если не придёт за 5 минут — пусть проверит «Спам», или отправьте текст приглашения.', k: 'ok' };
+    } catch (e) { return { t: 'Приглашение записано, но письмо не ушло. Отправьте текст приглашения вручную.', k: 'err' }; }
+  }
   async function invCopy(btn, row, text) {
     let ok = false; try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { /* буфер недоступен — покажем текст */ }
     const t0 = btn.dataset.t0 || (btn.dataset.t0 = btn.textContent); btn.textContent = ok ? '✓ Скопировано' : 'Скопируйте текст ниже'; setTimeout(() => { btn.textContent = t0; }, 2500);
-    let box = row.querySelector('.inv-txt'); if (!box) { box = el('textarea', 'inv-txt'); box.readOnly = true; box.rows = 4; box.style.cssText = 'width:100%;grid-column:1/-1;margin-top:6px;font:13px/1.4 var(--body);border-radius:10px;padding:8px;border:1px solid var(--line);background:var(--bg-2);color:var(--fg);resize:vertical'; row.append(box); }
+    let hint = row.querySelector('.inv-hint'); if (!hint) { hint = el('div', 'small inv-hint'); hint.style.cssText = 'grid-column:1/-1;margin-top:6px;color:var(--green)'; row.append(hint); }
+    hint.textContent = (ok ? '✓ Текст скопирован. ' : 'Выделите и скопируйте текст ниже. ') + 'Откройте WhatsApp, Telegram или почту, найдите человека и вставьте текст (Ctrl+V или «Вставить»).';
+    let box = row.querySelector('.inv-txt'); if (!box) { box = el('textarea', 'inv-txt'); box.readOnly = true; box.rows = 7; box.style.cssText = 'width:100%;grid-column:1/-1;margin-top:6px;font:13px/1.4 var(--body);border-radius:10px;padding:8px;border:1px solid var(--line);background:var(--bg-2);color:var(--fg);resize:vertical'; row.append(box); }
     box.value = text; box.hidden = false; if (!ok) { box.focus(); box.select(); }
   }
   function tkBody(text) {

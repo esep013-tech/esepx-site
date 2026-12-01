@@ -16,6 +16,25 @@ Deno.serve(async (req) => {
   try {
     const sbUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
     const adm = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+    // firm_invite {email}: письмо-приглашение от владельца, главбуха или сопровождения фирмы — только на почту, которую они уже пригласили в свою фирму (решение Жанны 01.12.2026)
+    { const p0 = await req.clone().json().catch(() => ({} as any));
+      if (String(p0.action || '') === 'firm_invite') {
+        const { data: me0 } = await sbUser.auth.getUser(); if (!me0?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
+        const email = String(p0.email || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return j({ ok: false, error: 'Проверьте почту' });
+        const { data: inv } = await adm.from('company_invites').select('company_id').ilike('email', email).is('accepted_at', null);
+        const firmIds = (inv || []).map((x: any) => x.company_id); if (!firmIds.length) return j({ ok: false, error: 'Сначала пригласите человека в фирму' });
+        const { data: mm } = await adm.from('memberships').select('company_id').eq('user_id', me0.user.id).in('company_id', firmIds).in('role', ['owner', 'chief_accountant', 'service']);
+        const { data: a0 } = await sbUser.rpc('am_i_admin');
+        if (!(mm || []).length && !a0) return j({ ok: false, error: 'Приглашать могут владелец, главный бухгалтер и сопровождение фирмы' }, 403);
+        const { data: ex } = await adm.from('profiles').select('id').ilike('email', email).maybeSingle();
+        if (ex) { const { data: eu } = await adm.auth.admin.getUserById(ex.id); const eU = eu?.user as any;
+          if (eU && !(eU.invited_at && !eU.user_metadata?.has_password)) return j({ ok: true, exists: true });   // уже зарегистрирован — письмо не нужно, фирма появится при входе
+          return j({ ok: true, already: true }); }
+        const { error } = await adm.auth.admin.inviteUserByEmail(email, { redirectTo: 'https://esepx.kz/cabinet/?invite=1&e=' + encodeURIComponent(email) });
+        if (error) return j({ ok: false, error: /already/i.test(error.message) ? 'Этот человек уже зарегистрирован — фирма появится у него при входе.' : 'Письмо не отправилось: ' + error.message });
+        await adm.from('activity_log').insert({ actor: me0.user.id, kind: 'invite', text: 'Отправил(а) письмо-приглашение ' + email });
+        return j({ ok: true, sent: true });
+      } }
     const { data: isAdm } = await sbUser.rpc('am_i_admin');
     if (!isAdm) return j({ ok: false, error: 'Только для администратора ESEP' }, 403);
     const { data: me } = await sbUser.auth.getUser();

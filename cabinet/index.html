@@ -6445,10 +6445,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         // отчёт робота: «Выполнено» не нужно — открыл отчёт в роботе = прочитал, сообщение уходит из «Новых»
         if (ev.status === 'done') r.append(el('span', 'small muted', '✓ Просмотрено' + (ev.done_by ? ' — ' + (names[ev.done_by] || 'коллега') : '') + (ev.done_at ? ', ' + fmt(ev.done_at) : '')));
       } else if (ev.status === 'done') {
-        r.append(el('span', 'small muted', '✓ Выполнено' + (ev.done_by ? ' — ' + (names[ev.done_by] || 'коллега') : '') + (ev.done_at ? ', ' + fmt(ev.done_at) : '')));
+        r.append(el('span', 'small muted', '✓ Прочитано' + (ev.done_by ? ' — ' + (names[ev.done_by] || 'коллега') : '') + (ev.done_at ? ', ' + fmt(ev.done_at) : '')));
         if (canDone) { const u = el('button', 'btn ghost small', 'Вернуть в новые'); u.type = 'button'; u.onclick = () => setStatus(ev.id, 'new'); r.append(u); }
       } else if (canDone) {
-        const d = el('button', 'btn small', 'Выполнено'); d.type = 'button'; d.onclick = () => setStatus(ev.id, 'done'); r.append(d);
+        const d = el('button', 'btn small', '✓ Прочитано'); d.type = 'button'; d.title = 'Сообщение прочитано — уйдёт из «Новых»'; d.onclick = () => setStatus(ev.id, 'done'); r.append(d);   // сообщения: «Прочитано», а не «Выполнено» (решение Жанны 01.12.2026)
       }
       c.append(r);
       box.append(c);
@@ -6456,7 +6456,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   async function setStatus(id, status) {
     await sb.from('events').update({ status }).eq('id', id);
-    renderFeed();
+    renderFeed(); refreshFirmFeedBadge(); if (typeof updateBadges === 'function') updateBadges();   // счётчик «Сообщения N» — сразу, без перезагрузки
   }
 
   const ACCESS = { '1c': '1С', tax_cabinet: 'Кабинет налогоплательщика', stat_cabinet: 'Кабинет респондента (статистика)', kaspi: 'Kaspi Магазин', esf: 'ИС ЭСФ' };
@@ -7556,7 +7556,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.21';
+  const APP_VER = '2026-12-01.22';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

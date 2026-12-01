@@ -43,9 +43,11 @@ const NEEDS: Record<string, Need> = {
 };
 // как объект называется в «Настройке стандартного интерфейса OData»
 const KIND: Record<string, string> = { Catalog: 'Справочники', Document: 'Документы', InformationRegister: 'Регистры сведений', AccumulationRegister: 'Регистры накопления', AccountingRegister: 'Регистры бухгалтерии', ChartOfAccounts: 'Планы счетов' };
-const LABEL: Record<string, string> = { 'InformationRegister_ДокументыФизическихЛиц': 'Регистры сведений → Паспортные данные физического лица' };   // в списке 1С называется не так, как в OData
+const LABEL: Record<string, string> = { 'InformationRegister_ДокументыФизическихЛиц': 'Регистры сведений → Паспортные данные физического лица (вместе с удостоверениями личности)' };   // в списке 1С называется не так, как в OData
 // что показывать человеку: «Виды контактной информации» 1С включает сама вместе с «Контактной информацией» — отдельным пунктом не выводим
-const vis = (m: string[]) => m.filter((x) => !(x === 'Catalog_ВидыКонтактнойИнформации' && m.includes('InformationRegister_КонтактнаяИнформация')));
+// «Документы, удостоверяющие личность» в 1С открываются вместе с «Паспортными данными физического лица» — один пункт (решение Жанны 01.12.2026)
+const SAME: Record<string, string> = { 'Catalog_ДокументыУдостоверяющиеЛичность': 'InformationRegister_ДокументыФизическихЛиц' };
+const vis = (m: string[]) => [...new Set(m.filter((x) => !(x === 'Catalog_ВидыКонтактнойИнформации' && m.includes('InformationRegister_КонтактнаяИнформация'))).map((x) => SAME[x] || x))];
 const label = (s: string) => { if (LABEL[s]) return LABEL[s]; const [k, ...n] = s.split('_'); const nm = n.join('_').replace(/([а-яё])([А-ЯЁ])/g, '$1 $2').replace(/([А-ЯЁ])([А-ЯЁ][а-яё])/g, '$1 $2'); return (KIND[k] || k) + ' → ' + nm.charAt(0) + nm.slice(1).toLowerCase(); };
 
 Deno.serve(async (req) => {

@@ -1,0 +1,2 @@
+-- см. миграцию task_bank_subs_onec в Supabase (01.12.2026): companies.onec_banks, private.task_bank_subs(p_title, p_req, p_onec),
+-- private.task_subs берёт счета из 1С, private.onec_banks_kick() + cron onec-banks-daily (01:40 UTC)

@@ -72,9 +72,10 @@ Deno.serve(async (req) => {
     const id = String(p.company_id || ''), account = String(p.account || '').toUpperCase().trim(), from = String(p.from || ''), to = String(p.to || '');
     if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
     const osv = p.action === 'osv';   // ОСВ по счёту 1030 за месяц — для печати из кабинета
-    if (!osv && !/^[A-Z0-9]{10,34}$/.test(account)) return j({ ok: false, error: 'Не указан номер счёта' }, 400);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return j({ ok: false, error: 'Не указан период выписки' }, 400);
-    if (Date.parse(to) - Date.parse(from) > 400 * 86400e3) return j({ ok: false, error: 'Период выписки больше года — загрузите выписку по частям' }, 400);
+    const accsOnly = p.action === 'accounts';   // расчётные счета фирмы из 1С — для чек-листа в задаче «выписки» (сохраняются в companies.onec_banks)
+    if (!osv && !accsOnly && !/^[A-Z0-9]{10,34}$/.test(account)) return j({ ok: false, error: 'Не указан номер счёта' }, 400);
+    if (!accsOnly && !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return j({ ok: false, error: 'Не указан период выписки' }, 400);
+    if (!accsOnly && Date.parse(to) - Date.parse(from) > 400 * 86400e3) return j({ ok: false, error: 'Период выписки больше года — загрузите выписку по частям' }, 400);
     // кто спрашивает: пользователь кабинета (RLS: фирму видит только её участник или администратор) либо сам сервер по служебному ключу (проверки)
     const skey = req.headers.get('x-server-key') || '';
     let reader = sbUser;
@@ -92,6 +93,23 @@ Deno.serve(async (req) => {
     if (!f.onec_url) return j({ ok: false, code: 'no_1c', error: 'В профиле фирмы не указан адрес 1С — сверить выписку с 1С нельзя' });
     if (!USER || !PASS) return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
     const base = f.onec_url as string;
+    if (accsOnly) {
+      // организация фирмы в базе — по БИН/ИИН; в базе одна организация — её счета
+      const orgs = await odata(base, 'Catalog_Организации?$format=json&$select=Ref_Key,ИдентификационныйКодЛичности,DeletionMark');
+      const bin = String(f.bin || '').replace(/\D/g, ''), live = orgs.filter((o: any) => !o.DeletionMark);
+      const org = live.find((o: any) => String(o['ИдентификационныйКодЛичности'] || '').replace(/\D/g, '') === bin) || (live.length === 1 ? live[0] : null);
+      if (!org) return j({ ok: false, error: 'В 1С не найдена организация с БИН/ИИН фирмы' });
+      const L = await odata(base, "Catalog_БанковскиеСчета?$format=json&$select=НомерСчета,Description,DeletionMark,ДатаЗакрытия,ВалютаДенежныхСредств_Key,Банк_Key&$filter=" + encodeURIComponent("Owner eq cast(guid'" + org.Ref_Key + "', 'Catalog_Организации')"));
+      const cl = await soft(odata(base, 'Catalog_Валюты?$format=json&$select=Ref_Key,Code,Description')), cur: Record<string, string> = {};
+      (cl || []).forEach((c: any) => { const d = String(c.Description || '').trim().toUpperCase(); cur[c.Ref_Key] = /^[A-Z]{3}$/.test(d) ? d : ({ '398': 'KZT', '840': 'USD', '978': 'EUR', '643': 'RUB', '156': 'CNY' } as any)[String(c.Code || '').trim()] || d; });
+      const list = L.filter((x: any) => !x.DeletionMark && /^KZ[0-9A-Z]{18}$/i.test(String(x['НомерСчета'] || '').replace(/\s/g, ''))).map((x: any) => {
+        const iik = String(x['НомерСчета']).replace(/\s/g, '').toUpperCase(), cd = String(x['ДатаЗакрытия'] || '').slice(0, 10);
+        const bank = String(x.Description || '').replace(/^\s*KZ[0-9A-Z]{18}\s*(в\s+)?/i, '').replace(/[«»"]/g, '').trim().slice(0, 80);
+        return { iik, bank, cur: cur[x['ВалютаДенежныхСредств_Key']] || 'KZT', closed: cd && cd > '0001-01-01' ? cd : '' }; });
+      const sbW = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+      await sbW.from('companies').update({ onec_banks: list, onec_banks_at: new Date().toISOString() }).eq('id', id);
+      return j({ ok: true, accounts: list });
+    }
     if (osv) {
       const ch = await odata(base, "ChartOfAccounts_Типовой?$format=json&$select=Ref_Key,Code,Description&$filter=" + encodeURIComponent("Code eq '1030'"));
       const a30 = ch[0]; if (!a30) return j({ ok: false, error: 'В плане счетов 1С нет счёта 1030' });

@@ -5380,8 +5380,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           // контрагент — только по БИН из выписки, без выбора
           const known = r.bin ? (d.cps || {})[r.bin] : null;
           if (r.bin) f.cp = known ? known.key : 'new';
-          const cpBox = el('span', 'bk-cp'); cpBox.append(el('b', '', known ? known.name : r.bin ? (r.name || r.bin).slice(0, 60) + ' — будет создан в 1С' : 'в выписке нет БИН'));
-          if (r.bin) cpBox.append(el('span', 'muted', ' · БИН ' + r.bin));
+          // свой перевод ИП без контрагента-физлица: контрагент — по физическому лицу с тем же ИИН (не «ИП …», решение Жанны 01.12.2026)
+          const flNm = !known && r.bin ? (d.fl_names || {})[r.bin] : '';
+          const cpBox = el('span', 'bk-cp'); cpBox.append(el('b', '', known ? known.name : flNm ? flNm + ' — физлицо ИП, контрагент будет заведён по нему' : r.bin ? (r.name || r.bin).slice(0, 60) + ' — будет создан в 1С' : 'в выписке нет БИН/ИИН'));
+          // у ИП и физлиц — ИИН (5-я цифра 0–3), у юрлиц — БИН
+          if (r.bin) cpBox.append(el('span', 'muted', (Number(r.bin[4]) < 4 ? ' · ИИН ' : ' · БИН ') + r.bin));
           if (known) { const a = onecLink('Справочник.Контрагенты', known.key, '↗'); if (a) { a.title = 'Открыть контрагента в 1С'; cpBox.append(a); } }
           fld('Контрагент', cpBox, f.cp === 'new' ? f.why.cp : '', r.bin ? '' : 'в выписке нет БИН — строку не записать');
           // покупка и продажа валюты: курс банка (из назначения платежа, если там есть) и проданная валюта
@@ -7496,7 +7499,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.8';
+  const APP_VER = '2026-12-01.9';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

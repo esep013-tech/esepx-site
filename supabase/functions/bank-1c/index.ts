@@ -95,11 +95,12 @@ Deno.serve(async (req) => {
     const base = f.onec_url as string;
     if (accsOnly) {
       // организация фирмы в базе — по БИН/ИИН; в базе одна организация — её счета
-      const orgs = await odata(base, 'Catalog_Организации?$format=json&$select=Ref_Key,ИдентификационныйКодЛичности,DeletionMark');
+      // поле с БИН/ИИН у организации в разных базах называется по-разному — ищем БИН среди всех строковых полей
+      const orgs = await odata(base, 'Catalog_Организации?$format=json');
       const bin = String(f.bin || '').replace(/\D/g, ''), live = orgs.filter((o: any) => !o.DeletionMark);
-      const org = live.find((o: any) => String(o['ИдентификационныйКодЛичности'] || '').replace(/\D/g, '') === bin) || (live.length === 1 ? live[0] : null);
+      const org = live.find((o: any) => bin && Object.values(o).some((v) => typeof v === 'string' && v.replace(/\D/g, '') === bin && v.trim().length <= 14)) || (live.length === 1 ? live[0] : null);
       if (!org) return j({ ok: false, error: 'В 1С не найдена организация с БИН/ИИН фирмы' });
-      const L = await odata(base, "Catalog_БанковскиеСчета?$format=json&$select=НомерСчета,Description,DeletionMark,ДатаЗакрытия,ВалютаДенежныхСредств_Key,Банк_Key&$filter=" + encodeURIComponent("Owner eq cast(guid'" + org.Ref_Key + "', 'Catalog_Организации')"));
+      const L = (await odata(base, "Catalog_БанковскиеСчета?$format=json&$filter=" + encodeURIComponent("Owner_Type eq 'StandardODATA.Catalog_Организации'"))).filter((x: any) => x.Owner === org.Ref_Key);
       const cl = await soft(odata(base, 'Catalog_Валюты?$format=json&$select=Ref_Key,Code,Description')), cur: Record<string, string> = {};
       (cl || []).forEach((c: any) => { const d = String(c.Description || '').trim().toUpperCase(); cur[c.Ref_Key] = /^[A-Z]{3}$/.test(d) ? d : ({ '398': 'KZT', '840': 'USD', '978': 'EUR', '643': 'RUB', '156': 'CNY' } as any)[String(c.Code || '').trim()] || d; });
       const list = L.filter((x: any) => !x.DeletionMark && /^KZ[0-9A-Z]{18}$/i.test(String(x['НомерСчета'] || '').replace(/\s/g, ''))).map((x: any) => {
@@ -196,7 +197,7 @@ Deno.serve(async (req) => {
     // 3) контрагенты из выписки по БИН/ИИН: есть ли в 1С
     const bins = [...new Set((Array.isArray(p.bins) ? p.bins : []).map((b: unknown) => String(b).replace(/\D/g, '')).filter((b: string) => b.length === 12))].slice(0, 400) as string[];
     const cps: Record<string, { key: string; name: string; main?: string }> = {};
-    const ownBin = String(f.bin || '').replace(/\D/g, '');   // свой перевод ИП: контрагент — только физлицо ИП (решение Жанны 01.12.2026)
+    const ownBin = String(f.bin || '').replace(/\D/g, ''); const flNames: Record<string, string> = {};   // свой перевод ИП: контрагент — только физлицо ИП (решение Жанны 01.12.2026)
     for (const part of byLen(bins, (b) => "ИдентификационныйКодЛичности eq '" + b + "'", 1300)) {
       const flt = part.map((b) => "ИдентификационныйКодЛичности eq '" + b + "'").join(' or ');
       const rows = await soft(odata(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,DeletionMark,ЮрФизЛицо,ИдентификационныйКодЛичности,ОсновнойДоговорКонтрагента_Key&$filter=' + encodeURIComponent(flt)));
@@ -215,6 +216,7 @@ Deno.serve(async (req) => {
           const rows = await soft(odata(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,ЮрФизЛицо,ОсновнойДоговорКонтрагента_Key&$filter=' + encodeURIComponent('DeletionMark eq false and (' + vars + ')')));
           const c = (rows || []).find((x: any) => x['ЮрФизЛицо'] === 'ФизЛицо') || (rows || [])[0];
           if (c) cps[b] = { key: c.Ref_Key, name: String(c.Description || '').trim(), main: c['ОсновнойДоговорКонтрагента_Key'] && c['ОсновнойДоговорКонтрагента_Key'] !== ZERO ? c['ОсновнойДоговорКонтрагента_Key'] : '' };
+          else if (b === ownBin) flNames[b] = nm.trim();   // свой перевод ИП: контрагента-физлица нет — кабинет покажет физлицо, робот заведёт контрагента по нему
         }
       }
     }
@@ -323,7 +325,7 @@ Deno.serve(async (req) => {
     const chartAccs = (chartL || []).filter((x: any) => !parents.has(x.Ref_Key) && !x.DeletionMark && !x.OffBalance && !x['ЗапретитьИспользоватьВПроводках'] && /^\d{4}/.test(String(x.Code || '').trim()))
       .map((x: any) => ({ key: x.Ref_Key, code: String(x.Code).trim(), name: String(x.Description || '').trim() })).sort((a: any, b: any) => a.code.localeCompare(b.code, 'ru', { numeric: true }));
 
-    return j({ ok: true, account_found: true, firm: f.name, account_name: acc.Description, acc_cur: accCur, cp_inv: cpInv, own_accs: ownAccs, curs, opening: sumBal(b0), closing: sumBal(b1), moves_ok: !!recs, moves: Object.values(mv), docs, cps, contracts, cfs, hist, tpl, accs: chartAccs, pacc, pdocs, ctrByNo });
+    return j({ ok: true, account_found: true, firm: f.name, account_name: acc.Description, acc_cur: accCur, cp_inv: cpInv, fl_names: flNames, own_accs: ownAccs, curs, opening: sumBal(b0), closing: sumBal(b1), moves_ok: !!recs, moves: Object.values(mv), docs, cps, contracts, cfs, hist, tpl, accs: chartAccs, pacc, pdocs, ctrByNo });
   } catch (e) {
     return j({ ok: false, error: String((e as Error).message ?? e) }, 200);
   }

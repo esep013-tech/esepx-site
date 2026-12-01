@@ -300,7 +300,7 @@ Deno.serve(async (req) => {
     if (bin.length !== 12 && guid(fill.cp_key)) { const c = await call(base, "Catalog_Контрагенты(guid'" + fill.cp_key + "')?$format=json&$select=Ref_Key,Description,ОсновнойДоговорКонтрагента_Key"); cp = c.status === 200 ? c.js : null; }
     // свой перевод ИП (ИИН в строке = ИИН самого ИП, «свой Kaspi Gold»): контрагент — только сам ИП как физлицо; юрлицо с этим ИИН —
     // ошибка в карточке 1С (у CREATIVE HOME так стоял «АО Банк Центр Кредит»), его не берём (решение Жанны 01.12.2026)
-    const ownBin = bin.length === 12 && bin === String(f.bin || '').replace(/\D/g, '');
+    const ownBin = bin.length === 12 && bin === String(f.bin || '').replace(/\D/g, ''); let ownMade = '';
     if (bin.length === 12) { const c = await call(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,ЮрФизЛицо,ОсновнойДоговорКонтрагента_Key&$filter=' + q("ИдентификационныйКодЛичности eq '" + bin + "' and DeletionMark eq false")); const L0 = c.status === 200 ? (c.js.value || []) : []; cp = ownBin ? (L0.find((x: any) => x['ЮрФизЛицо'] === 'ФизЛицо') || null) : L0[0] || null; }
     // по ИИН контрагента нет — физическое лицо с этим ИИН и контрагент-физлицо с тем же ФИО (как в bank-1c): нового не создаём
     if (!cp && bin.length === 12 && Number(bin[4]) < 4) {
@@ -311,9 +311,20 @@ Deno.serve(async (req) => {
         const c = await call(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,ЮрФизЛицо,ОсновнойДоговорКонтрагента_Key&$filter=' + q('DeletionMark eq false and (' + vars + ')'));
         const rows = c.status === 200 ? c.js.value || [] : [];
         cp = rows.find((x: any) => x['ЮрФизЛицо'] === 'ФизЛицо') || rows[0] || null;
+        // свой перевод ИП: контрагента-физлица с этим ФИО нет — заводим его по физическому лицу из справочника (ФИО и ИИН оттуда), «ИП …» не создаём
+        // (поле «Контрагент» в платёжке 1С принимает только справочник «Контрагенты»; решение Жанны 01.12.2026)
+        if (!cp && ownBin) {
+          const nc: any = { Description: nm.trim().slice(0, 100), 'НаименованиеПолное': nm.trim().slice(0, 300), 'ИдентификационныйКодЛичности': bin, 'ЮрФизЛицо': 'ФизЛицо', 'Комментарий': MADE + ': свой перевод ИП — по физическому лицу с тем же ИИН' };
+          const cn = await call(base, 'Catalog_КлассификаторСтранМира?$format=json&$select=Ref_Key&$filter=' + q("Code eq '398'")); const ck = cn.status === 200 ? String(((cn.js.value || [])[0] || {}).Ref_Key || '') : ''; if (ck) nc['СтранаРезидентства_Key'] = ck;
+          const w = await call(base, 'Catalog_Контрагенты?$format=json', 'POST', nc);
+          if ((w.status !== 201 && w.status !== 200) || !w.js?.Ref_Key) return j({ ok: false, code: 'cp_write', error: '1С не создала контрагента-физлицо «' + nm.trim() + '»: ' + (w.err || 'ошибка ' + w.status) });
+          cp = { Ref_Key: w.js.Ref_Key, Description: nc.Description, 'ОсновнойДоговорКонтрагента_Key': '' }; ownMade = nc.Description;
+        }
       }
     }
-    const made: string[] = [];
+    // свой перевод ИП, а физического лица с этим ИИН в 1С нет — контрагента «ИП …» не создаём
+    if (!cp && ownBin) return j({ ok: false, code: 'no_cp', error: 'Свой перевод ИП: в 1С нет физического лица с ИИН ' + bin + ' — заведите его в справочнике «Физические лица», и робот поставит его контрагентом' });
+    const made: string[] = []; if (ownMade) made.push('контрагент-физлицо «' + ownMade + '» заведён по физическому лицу с тем же ИИН');
     let cpMade = false;
     if (!cp && fill.cp_key === 'new') {
       if (bin.length !== 12) return j({ ok: false, code: 'no_cp', error: 'Создать контрагента нельзя: в выписке нет БИН/ИИН' });

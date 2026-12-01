@@ -5103,7 +5103,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (S.ctr === 'noacq' && (!f.contract || list.some((c) => c.key === f.contract && acq(c)))) { const m = cpo && cpo.main ? list.find((c) => c.key === cpo.main && !acq(c)) : null, c = m || list.find((x) => !acq(x)); if (c) { f.contract = c.key; f.why.contract = ''; } }
     const cf = bankCfBy(d, S.cf); if (cf && (/^ret/.test(S.cf) || S.strong || !f.cf)) { f.cf = cf; f.why.cf = ''; }
   }
-  function bankFill(r, plan) {
+  // все поступления, которые садились бы платёжным поручением входящим, оформляем платёжным ордером на поступление денежных средств
+  // (решение Жанны 01.12.2026); если такой вид операции у ордера невозможен (кредиты, возвраты налогов и взносов) — остаётся поручение. Списания не трогаем.
+  function bankFill(r, plan) { const f = bankFill0(r, plan);
+    if (f && f.doc === 'ppi' && (!f.op || BANK_USER.poi.includes(f.op))) f.doc = 'poi';
+    return f; }
+  function bankFill0(r, plan) {
     const d = bank1c && bank1c.ok && bank1c.account_found ? bank1c : null, f = { doc: plan ? plan.doc : (r.dir === 'in' ? 'ppi' : 'ppo'), op: plan ? plan.op : '', cp: '', contract: '', cf: '', acc: '', pd: '', rule: false, why: {}, _p: r.purpose || '', _s: Number(r.sum) || 0, _dir: r.dir };
     // перевод между своими счетами (Kaspi Gold ↔ Kaspi Pay): всегда «прочее поступление / списание» по счёту 3387 (решение Жанны 24.11.2026)
     if (!r.own && bankIsCash(r)) { f.doc = r.dir === 'in' ? 'rko' : 'pko'; f.op = BANK_CASH[f.doc]; return f; }
@@ -7499,7 +7504,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.9';
+  const APP_VER = '2026-12-01.10';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

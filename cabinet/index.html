@@ -7403,6 +7403,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const gchip = (label, n, on, key, cls) => { const b = chip(label, on, () => { fgSelSet(fgNext(fgSel(), key)); fgBar(); rqPageDraw(); }); if (cls) b.classList.add(cls); if (key && gpk.allOn && fgSel().all && !on) { b.classList.add('ex'); b.title = 'Исключена: показаны все, кроме этой группы. Нажмите, чтобы вернуть. Чтобы выбрать только одну группу — сначала нажмите «Все» ещё раз (сброс)'; } b.append(el('span', 'fg-n', String(n))); return b; };
       gb.append(gchip('Все', rqAll.length, gpk.allOn, ''), ...groups.filter((g) => !g.auto).map((g) => gchip(g.name, g.ids.size, gpk.on(g.key), g.key)));
       const autos = groups.filter((g) => g.auto);
+      // свои группы: создать и изменить (название, фирмы, удалить) — как на главной
+      { const ad = el('button', 'fg-chip add', '+ Группа'); ad.type = 'button'; ad.title = 'Собрать свою группу фирм'; ad.onclick = () => fgDialog(null); gb.append(ad);
+        if (gpk.one && !gpk.one.auto && gpk.one.g) { const ed = el('button', 'linkbtn', '✎ Изменить «' + gpk.one.name + '»'); ed.type = 'button'; ed.title = 'Переименовать группу, добавить или убрать фирмы, удалить группу'; ed.onclick = () => fgDialog(gpk.one.g); gb.append(ed); } }
       if (autos.length) gb.append(el('span', 'fg-lbl', 'Готовые:'), ...autos.map((g) => gchip(g.name, g.ids.size, gpk.on(g.key), g.key, 'auto')));
     }
     const base = gpk.ids ? rqAll.filter((f) => gpk.ids.has(f.id)) : rqAll;
@@ -7553,7 +7556,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.20';
+  const APP_VER = '2026-12-01.21';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9399,13 +9402,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (id) { const x = all.find((y) => y.id === id); x.name = name; x.ids = ids; }
     else { id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); all.push({ id, name, ids }); }
     prefSet('fgroups', all); fgSelSet({ all: false, keys: ['c:' + id] });
-    $('fg-dialog').close(); fgApply(); if (!$('mr-page').hidden) mrDraw();
+    $('fg-dialog').close(); fgApply(); if (!$('mr-page').hidden) mrDraw(); if (!$('rq-page').hidden) rqPageDraw();
   };
   $('fg-del').onclick = () => {
     if (!fgEdit || !confirm('Удалить группу «' + fgEdit.name + '»? Сами фирмы останутся.')) return;
     prefSet('fgroups', fgCustom().filter((x) => x.id !== fgEdit.id).map((x) => ({ id: x.id, name: x.name, ids: x.ids.slice() })));
     { const st = fgSel(); if (st.keys.includes('c:' + fgEdit.id)) fgSelSet({ all: st.all, keys: st.keys.filter((k) => k !== 'c:' + fgEdit.id) }); }
-    $('fg-dialog').close(); fgApply(); if (!$('mr-page').hidden) mrDraw();
+    $('fg-dialog').close(); fgApply(); if (!$('mr-page').hidden) mrDraw(); if (!$('rq-page').hidden) rqPageDraw();
   };
   $('tk-cancel').onclick = () => $('task-dialog').close();
   $('f-task').onsubmit = async (e) => {

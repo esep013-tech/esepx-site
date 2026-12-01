@@ -230,7 +230,7 @@
     const st = { format: 'pdf', formatName: 'PDF', bank: 'Банк ЦентрКредит', account: (one(/ИИК:\s*$/i).match(/KZ[0-9A-Z]{18}/i) || [''])[0].toUpperCase(), ownerBin: digits(one(/ИИН\s*\/\s*БИН:\s*$/i)).slice(0, 12), ownerName: one(/Клиент:\s*$/i),
       from: per ? iso(per[1]) : '', to: per ? iso(per[2]) : '', opening: num(one(/Входящее сальдо:\s*$/i)), closing: num(one(/Исходящее сальдо:\s*$/i)), totalIn: null, totalOut: null, days: [], rows: [], has: { knp: false, iik: false } };
     // центры колонок — по первой строке шапки таблицы
-    const H = [['n', /^Реттік/], ['date', /Дата$/], ['bik', /^Корр-т/], ['iik', /^Корр-т/], ['sbin', /^Жіберуш/], ['name', /^Корреспонд/], ['rbin', /^Алушы/], ['deb', /^Дебет/], ['cred', /^Кредит/], ['knp', /^ТМК/], ['bank', /^Банк$/], ['purpose', /^Төлемнің/]];
+    const H = [['n', /^Реттік/], ['date', /Дата$/], ['bik', /^Корр-т/], ['iik', /^Корр-т/], ['sbin', /^Жіберуш/], ['name', /^Корреспонд/], ['rbin', /^Алушы/], ['deb', /^Дебет/], ['cred', /^Кредит/], ['knp', /^ТМК/], ['bank', /^Банк(\s|$)/], ['purpose', /^Төлемнің/]];
     const h0 = items.find((i) => /^Реттік/.test(i.s.trim())); if (!h0) return Object.assign(st, { broken: 'не найдена шапка таблицы' });
     const hl = items.filter((i) => i.p === h0.p && Math.abs(i.y - h0.y) <= 2).sort((a, b) => a.x - b.x);
     if (hl.length !== H.length || !hl.every((i, k) => H[k][1].test(i.s.trim()))) return Object.assign(st, { broken: 'шапка таблицы изменилась' });
@@ -238,7 +238,9 @@
     const edge = cen.slice(1).map((c, i) => (c + cen[i]) / 2);
     const colOf = (it) => { const m = mid(it); let k = 0; while (k < edge.length && m >= edge[k]) k++; const key = keys[k];
       if ((key === 'rbin' || key === 'deb' || key === 'cred' || key === 'knp') && /^\d[\d ]*,\d{2}$/.test(it.s.trim())) return it.x + it.w < (cen[7] + cen[8]) / 2 + 4 ? 'deb' : 'cred'; return key; };
-    const hdrBottom = Math.max(...items.filter((i) => i.p === h0.p && i.y >= h0.y && i.y < h0.y + 45 && /^(дент|ля|платежа|ент|получателя)$/.test(i.s.trim())).map((i) => i.y), h0.y + 30);
+    const hb = items.filter((i) => i.p === h0.p && i.y >= h0.y && i.y < h0.y + 45 && /^(дент|ля|платежа|ент|получателя|отправителя|\/п)$/.test(i.s.trim())).map((i) => i.y);
+    // низ шапки — по последней её строке; запас «+30» только если строк шапки не нашли (иначе первая операция сразу под шапкой терялась, 01.12.2026)
+    const hdrBottom = hb.length ? Math.max(...hb) : h0.y + 30;
     const body = items.filter((i) => i.p > h0.p || i.y > hdrBottom + 3);
     const tr = tableRows(body, (i) => DATE_RE.test(i.s.trim()) && colOf(i) === 'date', (i) => /Итого:\s*$/i.test(i.s.trim()) || /Исходящее сальдо/i.test(i.s));
     const cells = tr.rows.map((r) => bucket(r, colOf));

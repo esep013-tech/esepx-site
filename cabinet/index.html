@@ -687,6 +687,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 .kpi.ok .kpi-n{color:#2f9e6b}
 .home-kpi{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
 .kpi[draggable="true"]{-webkit-user-drag:element}.kpi.drag,.fg-chip.drag{opacity:.4}.kpi.over,.fg-chip.over{outline:2px dashed var(--violet);outline-offset:2px}
+.home-firms{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.home-firms a{font:600 13px var(--body);color:var(--fg);background:var(--bg-2);border:1px solid var(--line);border-radius:999px;padding:6px 12px;text-decoration:none;white-space:nowrap}.home-firms a:hover{border-color:var(--green)}
 .home-okw{display:flex;flex-direction:column;gap:8px}.home-sec{font-size:18px;margin:6px 0 0}.home-okw .home-kpi .kpi{padding:10px 14px;gap:2px}.home-okw .home-kpi .kpi-n{font-size:20px}.home-okw .home-kpi{grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
 .hd-hide{display:none!important}
 .err-hd{display:flex;gap:8px;align-items:flex-start;cursor:pointer}.err-hd input{margin-top:3px;flex:none}
@@ -920,6 +921,8 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <!-- главная: отбор по группам фирм → «Требует решения» → блоки (нажатие открывает страницу блока) -->
     <div id="fg-bar" class="fg-bar" hidden></div>
     <!-- главная в три блока (решение Жанны 01.12.2026): «Информация» (порог НДС, сделано) → «Что нужно сделать» (требует решения, мои задачи, блоки с замечаниями) → «Готово» -->
+    <!-- выбрана группа фирм — список её фирм, нажатие открывает фирму (решение Жанны 01.12.2026) -->
+    <div id="home-firms" class="home-firms" hidden></div>
     <div id="home-info" class="home-okw" hidden></div>
     <h2 id="home-todo-h" class="home-sec" hidden>Что нужно сделать</h2>
     <div id="home-need" class="card stack" hidden style="gap:0"></div>
@@ -2539,6 +2542,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // три блока: «Информация» — порог НДС, сделано, работа роботов; «Что нужно сделать» — замечания и мои задачи; «Готово» — без замечаний
     const INFO = new Set(['vat', 'done', 'work']), isInfo = (t) => INFO.has(t.k), isTodo = (t) => !isInfo(t) && (!t.ok || t.k === 'tasks');
     const sec = (box, title, list) => { box.replaceChildren(); if (list.length) { const g = el('div', 'home-kpi'); g.append(...list.map(tile)); box.append(el('h2', 'home-sec', title), g); } box.hidden = !fgFirms.length || !list.length; };
+    { const hf = $('home-firms'), cur = fgCur(); hf.replaceChildren();
+      if (cur && cur.ids && cur.ids.size) { const list = fgFirms.filter((f) => cur.ids.has(f.id)).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
+        hf.append(el('span', 'small muted', cur.name + ' · ' + list.length + ':'), ...list.map((f) => { const a = el('a', null, f.name); a.href = '#f-' + f.id; a.title = 'Открыть фирму'; return a; })); }
+      hf.hidden = !hf.children.length; }
     sec($('home-info'), 'Информация', T.filter(isInfo));
     kb.replaceChildren(...T.filter(isTodo).map(tile));
     kb.hidden = !fgFirms.length || !kb.children.length;
@@ -2567,7 +2574,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function homeView() {
     if (!$('hd-head')) return;
     const k = fmPart === 'home' ? homeKey : '', hide = (id, on) => { const e = typeof id === 'string' ? $(id) : id; if (e) e.classList.toggle('hd-hide', !!on); };
-    ['home-info', 'home-todo-h', 'home-kpi', 'home-ok', 'home-need', 'home-hint'].forEach((id) => hide(id, !!k)); hide(document.querySelector('#v-firms .home-robo'), !!k);
+    ['home-firms', 'home-info', 'home-todo-h', 'home-kpi', 'home-ok', 'home-need', 'home-hint'].forEach((id) => hide(id, !!k)); hide(document.querySelector('#v-firms .home-robo'), !!k);
     $('hd-head').hidden = !k; $('hd-title').textContent = HD_TITLE[k] || 'Блок';
     const task = k.indexOf('t:') === 0 ? k.slice(2) : k === 'ls' ? 'ls_balances' : '';
     const inTodo = !!task || k === 'tax' || k === 'rep' || k === 'gaps' || k === 'tsug';
@@ -3474,7 +3481,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('fm-sub').hidden = !isHome;
     $('firms-fold').hidden = !isList; if (isList) $('firms-fold').open = true; $('add-firm-open').hidden = !isList; $('bulk-open').hidden = !isList;
     ['firms-arch', 'firms-empty'].forEach((id) => $(id).classList.toggle('fm-hide', !isList));
-    ['work-fold', 'todo', 'vat-box', 'done-card', 'home-info', 'home-todo-h', 'home-kpi', 'home-need', 'home-ok', 'home-hint', 'hd-head', 'hd-list'].forEach((id) => $(id).classList.toggle('fm-hide', !isHome));
+    ['work-fold', 'todo', 'vat-box', 'done-card', 'home-firms', 'home-info', 'home-todo-h', 'home-kpi', 'home-need', 'home-ok', 'home-hint', 'hd-head', 'hd-list'].forEach((id) => $(id).classList.toggle('fm-hide', !isHome));
     document.querySelector('#v-firms .home-robo').classList.toggle('fm-hide', !isHome);
     $('fg-bar').classList.toggle('fm-hide', !isHome && !isList);
     if (fmPart !== 'firms') { $('f-firm').hidden = true; $('f-bulk').hidden = true; }
@@ -7556,7 +7563,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.22';
+  const APP_VER = '2026-12-01.23';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

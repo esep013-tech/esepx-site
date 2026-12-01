@@ -74,7 +74,7 @@ Deno.serve(async (req) => {
     const osv = p.action === 'osv';   // ОСВ по счёту 1030 за месяц — для печати из кабинета
     const accsOnly = p.action === 'accounts';   // расчётные счета фирмы из 1С — для чек-листа в задаче «выписки» (сохраняются в companies.onec_banks)
     if (!osv && !accsOnly && !/^[A-Z0-9]{10,34}$/.test(account)) return j({ ok: false, error: 'Не указан номер счёта' }, 400);
-    if (!accsOnly && !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) return j({ ok: false, error: 'Не указан период выписки' }, 400);
+    if (!accsOnly && (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to)) return j({ ok: false, error: 'Не указан период выписки' }, 400);
     if (!accsOnly && Date.parse(to) - Date.parse(from) > 400 * 86400e3) return j({ ok: false, error: 'Период выписки больше года — загрузите выписку по частям' }, 400);
     // кто спрашивает: пользователь кабинета (RLS: фирму видит только её участник или администратор) либо сам сервер по служебному ключу (проверки)
     const skey = req.headers.get('x-server-key') || '';

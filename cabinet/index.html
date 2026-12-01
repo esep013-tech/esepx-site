@@ -378,7 +378,8 @@ label.f{align-content:start}
 .rq-from{background:var(--bg-2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px}
 #rq-sync:disabled{opacity:.45;cursor:not-allowed}
 #rq-page table.t{min-width:760px}#rq-page table.t td:first-child{min-width:170px}#rq-page tbody tr:hover{background:var(--bg-3)}
-.fg-mini{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.fg-mini .fg-chip{font-size:12px;padding:3px 10px}
+.fg-mini{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+th.src-gov{background:rgba(46,191,145,.16)!important}th.src-robot{background:rgba(131,96,195,.18)!important}th[data-src]{cursor:help}.rq-legend{display:flex;gap:6px;flex-wrap:wrap;width:100%;margin-top:4px}.rq-legend span{padding:2px 10px;border-radius:999px;border:1px solid var(--line)}.rq-legend .src-gov{background:rgba(46,191,145,.16)}.rq-legend .src-robot{background:rgba(131,96,195,.18)}.fg-mini .fg-chip{font-size:12px;padding:3px 10px}
 #vat-box .vat-wrap:last-child{margin-bottom:0}
 #vat-box .ctl-row{padding:6px 2px;font-size:14px;line-height:1.6}.ctl-z{position:relative;text-decoration:underline dotted;text-underline-offset:3px;cursor:help;outline:none}.ctl-z.none{text-decoration:none;cursor:default}.ctl-tip{display:none;position:absolute;left:-8px;top:100%;z-index:30;padding-top:6px;width:max-content;max-width:min(560px,86vw);white-space:normal}.ctl-tip>i{display:block;columns:2 150px;column-gap:18px;background:var(--bg);color:var(--fg);border:1px solid var(--violet);border-radius:10px;box-shadow:0 10px 26px rgba(10,5,25,.35);padding:8px 12px;font-size:13px;line-height:1.45;font-style:normal}.ctl-tip span{display:block;padding:1px 0;break-inside:avoid}.ctl-z:hover .ctl-tip,.ctl-z:focus .ctl-tip,.ctl-z:focus-within .ctl-tip{display:block}.ctl-re{display:inline-flex;align-items:center;gap:4px;vertical-align:1px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--muted);cursor:pointer;font:inherit;font-size:.75rem;font-weight:500;padding:1px 9px;margin-left:4px}.ctl-re:hover{color:var(--fg);border-color:var(--muted)}.ctl-re.spin .vat-re-i{animation:vatspin 1s linear infinite}.ctl-st{margin-top:2px}#vat-box .ctl-row b{font-weight:600}#vat-box .ctl-row+.vat-wrap,#vat-box .ctl-row+.vat-alert{margin-top:6px}
 .nbadge{display:inline-block;min-width:18px;height:18px;line-height:18px;padding:0 5px;margin-left:5px;border-radius:9px;background:var(--grad);color:#fff;font-size:11px;font-weight:700;text-align:center;vertical-align:1px}
@@ -893,9 +894,9 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div id="backup-tip" class="msg tip" hidden></div>
     <form id="f-firm" class="card stack" hidden>
       <h2>Новая фирма</h2>
-      <label class="f">Краткое наименование<input type="text" id="firm-name" required placeholder="ТОО «Пример»"></label>
-      <label class="f">Полное наименование<input type="text" id="firm-full" placeholder="Товарищество с ограниченной ответственностью «Пример»"></label>
-      <label class="f">БИН / ИИН<input type="text" id="firm-bin" inputmode="numeric" maxlength="12" placeholder="12 цифр"></label>
+      <label class="f">БИН / ИИН *<input type="text" id="firm-bin" inputmode="numeric" maxlength="12" placeholder="12 цифр" required></label>
+      <label class="f">Краткое наименование<input type="text" id="firm-name" placeholder="можно не писать — возьмём из КГД"></label>
+      <label class="f">Полное наименование<input type="text" id="firm-full" placeholder="можно не писать — придёт со сверки с госпорталами"></label>
       <div class="row">
         <button class="btn" type="submit">Добавить</button>
         <button class="btn ghost" type="button" id="add-firm-cancel">Отмена</button>
@@ -2065,7 +2066,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     profile.welcomed_at = new Date().toISOString();
     location.hash = '#firms';
     route();
-    if (!welcomeHasFirms) setTimeout(() => { $('f-firm').hidden = false; $('firm-name').focus(); }, 300);
+    if (!welcomeHasFirms) setTimeout(() => { $('f-firm').hidden = false; $('firm-bin').focus(); }, 300);
   };
   function renderProfile() {
     $('p-name').value = profile?.full_name || '';
@@ -2988,12 +2989,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 
   // ---------- массовая загрузка фирм ----------
   const BULK_COLS = [
-    // только то, что заполняете вы; полное наименование, НДС, дата регистрации, адрес и руководитель приходят из госреестров («Сверить с госпорталами»)
-    ['name', 'Краткое наименование *', 34], ['bin', 'БИН / ИИН', 16],
-    ['tax_regime', 'Налоговый режим', 30], ['has_employees', 'Есть работники', 15],
+    // только обязательное (решение Жанны 01.12.2026): БИН/ИИН, «Есть работники» (для ИП), адрес облачной 1С — для 1С-роботов.
+    // Название — по желанию (нет — возьмём из КГД); режим, НДС, дата регистрации, адрес и руководитель приходят со сверки с госпорталами
+    ['bin', 'БИН / ИИН *', 16], ['name', 'Краткое наименование', 34], ['has_employees', 'Есть работники *', 15],
     ['onec_url', 'Адрес облачной 1С', 40]];
   // старые шаблоны: эти колонки ещё читаем, если они есть в файле
-  const BULK_OLD = [['full_name', 'Полное наименование'], ['vat_payer', 'Плательщик НДС']];
+  const BULK_OLD = [['full_name', 'Полное наименование'], ['vat_payer', 'Плательщик НДС'], ['tax_regime', 'Налоговый режим']];
   // отметка робота: любой знак (✓, х, +, 1, да) — подключить; пусто, «нет», 0 — не подключать
   const bulkMark = (x) => { const t = String(x || '').trim().toLowerCase(); if (!t) return null; return !['нет', 'no', '0', 'false', '-', '—'].includes(t); };
   const BULK_REGIME = { 'общеустановленный': 'general', 'оур': 'general', 'упрощённая декларация': 'simplified', 'упрощенная декларация': 'simplified', 'упрощёнка': 'simplified', 'упрощенка': 'simplified',
@@ -3025,16 +3026,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     ws.getColumn('bin').numFmt = '@';
     const N = Math.max(500, (rows || []).length + 50);
     const list = (col, vals) => { for (let r = 2; r <= N; r++) ws.getCell(col + r).dataValidation = { type: 'list', allowBlank: true, formulae: ['"' + vals.join(',') + '"'], showErrorMessage: true, errorTitle: 'Выберите из списка', error: 'Выберите значение из списка' }; };
-    list('C', ['Общеустановленный', 'Упрощённая декларация', 'Розничный налог', 'Самозанятый', 'Для крестьянских (фермерских) хозяйств', 'Другой']);
-    list('D', ['Да', 'Нет']);
-    (rows || []).forEach((r) => { const x = ws.addRow(r.raw.concat([r.errs.join('; ')])); x.getCell(cols.length).font = { color: { argb: 'FFC62828' } }; x.getCell(2).numFmt = '@'; });
+    list('C', ['Да', 'Нет']);
+    (rows || []).forEach((r) => { const x = ws.addRow(r.raw.concat([r.errs.join('; ')])); x.getCell(cols.length).font = { color: { argb: 'FFC62828' } }; x.getCell(1).numFmt = '@'; });
     const h = wb.addWorksheet('Как заполнять');
     h.columns = [{ width: 26 }, { width: 90 }];
     [['Как заполнять', ''], ['', ''], ['Одна строка', 'одна фирма. Пустые строки пропускаются. Первую строку (заголовки) не меняйте.'],
-      ['Краткое наименование *', 'обязательно. Так фирма будет называться в кабинете, например: ТОО «Пример»'],
-      ['БИН / ИИН', '12 цифр. Ячейка текстовая — нули в начале ИИН не пропадут. Одна и та же фирма в кабинете ESEP может быть только одна.'],
-      ['Налоговый режим', 'выберите из списка. Нужен для подбора налоговых отчётов и проверки порога НДС'],
-      ['Есть работники', 'Да / Нет — только для ИП. У ТОО и других юрлиц работники есть всегда (директор), кабинет поставит «Да» сам.'],
+      ['БИН / ИИН *', 'обязательно, 12 цифр. Ячейка текстовая — нули в начале ИИН не пропадут. Одна и та же фирма в кабинете ESEP может быть только одна.'],
+      ['Краткое наименование', 'по желанию. Пусто — кабинет возьмёт название из КГД по БИН/ИИН (ТОО «…», ИП …).'],
+      ['Есть работники *', 'Да / Нет — обязательно для ИП: от этого зависит список налоговых отчётов. У ТОО и других юрлиц работники есть всегда (директор) — можно не заполнять.'],
       ['Адрес облачной 1С', 'ссылка, по которой открывается база, начинается с https://. Только для облачной 1С'],
       ['Роботы', 'синие узкие колонки — по одной на робота. Поставьте отметку (✓, х, + или 1) — робот подключится к фирме; пусто — не подключать. Роботам с 1С нужна облачная 1С и её адрес. Подключённый робот начнёт работать после настройки доступов (в карточке фирмы будет видно, что ему нужно).'],
       ['Чего в шаблоне нет', 'полное наименование, НДС, дата регистрации, адрес, руководитель, вид деятельности — их не нужно заполнять: после загрузки нажмите на странице «Реквизиты» кнопку «Сверить все с госпорталами» — кабинет возьмёт их из КГД и реестра юрлиц.'],
@@ -3059,7 +3058,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const RB = await bulkRobotList(); const rpos = {};
       ws.getRow(1).eachCell((c, i) => { const t = norm(bCell(c.value)); const k = BULK_COLS.concat(BULK_OLD).find(([, h]) => norm(h) === t); if (k) pos[k[0]] = i;
         const rb = RB.find((r) => [r.name, 'Робот: ' + r.name, RB_SHORT[r.code] || ''].some((h) => h && norm(h) === t)); if (rb) rpos[rb.code] = i; });
-      if (!pos.name) throw new Error('Не нашла колонку «Краткое наименование» в первой строке. Скачайте шаблон и заполните его — заголовки менять нельзя.');
+      if (!pos.bin) throw new Error('Не нашла колонку «БИН / ИИН» в первой строке. Скачайте шаблон и заполните его — заголовки менять нельзя.');
       ws.eachRow((r, n) => {
         if (n === 1) return;
         const v = {}; BULK_COLS.concat(BULK_OLD).forEach(([k]) => { v[k] = pos[k] ? bCell(r.getCell(pos[k]).value).trim() : ''; });
@@ -3073,17 +3072,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const seen = {};
       for (const r of rows) {
         const v = r.v, e = r.errs, rec = { name: v.name, full_name: v.full_name || null, owner_id: user.id };
-        if (!v.name) e.push('не заполнено краткое наименование');
         const bin = v.bin.replace(/\D/g, '');
         if (v.bin && bin.length !== 12) e.push('БИН/ИИН «' + v.bin + '»: должно быть 12 цифр');
         else if (bin) { if (!binOk(bin)) r.warns.push('БИН/ИИН ' + bin + ' не прошёл проверку контрольной цифры — проверьте, нет ли опечатки');
           if (seen[bin]) e.push('БИН/ИИН ' + bin + ' уже есть в строке ' + seen[bin] + ' этого файла'); else seen[bin] = r.n; rec.bin = bin; }
-        else r.warns.push('нет БИН/ИИН — роботам налогового кабинета он понадобится');
+        else e.push('не заполнен БИН/ИИН — он обязателен');
+        if (!rec.name) { rec.name = 'Фирма ' + (bin || ''); r.autoName = true; }   // название возьмём из КГД после добавления
         const pick = (k, map, label) => { if (!v[k]) return null; const x = map[v[k].toLowerCase().replace(/ё/g, 'е')] ?? map[v[k].toLowerCase()]; if (x === undefined) { e.push(label + ' «' + v[k] + '» — выберите значение из списка'); return null; } return x; };
         rec.tax_regime = pick('tax_regime', BULK_REGIME, 'Налоговый режим'); rec.vat_payer = pick('vat_payer', BULK_YN, 'Плательщик НДС'); rec.has_employees = pick('has_employees', BULK_YN, 'Есть работники');
         // у юрлица работники есть всегда (директор) — как private.is_ip в базе
         const ip = /^\s*ИП(\s|$)/i.test(v.name) || /^\s*индивидуальн/i.test(v.full_name) || (/^\d{12}$/.test(bin) && '0123'.includes(bin[4]));
         if (!ip) { if (rec.has_employees === false) r.warns.push('у юрлица работники есть всегда (директор) — «Есть работники» будет «Да»'); rec.has_employees = true; }
+        else if (rec.has_employees == null) e.push('у ИП заполните «Есть работники» (Да / Нет)');
         const url = v.onec_url.replace(/^#+|#+$/g, '').replace(/\/+$/, '');
         if (url) { if (!/^https?:\/\//i.test(url)) e.push('адрес 1С должен начинаться с https://');
           else { rec.onec_type = 'cloud'; rec.onec_url = url; } }
@@ -3099,6 +3099,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     } catch (e) { msg($('bulk-msg'), e.message || String(e), 'err'); return; }
     msg($('bulk-msg'), '', 'ok'); bulkShow(rows, file.name);
   };
+  // название фирмы из КГД по БИН/ИИН: ТОО «…» / ИП Фамилия Имя Отчество — для фирм, добавленных без названия
+  async function firmNameKgd(id) {
+    try { const { data } = await sb.functions.invoke('registry', { body: { company_id: id } }); const d = data && data.data; if (!d || !d.name) return null;
+      let n = String(d.name_reg || d.name).trim();
+      const FORMS = [[/^товарищество с ограниченной ответственностью\s*/i, 'ТОО '], [/^акционерное общество\s*/i, 'АО '], [/^индивидуальный предприниматель\s*/i, 'ИП '], [/^крестьянское (\(фермерское\) )?хозяйство\s*/i, 'КХ ']];
+      let hit = false; FORMS.forEach(([re, sh]) => { if (re.test(n)) { n = sh + n.replace(re, ''); hit = true; } });
+      if (!hit && d.kind === 'IP') n = 'ИП ' + n;
+      n = n.replace(/"([^"]+)"/g, '«$1»').replace(/\s+/g, ' ').trim();
+      const { error } = await sb.from('companies').update({ name: n }).eq('id', id); return error ? null : n;
+    } catch (e) { return null; }
+  }
   function bulkShow(rows, fname) {
     const res = $('bulk-res'); res.innerHTML = ''; res.hidden = false;
     const ok = rows.filter((r) => !r.errs.length), bad = rows.filter((r) => r.errs.length);
@@ -3108,7 +3119,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const wrap = el('div', 'bulk-wrap'); const t = el('table', 'bulk-tbl'); t.innerHTML = '<thead><tr><th>Стр.</th><th>Фирма</th><th>БИН / ИИН</th><th>Роботы</th><th>Проверка</th></tr></thead>';
     const tb = el('tbody');
     rows.slice().sort((a, b) => (b.errs.length ? 1 : 0) - (a.errs.length ? 1 : 0) || a.n - b.n).forEach((r) => {
-      const tr = el('tr'); tr.append(el('td', null, String(r.n)), el('td', null, r.v.name || '—'), el('td', null, r.v.bin || '—'), el('td', 'small', r.robots.map((rb) => rb.name).join(', ') || '—'));
+      const tr = el('tr'); tr.append(el('td', null, String(r.n)), el('td', null, r.v.name || (r.autoNameDone || 'название возьмём из КГД')), el('td', null, r.v.bin || '—'), el('td', 'small', r.robots.map((rb) => rb.name).join(', ') || '—'));
       const st = el('td'); if (r.errs.length) { tr.style.background = 'rgba(198,40,40,.08)'; st.append(el('div', null, '❌ ' + r.errs.join('; '))); }
       else st.append(el('div', null, r.done ? '✅ Добавлена' + (r.rbFail ? '' : r.robots.length ? ', роботы подключены' : '') : r.fail ? '❌ ' + r.fail : '✓ Готова'));
       if (r.rbFail) st.append(el('div', 'small', '⚠️ Фирма добавлена, роботы не подключились: ' + r.rbFail + ' — подключите их в карточке фирмы'));
@@ -3126,6 +3137,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const { data, error } = await sb.from('companies').insert(r.rec).select('id').single();
           if (error) { r.fail = errText(error); continue; }
           r.done = true; r.id = data.id;
+          if (r.autoName) { go.textContent = 'Беру название из КГД… ' + k + ' из ' + todo.length; const nm = await firmNameKgd(data.id); if (nm) r.autoNameDone = nm; }
           if (r.robots.length) { const { error: e2 } = await sb.rpc('set_firm_robots', { p_company: data.id, p_robots: r.robots.map((rb) => rb.id) }); if (e2) r.rbFail = errText(e2); }
         }
         renderFirms(); bulkShow(rows, fname);
@@ -3157,15 +3169,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       d.close(); d.remove(); if (data && data.length) rgRun(data); };
     d.showModal();
   }
-  $('add-firm-open').onclick = () => { $('f-bulk').hidden = true; $('f-firm').hidden = false; $('firm-name').focus(); };
+  $('add-firm-open').onclick = () => { $('f-bulk').hidden = true; $('f-firm').hidden = false; $('firm-bin').focus(); };
   $('add-firm-cancel').onclick = () => { $('f-firm').hidden = true; };
   $('f-firm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = $('firm-name').value.trim(); const full_name = $('firm-full').value.trim() || null; const bin = $('firm-bin').value.replace(/\D/g, '');
-    if (bin && bin.length !== 12) { msg($('firm-msg'), 'Проверьте БИН/ИИН: в нём должно быть 12 цифр.', 'err'); return; }
+    if (bin.length !== 12) { msg($('firm-msg'), bin ? 'Проверьте БИН/ИИН: в нём должно быть 12 цифр.' : 'Укажите БИН/ИИН — он обязателен. Название можно не писать: возьмём из КГД.', 'err'); return; }
     if (bin) { const { data: taken } = await sb.rpc('firm_bin_taken', { p_bin: bin }); if (taken) { msg($('firm-msg'), 'Фирма с БИН/ИИН ' + bin + ' уже есть в кабинете ESEP — вторую такую добавить нельзя. Если это ваша фирма, попросите её владельца пригласить вас (Профиль и люди → Пригласить). Если она уже в вашем архиве — восстановите её там. Если это ошибка — напишите нам через «Обращения».', 'err'); return; } }
-    const { data, error } = await sb.from('companies').insert({ name, full_name, bin: bin || null, owner_id: user.id }).select('id').single();
+    const { data, error } = await sb.from('companies').insert({ name: name || 'Фирма ' + bin, full_name, bin: bin || null, owner_id: user.id }).select('id').single();
     if (error) { msg($('firm-msg'), errText(error), 'err'); return; }
+    if (!name) { msg($('firm-msg'), 'Фирма добавлена, беру название из КГД…', 'tip'); await firmNameKgd(data.id); }
     $('f-firm').reset(); $('f-firm').hidden = true; msg($('firm-msg'), '', 'ok');
     location.hash = '#f-' + data.id;
   });
@@ -7392,12 +7405,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return C;
   }
   let rqTagsOn = new Set(), rqSort = { col: 'Фирма', dir: 1 }, rqExp = null;
+  // откуда берётся поле: gov — сверка с госпорталами (КГД, реестр), robot — заполняет робот, own — вносите вы (решение Жанны 01.12.2026)
+  const RQ_GOV = new Set(['Режим', 'НДС', 'Дата регистрации', 'Юридический адрес', 'На учёте по НДС с', 'Руководитель: ФИО', 'ОКЭД', 'Сверено с госпорталами']);
+  const RQ_ROB = new Set(['ЭЦП действует до', 'ЭЦП: когда проверено', 'Код УГД по месту нахождения', 'Код УГД по месту жительства (ИП)']);
+  const rqSrc = (t) => RQ_GOV.has(t) ? 'gov' : RQ_ROB.has(t) ? 'robot' : 'own';
+  const RQ_SRC_TXT = { gov: 'с госпорталов — «Сверить с госпорталами»', robot: 'заполняет робот', own: 'вносите вы' };
+  const RQ_SRC_XL = { gov: 'FF2E7D5B', robot: 'FF6A48B3', own: 'FF37474F' }, RQ_SRC_PDF = { gov: '#d7f0e5', robot: '#e6dcf6', own: '#eeeeee' };
   // выгрузка «Реквизитов моих фирм»: ровно то, что на экране (отбор, поиск, столбцы, сортировка) — Excel или печать/PDF (решение Жанны 01.12.2026)
   const rqExpRows = () => { if (!rqExp) return null; const L = rqExp.list.slice(); const head = ['Фирма', ...rqExp.show.map((c) => c.title)]; return { head, rows: L.map((f) => [f.name, ...rqExp.show.map((c) => String(c.get(f) || ''))]) }; };
   $('rq-xlsx').onclick = async () => { const d = rqExpRows(); if (!d || !d.rows.length) return; const b = $('rq-xlsx'); b.disabled = true;
     try { const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP'; const ws = wb.addWorksheet('Реквизиты', { views: [{ state: 'frozen', xSplit: 1, ySplit: 1 }] });
       ws.addRow(d.head); d.rows.forEach((r) => ws.addRow(r));
-      ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }; ws.getRow(1).eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF37474F' } }; c.alignment = { vertical: 'middle', wrapText: true }; });
+      ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }; ws.getRow(1).eachCell((c, i) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: i === 1 ? 'FF37474F' : RQ_SRC_XL[rqSrc(d.head[i - 1])] } }; c.alignment = { vertical: 'middle', wrapText: true }; if (i > 1) c.note = 'Источник: ' + RQ_SRC_TXT[rqSrc(d.head[i - 1])]; });
+      { const lg = wb.addWorksheet('Цвета'); lg.columns = [{ width: 28 }, { width: 50 }]; [['Цвет заголовка', 'Откуда данные'], ['зелёный', 'с госпорталов — «Сверить с госпорталами»'], ['фиолетовый', 'заполняет робот'], ['серый', 'вносите вы']].forEach((r, k) => { const x = lg.addRow(r); if (k) x.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: [, 'FF2E7D5B', 'FF6A48B3', 'FF37474F'][k] } }; if (k) x.getCell(1).font = { color: { argb: 'FFFFFFFF' }, bold: true }; }); }
       d.head.forEach((h, i) => { const col = ws.getColumn(i + 1); col.width = Math.min(60, Math.max(12, h.length + 2, ...d.rows.map((r) => Math.max(...String(r[i]).split('\n').map((x) => x.length)) + 2))); col.alignment = { vertical: 'top', wrapText: true }; col.numFmt = '@'; });
       const buf = await wb.xlsx.writeBuffer(); bulkSave(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Реквизиты моих фирм ' + new Date().toLocaleDateString('ru-RU') + '.xlsx');
     } catch (e) { alert('Не удалось сохранить Excel: ' + ((e && e.message) || e)); } b.disabled = false; };
@@ -7408,7 +7428,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!parts.length) parts.push([]);
     const today = new Date().toLocaleDateString('ru-RU');
     const html = '<!doctype html><html><head><meta charset="utf-8"><title>Реквизиты моих фирм</title><style>@page{size:A4 landscape;margin:10mm}body{font:11px/1.4 Arial,sans-serif;color:#111}h1{font-size:15px;margin:0 0 4px}.p{font-size:11px;color:#555;margin:0 0 8px}.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto;break-after:auto}table{border-collapse:collapse;width:100%;table-layout:fixed}thead{display:table-header-group}tr{page-break-inside:avoid;break-inside:avoid}th,td{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere}th{background:#eee}td.f,th.f{width:22%;font-weight:700}@media screen{body{background:#d9d9de;margin:0;padding:12px}.pg{background:#fff;width:277mm;min-height:190mm;margin:0 auto 14px;padding:10mm;box-shadow:0 2px 8px rgba(0,0,0,.25)}}</style></head><body>'
-      + parts.map((pc, k) => '<div class="pg"><h1>Реквизиты моих фирм — ' + today + '</h1><p class="p">Фирм: ' + d.rows.length + (parts.length > 1 ? ' · лист ' + (k + 1) + ' из ' + parts.length + ': ' + pc.map((i) => e(d.head[i])).join(', ') : '') + '</p><table><thead><tr><th class="f">Фирма</th>' + pc.map((i) => '<th>' + e(d.head[i]) + '</th>').join('') + '</tr></thead><tbody>'
+      + parts.map((pc, k) => '<div class="pg"><h1>Реквизиты моих фирм — ' + today + '</h1><p class="p">Фирм: ' + d.rows.length + (parts.length > 1 ? ' · лист ' + (k + 1) + ' из ' + parts.length + ': ' + pc.map((i) => e(d.head[i])).join(', ') : '') + ' · цвет заголовка: <span style="background:#d7f0e5;padding:0 4px">с госпорталов</span> <span style="background:#e6dcf6;padding:0 4px">заполняет робот</span> <span style="background:#eee;padding:0 4px">вносите вы</span></p><table><thead><tr><th class="f">Фирма</th>' + pc.map((i) => '<th style="background:' + RQ_SRC_PDF[rqSrc(d.head[i])] + '">' + e(d.head[i]) + '</th>').join('') + '</tr></thead><tbody>'
         + d.rows.map((r) => '<tr><td class="f">' + e(r[0]) + '</td>' + pc.map((i) => '<td>' + e(r[i]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>').join('') + '</body></html>';
     docPreview([{ title: 'Реквизиты моих фирм ' + today, html, landscape: true }], { note: 'Столбцы разбиты по листам по 5, «Фирма» — на каждом листе. Выгружаются только показанные фирмы и столбцы.' }); };
   // сортировка любого столбца: даты — по времени, числа — по величине, текст — по алфавиту; пустые всегда внизу
@@ -7423,6 +7443,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     tb.append(el('span', 'small muted', 'Показать столбцы:'), chip('Основные', !rqTagsOn.size, () => { rqTagsOn = new Set(); rqPageDraw(); }, 'БИН, режим, НДС, срок ЭЦП, УГД, адрес, руководитель, ОКЭД'),
       ...tags.map((t) => chip(t, rqTagsOn.has(t), () => { if (rqTagsOn.has(t)) rqTagsOn.delete(t); else rqTagsOn.add(t); rqPageDraw(); }, 'Всё по теме «' + t + '» по всем фирмам; можно включить несколько тем')),
       chip('Всё сразу', rqTagsOn.size === tags.length && tags.length > 0, () => { rqTagsOn = new Set(tags); rqPageDraw(); }));
+    { const lg = el('div', 'rq-legend small'); lg.append(el('span', 'src-gov', 'с госпорталов'), el('span', 'src-robot', 'заполняет робот'), el('span', 'src-own', 'вносите вы')); tb.append(lg); }
     const show = rqTagsOn.size ? cols.filter((c) => rqTagsOn.has(c.tag)) : cols.filter((c) => c.main);
     { const ord = [...new Set(cols.map((c) => c.tag))]; show.sort((x, y) => ord.indexOf(x.tag) - ord.indexOf(y.tag)); }   // столбцы одной темы рядом: «НДС» и «На учёте по НДС с», оба адреса… (решение Жанны 01.12.2026)
     const text = (f) => [f.name, f.full_name, ...cols.map((c) => c.get(f) || '')].join(' | ').toLowerCase().replace(/\s+/g, ' ');
@@ -7447,7 +7468,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!sc) rqSort.col = 'Фирма';
     list.sort((a, b) => (sc ? rqCmp(sc.get(a), sc.get(b)) : 0) || a.name.localeCompare(b.name, 'ru', { numeric: true }) * (sc ? 1 : rqSort.dir));
     const hr = el('tr');
-    ['Фирма', ...show.map((c) => c.title)].forEach((t) => { const on = rqSort.col === t, th = el('th', null, t + (on ? (rqSort.dir > 0 ? ' ▲' : ' ▼') : '')); th.style.cursor = 'pointer'; th.title = 'Сортировать: нажмите ещё раз — в обратном порядке';
+    ['Фирма', ...show.map((c) => c.title)].forEach((t) => { const on = rqSort.col === t, th = el('th', t === 'Фирма' ? null : 'src-' + rqSrc(t), t + (on ? (rqSort.dir > 0 ? ' ▲' : ' ▼') : '')); if (t !== 'Фирма') { th.dataset.src = RQ_SRC_TXT[rqSrc(t)]; th.title = 'Источник: ' + RQ_SRC_TXT[rqSrc(t)] + '. Нажмите — сортировать'; } th.style.cursor = 'pointer'; th.title = 'Сортировать: нажмите ещё раз — в обратном порядке';
       th.onclick = () => { rqSort = on ? { col: t, dir: -rqSort.dir } : { col: t, dir: 1 }; rqPageDraw(); }; hr.append(th); });
     hr.append(el('th')); $('rq-thead').replaceChildren(hr);
     const body = $('rq-tbody'); body.replaceChildren();
@@ -7587,7 +7608,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.40';
+  const APP_VER = '2026-12-01.41';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

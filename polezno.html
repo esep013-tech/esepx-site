@@ -43,6 +43,7 @@ tbody tr:last-child td,tbody tr:last-child th{border-bottom:0}
 tbody th{font-weight:700}
 tbody tr.now td,tbody tr.now th{background:rgba(46,191,145,.1)}
 tbody tr.now th:first-child{box-shadow:inset 3px 0 0 var(--green)}
+tbody tr.next th,tbody tr.next td{font-style:italic}tbody tr.next th::after{content:' — с 1 января';font-weight:400;color:var(--muted);font-size:13px}
 .chk{color:#c98a1e}
 ul{padding-left:22px;margin:8px 0}
 li{margin:4px 0}
@@ -92,7 +93,7 @@ html.embed .in{max-width:none;padding-left:0;padding-right:0}
 <header><div class="in" style="display:flex;justify-content:space-between;align-items:center"><a href="/" class="home" aria-label="На главную esepx.kz"><img class="brand-logo" src="/img/esep-logo-ring.png" srcset="/img/esep-logo-ring.png 1x, /img/esep-logo-ring@3x.png 3x" alt="ESEP" width="51" height="40"><span>На главную</span></a><button class="theme-btn" type="button" data-theme-toggle aria-label="Оформление" aria-haspopup="menu"></button></div></header>
 <main class="in">
   <h1>Полезное для бухгалтера и предпринимателя</h1>
-  <p class="muted" style="margin:0">Расчётные показатели, ставки и пределы по годам — за последние десять лет, от текущего года к прошлым. Актуально на <span id="asof">19.11.2026</span>.</p>
+  <p class="muted" style="margin:0">Расчётные показатели, ставки и пределы по годам — за последние десять лет, от текущего года к прошлым. Актуально на <span id="asof">01.12.2026</span>.</p>
   <div class="draft" id="draft">Черновик (проверить Азизе). Данные за <span class="cur-year">2026</span> год сверены с Налоговым кодексом и справочником gov.kz; строки с пометкой <span class="chk">✎</span> ещё проверяются.</div>
   <div class="tools"><button type="button" id="all-open">Развернуть все</button><button type="button" id="all-close">Свернуть все</button></div>
 
@@ -140,6 +141,7 @@ html.embed .in{max-width:none;padding-left:0;padding-right:0}
   // Данные по годам. Каждый январь: добавить строку нового года сверху — старый год уйдёт из таблиц сам (показываются 10 лет).
   // chk: true — строка ещё не сверена с источником, на странице помечается ✎.
   var IND = [
+    { y: 2027, mrp: 4693, mzp: 110000, pm: 55173, note: 'Утверждено законом о республиканском бюджете на 2027–2029 годы (подписан 30.11.2026), действует с 1 января 2027. Для пособий семьям с детьми, специальных госпособий и выплаты на погребение — МРП 4 325; прожиточный минимум для лиц с инвалидностью, на вредных работах и потерявших кормильца — 50 851' },
     { y: 2026, mrp: 4325, mzp: 85000, pm: 50851 },
     { y: 2025, mrp: 3932, mzp: 85000, pm: 46228 },
     { y: 2024, mrp: 3692, mzp: 85000, pm: 43407 },
@@ -182,7 +184,8 @@ html.embed .in{max-width:none;padding-left:0;padding-right:0}
   var NOW = 2026;
   var TAX = [
     ['КПН (корпоративный подоходный налог)', ['<b>20%</b> — базовая', '<b>25%</b> — банки (кроме кредитования бизнеса) и игорный бизнес', '<b>5%</b> — организации социальной сферы, с 2027 года — 10%', '<b>3%</b> — производители сельхозпродукции', '<b>6%</b> — сельскохозяйственные кооперативы'], 'Для юридических лиц на общеустановленном режиме (ст. 357).'],
-    ['ИПН (индивидуальный подоходный налог)', ['<b>10%</b> — доход до {8500} в год', '<b>15%</b> — с суммы превышения', '<b>9%</b> — доходы лиц частной практики', 'ИП на общеустановленном режиме: <b>10%</b> до {230000} в год, <b>15%</b> — с превышения', 'Дивиденды: <b>5%</b> до {230000} в год, <b>15%</b> — с превышения'], 'Прогрессивная шкала (ст. 363). Базовый вычет — {30} в месяц.'],
+    ['ИПН с физических лиц (зарплата, ГПХ, прочие доходы)', ['<b>10%</b> — с дохода за год до {8500} включительно', '<b>15%</b> — только с суммы, которая больше {8500}', '<b>9%</b> — доходы лиц, занимающихся частной практикой', 'Дивиденды: <b>5%</b> до {230000} в год, <b>15%</b> — с суммы сверх'], 'Прогрессивная шкала: 15% берётся не со всего дохода, а только с части сверх порога. Пример: доход за год 10 000 МРП → 8 500 МРП × 10% + 1 500 МРП × 15%. Порог считается по МРП на 1 января года. Базовый вычет — {30} в месяц (ст. 363).'],
+    ['ИПН с ИП (свой доход предпринимателя)', ['Общеустановленный режим: <b>10%</b> с дохода за год до {230000} включительно', '<b>15%</b> — только с суммы сверх {230000}', 'Упрощённая декларация и самозанятые — ИПН по ставке своего режима (строки ниже)'], 'Облагается доход ИП за минусом вычетов, декларация — форма 220.00. Крестьянские и фермерские хозяйства на общеустановленном режиме — по той же шкале, с доходов от своей сельхозпродукции ИПН можно уменьшить на 70% (ст. 363). ИПН с зарплаты работников ИП удерживает по шкале физических лиц (строка выше).'],
     ['НДС (налог на добавленную стоимость)', ['<b>16%</b> — базовая', '<b>5%</b> — лекарства, медицинские изделия и медуслуги, с 2027 года — 10%', '<b>10%</b> — отечественные периодические печатные издания', '<b>0%</b> — экспорт'], 'Постановка на учёт — при обороте свыше {10000} (ст. 503).'],
     ['Социальный налог', ['<b>6%</b> — юридические лица', '<b>1,8%</b> — производители сельхозпродукции', 'ИП на общеустановленном режиме: {2} за себя и {1} за каждого работника в месяц'], 'Больше не уменьшается на социальные отчисления. На упрощённой декларации не уплачивается (ст. 557, 722).'],
     ['Режим на основе упрощённой декларации', ['<b>4%</b> — базовая', '<b>от 2% до 6%</b> — по решению маслихата: зависит от региона и вида деятельности'], 'Доход до {600000} в год. Социальный налог и НДС не уплачиваются, кроме НДС на импорт и за нерезидента. Отчёт — раз в полугодие, форма 910.00 (ст. 722–727). Ставку своего региона смотрите в решении местного маслихата.'],
@@ -200,6 +203,7 @@ html.embed .in{max-width:none;padding-left:0;padding-right:0}
     tr.appendChild(th); cells.forEach(function (c) { var td = el('td', c == null ? '—' : c); tr.appendChild(td); }); tb.appendChild(tr);
   };
   var tb = document.querySelector('#t-ind tbody');
+  IND.filter(function (x) { return x.y === year + 1; }).forEach(function (r) { row(tb, r.y, [fmt(r.mrp), fmt(r.mzp), fmt(r.pm), r.note || ''], r.chk); tb.lastChild.className = 'next'; });   // следующий год — как только утверждён бюджет
   pick(IND).forEach(function (r) { row(tb, r.y, [fmt(r.mrp), fmt(r.mzp), fmt(r.pm), r.note || ''], r.chk); });
   tb = document.querySelector('#t-rate tbody');
   pick(RATE).forEach(function (r) { row(tb, r.y, [r.ipn, r.opv, r.opvr, r.so, r.sn, r.oosms, r.vosms, r.nds, r.kpn], r.chk); });
@@ -214,8 +218,12 @@ html.embed .in{max-width:none;padding-left:0;padding-right:0}
   // текущий год: налоги и режимы
   var cur = IND.filter(function (x) { return x.y === NOW; })[0], L = LIM.filter(function (x) { return x.y === NOW; })[0], R = RATE.filter(function (x) { return x.y === NOW; })[0];
   var mrp = function (t) { return t.replace(/\{(\d+)\}/g, function (m, n) { return fmt(Number(n)) + ' МРП (' + fmt(Number(n) * cur.mrp) + T + ')'; }); };
+  // «ст. 363» — ссылка на статью Налогового кодекса в «Әділет» (официальная база НПА Минюста): #z… — якорь статьи на странице кодекса
+  var NK = 'https://adilet.zan.kz/rus/docs/K2500000214', NKZ = { 357: 'z6247', 363: 'z6307', 503: 'z8609', 557: 'z9471', 715: 'z11748', 718: 'z11814', 719: 'z11821', 720: 'z11830', 722: 'z11851', 723: 'z11859', 724: 'z11875', 725: 'z11924', 726: 'z11961', 727: 'z11967', 728: 'z11971', 729: 'z11993', 730: 'z12018' };
+  var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+  var arts = function (t) { return t.replace(/ст\. ([\d–, ]*\d)/g, function (m, list) { return 'ст. ' + list.replace(/\d+/g, function (n) { return NKZ[n] ? '<a href="' + NK + '#' + NKZ[n] + '" target="_blank" rel="noopener" title="Открыть статью ' + n + ' Налогового кодекса в «Әділет»">' + n + '</a>' : n; }); }); };
   tb = document.querySelector('#t-tax tbody');
-  TAX.forEach(function (r) { var tr = el('tr'); tr.appendChild(el('th', r[0])); var td = el('td'); r[1].forEach(function (x) { var d = el('div'); d.innerHTML = mrp(x); td.appendChild(d); }); tr.appendChild(td); tr.appendChild(el('td', mrp(r[2]))); tb.appendChild(tr); });
+  TAX.forEach(function (r) { var tr = el('tr'); tr.appendChild(el('th', r[0])); var td = el('td'); r[1].forEach(function (x) { var d = el('div'); d.innerHTML = mrp(x); td.appendChild(d); }); tr.appendChild(td); var nt = el('td'); nt.innerHTML = arts(esc(mrp(r[2]))); tr.appendChild(nt); tb.appendChild(tr); });
   // текущий год: зарплатные налоги и взносы
   var z = cur.mzp, upTo = function (v) { return 'до ' + v[0] + ' МЗП (' + fmt(v[0] * z) + T + ')'; }, mx = function (v) { return fmt(Math.round(v[0] * z * v[1] / 100)) + T; };
   var PAY = [

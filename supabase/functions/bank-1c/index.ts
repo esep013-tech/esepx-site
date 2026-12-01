@@ -266,6 +266,10 @@ Deno.serve(async (req) => {
     // статус оплаты счёта — как в списке счетов 1С (регистр «Статусы документов»): счёт с записанным статусом «Оплачен» не предлагаем,
     // даже если оплата не была привязана к нему в платёжке (одинаковые ежемесячные счета, 01.12.2026). Нет записи — счёт не оплачен
     // (в списке 1С такой «Не оплачен» чёрный), его оставляем.
+    // контрагент работает через счета на оплату (за год есть хоть один счёт) — тогда его реализации закрываются через счета,
+    // и реализацию «по сумме» кабинет не подставляет (иначе предлагались давно закрытые реализации, 01.12.2026)
+    const cpInv: Record<string, boolean> = {};
+    forRes.forEach((o: any) => { if (/^СчетНаОплату/.test(o.set)) ((o && o.v) || []).forEach((x: any) => { cpInv[x['Контрагент_Key']] = true; }); });
     const invC: [string, string][] = [];
     forRes.forEach((o: any) => { if (/^СчетНаОплату/.test(o.set)) ((o && o.v) || []).forEach((x: any) => { if (r2(Number(x['СуммаДокумента'] || 0) - (paid[x.Ref_Key] || 0)) > 0.005) invC.push([x.Ref_Key, o.set]); }); });
     const paidInv = new Set<string>();
@@ -298,7 +302,7 @@ Deno.serve(async (req) => {
     const chartAccs = (chartL || []).filter((x: any) => !parents.has(x.Ref_Key) && !x.DeletionMark && !x.OffBalance && !x['ЗапретитьИспользоватьВПроводках'] && /^\d{4}/.test(String(x.Code || '').trim()))
       .map((x: any) => ({ key: x.Ref_Key, code: String(x.Code).trim(), name: String(x.Description || '').trim() })).sort((a: any, b: any) => a.code.localeCompare(b.code, 'ru', { numeric: true }));
 
-    return j({ ok: true, account_found: true, firm: f.name, account_name: acc.Description, acc_cur: accCur, own_accs: ownAccs, curs, opening: sumBal(b0), closing: sumBal(b1), moves_ok: !!recs, moves: Object.values(mv), docs, cps, contracts, cfs, hist, tpl, accs: chartAccs, pacc, pdocs, ctrByNo });
+    return j({ ok: true, account_found: true, firm: f.name, account_name: acc.Description, acc_cur: accCur, cp_inv: cpInv, own_accs: ownAccs, curs, opening: sumBal(b0), closing: sumBal(b1), moves_ok: !!recs, moves: Object.values(mv), docs, cps, contracts, cfs, hist, tpl, accs: chartAccs, pacc, pdocs, ctrByNo });
   } catch (e) {
     return j({ ok: false, error: String((e as Error).message ?? e) }, 200);
   }

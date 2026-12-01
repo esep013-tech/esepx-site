@@ -4886,7 +4886,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     d.extra = pool.filter((m) => !m.used);
   }
   // --- настройки фирмы и правила разноски (таблицы bank_settings, bank_rules; общие правила — company_id пустой)
-  const BANK_DEF = { post: true, salary: true, def_in: 'ppi', off: [] };
+  const BANK_DEF = { post: true, salary: true, def_in: 'poi', off: [] };   // входящие — платёжным ордером на поступление (решение Жанны 01.12.2026)
   const BANK_DOC = { ppi: 'Платёжное поручение входящее', ppo: 'Платёжное поручение исходящее', poi: 'Платёжный ордер (поступление)', poo: 'Платёжный ордер (списание)', rko: 'Расходный кассовый ордер (взнос наличных в банк)', pko: 'Приходный кассовый ордер (снятие наличных)', skip: 'Не загружать' };
   // наличные: взнос в банкомате или кассе банка → РКО «взнос наличными в банк», снятие со счёта → ПКО «получение наличных в банке» (решение Жанны 24.11.2026)
   const BANK_CASH = { rko: 'ВзносНаличнымиВБанк', pko: 'ПолучениеНаличныхДенежныхСредствВБанке' };
@@ -4922,7 +4922,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const chk = (text, on, fn) => { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = on; c.onchange = () => fn(c.checked); l.append(c, text); set.append(l); };
     chk('Проводить созданные документы', !!bankCfg.post, (v) => { bankCfg.post = v; bankCfgSave(); });
     { const l = el('label'), x = el('select'); [['ppi', 'Платёжное поручение входящее'], ['poi', 'Платёжный ордер (поступление денежных средств)']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; x.append(o); });
-      x.value = bankCfg.def_in === 'poi' ? 'poi' : 'ppi'; x.onchange = () => { bankCfg.def_in = x.value; bankCfgSave(); }; l.append('Входящие платежи по умолчанию оформлять:', x); set.append(l); }
+      x.value = bankCfg.def_in === 'ppi' ? 'ppi' : 'poi'; x.onchange = () => { bankCfg.def_in = x.value; bankCfgSave(); }; l.append('Входящие платежи по умолчанию оформлять:', x); set.append(l); }
     set.append(el('div', 'small muted', 'Исходящие платежи — платёжным поручением исходящим. Что банк списал сам (комиссии и т. п.) — платёжным ордером на списание.'));
     chk('Пропускать платежи по ЗП и отчислениям', !bankCfg.salary, (v) => { bankCfg.salary = !v; bankCfgSave(); });
     box.append(set);
@@ -4985,7 +4985,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       return { name: 'по назначению платежа: возврат', doc: 'ppi', op: 'ВозвратДенежныхСредствПоставщиком', why: true };
     const byBank = /ордер/i.test(r.kind || '');
     if (r.dir === 'out') return byBank ? { name: 'по умолчанию: списание банком', doc: 'poo', op: 'ПрочееСписаниеБезналичныхДенежныхСредств', def: true } : { name: 'по умолчанию', doc: 'ppo', op: 'ОплатаПоставщику', def: true };
-    const d = byBank ? 'poi' : (bankCfg.def_in === 'poi' ? 'poi' : 'ppi');
+    const d = byBank ? 'poi' : (bankCfg.def_in === 'ppi' ? 'ppi' : 'poi');
     return { name: 'по умолчанию', doc: d, op: d === 'poi' ? 'ПрочееПоступлениеБезналичныхДенежныхСредств' : 'ОплатаПокупателя', def: true };
   }
   // галочки «записать»: по умолчанию — чего нет в 1С, кроме «не загружать» и зарплаты, если она выключена в настройках
@@ -5191,7 +5191,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const go = (i, acc, pick) => { if (hit || pick.length > 4) return; if (pick.length > 1 && eq(acc, s0)) { hit = pick.slice(); return; } if (acc > s0 + 0.005) return; for (let k = i; k < a.length && !hit; k++) { pick.push(a[k]); go(k + 1, acc + a[k].avail, pick); pick.pop(); } };
       go(0, 0, []); if (hit) { bankSplit(f, d, hit.map((y) => y.key)); f.why.pd = 'оплата сразу по ' + hit.length + ' счетам — по сумме, проверьте'; return; } }
     // 4) реализация / поступление с остатком на сумму
-    x = L.find((y) => !y.inv && eq(y.avail, s0));
+    x = (d.cp_inv || {})[f.cp] ? null : L.find((y) => !y.inv && eq(y.avail, s0));
     if (x) { bankSplit(f, d, [x.key]); f.why.pd = (f._dir === 'in' ? 'реализация' : 'поступление') + ' подобрана по сумме, счёта на оплату нет — проверьте'; }
   }
   // выбор в строке → такие же строки (тот же контрагент по БИН или названию, то же направление), ещё не записанные и где это поле не меняли руками
@@ -7481,7 +7481,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.2';
+  const APP_VER = '2026-12-01.3';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

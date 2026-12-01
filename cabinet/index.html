@@ -3518,7 +3518,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('fm-tab-people').hidden = !ppOwned.length; $('nav-people').hidden = !ppOwned.length; $('fm-tabs').hidden = !ppOwned.length && !mrFirms.length; setFmPart();
     if (!ppOwned.length || ppEdit) return;
     const ids = ppOwned.map((f) => f.id), byId = {}; ppOwned.forEach((f) => { byId[f.id] = f; });
-    if (!$('pp-role').options.length) PP_ROLES.forEach(([v, t]) => { const o = el('option', null, 'Роль: ' + t); o.value = v; $('pp-role').append(o); });
+    if (!$('pp-role').options.length) { const o0 = el('option', null, 'Роль: — выберите —'); o0.value = ''; o0.disabled = true; o0.selected = true; $('pp-role').append(o0); PP_ROLES.forEach(([v, t]) => { const o = el('option', null, 'Роль: ' + t); o.value = v; $('pp-role').append(o); }); }
     if (!$('pp-firms')._picker || $('pp-firms')._n !== ids.length) { const pk = firmPicker(ppOwned); $('pp-firms').replaceChildren(pk); $('pp-firms')._picker = pk; $('pp-firms')._n = ids.length; }
     const [{ data: ms }, { data: inv }] = await Promise.all([
       sb.from('memberships').select('company_id,user_id,role').in('company_id', ids),
@@ -3609,6 +3609,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const email = $('pp-email').value.trim().toLowerCase();
     const ids = ($('pp-firms')._picker ? $('pp-firms')._picker.boxes : []).filter((b) => b.checked).map((b) => b.value);
     if (!ids.length) { msg($('pp-msg'), 'Отметьте хотя бы одну фирму.', 'err'); return; }
+    if (!$('pp-role').value) { msg($('pp-msg'), 'Выберите роль сотрудника.', 'err'); $('pp-role').focus(); return; }
     if (email === String(user.email || '').toLowerCase()) { msg($('pp-msg'), 'Это ваша почта.', 'err'); return; }
     $('pp-go').disabled = true;
     const { error } = await sb.from('company_invites').upsert(ids.map((c) => ({ company_id: c, email, role: $('pp-role').value })), { onConflict: 'company_id,email', ignoreDuplicates: true });
@@ -7046,7 +7047,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('leave-firm').hidden = isOwner();
     renderReq(currentFirm);
     renderRobots();
-    if (!$('inv-role').options.length) Object.entries(ROLE).filter(([k]) => k !== 'owner').forEach(([k, v]) => { const o = el('option', null, v); o.value = k; o.selected = k === 'chief_accountant'; $('inv-role').append(o); });
+    // роль не подставляется сама — выбирают явно, чтобы не пригласить человека не с той ролью (решение Жанны 01.12.2026)
+    if (!$('inv-role').options.length) { const o0 = el('option', null, '— выберите роль —'); o0.value = ''; o0.disabled = true; o0.selected = true; $('inv-role').append(o0); $('inv-role').required = true; Object.entries(ROLE).filter(([k]) => k !== 'owner').forEach(([k, v]) => { const o = el('option', null, v); o.value = k; $('inv-role').append(o); }); }
     await renderMembers();
     if (isOwner()) { renderInvites(); fillInvRobots(); }
   }
@@ -7580,7 +7582,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.33';
+  const APP_VER = '2026-12-01.34';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -7962,10 +7964,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     e.preventDefault();
     const email = $('inv-email').value.trim().toLowerCase();
     const rids = pickValue($('inv-robots'));
+    if (!$('inv-role').value) { msg($('invite-msg'), 'Выберите роль сотрудника.', 'err'); $('inv-role').focus(); return; }
     if (rids && !rids.length && $('inv-role').value !== 'owner') { msg($('invite-msg'), 'Отметьте хотя бы одного робота, которого человек будет видеть.', 'err'); return; }
     const { error } = await sb.from('company_invites').insert({ company_id: currentFirm.id, email, role: $('inv-role').value, robot_ids: $('inv-role').value === 'owner' ? null : rids });
     if (error) { msg($('invite-msg'), /duplicate|unique/i.test(error.message) ? 'Этот человек уже приглашён.' : errText(error), 'err'); return; }
-    $('inv-email').value = ''; fillInvRobots();
+    $('inv-email').value = ''; $('inv-role').value = ''; fillInvRobots();
     msg($('invite-msg'), 'Приглашение создано. Нажмите «В WhatsApp» или «Текст приглашения» и отправьте сотруднику. Когда он войдёт по этой почте, фирма появится у него сама.', 'ok');
     renderInvites();
   });

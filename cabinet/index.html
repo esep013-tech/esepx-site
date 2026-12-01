@@ -5160,7 +5160,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // документы расчётов строки: f.pda = [{ key, sum }] — один или несколько счетов на одну оплату (решение Жанны 01.12.2026); f.pd — первый
   const bankPda = (f) => (f.pda || []).filter((x) => x && x.key);
   // уже распределено на документ в других строках выписки (ещё не записанных): одинаковые ежемесячные оплаты получают разные счета по порядку
-  function bankUsed(f) { const u = {}; ((bankSt && bankSt.rows) || []).forEach((r2) => { if (!r2.f || r2.f === f || r2.res && r2.res.ok === false) return; bankPda(r2.f).forEach((x) => { u[x.key] = (u[x.key] || 0) + Number(x.sum || 0); }); }); return u; }
+  function bankUsed(f) { const u = {}; ((bankSt && bankSt.rows) || []).forEach((r2) => { if (!r2.f || r2.f === f || r2.m || r2.ms === 'ok' || r2.res && r2.res.ok === false) return; /* строка уже есть в 1С — её оплата уже в остатках 1С */ bankPda(r2.f).forEach((x) => { u[x.key] = (u[x.key] || 0) + Number(x.sum || 0); }); }); return u; }
   // список документов для строки: по договору строки (если договор выбран), остаток — за вычетом распределённого в других строках
   function bankAvail(f, d, all) {
     const u = bankUsed(f), byCtr = f.contract && f.contract !== 'new';
@@ -7481,7 +7481,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.1';
+  const APP_VER = '2026-12-01.2';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

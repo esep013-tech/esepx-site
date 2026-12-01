@@ -7140,6 +7140,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if ((k === 'kgd' || k === 'kgd2') && vals[k + '_src'] && vals[k]) { const w = el('span', 'tiny', '⚠ Взято из ' + vals[k + '_src'] + '. Перед сдачей отчётности или оплатой налогов сверьте код с профилем компании в кабинете налогоплательщика.'); w.style.color = 'var(--warn,#e8b100)'; w.style.whiteSpace = 'normal'; w.style.fontWeight = '400'; inp.addEventListener('input', () => { w.hidden = true; }); l.append(w); }
       grid.append(l);
     });
+    // фактический адрес: отметка «Совпадает с юридическим» — подставляет юридический и держит их одинаковыми (решение Жанны 01.12.2026)
+    { const lg = body.querySelector('input[data-f="addr_legal"]'), fa = body.querySelector('input[data-f="addr_fact"]');
+      if (lg && fa) { const lb = el('label', 'ck-line small'), cb = el('input'); cb.type = 'checkbox'; cb.disabled = !can; lb.append(cb, el('span', null, ' Совпадает с юридическим адресом'));
+        const sync = () => { if (cb.checked) { fa.value = lg.value; fa.dispatchEvent(new Event('input', { bubbles: true })); } fa.readOnly = cb.checked; };
+        cb.checked = !!lg.value.trim() && lg.value.trim() === fa.value.trim(); sync();
+        cb.onchange = sync; lg.addEventListener('input', () => { if (cb.checked) sync(); });
+        fa.closest('label').append(lb); } }
     RQ_LISTS.forEach(([k, title, cols, add]) => body.append(rqList(k, title, cols, add, q[k], can)));
     rqOkedHook(body);
     // порталы: список «портал — логин» (без пароля), строки можно добавлять и убирать; старый вид (галочки) переносится в список
@@ -7546,7 +7553,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.16';
+  const APP_VER = '2026-12-01.17';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

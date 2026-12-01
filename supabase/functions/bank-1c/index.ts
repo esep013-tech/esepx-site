@@ -19,7 +19,25 @@ function basic() {
   const b = new TextEncoder().encode(USER + ':' + PASS); let s = ''; b.forEach((x) => (s += String.fromCharCode(x)));
   return 'Basic ' + btoa(s);
 }
+// не больше 8 запросов к 1С одновременно — частей запроса стало больше (см. ниже), сервер 1С не должен захлебнуться
+let busy = 0; const waitq: (() => void)[] = [];
 async function odata(base: string, path: string): Promise<any[]> {
+  if (busy >= 8) await new Promise<void>((r) => waitq.push(r));
+  busy++;
+  try { return await odata0(base, path); } finally { busy--; const nx = waitq.shift(); if (nx) nx(); }
+}
+// IIS перед 1С не принимает строку запроса длиннее ~2 КБ (ошибка 404.15) — такие запросы молча «ничего не находили»:
+// все контрагенты выписки получались «будет создан» (ошибка 01.12.2026). Условия «или» режем на части по длине.
+const QMAX = 1700;
+function byLen(keys: string[], term: (k: string) => string, room = QMAX): string[][] {
+  const out: string[][] = []; let cur: string[] = [], len = 0;
+  for (const k of keys) { const l = encodeURIComponent(term(k) + ' or ').length;
+    if (cur.length && len + l > room) { out.push(cur); cur = []; len = 0; }
+    cur.push(k); len += l; }
+  if (cur.length) out.push(cur);
+  return out;
+}
+async function odata0(base: string, path: string): Promise<any[]> {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 50000);
   try {
     const r = await fetch(base.replace(/\/+$/, '') + '/odata/standard.odata/' + path, { headers: { Accept: 'application/json', Authorization: basic() }, signal: ctl.signal });
@@ -158,8 +176,8 @@ Deno.serve(async (req) => {
     // 3) контрагенты из выписки по БИН/ИИН: есть ли в 1С
     const bins = [...new Set((Array.isArray(p.bins) ? p.bins : []).map((b: unknown) => String(b).replace(/\D/g, '')).filter((b: string) => b.length === 12))].slice(0, 400) as string[];
     const cps: Record<string, { key: string; name: string; main?: string }> = {};
-    for (let i = 0; i < bins.length; i += 25) {
-      const part = bins.slice(i, i + 25), flt = part.map((b) => "ИдентификационныйКодЛичности eq '" + b + "'").join(' or ');
+    for (const part of byLen(bins, (b) => "ИдентификационныйКодЛичности eq '" + b + "'", 1300)) {
+      const flt = part.map((b) => "ИдентификационныйКодЛичности eq '" + b + "'").join(' or ');
       const rows = await soft(odata(base, 'Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,DeletionMark,ИдентификационныйКодЛичности,ОсновнойДоговорКонтрагента_Key&$filter=' + encodeURIComponent(flt)));
       (rows || []).forEach((c: any) => { const b = String(c['ИдентификационныйКодЛичности'] || '').trim(); if (b && (!cps[b] || !c.DeletionMark)) cps[b] = { key: c.Ref_Key, name: c.Description, main: c['ОсновнойДоговорКонтрагента_Key'] && c['ОсновнойДоговорКонтрагента_Key'] !== ZERO ? c['ОсновнойДоговорКонтрагента_Key'] : '' }; });
     }
@@ -167,7 +185,9 @@ Deno.serve(async (req) => {
     // Так перевод между своими счетами ИП попадает на самого предпринимателя, а не на нового контрагента (решение Жанны 24.11.2026)
     { const miss = bins.filter((b) => !cps[b] && Number(b[4]) < 4).slice(0, 15);
       if (miss.length) {
-        const fl = await soft(odata(base, 'Catalog_ФизическиеЛица?$format=json&$select=Description,ИдентификационныйКодЛичности&$filter=' + encodeURIComponent('DeletionMark eq false and (' + miss.map((b) => "ИдентификационныйКодЛичности eq '" + b + "'").join(' or ') + ')')));
+        const fl: any[] = [];
+        for (const part of byLen(miss, (b) => "ИдентификационныйКодЛичности eq '" + b + "'", 1300))
+          fl.push(...((await soft(odata(base, 'Catalog_ФизическиеЛица?$format=json&$select=Description,ИдентификационныйКодЛичности&$filter=' + encodeURIComponent('DeletionMark eq false and (' + part.map((b) => "ИдентификационныйКодЛичности eq '" + b + "'").join(' or ') + ')')))) || []));
         for (const f of fl || []) {
           const b = String(f['ИдентификационныйКодЛичности'] || '').trim(), nm = String(f.Description || ''); if (!b || cps[b] || !nm.trim()) continue;
           const vars = [...new Set([nm, nm.trim()])].map((v) => "Description eq '" + v.replace(/'/g, "''") + "'").join(' or ');
@@ -211,7 +231,7 @@ Deno.serve(async (req) => {
     Object.values(cps).forEach((c) => (ownerNames[c.key] = c.name));
     Object.values(ctrByNo).forEach((l) => l.forEach((c) => (c.owner_name = ownerNames[c.owner] || '')));
     const ck = [...new Set([...Object.values(cps).map((c) => c.key), ...owners])].slice(0, 80);
-    const parts: string[][] = []; for (let i = 0; i < ck.length; i += 20) parts.push(ck.slice(i, i + 20));
+    const parts = byLen(ck, (x) => "Контрагент_Key eq guid'" + x + "'", 900);
     const yearAgo = new Date(Date.parse(from) - 365 * 86400e3).toISOString().slice(0, 10);
     const [cfl, ...rest] = await Promise.all([
       soft(odata(base, 'Catalog_СтатьиДвиженияДенежныхСредств?$format=json&$select=Ref_Key,Description,DeletionMark')),

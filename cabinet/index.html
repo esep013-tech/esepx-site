@@ -2528,12 +2528,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (D.gaps.length) add('gaps', 'warn', 'Профиль фирм не заполнен', D.gaps.length, 'без этого список отчётов неполный');
     if (D.sugs.length) add('tsug', '', 'Новые формы отчётов', D.sugs.length, 'найдены в КН, нет в профиле');
     // по отчётам роботов: счета, расчёты, доверенности, уведомления КГД, диагностика, Kaspi
-    const BL = { invoices: 'Счета к оплате', debts: 'Расчёты с контрагентами', poa: 'Доверенности', kn_check: 'Сообщения и уведомления от КГД', diag: 'Диагностика поступлений и реализаций', kaspi: 'Продажи Kaspi → 1С' };
+    const BL = { invoices: 'Выданные счета на оплату', debts: 'Расчёты с контрагентами', poa: 'Доверенности', kn_check: 'Сообщения и уведомления от КГД', diag: 'Диагностика поступлений и реализаций', kaspi: 'Продажи Kaspi → 1С' };
     const seenT = new Set();
     D.list.forEach((t) => { if (!BL[t.task] || seenT.has(t.task)) return; seenT.add(t.task); const n = Number(t.open) || 0, nf = (t.firms || []).length;
       const sub = n ? ['фирм: ' + nf, t.task === 'invoices' && Number(t.amount) > 0 ? mln(t.amount) : '', t.task === 'debts' ? 'нам ' + mln(t.dt || 0) + ' · мы ' + mln(t.kt || 0) : ''].filter(Boolean).join(' · ') : 'всё отработано';
       add('t:' + t.task, n ? '' : 'ok', BL[t.task], n || '✓', sub, null, !n); });
-    if (!seenT.has('invoices')) add('t:invoices', 'ok', 'Счета к оплате', '✓', 'необработанных нет', null, true);
+    if (!seenT.has('invoices')) add('t:invoices', 'ok', 'Выданные счета на оплату', '✓', 'необработанных нет', null, true);
     // порядок блоков — как расставил пользователь (перетаскиванием); новые блоки — в конец
     const ord = Array.isArray(prefGet('homeOrder', null)) ? prefGet('homeOrder', []) : [], pos = (k) => { const i = ord.indexOf(k); return i < 0 ? 999 : i; };
     T.forEach((t, i) => { t.i = i; }); T.sort((a, b) => pos(a.k) - pos(b.k) || a.i - b.i);
@@ -2571,7 +2571,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // ---------- страница блока главной (#home/<блок>): на ней только этот блок, с фирмами; «← Главная» — назад ----------
   const HD_TITLE = { rep: 'Налоговые отчёты к сдаче', crit: 'Отчёты роботов — не разобрано', work: 'Работа роботов', done: 'Сделано', tax: 'Налоговая отчётность', stat: 'Статистика', ls: 'Налоговая задолженность (лицевые счета)', vat: 'Порог НДС', gaps: 'Профиль фирм не заполнен', tsug: 'Новые формы отчётов',
-    't:invoices': 'Счета к оплате', 't:debts': 'Расчёты с контрагентами', 't:poa': 'Доверенности', 't:kn_check': 'Уведомления и сообщения от КГД', 't:diag': 'Диагностика поступлений и реализаций', 't:kaspi': 'Продажи Kaspi → 1С' };
+    't:invoices': 'Выданные счета на оплату', 't:debts': 'Расчёты с контрагентами', 't:poa': 'Доверенности', 't:kn_check': 'Уведомления и сообщения от КГД', 't:diag': 'Диагностика поступлений и реализаций', 't:kaspi': 'Продажи Kaspi → 1С' };
   function homeView() {
     if (!$('hd-head')) return;
     const k = fmPart === 'home' ? homeKey : '', hide = (id, on) => { const e = typeof id === 'string' ? $(id) : id; if (e) e.classList.toggle('hd-hide', !!on); };
@@ -7580,7 +7580,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.32';
+  const APP_VER = '2026-12-01.33';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

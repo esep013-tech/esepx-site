@@ -3691,7 +3691,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       await bankScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js', () => !!window.XLSX); libs.XLSX = window.XLSX;
     }
     const r = await window.EsepBank.readFile(file.name, buf, libs);
-    if (!r.ok) throw new Error(r.error);
+    if (!r.ok) {
+      // файл не прочитан — сразу сообщаем администратору ESEP (обращение в «Управление → Обращения»), пользователю ничего пересылать не надо (решение Жанны 01.12.2026)
+      try { const fid = currentFirm ? currentFirm.id : null; await sb.from('feedback').insert({ kind: 'complaint', company_id: fid, body: 'Выписка банка не прочитана: файл «' + file.name + '», ' + Math.round(file.size / 1024) + ' КБ' + (currentFirm ? ', фирма ' + currentFirm.name : '') + '. Причина: ' + r.error }); } catch (e) { /* сообщение не обязательно */ }
+      throw new Error(r.error);
+    }
     return r.st;
   }
   // выписка с главной или из помощника: какой фирме она принадлежит — по номеру счёта в реквизитах, иначе по БИН/ИИН владельца счёта
@@ -7492,7 +7496,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.6';
+  const APP_VER = '2026-12-01.7';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

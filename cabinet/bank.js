@@ -197,8 +197,9 @@
   function pdfHalyk(items) {
     const amt = (re) => { const a = sameLine(items, re).find((i) => /^\d[\d\s,.]*\.\d{2}$/.test(i.s.trim())); return a ? num(a.s) : null; };
     const dat = (re) => { const a = sameLine(items, re).find((i) => /^\d{2}-\d{2}-\d{4}$/.test(i.s.trim())); return a ? iso(a.s) : ''; };
-    const acc = items.find((i) => /^KZ[0-9A-Z]{18}$/i.test(i.s.trim()));
-    const st = { format: 'pdf', formatName: 'PDF', bank: 'Народный банк', account: acc ? acc.s.trim().toUpperCase() : '', ownerBin: digits(after(items, /^ИИН\/БИН$/i)).slice(0, 12), ownerName: after(items, /^Клиент$/i),
+    // номер счёта бывает отдельно или вместе с валютой: «KZ18601A291013667341 (KZT)» (новый вид выписки, 01.12.2026)
+    const acc = items.find((i) => /^KZ[0-9A-Z]{18}(\s*\([A-Z]{3}\))?$/i.test(i.s.trim()));
+    const st = { format: 'pdf', formatName: 'PDF', bank: 'Народный банк', account: acc ? acc.s.trim().slice(0, 20).toUpperCase() : '', ownerBin: digits(after(items, /^ИИН\/БИН$/i)).slice(0, 12), ownerName: after(items, /^Клиент$/i),
       from: dat(/^Входящий остаток/i), to: dat(/^Исходящий остаток/i), opening: amt(/^Входящий остаток/i), closing: amt(/^Исходящий остаток/i), totalIn: null, totalOut: null, days: [], rows: [], has: { knp: false, iik: false } };
     const hD = items.find((i) => /^Дебет$/i.test(i.s.trim())), hC = items.find((i) => hD && i.p === hD.p && Math.abs(i.y - hD.y) <= 3 && /^Кредит$/i.test(i.s.trim()));
     const hK = items.find((i) => hD && i.p === hD.p && /^Контрагент$/i.test(i.s.trim())), hP = items.find((i) => hD && i.p === hD.p && /^Детали платежа$/i.test(i.s.trim()));
@@ -321,16 +322,16 @@
       const items = await pdfItems(libs.pdfjs, b);
       if (!items.length) return { ok: false, error: 'В этом PDF нет текста — похоже, это скан или фото. Скачайте выписку из банк-клиента в формате 1С.' };
       st = parsePdfItems(items);
-      if (!st) return { ok: false, error: 'PDF этого банка кабинет пока не читает. Загрузите выписку в формате 1С (txt) — он подходит для любого банка. А этот файл пришлите в ESEP: научим кабинет его читать.' };
+      if (!st) return { ok: false, error: 'Кабинет пока не умеет читать PDF этого банка. Администратор ESEP уже получил сообщение о нём и научит кабинет его читать; если файл нужен срочно, перешлите его администратору ESEP. Пока можно загрузить выписку в формате 1С (txt) — его кабинет читает для любого банка.' };
     } else if (isZip || isOle || ext === 'xlsx' || ext === 'xls') {
       const wb = libs.XLSX.read(b, { type: 'array' });
       for (const sn of wb.SheetNames) { st = parseXlsxRows(libs.XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' })); if (st) break; }
-      if (!st) return { ok: false, error: 'Excel этого банка кабинет пока не читает. Загрузите выписку в формате 1С (txt) — он подходит для любого банка. А этот файл пришлите в ESEP: научим кабинет его читать.' };
+      if (!st) return { ok: false, error: 'Кабинет пока не умеет читать Excel этого банка. Администратор ESEP уже получил сообщение о нём и научит кабинет его читать; если файл нужен срочно, перешлите его администратору ESEP. Пока можно загрузить выписку в формате 1С (txt) — его кабинет читает для любого банка.' };
     } else {
       st = parse1C(decodeText(b));
       if (!st) return { ok: false, error: 'Это не выписка в формате 1С: файл должен начинаться со строки «1CClientBankExchange». В банк-клиенте выберите выгрузку «для 1С» (txt).' };
     }
-    if (!st.account) return { ok: false, error: 'В файле не найден номер счёта — выписка прочитана неверно. Пришлите файл в ESEP.' };
+    if (!st.account) return { ok: false, error: 'В файле не найден номер счёта, поэтому выписку не прочитать. Администратор ESEP уже получил сообщение об этом файле; если он нужен срочно, перешлите файл администратору ESEP.' };
     return { ok: true, st: check(st) };
   }
 

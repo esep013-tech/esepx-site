@@ -78,49 +78,32 @@ html.embed body{background:transparent}
 html.embed main{padding-block:0 8px}
 html.embed .in{max-width:none;padding-left:0;padding-right:0}
 html.embed .res{position:static}
+.gh{font:700 15px/1.3 var(--font-display);color:var(--muted);margin:8px 0 10px}
+.lbl .dsc{display:block;white-space:normal;font-size:14px;color:var(--muted)}
+.prr{display:grid;grid-template-columns:minmax(0,1fr) 100px 70px;gap:8px;align-items:center;margin-top:8px}
+.prr input{height:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg-3);color:var(--fg);font:600 16px var(--font-body);padding:0 10px;width:100%}
+.prr input.hh{color:var(--green)}
+#pr_form h3{font-size:14px;color:var(--muted);margin:16px 0 0;font-weight:600}
+.svc{padding:0;margin-bottom:10px}
+.svc>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:14px 18px;min-height:52px}
+.svc>summary::-webkit-details-marker{display:none}
+.svc>summary::after{content:"";width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin-left:auto;flex:none}
+.svc[open]>summary::after{transform:rotate(-135deg)}
+.svc .sn{font-weight:700;flex:1 1 200px}.svc .ss{color:var(--muted);font-size:14px;white-space:nowrap}
+.svc.on .ss{color:var(--green);font-weight:700}
+.svc>.hint,.svc>.row{margin-left:18px;margin-right:18px}.svc>.row:last-child{margin-bottom:10px}
+.svc>summary:focus-visible{outline:3px solid var(--green);outline-offset:-3px;border-radius:20px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px}.tools .btn{margin-top:0}
 </style>
 </head>
 <body>
 <header><div class="in" style="display:flex;justify-content:space-between;align-items:center"><a href="/" class="home" aria-label="На главную esepx.kz"><img class="brand-logo" src="/img/esep-logo-ring.png" srcset="/img/esep-logo-ring.png 1x, /img/esep-logo-ring@3x.png 3x" alt="ESEP" width="51" height="40"><span>На главную</span></a><button class="theme-btn" type="button" data-theme-toggle aria-label="Оформление" aria-haspopup="menu"></button></div></header>
 <main class="in">
 <h1>Калькулятор роботов ESEP</h1>
-<p class="sub">Укажите, в скольких фирмах нужна каждая услуга — итог и выгода посчитаются сразу.</p>
+<p class="sub">Укажите, в скольких фирмах нужна каждая услуга кабинета — итог и выгода посчитаются сразу.</p>
 <div class="draft">Черновик для Жанны: страница не в меню и закрыта от поисковиков. Цены и часы экономии меняются внизу в блоке «Цены».</div>
 <div class="grid">
-<div id="inputs">
-
-<section class="card">
- <h2>Мониторинг кабинетов</h2>
- <p class="hint">Одна цена за фирму, без диапазонов</p>
- <div class="row"><div class="lbl"><b>Фирм с мониторингом</b><span id="p_mon"></span></div><div class="step" data-k="mon"></div></div>
-</section>
-
-<section class="card">
- <h2>Поступление и реализация</h2>
- <p class="hint">Робот анализирует базу 1С — объём не важен</p>
- <div class="row"><div class="lbl"><b>Фирм</b><span id="p_pr"></span></div><div class="step" data-k="pr"></div></div>
-</section>
-
-<section class="card">
- <h2>Разноска выписок</h2>
- <p class="hint">Сколько фирм в каждом диапазоне строк выписки в месяц</p>
- <div id="vyp"></div>
-</section>
-
-<section class="card">
- <h2>Kaspi → 1С</h2>
- <p class="hint">Сколько фирм по числу заказов в месяц; подключение — разово за фирму</p>
- <div id="kas"></div>
-</section>
-
-<section class="card">
- <h2>Предоплата</h2>
- <p class="hint">Скидка за оплату вперёд</p>
- <div class="seg" id="pre"></div>
-</section>
-
-</div>
-
+<div id="inputs"></div>
 <aside class="res">
  <div class="total">
   <small>В месяц</small>
@@ -128,13 +111,13 @@ html.embed .res{position:static}
   <div class="line2" id="t_avg"></div>
   <div class="line2" id="t_once"></div>
  </div>
- <div class="card lines" id="lines"></div>
  <div class="card" id="gain">
   <h2>Выгода</h2>
   <p class="hint" id="g_rate"></p>
   <div class="big gbig" id="g_net">0 ₸</div>
   <div id="g_lines"></div>
  </div>
+ <div class="card lines" id="lines"></div>
  <div class="card typ">
   <h2>Типовая фирма</h2>
   <p class="hint" id="typ_txt"></p>
@@ -145,9 +128,10 @@ html.embed .res{position:static}
 </div>
 
 <details class="card" id="prices">
- <summary>Цены (черновик, можно менять)</summary>
- <div class="pr" id="pr_form"></div>
- <button class="btn" id="reset" type="button">Вернуть цены по умолчанию</button>
+ <summary>Цены и часы экономии (черновик, можно менять)</summary>
+ <p class="note">Часы экономии — оценка на 1 фирму в месяц: время одной ручной проверки (из настроек роботов) × 4 проверки в месяц. Поправьте по своему опыту.</p>
+ <div id="pr_form"></div>
+ <button class="btn" id="reset" type="button">Вернуть по умолчанию</button>
  <p class="note">Цены и введённые числа запоминаются в этом браузере.</p>
 </details>
 </main>
@@ -155,72 +139,80 @@ html.embed .res{position:static}
 <footer><div class="in">© 2026 ESEP · ИП «Бухгалтерская служба ЕСЕП»</div></footer>
 <script>
 {
-const DEF={mon:3600,pr:3000,v1:1500,v2:3000,v3:6000,v4:12000,k1:7000,k2:12000,k3:20000,kc:60000,sal:300000,days:20,hrs:8,hMon:2,hPr:3,hv1:1,hv2:2.5,hv3:8,hv4:15,hk1:10,hk2:30,hk3:50,d6:10,d12:15,dv:15,dvN:10,cap:25,goal:10000};
-const PL=[
- ['Мониторинг и анализ',null],['mon','Мониторинг кабинетов, ₸/фирма'],['pr','Поступление и реализация, ₸/фирма'],
- ['Выписки, ₸/фирма в месяц',null],['v1','До 30 строк'],['v2','31–100 строк'],['v3','101–400 строк'],['v4','Больше 400 строк'],
- ['Kaspi → 1С',null],['k1','До 100 заказов, ₸/мес'],['k2','101–500 заказов, ₸/мес'],['k3','Больше 500 заказов, ₸/мес'],['kc','Подключение, ₸ разово'],
- ['Скидки, %',null],['d6','Предоплата 6 мес'],['d12','Предоплата 12 мес'],['dv','За объём'],['dvN','Объём: от скольких фирм'],['cap','Все скидки вместе не больше'],
- ['Цель',null],['goal','Типовая фирма не дороже, ₸'],
- ['Ставка бухгалтера',null],['sal','Зарплата, ₸/мес'],['days','Рабочих дней в месяце'],['hrs','Часов в день'],
- ['Экономия, часов в месяц на 1 фирму (оценка)',null],['hMon','Мониторинг кабинетов'],['hPr','Поступление и реализация'],['hv1','Выписки до 30 строк'],['hv2','Выписки 31–100'],['hv3','Выписки 101–400'],['hv4','Выписки больше 400'],['hk1','Kaspi до 100 заказов'],['hk2','Kaspi 101–500'],['hk3','Kaspi больше 500']
+// Услуги кабинета. flat — цена за фирму; ranges — цена по диапазону объёма. h — часов экономии на 1 фирму в месяц.
+const GROUPS=[
+ {t:'Налоги и отчётность',items:[
+  {k:'kn',n:'Мониторинг кабинета налогоплательщика',d:'лицевые счета, сообщения и уведомления КГД, сдача налоговой отчётности',p:2400,h:1},
+  {k:'stat',n:'Статистика',d:'отчёты к сдаче, сроки и срок ключа ЭЦП',p:1200,h:1},
+  {k:'vat',n:'Контроль порога НДС',d:'оборот с 1 января и сколько осталось до порога',p:500,h:0.3}]},
+ {t:'1С: документы и расчёты',items:[
+  {k:'diag',n:'Диагностика поступлений и реализаций',d:'ЭСФ, СНТ, ЭАВР против 1С, сроки выписки ЭСФ',p:3000,h:4},
+  {k:'debts',n:'Расчёты с контрагентами (дебет / кредит)',d:'кто должен вам и кому должны вы, по срокам долга',p:1000,h:1.3},
+  {k:'poa',n:'Доверенности под контролем',d:'незакрытые и просроченные доверенности',p:500,h:0.7},
+  {k:'unpaid',n:'Неоплаченные счета на оплату',d:'кому выписать документы, у кого запросить оплату',p:500,h:1},
+  {k:'orig',n:'Журнал отсутствующих оригиналов',d:'каких оригиналов не хватает; нужна настройка',p:1000,h:3},
+  {k:'akt',n:'Акты сверки',d:'сверка акта контрагента с 1С и создание акта в 1С',p:1000,h:1}]},
+ {t:'Ввод в 1С по объёму',items:[
+  {k:'vyp',n:'Разноска выписок',d:'сколько фирм в каждом диапазоне строк выписки в месяц',r:[['до 30 строк',1500,1],['31–100 строк',3000,2.5],['101–400 строк',6000,8],['больше 400 строк',12000,15]]},
+  {k:'inv',n:'Счета от поставщиков',d:'счёт, платёжка и доверенность в 1С; счетов в месяц',r:[['до 20 счетов',3000,2],['21–50 счетов',6000,5],['больше 50 счетов',12000,10]]},
+  {k:'kas',n:'Kaspi → 1С',d:'продажи, оплаты и возвраты; заказов в месяц',r:[['до 100 заказов',7000,10],['101–500 заказов',12000,30],['больше 500 заказов',20000,50]]}]}
 ];
-const VR=[['v1','До 30 строк'],['v2','31–100 строк'],['v3','101–400 строк'],['v4','Больше 400 строк']];
-const KR=[['k1','До 100 заказов'],['k2','101–500 заказов'],['k3','Больше 500 заказов']];
-let P={...DEF},Q={mon:10,pr:10,v1:6,v2:3,v3:1,v4:0,k1:1,k2:0,k3:0},pre=0;
-try{const s=JSON.parse(localStorage.getItem('esepCalcSite')||'null');if(s){P={...DEF,...s.P};Q={...Q,...s.Q};pre=s.pre||0}}catch(e){}
-const save=()=>{try{localStorage.setItem('esepCalcSite',JSON.stringify({P,Q,pre}))}catch(e){}};
+const ALL=GROUPS.flatMap(g=>g.items);
+const DEF={kc:60000,d6:10,d12:15,dv:15,dvN:10,cap:25,goal:10000,sal:300000,days:20,hrs:8};
+ALL.forEach(x=>{if(x.r)x.r.forEach((r,i)=>{DEF[x.k+i]=r[1];DEF['h'+x.k+i]=r[2]});else{DEF[x.k]=x.p;DEF['h'+x.k]=x.h}});
+const Q0={};ALL.forEach(x=>{if(x.r)x.r.forEach((r,i)=>Q0[x.k+i]=0);else Q0[x.k]=0});
+Object.assign(Q0,{kn:10,stat:10,vat:5,diag:10,debts:6,poa:4,unpaid:4,vyp0:6,vyp1:3,vyp2:1,kas0:1});
+let P={...DEF},Q={...Q0},pre=0;
+const KEY='esepCalc3';
+try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s){P={...DEF,...s.P};Q={...Q0,...s.Q};pre=s.pre||0}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({P,Q,pre}))}catch(e){}};
 const f=n=>Math.round(n).toLocaleString('ru-RU').replace(/,/g,' ')+' ₸';
+const fh=h=>(Math.round(h*10)/10).toLocaleString('ru-RU')+' ч';
 const $=id=>document.getElementById(id);
-
-const rangeRows=(list,box)=>{$(box).innerHTML=list.map(([k,t])=>`<div class="row"><div class="lbl"><b>${t}</b><span id="p_${k}"></span></div><div class="step" data-k="${k}"></div></div>`).join('')};
-rangeRows(VR,'vyp');rangeRows(KR,'kas');
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const stepper=k=>`<div class="step" data-k="${k}"><button type="button" aria-label="Меньше" data-d="-1">−</button><input id="q_${k}" inputmode="numeric" aria-label="Количество фирм" value="${Q[k]}"><button type="button" aria-label="Больше" data-d="1">+</button></div>`;
+const svc=(x,body)=>`<details class="card svc" id="s_${x.k}"><summary><span class="sn">${x.n}</span><span class="ss" id="ss_${x.k}"></span></summary><p class="hint">${x.d}</p>${body}</details>`;
+$('inputs').innerHTML=`<div class="tools"><button type="button" class="btn" id="all-open">Развернуть все</button><button type="button" class="btn" id="all-close">Свернуть все</button></div>`+GROUPS.map(g=>`<h2 class="gh">${g.t}</h2>`+g.items.map(x=>x.r?
+ svc(x,x.r.map((r,i)=>`<div class="row"><div class="lbl"><b>${r[0]}</b><span id="p_${x.k+i}"></span></div>${stepper(x.k+i)}</div>`).join('')):
+ svc(x,`<div class="row"><div class="lbl"><b>Фирм</b><span id="p_${x.k}"></span></div>${stepper(x.k)}</div>`)).join('')).join('')+
+ `<section class="card"><h2>Предоплата</h2><p class="hint">Скидка за оплату вперёд</p><div class="seg" id="pre">${[[0,'Помесячно'],[6,'6 месяцев'],[12,'12 месяцев']].map(([m,t])=>`<button type="button" data-m="${m}">${t}</button>`).join('')}</div></section>`;
+$('all-open').addEventListener('click',()=>document.querySelectorAll('.svc').forEach(d=>d.open=true));
+$('all-close').addEventListener('click',()=>document.querySelectorAll('.svc').forEach(d=>d.open=false));
 document.querySelectorAll('.step').forEach(el=>{const k=el.dataset.k;
- el.innerHTML=`<button type="button" aria-label="Меньше" data-d="-1">−</button><input id="q_${k}" inputmode="numeric" aria-label="Количество фирм" value="${Q[k]}"><button type="button" aria-label="Больше" data-d="1">+</button>`;
  el.addEventListener('click',e=>{const d=+e.target.dataset.d;if(!d)return;Q[k]=Math.max(0,(Q[k]||0)+d);$('q_'+k).value=Q[k];calc()});
- el.querySelector('input').addEventListener('input',e=>{Q[k]=Math.max(0,parseInt(e.target.value.replace(/\D/g,''))||0);calc()});
-});
-const PRE=[[0,'Помесячно'],[6,'6 месяцев'],[12,'12 месяцев']];
-$('pre').innerHTML=PRE.map(([m,t])=>`<button type="button" data-m="${m}">${t}</button>`).join('');
+ el.querySelector('input').addEventListener('input',e=>{Q[k]=Math.max(0,parseInt(e.target.value.replace(/\D/g,''))||0);calc()});});
 $('pre').addEventListener('click',e=>{if(e.target.dataset.m==null)return;pre=+e.target.dataset.m;calc()});
-
-const buildPrices=()=>{$('pr_form').innerHTML=PL.map(([k,t])=>t===null?`<h3>${k}</h3>`:`<label for="pp_${k}">${t}</label><input id="pp_${k}" inputmode="numeric" value="${P[k]}">`).join('');
- PL.forEach(([k,t])=>{if(t===null)return;$('pp_'+k).addEventListener('input',e=>{P[k]=parseFloat(e.target.value.replace(',','.').replace(/[^\d.]/g,''))||0;calc()})})};
+const PL=[];
+GROUPS.forEach(g=>{PL.push([g.t+': цена ₸ / экономия ч в месяц на фирму',null]);g.items.forEach(x=>{if(x.r)x.r.forEach((r,i)=>PL.push([x.k+i,x.n+', '+r[0],'h'+x.k+i]));else PL.push([x.k,x.n,'h'+x.k])})});
+PL.push(['Kaspi',null],['kc','Подключение Kaspi, ₸ разово'],['Скидки, %',null],['d6','Предоплата 6 мес'],['d12','Предоплата 12 мес'],['dv','За объём'],['dvN','Объём: от скольких фирм'],['cap','Все скидки вместе не больше'],['Ставка бухгалтера и цель',null],['sal','Зарплата бухгалтера, ₸/мес'],['days','Рабочих дней в месяце'],['hrs','Часов в день'],['goal','Типовая фирма не дороже, ₸']);
+const num=v=>parseFloat(String(v).replace(',','.').replace(/[^\d.]/g,''))||0;
+const buildPrices=()=>{$('pr_form').innerHTML=PL.map(([k,t,h])=>t===null?`<h3>${esc(k)}</h3>`:`<div class="prr"><label for="pp_${k}">${esc(t)}</label><input id="pp_${k}" inputmode="decimal" value="${P[k]}" aria-label="Цена">${h?`<input id="pp_${h}" inputmode="decimal" value="${P[h]}" aria-label="Часов экономии" class="hh">`:''}</div>`).join('');
+ document.querySelectorAll('#pr_form input').forEach(i=>i.addEventListener('input',()=>{P[i.id.slice(3)]=num(i.value);calc()}))};
 buildPrices();
 $('reset').addEventListener('click',()=>{P={...DEF};buildPrices();calc()});
-
 function calc(){
- const L=[];
- const add=(t,n,p)=>{if(n>0)L.push([`${t} × ${n}`,n*p])};
- add('Мониторинг кабинетов',Q.mon,P.mon);add('Поступление и реализация',Q.pr,P.pr);
- VR.forEach(([k,t])=>add('Выписки, '+t.toLowerCase(),Q[k],P[k]));
- KR.forEach(([k,t])=>add('Kaspi, '+t.toLowerCase(),Q[k],P[k]));
- const sub=L.reduce((s,x)=>s+x[1],0);
- const vypN=VR.reduce((s,[k])=>s+Q[k],0),kasN=KR.reduce((s,[k])=>s+Q[k],0);
- const firms=Math.max(Q.mon,Q.pr,vypN,kasN);
- const dPre=pre===6?P.d6:pre===12?P.d12:0,dVol=firms>=P.dvN?P.dv:0;
- const dTot=Math.min(P.cap,dPre+dVol),month=sub*(1-dTot/100),once=kasN*P.kc;
- ['mon','pr',...VR.map(x=>x[0]),...KR.map(x=>x[0])].forEach(k=>{$('p_'+k).textContent=f(P[k])+(k==='mon'||k==='pr'||k[0]==='v'?' за фирму':' в месяц')});
+ const L=[];let sub=0,H=0,firms=0;
+ ALL.forEach(x=>{const ks=x.r?x.r.map((r,i)=>[x.k+i,x.n+', '+r[0]]):[[x.k,x.n]];let nx=0;
+  let sx=0;ks.forEach(([k,t])=>{const n=Q[k]||0;nx+=n;sx+=n*P[k];$('p_'+k).textContent=f(P[k])+' за фирму в месяц';if(n){L.push([t+' × '+n,n*P[k]]);sub+=n*P[k];H+=n*P['h'+k]}});firms=Math.max(firms,nx);$('ss_'+x.k).textContent=nx?`фирм: ${nx} · ${f(sx)}`:(x.r?'не выбрано':f(P[x.k])+' за фирму');$('s_'+x.k).classList.toggle('on',nx>0)});
+ const kasN=[0,1,2].reduce((s,i)=>s+(Q['kas'+i]||0),0);
+ const dPre=pre===6?P.d6:pre===12?P.d12:0,dVol=firms>=P.dvN?P.dv:0,dTot=Math.min(P.cap,dPre+dVol),month=sub*(1-dTot/100),once=kasN*P.kc;
  $('t_month').textContent=f(month);$('bar_t').textContent=f(month);
- $('t_avg').textContent=firms?`≈ ${f(month/firms)} в среднем за фирму (фирм: ${firms})`:'Добавьте фирмы слева';
- $('t_once').textContent=(once?`Подключение Kaspi разово: ${f(once)}`:'')+(pre?` · за ${pre} мес: ${f(month*pre+once)}`:'');
- let h=L.map(([t,v])=>`<div class="li"><span>${t}</span><span>${f(v)}</span></div>`).join('');
- if(!L.length)h='<div class="li"><span>Пока ничего не выбрано</span><span></span></div>';
+ $('t_avg').textContent=firms?`≈ ${f(month/firms)} в среднем за фирму (фирм: ${firms})`:'Укажите фирмы слева';
+ $('t_once').textContent=[once?`Подключение Kaspi разово: ${f(once)}`:'',pre?`за ${pre} мес: ${f(month*pre+once)}`:''].filter(Boolean).join(' · ');
+ let h=L.map(([t,v])=>`<div class="li"><span>${esc(t)}</span><span>${f(v)}</span></div>`).join('')||'<div class="li"><span>Пока ничего не выбрано</span><span></span></div>';
  h+=`<div class="li"><span><b>Без скидки</b></span><span><b>${f(sub)}</b></span></div>`;
  if(dPre)h+=`<div class="li disc"><span>Предоплата ${pre} мес</span><span>−${dPre}%</span></div>`;
  if(dVol)h+=`<div class="li disc"><span>Объём от ${P.dvN} фирм</span><span>−${dVol}%</span></div>`;
  if(dPre+dVol>P.cap)h+=`<div class="li disc"><span>Ограничено потолком</span><span>−${P.cap}%</span></div>`;
  $('lines').innerHTML=h;
- const typ=P.mon+P.pr+P.v1,typ2=P.mon+P.pr+P.v2;
- $('typ_txt').textContent=`Мониторинг ${f(P.mon)} + поступление и реализация ${f(P.pr)} + выписки до 30 строк ${f(P.v1)} = ${f(typ)}`;
- const pc=Math.min(100,typ/P.goal*100),b=$('typ_bar');b.style.width=pc+'%';b.className=typ>P.goal?'over':'';
- $('typ_note').textContent=(typ<=P.goal?`Укладывается в цель ${f(P.goal)}, запас ${f(P.goal-typ)}.`:`Дороже цели ${f(P.goal)} на ${f(typ-P.goal)}.`)+` С выпиской 31–100 строк: ${f(typ2)}${typ2>P.goal?' — выше цели':''}.`;
- const H=Q.mon*P.hMon+Q.pr*P.hPr+VR.reduce((s,[k])=>s+Q[k]*P['h'+k],0)+KR.reduce((s,[k])=>s+Q[k]*P['h'+k],0);
- const rate=P.days&&P.hrs?P.sal/P.days/P.hrs:0,sv=H*rate,net=sv-month;
+ const rate=P.days&&P.hrs?P.sal/P.days/P.hrs:0,sv=H*rate,net=sv-month,sg=net>=0?'+':'−';
  $('g_rate').textContent=`Ставка бухгалтера: ${f(P.sal)} ÷ ${P.days} дн ÷ ${P.hrs} ч = ${f(rate)} в час`;
- $('g_net').textContent=(net>=0?'+':'−')+f(Math.abs(net));$('g_net').className='big gbig'+(net<0?' neg':'');
- const fh=h=>(Math.round(h*10)/10).toLocaleString('ru-RU')+' ч';
- $('g_lines').innerHTML=[['Экономия времени в месяц',fh(H)+(H>=P.hrs?` ≈ ${(Math.round(H/P.hrs*10)/10).toLocaleString('ru-RU')} раб. дн`:'')],['Стоимость этого времени',f(sv)],['Оплата роботов',f(month)],['Чистая выгода в месяц',(net>=0?'+':'−')+f(Math.abs(net))],['Окупается',month>0?`в ${(Math.round(sv/month*10)/10).toLocaleString('ru-RU')} раза`:'—']].map(([a,b])=>`<div class="li"><span>${a}</span><span>${b}</span></div>`).join('');
+ $('g_net').textContent=sg+f(Math.abs(net));$('g_net').className='big gbig'+(net<0?' neg':'');
+ $('g_lines').innerHTML=[['Экономия времени в месяц',fh(H)+(H>=P.hrs?` ≈ ${(Math.round(H/P.hrs*10)/10).toLocaleString('ru-RU')} раб. дн`:'')],['Стоимость этого времени',f(sv)],['Оплата роботов',f(month)],['Чистая выгода в месяц',sg+f(Math.abs(net))],['Окупается',month>0?`в ${(Math.round(sv/month*10)/10).toLocaleString('ru-RU')} раза`:'—']].map(([a,b])=>`<div class="li"><span>${a}</span><span>${b}</span></div>`).join('');
+ const flat=ALL.filter(x=>!x.r),typ=flat.reduce((s,x)=>s+P[x.k],0)+P.vyp0,typ2=typ-P.vyp0+P.vyp1;
+ $('typ_txt').textContent=`Все контролёры (${flat.length} шт.) ${f(typ-P.vyp0)} + выписки до 30 строк ${f(P.vyp0)} = ${f(typ)}`;
+ const b=$('typ_bar');b.style.width=Math.min(100,typ/P.goal*100)+'%';b.className=typ>P.goal?'over':'';
+ $('typ_note').textContent=(typ<=P.goal?`Укладывается в цель ${f(P.goal)}, запас ${f(P.goal-typ)}.`:`Дороже цели ${f(P.goal)} на ${f(typ-P.goal)}.`)+` С выписками 31–100 строк: ${f(typ2)}.`;
  document.querySelectorAll('#pre button').forEach(x=>x.setAttribute('aria-pressed',+x.dataset.m===pre));
  save();
 }

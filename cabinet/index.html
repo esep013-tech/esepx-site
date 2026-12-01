@@ -1545,6 +1545,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   <div class="tk-view" id="tk-view" hidden><button type="button" id="tk-pin"></button><button type="button" id="tk-side"></button><button type="button" id="tk-reset">↺ Стандартный вид</button><div class="tiny muted" id="tk-view-note"></div></div>
   <div class="tk-tabs" style="flex-wrap:wrap"><button type="button" id="tk-tab-mine" aria-pressed="true">Мне</button><button type="button" id="tk-tab-set" aria-pressed="false">Я поставил(а)</button><button type="button" id="tk-tab-rep" aria-pressed="false" title="Все повторяющиеся задачи со сроками и шаблоны задач">Повторы и шаблоны</button></div>
   <button type="button" class="tk-chip" id="tk-firm-chip" hidden></button>
+  <div class="fg-mini" id="tk-fg" hidden></div>
   <div id="tk-list"></div>
 </aside>
 <div id="ai-fab" class="peek" hidden>
@@ -7579,7 +7580,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-01.28';
+  const APP_VER = '2026-12-01.29';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -8973,10 +8974,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     chip.hidden = !inFirm; if (inFirm) { chip.textContent = (tkFirmOnly ? '✓ ' : '') + 'Только ' + currentFirm.name; chip.setAttribute('aria-pressed', tkFirmOnly); }
     let list = tkTab === 'mine' ? mine : set;
     if (inFirm && tkFirmOnly) list = list.filter((t) => t.firms.some((f) => f.id === currentFirm.id));
+    // отбор задач по группам фирм (свой, отдельно от главной): задачи без фирм видны всегда (решение Жанны 01.12.2026)
+    const tkG = (() => { const gb = $('tk-fg'), groups = fgList(fgFirms), st = (() => { const v = prefGet('tkfg', null); return v && Array.isArray(v.keys) ? { all: false, keys: v.keys.map(String) } : { all: false, keys: [] }; })(), pk = fgCalc(st, groups, fgFirms.map((f) => f.id));
+      gb.replaceChildren(); gb.hidden = tkTab === 'rep' || groups.length < 1 || fgFirms.length < 2;
+      if (!gb.hidden) { const ch = (name, n, on, key, cls) => { const b = el('button', 'fg-chip' + (cls ? ' ' + cls : ''), name); b.type = 'button'; if (n != null) b.append(el('span', 'fg-n', String(n))); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.onclick = () => { prefSet('tkfg', fgNext(st, key)); tasksDraw(); }; return b; };
+        gb.append(ch('Все фирмы', null, pk.allOn, ''), ...groups.filter((g) => !g.auto).map((g) => ch(g.name, g.ids.size, pk.on(g.key), g.key)), ...groups.filter((g) => g.auto).map((g) => ch(g.name, g.ids.size, pk.on(g.key), g.key, 'auto'))); }
+      return pk.ids; })();
+    if (tkG) list = list.filter((t) => !t.firms.length || t.firms.some((f) => tkG.has(f.id)));
     const box = $('tk-list'); box.replaceChildren();
     if (tkTab === 'rep') { chip.hidden = true; tkRepDraw(box); return; }
     if (tkTab === 'mine') {
-      const al = autos.map((a) => inFirm && tkFirmOnly ? { ...a, items: a.items.filter((x) => x.company_id === currentFirm.id) } : a).filter((a) => a.items.length)
+      const al = autos.map((a) => inFirm && tkFirmOnly ? { ...a, items: a.items.filter((x) => x.company_id === currentFirm.id) } : a).map((a) => tkG ? { ...a, items: a.items.filter((x) => !x.company_id || tkG.has(x.company_id)) } : a).filter((a) => a.items.length)
         .map((a) => { const left = a.items.filter((x) => !x.done), ds = left.map((x) => x.due).filter(Boolean).sort(); return { ...a, left: left.length, due: ds[0] || null }; });
       const open = al.filter((a) => a.left), closed = al.filter((a) => !a.left);
       if (open.length) { box.append(el('div', 'tk-g auto', 'От кабинета · ' + open.length)); open.sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).forEach((a) => box.append(tkAutoRow(a))); }
@@ -8985,7 +8993,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const act = list.filter((t) => t.status !== 'done'), done = list.filter((t) => t.status === 'done').sort((a, b) => String(b.done_at).localeCompare(String(a.done_at)));
     const rev = act.filter((t) => t.status === 'review'), rest = act.filter((t) => t.status !== 'review');
     // задачи, которые я поставила и которые ждут моей проверки, видны сразу на вкладке «Мне» (на главной они считаются в «ждут проверки»)
-    const revMine = tkTab === 'mine' ? tasks.filter((t) => t.created_by === me && t.status === 'review' && !(inFirm && tkFirmOnly && !t.firms.some((f) => f.id === currentFirm.id))) : [];
+    const revMine = tkTab === 'mine' ? tasks.filter((t) => t.created_by === me && t.status === 'review' && !(inFirm && tkFirmOnly && !t.firms.some((f) => f.id === currentFirm.id)) && !(tkG && t.firms.length && !t.firms.some((f) => tkG.has(f.id)))) : [];
     const groups = [
       [tkTab === 'mine' ? 'Ждут вашей проверки' : null, revMine, 'rev'],
       [tkTab === 'set' ? 'Ждут вашей проверки' : null, tkTab === 'set' ? rev : [], 'rev'],

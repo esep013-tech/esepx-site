@@ -6289,12 +6289,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const mgr = currentFirm && currentFirm.role === 'manager';
     const blks = ['real', 'rec', 'bank', ...(mgr ? [] : ['eavr'])].filter((b) => items.some((x) => mdOf(x) === b));
     if (!blks.length) { w.append(el('div', 'small muted', 'Оригиналы всех документов на месте.')); return w; }
+    // каждый блок сворачивается; что свёрнуто — запоминается за пользователем (02.12.2026)
+    const fold = prefGet('mdFold', {}) || {};
     blks.forEach((b) => {
-      const sec = el('div', 'stack'); sec.style.gap = '6px';
-      if (blks.length > 1 || b) sec.append(el('div', 'small', '')), sec.lastChild.append(el('b', null, MD_BLK[b]), el('span', 'tiny muted', b === 'eavr' ? '  · у этих документов есть ЭАВР — бумажный оригинал обычно не нужен' : b === 'bank' ? '  · услуги банков' : ''));
       const its = items.filter((x) => mdOf(x) === b);
-      sec.append(listReport({ ...d, items: its }, ev, mdSpec(d.mode, b, its)));
-      w.append(sec);
+      const sec = el('details', 'md-sec'); sec.open = !fold[b];
+      const sm = el('summary', 'small'); sm.style.cssText = 'cursor:pointer;padding:4px 0';
+      sm.append(el('b', null, MD_BLK[b] + ' · ' + its.length), el('span', 'tiny muted', b === 'eavr' ? '  · у этих документов есть ЭАВР — бумажный оригинал обычно не нужен' : b === 'bank' ? '  · услуги банков' : ''));
+      sec.append(sm);
+      sec.ontoggle = () => { const f = prefGet('mdFold', {}) || {}; if (sec.open) delete f[b]; else f[b] = 1; prefSet('mdFold', f); };
+      const body = el('div', 'stack'); body.style.cssText = 'gap:6px;margin-top:6px'; body.append(listReport({ ...d, items: its }, ev, mdSpec(d.mode, b, its)));
+      sec.append(body); w.append(sec);
     });
     return w;
   }
@@ -7845,7 +7850,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.19';
+  const APP_VER = '2026-12-02.20';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -6182,7 +6182,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       'Если раньше состояния не вели — поставьте «Документы с» на дату, с которой начали отмечать, иначе в журнал попадут все документы.'],
   };
   function mdHowto(mode) {
-    const d = el('details', 'small'); const sm = el('summary', null, '(админ) Как настроить 1С для этого принципа'); d.append(sm);
+    const d = el('details', 'small'); const sm = el('summary', null, 'Как настроить 1С для журнала оригиналов — ' + (mode === '1c' ? 'учёт оригиналов 1С' : 'разработка ЕСЕП') + ' ▾'); sm.style.cursor = 'pointer'; d.append(sm);
     (MD_HOWTO[mode === '1c' ? '1c' : 'esep']).forEach((t, i) => { const p = el('div', i ? null : 'muted', t); p.style.margin = '4px 0'; d.append(p); });
     return d;
   }
@@ -7039,9 +7039,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
                   : 'Запомнила: разработка ЕСЕП — доп. сведения «Оригинал…» документа и доверенности. Нажмите «Проверить сейчас».', 'ok');
               });
               rr.append(ms);
-              // инструкция по настройке 1С — только администратору ESEP (пользователям наши механизмы не показываем)
-              if (isAdmin) { let hw = mdHowto(ms.value); ms.addEventListener('change', () => { const n2 = mdHowto(ms.value); hw.replaceWith(n2); hw = n2; });
-                setTimeout(() => { if (rr.parentNode) rr.after(hw); }, 0); }
             }
             rr.append(go);
           } else if (srv && rb.code === 'counterparty_debts') { dt.value = lastDayPrevMonth(); rr.append(el('span', 'small muted', 'Долги на дату'), dt, go); }
@@ -7750,7 +7747,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.5';
+  const APP_VER = '2026-12-02.6';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -8196,8 +8193,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!data || !data.length) { box.append(el('div', 'card empty', onecFilter === 'open' ? 'Никто не ждёт — всё открыто.' : 'Пока пусто.')); return; }
     const ids = [...new Set(data.flatMap((x) => x.waiting || []))], ppl = {};
     if (ids.length) { const { data: ps } = await sb.from('profiles').select('id,full_name').in('id', ids); (ps || []).forEach((p) => { ppl[p.id] = p.full_name; }); }
-    const KIND = { Catalog: 'Справочники', Document: 'Документы', InformationRegister: 'Регистры сведений', AccountingRegister: 'Регистры бухгалтерии', ChartOfAccounts: 'Планы счетов' };
-    const lab = (x) => { if (x === 'InformationRegister_ДокументыФизическихЛиц' || x === 'Catalog_ДокументыУдостоверяющиеЛичность') return 'Регистры сведений → Паспортные данные физического лица (вместе с удостоверениями личности)'; const [k, ...n] = x.split('_'); const nm = n.join('_').replace(/([а-яё])([А-ЯЁ])/g, '$1 $2'); return (KIND[k] || k) + ' → ' + nm.charAt(0) + nm.slice(1).toLowerCase(); };
+    const KIND = { Constant: 'Константы', ChartOfCharacteristicTypes: 'Планы видов характеристик', Catalog: 'Справочники', Document: 'Документы', InformationRegister: 'Регистры сведений', AccountingRegister: 'Регистры бухгалтерии', ChartOfAccounts: 'Планы счетов' };
+    const SETUP = { 'Setup_ДопСведенияОригинал': 'Настройка 1С → доп. сведения «Оригинал…» для реализаций и поступлений не созданы (порядок — в «Как настроить» ниже)', 'Setup_УчетОригиналов': 'Настройка 1С → не включён «Учет оригиналов первичных документов» (порядок — в «Как настроить» ниже)' };
+    const lab = (x) => { if (SETUP[x]) return SETUP[x]; if (x === 'InformationRegister_ДокументыФизическихЛиц' || x === 'Catalog_ДокументыУдостоверяющиеЛичность') return 'Регистры сведений → Паспортные данные физического лица (вместе с удостоверениями личности)'; const [k, ...n] = x.split('_'); const nm = n.join('_').replace(/([а-яё])([А-ЯЁ])/g, '$1 $2'); return (KIND[k] || k) + ' → ' + nm.charAt(0) + nm.slice(1).toLowerCase(); };
     // одна строка на фирму: все заявки фирмы (по разным автоматизациям) собраны вместе — объекты без повторов, одна кнопка «Отработано» на всё
     const hid = (m, all) => m === 'Catalog_ВидыКонтактнойИнформации' && all.includes('InformationRegister_КонтактнаяИнформация');
     const groups = []; { const by = {}; data.forEach((x) => { let g = by[x.company_id]; if (!g) { g = by[x.company_id] = { id: x.company_id, co: x.companies || {}, items: [] }; groups.push(g); } g.items.push(x); }); }
@@ -8209,6 +8207,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const objs = new Map(); g.items.forEach((x) => (x.missing || []).filter((m) => !hid(m, x.missing || [])).forEach((m) => { const k = lab(m); if (!objs.has(k)) objs.set(k, []); objs.get(k).push(x.feature_name); }));
       const ul = el('ul', 'small'); ul.style.margin = '4px 0';
       [...objs.entries()].sort((p, q) => p[0].localeCompare(q[0], 'ru')).forEach(([m, fs]) => { const li = el('li', null, m); li.append(el('span', 'muted', ' — ' + [...new Set(fs)].join('; '))); ul.append(li); }); c.append(ul);
+      // журнал оригиналов: пошаговая настройка базы — здесь, где администратор её и делает
+      [...new Set(g.items.map((x) => x.feature).filter((f) => /^missing_docs_(esep|1c)$/.test(f)))].forEach((f) => c.append(mdHowto(f === 'missing_docs_1c' ? '1c' : 'esep')));
       const wait = [...new Set(g.items.flatMap((x) => x.waiting || []))]; if (wait.length) c.append(el('div', 'small muted', 'Ждут: ' + wait.map((u) => ppl[u] || '—').join(', ')));
       if (open) { const row = el('div', 'row'); row.style.gap = '8px'; const a = onecHrefFor(g.co.onec_url, ONEC_ODATA);
         if (a) { const l = el('a', 'btn ghost small', 'Открыть настройку в 1С ↗'); l.title = a.app ? 'Откроет базу в программе 1С сразу на странице «Настройка автоматического REST-сервиса». Если выходит «Ссылка не похожа на ссылку кабинета» — обновите помощник: Профиль → «Скачайте помощник» и откройте файл двойным щелчком' : 'Откроет базу этой фирмы сразу на странице «Настройка автоматического REST-сервиса» — останется вкладка «Состав»'; l.href = a.href; if (!a.app) { l.target = '_blank'; l.rel = 'noopener'; } row.append(l); }

@@ -4968,9 +4968,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // исходящая платёжка уже есть в 1С, но без «Оплачено» (её создал робот «Счета от поставщиков») или с более ранней датой (налоги: платёжку
     // сделали заранее, клиент оплатил позже): тот же получатель по БИН и сумма, дата платёжки не позже оплаты (до 60 дней) — робот не создаёт новую,
     // а переносит эту на дату оплаты: дата, «Оплачено», номер и дата по банку — из выписки (решения Жанны 30.11 и 01.12.2026)
-    st.rows.forEach((r) => { if (r.m || r.dir !== 'out' || !r.date) return; const ck = r.bin && (d.cps || {})[r.bin] ? d.cps[r.bin].key : ''; let best = null, bs = -1e9;
+    // ранняя платёжка, уже оплаченная и проведённая, вошла в сальдо на начало выписки — её не переносим, иначе сальдо собьётся (решение Жанны 02.12.2026)
+    st.rows.forEach((r) => { if (r.m || r.noPay || r.dir !== 'out' || !r.date) return; const ck = r.bin && (d.cps || {})[r.bin] ? d.cps[r.bin].key : ''; let best = null, bs = -1e9;
       pool.forEach((m) => { if (m.used || m.ot !== 'ПлатежноеПоручениеИсходящее' || Math.abs(m.sum - r.sum) > 0.005) return; const dd = (Date.parse(r.date) - Date.parse(m.date)) / 864e5; if (dd < -0.5 || dd > 60) return;
-        if (!m.unpaid && !m.early && dd <= 3) return;
+        if (!m.unpaid && !m.early && dd <= 3) return; if (m.early && !m.unpaid && m.wasPosted) return;
         if (ck ? m.cp !== ck : !(r.n && (m.in_no === r.n || m.number === r.n))) return; const sc = (r.n && (m.in_no === r.n || m.number === r.n) ? 10 : 0) + (m.unpaid ? 5 : 0) - dd; if (sc > bs) { bs = sc; best = m; } });
       if (best) { best.used = true; r.m = best; r.pay = true; } });
     st.rows.forEach((r) => { const m = r.m; if (r.pay && m) { r.ms = 'pay'; r.why = ''; return; } r.pay = false; r.ms = !m ? 'no' : (!m.posted || m.date !== r.date) ? 'chk' : 'ok';
@@ -5449,9 +5450,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (r.ms === 'ok') return;
       if (r.ms === 'pay') { const t2 = el('tr', 'bk-sub'), d2 = el('td'); d2.colSpan = ncol;
         d2.append(el('div', 'small', 'Платёжка в 1С уже есть: №' + (r.m.number || '') + (r.m.date ? ' от ' + bkD(r.m.date) : '') + (r.m.unpaid ? ', без «Оплачено»' : '') + '. Новую робот не создаст — перенесёт эту на дату оплаты: дата документа и «Оплачено» — ' + bkD(r.date) + (r.time ? ' ' + r.time.slice(0, 5) : '') + ', номер по банку ' + (r.n || '—') + ' от ' + bkD(r.date) + (bankCfg.post ? ', и проведёт.' : '.')));
+        { const nb = el('button', 'linkbtn small', 'Нет, это другой платёж — создать новую платёжку'); nb.type = 'button'; nb.onclick = () => { r.noPay = true; bankMatch(); bankDraw(); }; d2.append(nb); }
         t2.append(d2); body.append(t2); return; }
       // нижняя часть строки — что будет создано в 1С; робот заполнил, пользователь может поменять
       const tr2 = el('tr', 'bk-sub'), td = el('td'); td.colSpan = ncol; const box = el('div', 'bk-f'), f = r.f || (r.f = bankFill(r, r.plan));
+      if (r.noPay) { const ub = el('button', 'linkbtn small', '↩ Не создавать — перенести платёжку, что уже есть в 1С'); ub.type = 'button'; ub.onclick = () => { r.noPay = false; bankMatch(); bankDraw(); }; td.append(ub); }
       const edited = () => { f.edited = true; r.sel = r.sel && !bankRed(r).length; bankDraw(); };
       const fld = (label, node, why, bad) => { const l = el('label', bad ? 'red' : why ? 'yel' : null); l.append(el('span', null, label), node); if (why || bad) l.title = bad || why; box.append(l); };
       const sel = (opts, val, on) => { const x = el('select'); opts.forEach(([v, t]) => { const o = el('option', null, t); o.value = v; x.append(o); }); x.value = val; x.onchange = () => on(x.value); return x; };
@@ -7749,7 +7752,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.9';
+  const APP_VER = '2026-12-02.10';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

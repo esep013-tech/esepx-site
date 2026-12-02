@@ -7036,24 +7036,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             renderRobots();
           };
           // диагностика: «Проверить сейчас» сверяет только то, что уже есть в 1С; синхронизацию 1С с ИС ЭСФ делает робот на компьютере ESEP —
-          // пользователю: запрос администратору (обращение + Telegram); администратору с правом запуска: сразу синхронизация (решение Жанны 02.12.2026)
+          // в фирме у всех одинаково (и у администратора): запрос администратору — обращение + Telegram. Запуск синхронизации — только в «Управлении» (решение Жанны 02.12.2026)
           if (rb.code === 'esf_diagnostics') {
             const sw = el('div', 'small muted'); sw.style.marginTop = '6px';
             sw.append('«Проверить сейчас» сверяет только то, что уже есть в 1С. Чтобы сначала подтянуть в 1С свежие ЭСФ, СНТ и ЭАВР из ИС ЭСФ, нужна синхронизация — её делает робот на компьютере ESEP (по рабочим дням в 7:00). ');
-            const sb2 = el('button', 'btn ghost small', canUipath ? 'Синхронизировать с ИС ЭСФ и проверить' : 'Отправить запрос на синхронизацию'); sb2.type = 'button';
+            const sb2 = el('button', 'btn ghost small', 'Отправить запрос на синхронизацию'); sb2.type = 'button';
             sb2.onclick = async () => {
               sb2.disabled = true;
-              if (canUipath) {
-                const { data: rq, error: e1 } = await sb.rpc('sync_request_create', { p_companies: [firmId] });
-                if (e1 || !rq || !rq.id) { sb2.disabled = false; alert(e1 ? (e1.message || errText(e1)) : 'Не запущено: ' + (((rq && rq.skipped) || []).map((x) => x.why).join('; ') || 'фирма не готова')); return; }
-                const { data: st2, error: e2 } = await sb.functions.invoke('orchestrator', { body: { action: 'diag_start', request_id: rq.id } });
-                if (e2 || !st2 || !st2.ok) { await sb.rpc('sync_request_cancel', { p_id: rq.id, p_note: 'робот не принял запуск' }); sb2.disabled = false; alert('Робот на компьютере ESEP не принял запуск: ' + ((st2 && st2.error) || (e2 && e2.message) || 'не ответил')); return; }
-                sb2.textContent = '⏳ Синхронизация запущена — отчёт обновится сам';
-              } else {
-                const { data, error } = await sb.rpc('sync_request_ask', { p_company: firmId });
-                if (error) { sb2.disabled = false; alert(error.message || errText(error)); return; }
-                sb2.textContent = data && data.again ? 'Запрос уже отправлен — администратор его видит' : '✓ Запрос отправлен администратору ESEP';
-              }
+              const { data, error } = await sb.rpc('sync_request_ask', { p_company: firmId });
+              if (error) { sb2.disabled = false; alert(error.message || errText(error)); return; }
+              sb2.textContent = data && data.again ? 'Запрос уже отправлен — администратор его видит' : '✓ Запрос отправлен администратору ESEP';
             };
             sw.append(sb2); notes.push(sw);
           }
@@ -7793,7 +7785,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.15';
+  const APP_VER = '2026-12-02.16';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

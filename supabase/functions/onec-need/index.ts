@@ -39,10 +39,14 @@ const NEEDS: Record<string, Need> = {
   unpaid_invoices: { name: 'Контроль выданных счетов на оплату', sets: ['Document_СчетНаОплатуПокупателю', 'InformationRegister_СтатусыДокументов', 'Catalog_Контрагенты', 'Document_ПлатежноеПоручениеВходящее', 'Document_ПлатежныйОрдерПоступлениеДенежныхСредств', 'Document_ПриходныйКассовыйОрдер', 'Document_РеализацияТоваровУслуг'] },
   powers_of_attorney: { name: 'Доверенности под контролем', sets: ['Document_Доверенность', 'Document_ПоступлениеТоваровУслуг', 'Document_ЭСФ', 'Document_СчетНаОплатуПоставщика', 'Catalog_ДоговорыКонтрагентов', 'Catalog_Контрагенты', 'Catalog_Номенклатура'] },
   counterparty_debts: { name: 'Расчёты с контрагентами', sets: ['AccountingRegister_Типовой', 'ChartOfAccounts_Типовой', 'Catalog_Контрагенты'] },
+  // журнал оригиналов: общее + по принципу фирмы (company_robots.settings.mode: esep — доп. сведения, 1c — учёт оригиналов 1С)
+  missing_docs: { name: 'Журнал отсутствующих оригиналов', sets: ['Document_РеализацияТоваровУслуг', 'Document_ПоступлениеТоваровУслуг', 'Catalog_Контрагенты', 'Document_ЭлектронныйАктВыполненныхРабот'] },
+  missing_docs_esep: { name: 'Журнал отсутствующих оригиналов — разработка ЕСЕП', sets: ['InformationRegister_ДополнительныеСведения', 'Catalog_НаборыДополнительныхРеквизитовИСведений', 'ChartOfCharacteristicTypes_ДополнительныеРеквизитыИСведения'] },
+  missing_docs_1c: { name: 'Журнал отсутствующих оригиналов — учёт оригиналов 1С', sets: ['Constant_ИспользоватьУчетОригиналовПервичныхДокументов', 'Catalog_СостоянияОригиналовПервичныхДокументов', 'InformationRegister_СостоянияОригиналовПервичныхДокументов'] },
   esf_diagnostics: { name: 'Диагностика поступлений и реализаций', sets: ['Catalog_Контрагенты', 'Document_ПоступлениеТоваровУслуг', 'Document_РеализацияТоваровУслуг', 'Document_СНТ', 'Document_Сторнирование', 'Document_СчетФактураВыданный', 'Document_ЭСФ', 'Document_ЭлектронныйАктВыполненныхРабот', 'InformationRegister_СчетаФактурыПрекратившиеДействие', 'AccountingRegister_Типовой', 'ChartOfAccounts_Типовой'] },
 };
 // как объект называется в «Настройке стандартного интерфейса OData»
-const KIND: Record<string, string> = { Catalog: 'Справочники', Document: 'Документы', InformationRegister: 'Регистры сведений', AccumulationRegister: 'Регистры накопления', AccountingRegister: 'Регистры бухгалтерии', ChartOfAccounts: 'Планы счетов' };
+const KIND: Record<string, string> = { Constant: 'Константы', ChartOfCharacteristicTypes: 'Планы видов характеристик', Catalog: 'Справочники', Document: 'Документы', InformationRegister: 'Регистры сведений', AccumulationRegister: 'Регистры накопления', AccountingRegister: 'Регистры бухгалтерии', ChartOfAccounts: 'Планы счетов' };
 const LABEL: Record<string, string> = { 'InformationRegister_ДокументыФизическихЛиц': 'Регистры сведений → Паспортные данные физического лица (вместе с удостоверениями личности)' };   // в списке 1С называется не так, как в OData
 // что показывать человеку: «Виды контактной информации» 1С включает сама вместе с «Контактной информацией» — отдельным пунктом не выводим
 // «Документы, удостоверяющие личность» в 1С открываются вместе с «Паспортными данными физического лица» — один пункт (решение Жанны 01.12.2026)
@@ -80,6 +84,11 @@ Deno.serve(async (req) => {
       const { data: ps } = await db.from('profiles').select('telegram_chat_id').in('id', ids).not('telegram_chat_id', 'is', null);
       for (const pr of ps || []) { const c = String(pr.telegram_chat_id || '').trim(); if (!c) continue;
         await fetch('https://api.telegram.org/bot' + TOKEN + '/sendMessage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: c, text: text.slice(0, 3900) + '\n\n' + SITE + '#admin', disable_web_page_preview: true }) }).catch(() => null); }
+    };
+    // принцип журнала оригиналов у фирмы → какие объекты 1С ему нужны
+    const mdFeat = async (cid: string) => {
+      const { data: l } = await db.from('company_robots').select('settings,robots!inner(code)').eq('company_id', cid).eq('robots.code', 'missing_docs').maybeSingle();
+      return (l as any)?.settings?.mode === '1c' ? 'missing_docs_1c' : 'missing_docs_esep';
     };
     // общая задача «Открыть доступ к 1С — по фирмам»: одна открытая на администратора; фирма добавляется строкой, объекты — её чек-листом
     const TASK_T = 'Открыть доступ к 1С — по фирмам';
@@ -162,8 +171,9 @@ Deno.serve(async (req) => {
     if (act === 'check' || act === 'robots') {
       const f = await firmOf(String(p.company_id || '')); if (!f) return j({ ok: false, error: 'Нет доступа к фирме' }, 403);
       if (!f.onec_url) return j({ ok: true, skip: true, missing: [] });
-      const feats = act === 'check' ? [String(p.feature || '')] : (Array.isArray(p.codes) ? p.codes.map(String) : []).filter((c: string) => NEEDS[c]);
+      let feats = act === 'check' ? [String(p.feature || '')] : (Array.isArray(p.codes) ? p.codes.map(String) : []).filter((c: string) => NEEDS[c]);
       if (act === 'check' && !NEEDS[feats[0]]) return j({ ok: false, error: 'Неизвестная автоматизация' }, 400);
+      if (act === 'robots' && feats.includes('missing_docs')) feats = [...feats, await mdFeat(f.id)];
       const sets = await metaOf(f); if (!sets) return j({ ok: true, skip: true, missing: [], note: '1С не ответила — проверка пропущена' });
       const out: any[] = [], buf: Buf = { f, who: '', items: [] };
       for (const ft of feats) {
@@ -183,6 +193,7 @@ Deno.serve(async (req) => {
       const sets = await metaOf(f, true); if (!sets) return j({ ok: true, skip: true, robots: [], note: '1С не ответила' });
       const { data: rs } = await db.from('company_robots').select('robots(code)').eq('company_id', f.id).eq('enabled', true);
       const feats = ['bank', 'bank_docs', 'bank_cash', 'inv', 'inv_pp', 'inv_poa', 'inv_poa_extra', 'akt', 'akt_make', ...((rs || []).map((r: any) => r.robots?.code).filter((c: string) => NEEDS[c]).flatMap((c: string) => NEEDS[c + '_docs'] ? [c, c + '_docs'] : [c]))];
+      if (feats.includes('missing_docs')) feats.push(await mdFeat(f.id));
       const out: any[] = [], buf: Buf = { f, who: '', items: [] };
       for (const ft of [...new Set(feats)]) { const miss = missingOf(sets, NEEDS[ft]); if (miss.length) out.push({ feature: ft, name: NEEDS[ft].name, missing: vis(miss).map((x) => ({ set: x, label: label(x) })), issue_id: await report(f, ft, miss, buf) }); }
       await flush(buf);

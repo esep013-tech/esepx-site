@@ -1027,10 +1027,10 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
       props[ru] = p;
     }
     if (!props['Реализация'].doc.length && !props['Поступление'].doc.length)
-      throw new Error('в 1С не найдены доп. сведения «Оригинал…» для реализаций и поступлений (разработка ЕСЕП не настроена) — настройте по инструкции «ℹ Как настроить 1С» в карточке робота или выберите принцип 1С');
+      throw new Error('1С фирмы не настроена для принципа «разработка ЕСЕП» — администратор ESEP настроит; или выберите принцип «учёт оригиналов 1С»');
     const all = [...new Set([...props['Реализация'].doc, ...props['Реализация'].poa, ...props['Поступление'].doc])];
     const vals = await Promise.all(all.map((k) => odata(base, 'InformationRegister_ДополнительныеСведения?$format=json&$select=Объект,Значение&$filter=' + encodeURIComponent("Свойство_Key eq guid'" + k + "'"))
-      .catch((e) => { throw /не опубликован/.test((e as Error).message) ? new Error('регистр «Дополнительные сведения» не опубликован в OData этой базы') : e; })));
+      .catch((e) => { throw /не опубликован/.test((e as Error).message) ? new Error('1С фирмы ещё не открыта для кабинета под этот принцип — администратор ESEP откроет доступ') : e; })));
     all.forEach((k, i) => {
       const poa = props['Реализация'].poa.includes(k);
       for (const v of vals[i]) { const o = String(v['Объект']), t = String(v['Значение']);
@@ -1039,10 +1039,10 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
   } else {
     let cat: any[];
     try { cat = await odata(base, 'Catalog_СостоянияОригиналовПервичныхДокументов?$format=json&$select=Ref_Key,Description,PredefinedDataName'); }
-    catch (e) { throw /не опубликован/.test((e as Error).message) ? new Error('учёт оригиналов 1С не опубликован в OData этой базы') : e; }
+    catch (e) { throw /не опубликован/.test((e as Error).message) ? new Error('1С фирмы ещё не открыта для кабинета под этот принцип — администратор ESEP откроет доступ') : e; }
     try {
       const on = await odata(base, 'Constant_ИспользоватьУчетОригиналовПервичныхДокументов?$format=json');
-      if (on[0] && on[0].Value === false) throw new Error('в 1С не включён учёт оригиналов первичных документов — включите по инструкции «ℹ Как настроить 1С» в карточке робота или выберите принцип ЕСЕП');
+      if (on[0] && on[0].Value === false) throw new Error('в 1С фирмы не включён учёт оригиналов первичных документов — администратор ESEP настроит; или выберите принцип «разработка ЕСЕП»');
     } catch (e) { if (/не включён/.test((e as Error).message)) throw e; }
     const got = new Set(cat.filter((c: any) => c.PredefinedDataName === 'ОригиналПолучен').map((c: any) => c.Ref_Key));
     const nm = new Map<string, string>(cat.map((c: any) => [c.Ref_Key, String(c.Description || '')]));

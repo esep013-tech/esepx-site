@@ -1494,6 +1494,13 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     </details>
 
     <h2 class="pgroup">Работа в кабинете</h2>
+    <details class="card pset"><summary><span class="ps-t">Звук новых сообщений</span><span class="ps-v" id="ps-snd"></span></summary>
+      <div class="stack">
+        <label class="gchip"><input type="checkbox" id="snd-on"> Звуковой сигнал, когда в кабинет приходит новое сообщение</label>
+        <div class="row"><button class="btn ghost small" type="button" id="snd-test">▶ Послушать</button></div>
+        <p class="small muted" style="margin:0">Звучит, пока кабинет открыт во вкладке браузера (её можно свернуть). Браузер разрешает звук после первого нажатия на странице — как в WhatsApp Web и Telegram Web. Когда кабинет закрыт, сообщения приходят в Telegram.</p>
+      </div>
+    </details>
     <details class="card pset"><summary><span class="ps-t">Уведомления в Telegram</span><span class="ps-v" id="ps-tg"></span></summary>
       <div class="stack">
         <form id="f-tg" class="stack">
@@ -1726,6 +1733,28 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     PREFS[k] = v;
     try { localStorage.setItem('esep-prefs-' + user.id, JSON.stringify(PREFS)); } catch (e) { /* без памяти браузера */ }
     clearTimeout(prefT); prefT = setTimeout(() => { sb.from('profiles').update({ ui_prefs: PREFS }).eq('id', user.id).then(() => {}); }, 1200);
+  }
+  // ---------- звук нового сообщения (настройка «Звук новых сообщений» в профиле, хранится в ui_prefs: snd) ----------
+  let sndCtx = null, sndLast = 0;
+  const sndUnlock = () => { try { sndCtx = sndCtx || new (window.AudioContext || window.webkitAudioContext)(); if (sndCtx.state === 'suspended') sndCtx.resume(); } catch (e) { /* без звука */ } };
+  ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, sndUnlock, { capture: true, passive: true }));
+  function sndPlay(force) {
+    if (!force && (!prefGet('snd', false) || Date.now() - sndLast < 3000)) return;
+    sndLast = Date.now(); sndUnlock(); if (!sndCtx) return;
+    // мягкий двойной сигнал: две ноты, плавное затухание
+    [[880, 0], [1318.5, 0.16]].forEach(([f, t0]) => {
+      const o = sndCtx.createOscillator(), g = sndCtx.createGain(), t = sndCtx.currentTime + t0;
+      o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      o.connect(g); g.connect(sndCtx.destination); o.start(t); o.stop(t + 0.4);
+    });
+  }
+  function sndInit() {
+    const cb = $('snd-on'); if (!cb) return;
+    const show = () => { cb.checked = !!prefGet('snd', false); $('ps-snd').textContent = cb.checked ? 'включён' : 'выключен'; };
+    if (cb._on) { show(); return; } cb._on = true;
+    cb.addEventListener('change', () => { prefSet('snd', cb.checked); show(); if (cb.checked) sndPlay(true); });
+    $('snd-test').onclick = () => sndPlay(true);
+    show();
   }
   // простые поля отбора по id: значение запоминается при изменении и ставится при входе
   const PREF_INPUTS = ['feed-period', 'u-q', 'u-st', 'af-q', 'af-st', 'runs-from', 'runs-to', 'runs-st', 'h-kind', 'h-from', 'h-to'];
@@ -6003,6 +6032,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function profSum() {
     $('ps-name').textContent = (profile && profile.full_name) || 'не указано';
     { const n = ntRows.filter((t) => t.enabled).length; $('ps-tg').textContent = n ? 'получателей включено: ' + n : 'выключены'; }
+    sndInit();
     $('ps-onec').textContent = onecMode() === 'app' ? 'в программе на этом компьютере' : 'в браузере';
   }
   const onecMode = () => { try { return localStorage.getItem('esep-onec-mode') === 'app' ? 'app' : 'web'; } catch (e) { return 'web'; } };
@@ -6152,7 +6182,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       'Если раньше состояния не вели — поставьте «Документы с» на дату, с которой начали отмечать, иначе в журнал попадут все документы.'],
   };
   function mdHowto(mode) {
-    const d = el('details', 'small'); const sm = el('summary', null, 'ℹ Как настроить 1С для этого принципа'); d.append(sm);
+    const d = el('details', 'small'); const sm = el('summary', null, '(админ) Как настроить 1С для этого принципа'); d.append(sm);
     (MD_HOWTO[mode === '1c' ? '1c' : 'esep']).forEach((t, i) => { const p = el('div', i ? null : 'muted', t); p.style.margin = '4px 0'; d.append(p); });
     return d;
   }
@@ -6996,8 +7026,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
                   : 'Запомнила: разработка ЕСЕП — доп. сведения «Оригинал…» документа и доверенности. Нажмите «Проверить сейчас».', 'ok');
               });
               rr.append(ms);
-              let hw = mdHowto(ms.value); ms.addEventListener('change', () => { const n2 = mdHowto(ms.value); hw.replaceWith(n2); hw = n2; });
-              setTimeout(() => { if (rr.parentNode) rr.after(hw); }, 0);
+              // инструкция по настройке 1С — только администратору ESEP (пользователям наши механизмы не показываем)
+              if (isAdmin) { let hw = mdHowto(ms.value); ms.addEventListener('change', () => { const n2 = mdHowto(ms.value); hw.replaceWith(n2); hw = n2; });
+                setTimeout(() => { if (rr.parentNode) rr.after(hw); }, 0); }
             }
             rr.append(go);
           } else if (srv && rb.code === 'counterparty_debts') { dt.value = lastDayPrevMonth(); rr.append(el('span', 'small muted', 'Долги на дату'), dt, go); }
@@ -7706,7 +7737,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.2';
+  const APP_VER = '2026-12-02.3';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9733,6 +9764,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function liveStart() {
     if (liveCh || !user) return;
     liveCh = sb.channel('cabinet-live');
+    // новое сообщение (не тихий отчёт «для сведения») — звук, если включён
+    liveCh.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'events' }, (pl) => { const n = pl && pl.new; if (n && n.status === 'new') sndPlay(); });
     ['events', 'company_robots', 'robot_runs', 'company_accesses', 'feedback', 'robot_status', 'event_marks', 'profiles', 'memberships', 'companies', 'company_invites'].forEach((t) => liveCh.on('postgres_changes', { event: '*', schema: 'public', table: t }, (pl) => { if (t === 'profiles' && pl && pl.new && user && pl.new.id === user.id) return; liveSoon(t); }));
     ['user_tasks', 'user_task_firms', 'auto_marks', 'event_marks', 'events', 'companies'].forEach((t) => liveCh.on('postgres_changes', { event: '*', schema: 'public', table: t }, tkSoon));
     liveCh.on('postgres_changes', { event: '*', schema: 'public', table: 'app_version' }, (pl) => updSignal(pl && pl.new && pl.new.v));

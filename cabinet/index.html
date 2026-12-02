@@ -1623,6 +1623,17 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   <div id="nom-step" class="stack" style="gap:8px"></div>
   <div id="nom-msg" class="msg" hidden></div>
 </dialog>
+<dialog id="rbm-dialog">
+  <div class="stack" style="gap:12px">
+    <h3 style="margin:0">Подключить робота к нескольким фирмам</h3>
+    <label class="f">Робот<select id="rbm-robot"></select></label>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><input type="search" id="rbm-q" placeholder="Поиск фирмы" style="flex:1;min-width:180px"><button class="linkbtn small" type="button" id="rbm-all">Отметить все доступные</button><button class="linkbtn small" type="button" id="rbm-none">Снять все</button></div>
+    <div id="rbm-list" class="stack" style="gap:4px"></div>
+    <div id="rbm-msg" class="msg" hidden></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small" type="button" id="rbm-on">Подключить</button><button class="btn ghost small" type="button" id="rbm-off">Отключить у отмеченных</button><span style="flex:1"></span><button class="btn ghost small" type="button" id="rbm-close">Закрыть</button></div>
+    <div class="tiny muted">Подключать и отключать могут владелец, главный бухгалтер и сопровождение фирмы. Другие роботы фирм не меняются; у отключённого настройки сохраняются.</div>
+  </div>
+</dialog>
 <dialog id="fg-dialog">
   <form method="dialog" class="stack" id="fg-form" style="gap:12px">
     <h3 id="fg-title" style="margin:0">Новая группа фирм</h3>
@@ -2580,7 +2591,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const sec = (box, title, list) => { box.replaceChildren(); if (list.length) { const g = el('div', 'home-kpi'); g.append(...list.map(tile)); box.append(el('h2', 'home-sec', title), g); } box.hidden = !fgFirms.length || !list.length; };
     { const hf = $('home-firms'), cur = fgCur(); hf.replaceChildren();
       if (cur && cur.ids && cur.ids.size) { const list = fgFirms.filter((f) => cur.ids.has(f.id)).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
-        hf.append(el('span', 'small muted', cur.name + ' · ' + list.length + ':'), ...list.map((f) => { const a = el('a', null, f.name); a.href = '#f-' + f.id; a.title = 'Открыть фирму'; return a; })); }
+        hf.append(el('span', 'small muted', cur.name + ' · ' + list.length + ':'), ...list.map((f) => { const a = el('a', null, f.name); a.href = '#f-' + f.id; a.title = 'Открыть фирму'; return a; }));
+        { const b = el('button', 'linkbtn small', 'Подключить робота к этим фирмам…'); b.type = 'button'; b.onclick = () => rbmOpen(null, list.map((f) => f.id)); hf.append(b); } }
       hf.hidden = !hf.children.length; }
     sec($('home-info'), 'Информация', T.filter(isInfo));
     kb.replaceChildren(...T.filter(isTodo).map(tile));
@@ -3569,6 +3581,50 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     a2.onclick = () => { boxes.forEach((b) => { if (!b.disabled && !b.closest('label').hidden) b.checked = false; }); w.dispatchEvent(new Event('change')); };
     w.boxes = boxes; return w;
   }
+  // ---- массовое подключение робота к нескольким фирмам (02.12.2026): права и требования — как при подключении в фирме (set_firm_robots)
+  let rbmPre = null;
+  async function rbmOpen(robotId, preIds) {
+    if (!robotsCatalog) { const { data } = await sb.from('robots').select('*').eq('is_active', true).order('sort_order'); robotsCatalog = data || []; }
+    const sel = $('rbm-robot'); sel.replaceChildren(); robotsCatalog.forEach((r) => { const o = el('option', null, r.name); o.value = r.id; sel.append(o); });
+    if (robotId) sel.value = robotId; rbmPre = preIds ? new Set(preIds) : null; $('rbm-q').value = ''; msg($('rbm-msg'), '', 'ok');
+    await rbmLoad(); $('rbm-dialog').showModal();
+  }
+  async function rbmLoad() {
+    const box = $('rbm-list'); box.replaceChildren(el('div', 'small muted', 'Загружаю фирмы…'));
+    const { data, error } = await sb.rpc('robot_connect_info', { p_robot: $('rbm-robot').value });
+    box.replaceChildren(); if (error) { box.append(el('div', 'msg err', errText(error))); return; }
+    const list = data || []; if (!list.length) { box.append(el('div', 'small muted', 'У вас нет фирм.')); return; }
+    const ST = { setup: 'ждёт настройки', active: 'работает' };
+    list.forEach((f) => {
+      const l = el('label', 'ck-line small'), c = el('input'); c.type = 'checkbox'; c.value = f.id;
+      const why = !f.can ? 'нет прав — подключает владелец или главный бухгалтер' : !f.sees ? 'робот вам в этой фирме не виден' : !f.cloud && !f.on ? 'нужна облачная 1С — укажите в профиле фирмы' : '';
+      c.disabled = !!why; c.checked = !why && !!rbmPre && rbmPre.has(f.id);
+      l.append(c, el('span', null, f.name), el('span', 'tiny muted', f.on ? ' — уже подключён' + (f.status && ST[f.status] ? ' (' + ST[f.status] + ')' : '') : '' ), why ? el('span', 'tiny muted', ' — ' + why) : '');
+      l.dataset.q = f.name.toLowerCase(); l.dataset.on = f.on ? '1' : ''; box.append(l);
+    });
+  }
+  $('rbm-robot').onchange = () => { rbmPre = null; rbmLoad(); };
+  $('rbm-q').oninput = () => { const v = $('rbm-q').value.trim().toLowerCase(); document.querySelectorAll('#rbm-list label').forEach((l) => { l.hidden = !!v && !l.dataset.q.includes(v); }); };
+  $('rbm-all').onclick = () => document.querySelectorAll('#rbm-list label:not([hidden]) input:not(:disabled)').forEach((c) => { c.checked = true; });
+  $('rbm-none').onclick = () => document.querySelectorAll('#rbm-list input').forEach((c) => { c.checked = false; });
+  $('rbm-close').onclick = () => $('rbm-dialog').close();
+  const rbmGo = async (on) => {
+    const ids = [...document.querySelectorAll('#rbm-list input:checked')].filter((c) => on ? !c.closest('label').dataset.on : c.closest('label').dataset.on).map((c) => c.value);
+    const rb = (robotsCatalog || []).find((r) => r.id === $('rbm-robot').value) || {};
+    if (!ids.length) { msg($('rbm-msg'), on ? 'Отметьте фирмы, где робот ещё не подключён.' : 'Отметьте фирмы, где робот подключён.', 'err'); return; }
+    if (!confirm((on ? 'Подключить' : 'Отключить') + ' «' + rb.name + '» ' + (on ? 'к ' : 'у ') + ids.length + ' фирм(ам)?')) return;
+    $('rbm-on').disabled = $('rbm-off').disabled = true;
+    const { data, error } = await sb.rpc('robot_connect_many', { p_robot: rb.id, p_companies: ids, p_on: on });
+    $('rbm-on').disabled = $('rbm-off').disabled = false;
+    if (error) { msg($('rbm-msg'), errText(error), 'err'); return; }
+    const bad = (data && data.bad) || [];
+    msg($('rbm-msg'), (on ? 'Подключено' : 'Отключено') + ': ' + ((data && data.ok) || 0) + (bad.length ? '. Не получилось: ' + bad.map((b) => b.name + ' — ' + b.why).join('; ') : '') + (on ? '. Где в 1С не хватает доступа, робот подождёт настройки — администратор ESEP получит сообщение.' : '.'), bad.length ? 'err' : 'ok');
+    // подключили — проверить доступ к 1С по каждой фирме (как при подключении в фирме)
+    if (on && rb.code) ids.forEach((id) => sb.functions.invoke('onec-need', { body: { action: 'robots', company_id: id, codes: [rb.code] } }).catch(() => {}));
+    rbmPre = null; await rbmLoad(); if (currentFirm) renderRobots();
+  };
+  $('rbm-on').onclick = () => rbmGo(true);
+  $('rbm-off').onclick = () => rbmGo(false);
   async function renderPeople(firms) {
     ppOwned = (firms || []).filter((f) => (f.memberships || []).some((m) => m.user_id === user.id && m.role === 'owner'));
     $('fm-tab-people').hidden = !ppOwned.length; $('nav-people').hidden = !ppOwned.length; $('fm-tabs').hidden = !ppOwned.length && !mrFirms.length; setFmPart();
@@ -6813,6 +6869,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 
     // ---- подключённые
     const head = el('div', 'sec-h'); head.append(el(setup ? 'h3' : 'h2', null, setup ? 'Подключённые' : 'Роботы фирмы')); box.append(head);
+    if (canEdit) { const mb = el('button', 'linkbtn small', 'Подключить робота к нескольким фирмам…'); mb.type = 'button'; mb.onclick = () => rbmOpen(null, [firmId]); head.append(mb); }
     const hb = el('div', 'row save-bar');
     if (robotsEdit) {
       const hint = el('span', 'small muted save-hint');
@@ -7786,7 +7843,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.17';
+  const APP_VER = '2026-12-02.18';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

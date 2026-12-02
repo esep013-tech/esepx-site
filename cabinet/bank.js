@@ -1,6 +1,6 @@
 // ESEP — чтение банковских выписок (робот «Выписки банка»).
 // Файл читается в браузере пользователя и на сервер не отправляется: в кабинет уходят только разобранные строки.
-// Понимает: формат 1С (txt, 1CClientBankExchange — любой банк), Excel Kaspi Pay, PDF Kaspi Pay / Народный банк / Банк ЦентрКредит.
+// Понимает: формат 1С (txt, 1CClientBankExchange — любой банк), Excel Kaspi Pay, PDF Kaspi Pay / Kaspi депозит / Народный банк / Банк ЦентрКредит.
 // Каждая строка выписки: { n, date:'гггг-мм-дд', time, dir:'in'|'out', sum, name, bin, iik, bik, knp, purpose, ref, kind }.
 // Проверки сальдо и оборотов — check(): расхождение не запрещает работу, а даёт предупреждение.
 (function (root) {
@@ -259,8 +259,57 @@
     return st;
   }
 
+  // Kaspi Bank — выписка по депозиту (02.12.2026): «ВЫПИСКА / По Депозиту за период с … по …». В таблице: Дата · Сумма · Операция · Детали · На Депозите.
+  // Пополнение «Со Счета Kaspi Pay» и Перевод «На Счет Kaspi Pay» — между своими счетами (kind 'own'): они уже в 1С из выписки основного счёта.
+  // Вознаграждения — одной строкой за месяц (kind 'dep_int', дата — последний день месяца): сумма — что поступило на депозит,
+  // tax — сколько удержано КПН («за вычетом налога … т» в деталях). «Разное» без суммы (продление) — пропускаем.
+  function pdfKaspiDep(items) {
+    const hdr = items.find((i) => /^По Депозиту за период/i.test(i.s.trim()));
+    const per = hdr ? /с\s+(\d{2}\.\d{2}\.\d{2,4})\s+по\s+(\d{2}\.\d{2}\.\d{2,4})/i.exec(hdr.s) : null;
+    const accIt = items.find((i) => /^KZ[0-9A-Z]{18}$/i.test(i.s.trim()));
+    const owner = items.find((i) => i.p === 1 && /^(ТОО|ИП|АО|КХ|ПК)\s/.test(i.s.trim()));
+    const st = { format: 'pdf', formatName: 'PDF (депозит)', bank: 'Kaspi Bank', account: accIt ? accIt.s.trim().toUpperCase() : '', ownerBin: '', ownerName: owner ? clean(owner.s) : '',
+      contract: after(items, /^Номер договора:/i), deposit: true, from: per ? iso(per[1]) : '', to: per ? iso(per[2]) : '', opening: null, closing: null, totalIn: null, totalOut: null, days: [], rows: [], has: { knp: false, iik: false } };
+    // краткое содержание: «На Депозите 01.11.26» — на начало, последняя такая строка — на конец; обороты по видам
+    const sumOf = (re) => { const l = items.find((i) => re.test(i.s.trim())); if (!l) return null; const a = sameLine(items, re).find((i) => /₸/.test(i.s)); return a ? num(a.s) : null; };
+    const lbl = items.filter((i) => /^На Депозите \d{2}\.\d{2}\.\d{2}$/.test(i.s.trim()));
+    const valAt = (l) => { const a = items.find((i) => i.p === l.p && Math.abs(i.y - l.y) <= 2 && i.x > l.x && /₸/.test(i.s)); return a ? num(a.s) : null; };
+    if (lbl.length) { st.opening = valAt(lbl[0]); st.closing = valAt(lbl[lbl.length - 1]); }
+    const pop = sumOf(/^Пополнения$/i), voz = sumOf(/^Вознаграждения$/i), sn = sumOf(/^Снятия$/i), pe = sumOf(/^Переводы$/i), pl = sumOf(/^Платежи$/i), rz = sumOf(/^Разное$/i);
+    if (pop != null && voz != null) st.totalIn = r2(pop + voz + Math.max(rz || 0, 0));
+    if (pe != null) st.totalOut = r2(Math.abs(pe || 0) + Math.abs(sn || 0) + Math.abs(pl || 0) + Math.abs(Math.min(rz || 0, 0)));
+    const h = items.find((i) => /^Операция$/i.test(i.s.trim())), hd = items.find((i) => /^Детали$/i.test(i.s.trim())), hb = items.find((i) => /^На Депозите$/i.test(i.s.trim()));
+    if (!h || !hd || !hb) return Object.assign(st, { broken: 'не найдена шапка таблицы' });
+    const xOp = h.x - 4, xDet = hd.x - 4, xBal = hb.x - 20;
+    const colOf = (it) => { const t = it.s.trim(); if (it.x < 120 && /^\d{2}\.\d{2}\.\d{2}$/.test(t)) return 'date'; if (it.x >= xBal && /₸/.test(t)) return 'bal';
+      if (it.x >= xDet) return 'det'; if (it.x >= xOp) return 'op'; if (/[+-]?\d[\d\s]*,\d{2}\s*₸/.test(t)) return 'sum'; return ''; };
+    const body = items.filter((i) => !(/^(Дата|Сумма|Операция|Детали|На Депозите)$/i.test(i.s.trim())) && (i.p > h.p || i.y > h.y + 3));
+    const tr = tableRows(body, (i) => colOf(i) === 'date', (i) => false);
+    const mon = {};
+    for (const r of tr.rows) {
+      const c = bucket(r, colOf), d = iso(joinTight(c.date || [])), opn = clean((c.op || []).map((i) => i.s).join(' ')), det = joinWrapped(c.det || []);
+      const sRaw = joinTight(c.sum || []), sv = num(sRaw.replace(/₸/g, '')); if (!d) continue;
+      if (!sv) continue;   // «Разное · Продление депозита» без суммы
+      const sign = /^-/.test(sRaw.trim()) ? -1 : 1, amt = Math.abs(sv);
+      if (/^Вознаграждени/i.test(opn)) {
+        const k = d.slice(0, 7), tx = /налога\s+([\d\s]+,\d{2})/i.exec(det);
+        const m = mon[k] || (mon[k] = { sum: 0, tax: 0, n: 0, last: d }); m.sum = r2(m.sum + amt); m.tax = r2(m.tax + (tx ? num(tx[1]) || 0 : 0)); m.n++; if (d > m.last) m.last = d;
+        continue;
+      }
+      const own = /Kaspi Pay/i.test(det) && /^(Пополнение|Перевод)/i.test(opn);
+      st.rows.push({ n: '', date: d, time: '', dir: sign > 0 ? 'in' : 'out', sum: amt, name: own ? 'Свой счёт Kaspi Pay' : (det || opn), bin: '', iik: '', bik: '', knp: '', kbk: '', kbe: '',
+        purpose: clean(opn + (det ? ': ' + det : '')), ref: '', kind: own ? 'own' : '' });
+    }
+    const MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+    Object.keys(mon).sort().forEach((k) => { const m = mon[k], y = +k.slice(0, 4), mo = +k.slice(5, 7), end = k + '-' + String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0');
+      st.rows.push({ n: '', date: end, time: '23:59:59', dir: 'in', sum: m.sum, name: 'АО «Kaspi Bank» — вознаграждение по депозиту', bin: '', iik: '', bik: '', knp: '', kbk: '', kbe: '',
+        purpose: 'Вознаграждение по депозиту за ' + MON[mo - 1] + ' ' + y + ' (' + m.n + ' начислений за вычетом налога), удержан КПН ' + fmtMoney(m.tax), ref: '', kind: 'dep_int', tax: m.tax, gross: r2(m.sum + m.tax), cnt: m.n, contract: st.contract }); });
+    return st;
+  }
+
   function parsePdfItems(items) {
     const all = items.map((i) => i.s).join(' ');
+    if (/По Депозиту за период/i.test(all)) return pdfKaspiDep(items);
     if (/KASPI BANK/i.test(all) && /Лицевой счет/i.test(all)) return pdfKaspi(items);
     if (/Народный Банк Казахстана/i.test(all) && /ВЫПИСКА ПО СЧЕТУ/i.test(all)) return pdfHalyk(items);
     if (/Банк ЦентрКредит/i.test(all) && /Обороты по счетам/i.test(all)) return pdfBcc(items);
@@ -301,7 +350,7 @@
     if (rows.length && !rows.some((r) => r.iik)) miss.push('счёта контрагента');
     // формат 1С не всегда подробнее: у Kaspi время есть в Excel и PDF, а в txt его нет; у Народного банка счёта контрагента нет ни в одном формате —
     // поэтому общий совет «грузите 1С» убран, пишем только, чего не хватает в этом файле (решение Жанны 01.12.2026)
-    if (miss.length) w.push({ level: 'info', text: 'В этой выписке нет ' + miss.join(' и ') + '.' + ' Такие строки робот разбирает по контрагенту и тексту назначения, а где не уверен — оставит решение вам.' });
+    if (miss.length && !st.deposit) w.push({ level: 'info', text: 'В этой выписке нет ' + miss.join(' и ') + '.' + ' Такие строки робот разбирает по контрагенту и тексту назначения, а где не уверен — оставит решение вам.' });
     st.warns = w; return st;
   }
 

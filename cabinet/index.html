@@ -3798,9 +3798,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   let bankPending = null;
   async function bankRoute(file) {
     const st = await bankParse(file), acc = String(st.account || '').toUpperCase().replace(/\s/g, ''), ob = String(st.ownerBin || '').replace(/\D/g, '');
-    const { data: fs } = await sb.from('companies').select('id,name,bin,requisites').is('archived_at', null);
+    const { data: fs } = await sb.from('companies').select('id,name,bin,requisites,onec_banks').is('archived_at', null);
     const list = fs || [];
-    let hit = acc ? list.filter((f) => ((f.requisites || {}).banks || []).some((x) => String((x || [])[2] || '').toUpperCase().replace(/\s/g, '') === acc)) : [];
+    // счёт — в реквизитах фирмы или среди её счетов в 1С (депозит часто только в 1С; в выписке депозита нет БИН)
+    let hit = acc ? list.filter((f) => ((f.requisites || {}).banks || []).some((x) => String((x || [])[2] || '').toUpperCase().replace(/\s/g, '') === acc) || (f.onec_banks || []).some((x) => String((x || {}).iik || '').toUpperCase() === acc)) : [];
     let how = 'по номеру счёта';
     if (hit.length !== 1 && ob) { const byBin = list.filter((f) => String(f.bin || '').replace(/\D/g, '') === ob); if (byBin.length === 1 || !hit.length) { hit = byBin; how = 'по БИН/ИИН владельца счёта'; } }
     return { st, file, firm: hit.length === 1 ? hit[0] : null, how, list: list.sort((a, b) => a.name.localeCompare(b.name, 'ru')) };
@@ -4900,7 +4901,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return st.rows.map((r) => { const m = r.m, res = r.res;
       const doc = res && res.ok ? (res.type || 'документ') + ' №' + res.number + (res.posted ? '' : ' (не проведён)') + (res.korr ? ' + корректировка долга №' + res.korr.number + ' на «' + res.korr.shop + '»' : '') + (res.card ? ' + оплата платёжной картой №' + res.card.number : '') : m ? m.type + (m.number ? ' №' + m.number : '') + (m.posted ? '' : ' (не проведён)') : '';
       const by = res && res.ok ? (res.paid_for || '') : m ? (m.basis || '') : '';
-      const stt = res && res.ok ? 'записано роботом' : res && !res.ok ? 'не записано: ' + String(res.error || '').replace(/^не записано:\s*/, '') : r.ms === 'ok' ? 'есть в 1С' : r.ms === 'pay' ? 'платёжка есть в 1С, не отмечена «Оплачено»' : r.ms === 'chk' ? 'проверить: ' + (r.why || '') : r.skip ? 'пропущено: ' + r.skip : 'нет в 1С';
+      const stt = res && res.ok ? 'записано роботом' : res && !res.ok ? 'не записано: ' + String(res.error || '').replace(/^не записано:\s*/, '') : r.ms === 'ok' ? 'есть в 1С' : r.ms === 'pay' ? 'платёжка есть в 1С, не отмечена «Оплачено»' : r.ms === 'dep' ? 'вознаграждение по депозиту — нет в 1С' : r.ms === 'own' ? 'перевод между своими счетами — нет в 1С' : r.ms === 'chk' ? 'проверить: ' + (r.why || '') : r.skip ? 'пропущено: ' + r.skip : 'нет в 1С';
       return { date: r.date || '', n: r.n || '', dir: r.dir, sum: Number(r.sum) || 0, name: r.name || '', bin: r.bin || '', purpose: String(r.purpose || '').slice(0, 160), doc, by, st: stt, bad: !!(res && !res.ok) || (!m && !(res && res.ok)) };
     });
   }
@@ -4985,7 +4986,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (!m.unpaid && !m.early && dd <= 3) return; if (m.early && !m.unpaid && m.wasPosted) return;
         if (ck ? m.cp !== ck : !(r.n && (m.in_no === r.n || m.number === r.n))) return; const sc = (r.n && (m.in_no === r.n || m.number === r.n) ? 10 : 0) + (m.unpaid ? 5 : 0) - dd; if (sc > bs) { bs = sc; best = m; } });
       if (best) { best.used = true; r.m = best; r.pay = true; } });
-    st.rows.forEach((r) => { const m = r.m; if (r.pay && m) { r.ms = 'pay'; r.why = ''; return; } r.pay = false; r.ms = !m ? 'no' : (!m.posted || m.date !== r.date) ? 'chk' : 'ok';
+    // депозит Kaspi (02.12.2026): вознаграждение за месяц — ПП входящее + корректировка долга; перевод между своими счетами без пары в 1С — сначала основной счёт
+    st.rows.forEach((r) => { const m = r.m; if (r.kind === 'dep_int' && !m) { r.ms = 'dep'; r.why = ''; return; } if (r.kind === 'own' && !m) { r.ms = 'own'; r.why = ''; return; } if (r.pay && m) { r.ms = 'pay'; r.why = ''; return; } r.pay = false; r.ms = !m ? 'no' : (!m.posted || m.date !== r.date) ? 'chk' : 'ok';
       r.why = !m ? '' : !m.posted ? (m.wasPosted ? 'документ проведён, но движения по этому счёту нет' : 'документ в 1С не проведён') : m.date !== r.date ? 'в 1С дата ' + bkD(m.date) + ', в выписке ' + bkD(r.date) : ''; });
     d.extra = pool.filter((m) => !m.used && !m.early);
   }
@@ -5097,7 +5099,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     st.rows.forEach((r) => { r.plan = bankPlan(r); r.sal = BANK_SAL.includes(r.knp) || !!(r.plan && BANK_SAL_OP.includes(r.plan.op));
       r.skip = !r.plan ? 'нет правила' : r.plan.doc === 'skip' ? 'правило «не загружать»' : r.sal && !bankCfg.salary ? 'зарплата и отчисления выключены в настройках' : '';
       if (!r.f || !r.f.edited) r.f = bankFill(r, r.plan);
-      r.sel = r.ms === 'pay' || ((!has1c || r.ms === 'no') && !r.skip && !bankRed(r).length); });
+      r.sel = r.ms === 'pay' || r.ms === 'dep' || ((!has1c || r.ms === 'no') && !r.skip && !bankRed(r).length); });
     bankQrPair(st);
   }
   // оплата Kaspi QR и её отмена (та же сумма, тот же продавец, позже по времени): по отменённой оплате корректировка долга не нужна —
@@ -5336,7 +5338,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const BANK_NEEDC = ['ОплатаПоставщику', 'ОплатаПокупателя', 'ВозвратДенежныхСредствПоставщиком', 'ВозвратДенежныхСредствПокупателю', 'РасчетыПоКредитамИЗаймамСКонтрагентами', 'РасчетыПоКредитамИЗаймам', 'ПриобретениеИностраннойВалюты', 'ПоступленияОтПродажиИностраннойВалюты'];
   // чего не хватает для записи (красное — записать нельзя)
   function bankRed(r) {
-    const f = r.f, x = []; if (!f || r.ms === 'ok' || r.ms === 'pay' || f.doc === 'skip') return x;
+    if (r.ms === 'own') return ['перевод между своими счетами: в 1С его ещё нет — сначала разнесите выписку по основному счёту, там он и создастся'];
+    const f = r.f, x = []; if (!f || r.ms === 'ok' || r.ms === 'pay' || r.ms === 'dep' || f.doc === 'skip') return x;
     if (BANK_CASH[f.doc]) return x;
     if (f.op === 'ПереводНаДругойСчет') { if (!f.own2) x.push('выберите второй счёт фирмы'); return x; }
     if (BANK_LATER.includes(f.op)) { x.push('этот вид операции робот пока не записывает — оформите в 1С'); return x; }
@@ -5355,14 +5358,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       btn.textContent = 'Записываю ' + (ok + bad + 1) + ' из ' + rows.length + '…';
       let data = null, err = '';
       const rw = { n: r.n, date: r.date, time: r.time || '', dir: r.dir, sum: r.sum, bin: r.bin, name: r.name, knp: r.knp, purpose: r.purpose, iik: r.iik || '', bik: r.bik || '', kbe: r.kbe || '' };
-      try { const x = r.ms === 'pay' ? await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: 'ppo', op: 'ОплатаПоставщику', name: 'отметка «Оплачено»' }, fill: { pay_key: r.m.key } } }) : await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: r.f.doc, op: r.f.op, name: r.f.edited ? 'выбрано в таблице' : r.plan ? r.plan.name : '' }, fill: { cp_key: r.f.cp, contract_key: r.f.contract, cf_key: r.f.cf, acc_key: r.f.acc, doc_key: r.f.pd, doc_type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === r.f.pd)) || {}).t || '', docs: bankPda(r.f).map((c) => ({ key: c.key, sum: c.sum, type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === c.key)) || {}).t || '' })), own_key: r.f.own2 || '', rate: Number(r.f.rate) || 0, cur2: r.f.cur2 || '', korr_shop: r.f.qr && r.f.op === 'ОплатаПоставщику' && !r.f.korrOff ? r.f.qr : '', card: !!(r.f.sense && r.f.sense.ctr === 'acq' && r.f.op === 'ОплатаПокупателя') } } }); data = x.data; if (x.error) err = errText(x.error); }
+      try { const x = r.ms === 'dep' ? await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: 'ppi', op: 'ПрочееПоступлениеБезналичныхДенежныхСредств', name: 'вознаграждение по депозиту' }, fill: { dep_int: true, tax: r.tax || 0 } } }) : r.ms === 'pay' ? await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: 'ppo', op: 'ОплатаПоставщику', name: 'отметка «Оплачено»' }, fill: { pay_key: r.m.key } } }) : await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: r.f.doc, op: r.f.op, name: r.f.edited ? 'выбрано в таблице' : r.plan ? r.plan.name : '' }, fill: { cp_key: r.f.cp, contract_key: r.f.contract, cf_key: r.f.cf, acc_key: r.f.acc, doc_key: r.f.pd, doc_type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === r.f.pd)) || {}).t || '', docs: bankPda(r.f).map((c) => ({ key: c.key, sum: c.sum, type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === c.key)) || {}).t || '' })), own_key: r.f.own2 || '', rate: Number(r.f.rate) || 0, cur2: r.f.cur2 || '', korr_shop: r.f.qr && r.f.op === 'ОплатаПоставщику' && !r.f.korrOff ? r.f.qr : '', card: !!(r.f.sense && r.f.sense.ctr === 'acq' && r.f.op === 'ОплатаПокупателя') } } }); data = x.data; if (x.error) err = errText(x.error); }
       catch (e) { err = (e && e.message) || 'нет связи'; }
       if (bankSt !== st) return;
       r.res = data && data.ok ? data : { ok: false, error: 'не записано: ' + ((data && data.error) || err || 'сервер не ответил') };
       if (r.res.ok && r.res.paid) payN++;
-      if (r.res.ok && r.ms !== 'pay' && r.f.rule && r.bin) { const { error: re } = await sb.rpc('bank_rule_save', { p_id: null, p_company: firmId, p_rule: { name: (r.name || r.bin).slice(0, 80), dir: r.dir, knp: '', cp_bin: r.bin, word: '', doc: r.f.doc, op: r.f.op, cash_flow: '', enabled: true } }); if (!re) rulesAdded++; }
+      if (r.res.ok && r.ms !== 'pay' && r.ms !== 'dep' && r.f && r.f.rule && r.bin) { const { error: re } = await sb.rpc('bank_rule_save', { p_id: null, p_company: firmId, p_rule: { name: (r.name || r.bin).slice(0, 80), dir: r.dir, knp: '', cp_bin: r.bin, word: '', doc: r.f.doc, op: r.f.op, cash_flow: '', enabled: true } }); if (!re) rulesAdded++; }
       if (r.res.ok && r.res.card && !(r.res.card.made || []).length) cardN++; if (r.res.ok && r.res.card_error) korrBad.push('оплата картой: ' + r.res.card_error);
-      if (r.res.ok && r.res.korr) korrN++; if (r.res.ok && r.res.korr_error) korrBad.push((r.f.qr || '') + ': ' + r.res.korr_error);
+      if (r.res.ok && r.res.korr) korrN++; if (r.res.ok && r.res.korr_error) korrBad.push(((r.f && r.f.qr) || (r.ms === 'dep' ? 'депозит' : '')) + ': ' + r.res.korr_error);
       if (r.res.ok) { ok++; if (r.res.post_error) r.res = { ok: false, error: 'документ №' + r.res.number + ' создан, но не проведён: ' + r.res.post_error }; } else bad++;
     }
     st.wlog = { bad: bad + korrBad.length, text: 'Записано в 1С: ' + ok + (bad ? ' · не записано: ' + bad + ' — причина под строкой (отбор «С замечаниями»)' : '') + (payN ? ' · из них отмечено «Оплачено» в готовых платёжках: ' + payN : '') + (rulesAdded ? ' · создано правил: ' + rulesAdded : '') + (korrN ? ' · корректировок долга (Kaspi QR): ' + korrN : '') + (cardN ? ' · оплат от покупателя платёжной картой: ' + cardN : '') + '.' + (korrBad.length ? ' Не создано — ' + korrBad.join('; ') + '. Сделайте это в 1С вручную.' : '') };
@@ -5411,9 +5414,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // --- платежи
     { const pk = (has1c ? 1 : 0) + '|' + (bank1c && bank1c.loading ? 'l' : '') + '|' + bankCfgVer; if (st.pickKey !== pk) { st.pickKey = pk; bankPick(st, has1c); } }
     st.rows.forEach((r) => { r.notes = bankNotes(r, d); if (r.res && !r.res.ok) r.notes.push(r.res.error); });
-    const cnt = { all: st.rows.length, no: 0, chk: 0, ok: 0 }; st.rows.forEach((r) => { if (r.ms) cnt[r.ms === 'pay' ? 'no' : r.ms]++; });
+    const cnt = { all: st.rows.length, no: 0, chk: 0, ok: 0 }; st.rows.forEach((r) => { if (r.ms) cnt[r.ms === 'pay' || r.ms === 'dep' || r.ms === 'own' ? 'no' : r.ms]++; });
     const q = bankQ.trim().toLowerCase(), qn = q.replace(/[\s\u00a0]/g, '').replace(',', '.');
-    const hit = (r) => (!has1c || bankFilter === 'all' || r.ms === bankFilter || (bankFilter === 'no' && r.ms === 'pay')) && (!bankDir || r.dir === bankDir) && (!bankNote || r.notes.length > 0)
+    const hit = (r) => (!has1c || bankFilter === 'all' || r.ms === bankFilter || (bankFilter === 'no' && (r.ms === 'pay' || r.ms === 'dep' || r.ms === 'own'))) && (!bankDir || r.dir === bankDir) && (!bankNote || r.notes.length > 0)
       && (!q || [r.name, r.bin, r.purpose, r.n, r.knp, r.iik].some((x) => String(x || '').toLowerCase().includes(q)) || (qn && /^[\d.]+$/.test(qn) && String(r.sum).includes(qn)));
     const vis = st.rows.filter(hit), noted = st.rows.filter((r) => r.notes.length).length;
     const fl = el('div', 'sub'); fl.style.alignItems = 'center';
@@ -5450,7 +5453,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const k = el('td', 'k'), c = el('input'); c.type = 'checkbox'; c.checked = !!r.sel; c.disabled = r.ms === 'ok' || red.length > 0; c.title = r.ms === 'ok' ? 'Уже есть в 1С' : red.length ? red.join('; ') : 'Записать эту строку в 1С'; c.onchange = () => { r.sel = c.checked; selDraw(); }; k.append(c);
       if (r.ms !== 'ok') k.rowSpan = 2; tr.append(k);
       tr.append(el('td', 'd', bkD(r.date) + (r.time ? ' ' + r.time.slice(0, 5) : '')), el('td', 'd', r.n || ''), cp, el('td', 'n', r.dir === 'in' ? bkM(r.sum) : ''), el('td', 'n', r.dir === 'out' ? bkM(r.sum) : ''), el('td', 'd', r.knp || ''), el('td', 'p', r.purpose || ''));
-      if (has1c) { const s = el('td', 's'); s.append(el('span', 'tchip ' + (r.ms === 'ok' ? 'ok' : r.ms === 'chk' || r.ms === 'pay' ? 'warn' : 'bad'), r.ms === 'ok' ? 'уже в 1С' : r.ms === 'chk' ? 'проверить' : r.ms === 'pay' ? (r.m && r.m.unpaid ? 'не оплачена в 1С' : 'перенести в 1С') : 'нет в 1С'));
+      if (has1c) { const s = el('td', 's'); s.append(el('span', 'tchip ' + (r.ms === 'ok' ? 'ok' : r.ms === 'chk' || r.ms === 'pay' || r.ms === 'dep' ? 'warn' : 'bad'), r.ms === 'ok' ? 'уже в 1С' : r.ms === 'chk' ? 'проверить' : r.ms === 'dep' ? 'вознаграждение' : r.ms === 'own' ? 'нет в 1С — свой счёт' : r.ms === 'pay' ? (r.m && r.m.unpaid ? 'не оплачена в 1С' : 'перенести в 1С') : 'нет в 1С'));
         if (r.m) { const name = r.m.type + (r.m.number ? ' №' + r.m.number : ''), w = el('span', 'why'), a = r.m.ot ? onecLink('Документ.' + r.m.ot, r.m.key, name) : null; w.append(a || name);
           // к какому документу прикреплена оплата в 1С
           if (r.m.basis) { const b2 = r.m.basis_ot ? onecLink('Документ.' + r.m.basis_ot, r.m.basis_key, r.m.basis) : null; w.append(' · по ', b2 || r.m.basis); }
@@ -5459,6 +5462,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         tr.append(s); }
       body.append(tr);
       if (r.ms === 'ok') return;
+      if (r.ms === 'dep' || r.ms === 'own') { const t2 = el('tr', 'bk-sub'), d2 = el('td'); d2.colSpan = ncol; const mny = (v) => Number(v || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        d2.append(el('div', 'small', r.ms === 'dep'
+          ? 'Вознаграждение по депозиту за месяц — робот создаст в 1С два документа ' + bkD(r.date) + ' 23:59:59 по образцу прошлых месяцев: 1) ПП входящее по счёту депозита «Прочее поступление», Kaspi Bank, договор депозита, счёт 1151 — ' + mny(r.sum) + '; 2) корректировку долга «Списание задолженности», Кт 6110: строка 1151 — ' + mny(r.sum) + ', строка 3110 (удержанный КПН) — ' + mny(r.tax) + '. Доход всего ' + mny(r.gross) + ' (' + (r.cnt || 0) + ' начислений).'
+          : 'Перевод между своими счетами (основной счёт Kaspi Pay ↔ депозит): в 1С такого движения по депозиту не нашлось. Отдельно его не создаём — разнесите выписку по основному счёту, перевод создастся там, и здесь строка станет «уже в 1С».'));
+        t2.append(d2); body.append(t2); return; }
       if (r.ms === 'pay') { const t2 = el('tr', 'bk-sub'), d2 = el('td'); d2.colSpan = ncol;
         d2.append(el('div', 'small', 'Платёжка в 1С уже есть: №' + (r.m.number || '') + (r.m.date ? ' от ' + bkD(r.m.date) : '') + (r.m.unpaid ? ', без «Оплачено»' : '') + '. Новую робот не создаст — перенесёт эту на дату оплаты: дата документа и «Оплачено» — ' + bkD(r.date) + (r.time ? ' ' + r.time.slice(0, 5) : '') + ', номер по банку ' + (r.n || '—') + ' от ' + bkD(r.date) + (bankCfg.post ? ', и проведёт.' : '.')));
         { const nb = el('button', 'linkbtn small', 'Нет, это другой платёж — создать новую платёжку'); nb.type = 'button'; nb.onclick = () => { r.noPay = true; bankMatch(); bankDraw(); }; d2.append(nb); }
@@ -7763,7 +7771,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.11';
+  const APP_VER = '2026-12-02.12';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

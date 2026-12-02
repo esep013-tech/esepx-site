@@ -184,6 +184,73 @@ Deno.serve(async (req) => {
     if (a.status !== 200) return j({ ok: false, error: '1С: ' + (a.err || 'ошибка ' + a.status) });
     const acc = (a.js.value || []).find((x: any) => /Организации/.test(x.Owner_Type || '') && !x.DeletionMark);
     if (!acc) return j({ ok: false, code: 'no_acc', error: 'В 1С нет банковского счёта ' + account });
+    // ---- вознаграждение по депозиту за месяц (правило Жанны 02.12.2026, образец — ROOF Market, январь–апрель 2026) ----
+    // 1) ПП входящее по счёту депозита «Прочее поступление» на сумму, что пришла на депозит (Кт 1151, Kaspi Bank, договор депозита);
+    // 2) Корректировка долга «Списание задолженности», Кт 6110: строка 1151 — поступило, строка 3110 — удержанный КПН.
+    // Оба — последним днём месяца 23:59:59, по образцу прошлых таких документов фирмы; образца нет — не выдумываем, просим сделать первый раз вручную.
+    if (fill.dep_int) {
+      const tax = Math.round(Number(fill.tax || 0) * 100) / 100, PS = SETS.ppi.set, KS = 'Document_КорректировкаДолга', ZR = '00000000-0000-0000-0000-000000000000';
+      const dt = date + 'T23:59:59', day = "Date ge datetime'" + date + "T00:00:00' and Date le datetime'" + date + "T23:59:59'";
+      const robot = async () => { const u = await call(base, 'Catalog_Пользователи?$format=json&$select=Ref_Key,Description,DeletionMark&$filter=' + q("substringof('Робот', Description) eq true and DeletionMark eq false"));
+        return u.status === 200 ? ((u.js.value || []).find((x: any) => /^робот/i.test(String(x.Description || '').trim())) || (u.js.value || [])[0] || null) : null; };
+      // образец ПП: последний проведённый «вознаграждение по депозиту» по этому счёту, иначе по любому счёту фирмы
+      const tq = (extra: string) => PS + '?$format=json&$top=1&$orderby=' + q('Date desc') + '&$filter=' + q("Posted eq true and DeletionMark eq false and ВидОперации eq 'ПрочееПоступлениеБезналичныхДенежныхСредств' and substringof('вознагражд', Комментарий) eq true" + extra);
+      let t0 = await call(base, tq(" and СчетОрганизации_Key eq guid'" + acc.Ref_Key + "'"));
+      if (t0.status === 200 && !(t0.js.value || []).length) t0 = await call(base, tq(''));
+      if (t0.status !== 200) return j({ ok: false, error: '1С: ' + (t0.err || 'ошибка ' + t0.status) });
+      const tp = (t0.js.value || [])[0];
+      if (!tp) return j({ ok: false, code: 'no_tpl', error: 'В 1С ещё нет ни одного проведённого «ПП входящее» с комментарием «вознаграждение по депозиту». Сделайте первый месяц вручную (ПП входящее + корректировка долга), дальше робот будет по образцу' });
+      const made: string[] = []; let ppKey = '', ppNo = '', postErr = '';
+      // уже есть такое поступление (тот же счёт, день, сумма) — второй раз не создаём
+      const dd = await call(base, PS + '?$format=json&$select=Ref_Key,Number&$filter=' + q(day + " and DeletionMark eq false and СчетОрганизации_Key eq guid'" + acc.Ref_Key + "' and СуммаДокумента eq " + sum));
+      if (dd.status !== 200) return j({ ok: false, error: '1С: ' + (dd.err || 'ошибка ' + dd.status) });
+      if ((dd.js.value || []).length) { ppKey = dd.js.value[0].Ref_Key; ppNo = String(dd.js.value[0].Number).replace(/^0+/, ''); made.push('ПП входящее №' + ppNo + ' уже было — не дублирую'); }
+      const rb = await robot();
+      if (!ppKey) {
+        const cd: any = {};
+        for (const [k, v] of Object.entries(tp)) { if (k.includes('@') || ['Ref_Key', 'DataVersion', 'Number', 'Posted', 'DeletionMark'].includes(k)) continue; cd[k] = v; }
+        Object.assign(cd, { Date: dt, 'СуммаДокумента': sum, 'СчетОрганизации_Key': acc.Ref_Key, 'ДатаВыписки': dt, 'ДатаВходящегоДокумента': date + 'T00:00:00', 'НомерВходящегоДокумента': '', 'Оплачено': true, 'РучнаяКорректировка': false,
+          'Комментарий': 'вознаграждение по депозиту · ' + MADE });
+        const l0: any = { ...(((tp['РасшифровкаПлатежа'] || [])[0]) || {}) }; delete l0.Ref_Key; Object.keys(l0).forEach((k) => { if (k.includes('@')) delete l0[k]; });
+        Object.assign(l0, { LineNumber: '1', 'СуммаПлатежа': sum, 'СуммаВзаиморасчетов': 'СуммаВзаиморасчетов' in l0 ? l0['СуммаВзаиморасчетов'] && sum : sum });
+        cd['РасшифровкаПлатежа'] = [l0];
+        for (const k of ['ВозвратПенсионныхВзносов', 'ВозвратСоциальныхОтчислений', 'ВозвратЗаработнойПлаты', 'ВозвратЕдиногоПлатежа', 'ВозвратПрочихВыплат']) if (k in tp) cd[k] = [];
+        if (rb) { cd['Автор_Key'] = rb.Ref_Key; cd['Ответственный_Key'] = rb.Ref_Key; }
+        const w = await call(base, PS + '?$format=json', 'POST', cd);
+        if (w.status !== 201 && w.status !== 200) return j({ ok: false, code: 'write', error: '1С не приняла ПП входящее: ' + (w.err || 'ошибка ' + w.status) });
+        ppKey = w.js && w.js.Ref_Key; if (!ppKey) return j({ ok: false, code: 'write', error: '1С не вернула ссылку на ПП входящее' });
+        if (p.post) { const ps = await call(base, PS + "(guid'" + ppKey + "')/Post?PostingModeOperational=false", 'POST'); if (ps.status !== 200) postErr = 'ПП: ' + (ps.err || 'ошибка ' + ps.status); }
+        const g = await call(base, PS + "(guid'" + ppKey + "')?$format=json&$select=Number"); ppNo = String((g.js || {}).Number || '').replace(/^0+/, '');
+        made.push('ПП входящее №' + ppNo + ' — ' + sum.toLocaleString('ru-RU', { minimumFractionDigits: 2 }));
+      }
+      // корректировка долга: образец — последняя проведённая «Списание задолженности» по этому контрагенту (банку) с двумя строками
+      const cpK = guid(tp['Контрагент_Key']) || ZR, accPay = guid(tp['СчетУчетаРасчетовСКонтрагентомБУ_Key']) || '';
+      const kq = await call(base, KS + '?$format=json&$top=10&$orderby=' + q('Date desc') + '&$filter=' + q("Posted eq true and DeletionMark eq false and ВидОперации eq 'СписаниеЗадолженности' and КонтрагентДебитор_Key eq guid'" + cpK + "'"));
+      if (kq.status !== 200) return j({ ok: true, key: ppKey, ot: 'ПлатежноеПоручениеВходящее', type: 'ПП входящее (вознаграждение по депозиту)', number: ppNo, posted: !postErr, sum, made, korr_error: '1С: ' + (kq.err || 'ошибка ' + kq.status), post_error: postErr || undefined });
+      const kt = (kq.js.value || []).find((x: any) => (x['СуммыДолга'] || []).length >= 2 && (x['СуммыДолга'] || []).some((l: any) => l['СчетУчетаРасчетов_Key'] === accPay));
+      let korr = '';
+      if (!kt) return j({ ok: true, key: ppKey, ot: 'ПлатежноеПоручениеВходящее', type: 'ПП входящее (вознаграждение по депозиту)', number: ppNo, posted: !postErr, sum, made, korr_error: 'нет образца корректировки долга (списание задолженности по банку, строки 1151 и 3110) — сделайте её вручную, дальше робот по образцу', post_error: postErr || undefined });
+      const kd0 = await call(base, KS + '?$format=json&$select=Ref_Key,Number&$filter=' + q(day + " and DeletionMark eq false and ВидОперации eq 'СписаниеЗадолженности' and КонтрагентДебитор_Key eq guid'" + cpK + "'"));
+      if (kd0.status === 200 && (kd0.js.value || []).length) { korr = String(kd0.js.value[0].Number).replace(/^0+/, ''); made.push('корректировка долга №' + korr + ' уже была — не дублирую'); }
+      else {
+        const kd: any = {};
+        for (const [k, v] of Object.entries(kt)) { if (k.includes('@') || ['Ref_Key', 'DataVersion', 'Number', 'Posted', 'DeletionMark'].includes(k)) continue; kd[k] = v; }
+        const lines = (kt['СуммыДолга'] || []).map((l: any) => { const x: any = { ...l }; delete x.Ref_Key; Object.keys(x).forEach((k) => { if (k.includes('@')) delete x[k]; }); return x; });
+        const lp = lines.find((l: any) => l['СчетУчетаРасчетов_Key'] === accPay), lt = lines.find((l: any) => l !== lp);
+        const setS = (l: any, v: number) => { l['Сумма'] = v; l['СуммаВзаиморасчетов'] = v; if ('СуммаНУ' in l) l['СуммаНУ'] = v; };
+        setS(lp, sum); setS(lt, tax); lp.LineNumber = '1'; lt.LineNumber = '2';
+        Object.assign(kd, { Date: dt, 'СуммыДолга': tax > 0 ? [lp, lt] : [lp], 'РучнаяКорректировка': false, 'Комментарий': 'вознаграждение по депозиту · ' + MADE });
+        if (rb) { kd['Автор_Key'] = rb.Ref_Key; kd['Ответственный_Key'] = rb.Ref_Key; }
+        const w = await call(base, KS + '?$format=json', 'POST', kd);
+        if (w.status !== 201 && w.status !== 200) return j({ ok: true, key: ppKey, ot: 'ПлатежноеПоручениеВходящее', type: 'ПП входящее (вознаграждение по депозиту)', number: ppNo, posted: !postErr, sum, made, korr_error: '1С не приняла корректировку долга: ' + (w.err || 'ошибка ' + w.status), post_error: postErr || undefined });
+        const kk = w.js && w.js.Ref_Key;
+        if (kk && p.post) { const ps = await call(base, KS + "(guid'" + kk + "')/Post?PostingModeOperational=false", 'POST'); if (ps.status !== 200) postErr = (postErr ? postErr + '; ' : '') + 'корректировка: ' + (ps.err || 'ошибка ' + ps.status); }
+        const g = kk ? await call(base, KS + "(guid'" + kk + "')?$format=json&$select=Number") : null; korr = String(((g && g.js) || {}).Number || '').replace(/^0+/, '');
+        const money = (v: number) => v.toLocaleString('ru-RU', { minimumFractionDigits: 2 });
+        made.push('корректировка долга №' + korr + ': 1151 — ' + money(sum) + (tax > 0 ? ', КПН 3110 — ' + money(tax) : '') + ', доход 6110 — ' + money(Math.round((sum + tax) * 100) / 100));
+      }
+      return j({ ok: true, key: ppKey, ot: 'ПлатежноеПоручениеВходящее', type: 'ПП входящее + корректировка долга (вознаграждение по депозиту)', number: ppNo, posted: !postErr, sum, made, korr: korr || undefined, post_error: postErr || undefined, cp: '', cp_key: '', template: String(tp.Number || '').replace(/^0+/, '') });
+    }
     // готовая неоплаченная исходящая платёжка (создана роботом «Счета от поставщиков» без «Оплачено»): новую не создаём —
     // отмечаем «Оплачено», дата и время оплаты, номер и дата по банку — из выписки (решение Жанны 30.11.2026)
     if (guid(fill.pay_key)) {

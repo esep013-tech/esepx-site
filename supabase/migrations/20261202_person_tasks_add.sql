@@ -1,6 +1,6 @@
 -- 02.12.2026 (решение Жанны): новый человек фирмы — в задачи по этой фирме (галочка в приглашении, кнопка у человека).
 -- Какие задачи: открытые, где есть эта фирма, — повторяющиеся или на несколько фирм; задачи роботов («Роботы ДД.ММ»)
--- и личные задачи администратора по одной фирме (например, «Подключить Kaspi-скрипт») — не трогаем; ДтКт за месяц — да.
+-- и личные задачи администратора по одной фирме (например, «Подключить Kaspi-скрипт») — не трогаем.
 -- Человек добавляется соисполнителем (co_ids): в общей задаче он видит только свои фирмы; повторы переносят co_ids сами.
 alter table public.company_invites add column if not exists add_tasks boolean not null default true;
 
@@ -12,7 +12,7 @@ begin
     select ut.id, ut.title from public.user_tasks ut
      where ut.status <> 'done'
        and exists (select 1 from public.user_task_firms f where f.task_id = ut.id and f.company_id = p_company)
-       and (ut.auto_key is null or ut.auto_key like 'robot:dtkt:%')
+       and ut.auto_key is null   -- задачи роботов (в т.ч. «Расчёты с контрагентами за месяц») — нет (решение Жанны 02.12.2026)
        and (ut.repeat_kind is not null or (select count(*) from public.user_task_firms f where f.task_id = ut.id) > 1)
        and ut.assignee_id <> p_user and not (p_user = any(coalesce(ut.co_ids, '{}')))),
   u as (update public.user_tasks ut set co_ids = array_append(coalesce(ut.co_ids, '{}'), p_user), updated_at = now() from t where ut.id = t.id returning t.title)

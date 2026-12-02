@@ -1660,6 +1660,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <label class="f" title="Необязательно: до какого часа крайний срок">Крайний срок — до<input type="time" id="tk-dl-time"></label>
       <label class="f">Повтор<select id="tk-rep"><option value="">Не повторять</option><option value="day:1">Каждый рабочий день</option><option value="week:1">Каждую неделю</option><option value="month:1">Каждый месяц</option><option value="month:3">Каждый квартал</option><option value="month:6">Раз в полгода</option><option value="month:12">Раз в год</option></select></label>
       <label class="f" id="tk-who-wrap">Исполнитель<select id="tk-who"></select></label>
+      <div class="f" id="tk-co-wrap" hidden><span>Соисполнители (общая задача) — снимите галочку, чтобы убрать человека из задачи</span><div id="tk-co" class="row" style="gap:6px 14px;flex-wrap:wrap"></div></div>
     </div>
     <div class="small muted" id="tk-rep-hint" hidden></div>
     <div class="msg tip" id="tk-memo" hidden></div>
@@ -7785,7 +7786,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.16';
+  const APP_VER = '2026-12-02.17';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9582,6 +9583,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('tk-title').value = t ? t.title : ''; $('tk-body').value = t ? t.body || '' : ''; $('tk-due').value = t ? t.due0 || '' : ''; $('tk-dl').value = t ? t.deadline || '' : ''; $('tk-dl-time').value = t ? t.deadline_time || '' : ''; $('tk-time').value = t ? t.due_time || '' : ''; $('tk-time-t').dataset.manual = t && t.due_time ? '1' : ''; $('tk-due-t').dataset.manual = ''; $('tk-plan').value = t && t.plan ? String(t.plan) : ''; if (t && t.plan && $('tk-plan').selectedIndex < 0) { const o = el('option', null, tkMin(Number(t.plan))); o.value = String(t.plan); $('tk-plan').append(o); $('tk-plan').value = String(t.plan); }
     sel.value = t ? t.assignee_id : user.id; if (!sel.value) sel.value = user.id;
     $('tk-who-wrap').hidden = !t; $('tk-whos-wrap').hidden = !!t || !tkPeople.length;
+    // соисполнители общей задачи: видит и меняет постановщик (02.12.2026)
+    { const cw = $('tk-co'), co = (t && t.created_by === user.id && t.co_ids) || []; cw.replaceChildren(); $('tk-co-wrap').hidden = !co.length; cw._init = co.slice();
+      co.forEach((id) => { const p = tkPeople.find((x) => x.id === id), l = el('label', 'small'), c = el('input'); c.type = 'checkbox'; c.value = id; c.checked = true; l.style.cssText = 'display:flex;gap:6px;align-items:center'; l.append(c, el('span', null, id === user.id ? 'Я' : (p ? p.name : 'соисполнитель'))); cw.append(l); }); }
     { const wb = $('tk-whos'); wb.replaceChildren();
       [{ id: user.id, name: 'Я' }, ...tkPeople].forEach((p) => { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.value = p.id; c.checked = p.id === user.id; c.onchange = () => tkFirmsDraw(); l.append(c, el('span', null, p.name)); wb.append(l); }); }
     $('tk-review').checked = t ? !!t.need_review : true; $('tk-fq').value = '';
@@ -9739,6 +9743,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       { const rg = $('tk-reg').value.trim(); if (rg || (tkEdit && tkEdit.reg)) { const { error: e7 } = await sb.rpc('task_set_reg', { p_task: tid || (tkEdit && tkEdit.id), p_reg: rg }); if (e7) errs.push('Регламент: ' + (e7.message || errText(e7))); } }
       if (tkOpts || (tkEdit && tkEdit.opts)) { const { error: e6 } = await sb.rpc('task_set_opts', { p_task: tid || (tkEdit && tkEdit.id), p_opts: tkOpts || {} }); if (e6) errs.push('Правила задачи: ' + (e6.message || errText(e6))); }
       if (shared && tid) { const { error: e5 } = await sb.rpc('task_set_co', { p_task: tid, p_co: coIds }); if (e5) errs.push('Соисполнители: ' + (e5.message || errText(e5))); }
+      if (tkEdit && !$('tk-co-wrap').hidden) { const keep = [...document.querySelectorAll('#tk-co input:checked')].map((c) => c.value), init = $('tk-co')._init || [];
+        if (keep.length !== init.length) { const { error: e5 } = await sb.rpc('task_set_co', { p_task: tkEdit.id, p_co: keep }); if (e5) errs.push('Соисполнители: ' + (e5.message || errText(e5))); } }
       // чек-лист и подпункты по фирмам — отдельным вызовом, отметки совпадающих пунктов сохраняются
       const lines = (v) => v.split('\n').map((x) => x.trim()).filter(Boolean);
       const cl = lines($('tk-cl').value), sv = $('tk-subs').value, subs = lines(sv);

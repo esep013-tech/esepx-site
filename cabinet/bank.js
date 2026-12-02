@@ -274,7 +274,7 @@
       const v = items.filter((i) => i.p === t.p && i.y > t.y + 20 && i.y < t.y + 60 && /^\d[\d\s]*,\d{2}$/.test(i.s.trim())).sort((a, b) => a.x - b.x).map((i) => num(i.s));
       return v.length >= 3 ? { gross: v[0], tax: v[1], net: v[2] } : null; })();
     const st = { format: 'pdf', formatName: 'PDF (депозит)', bank: 'Kaspi Bank', account: accIt ? accIt.s.trim().toUpperCase() : '', ownerBin: sprBin, ownerName: owner ? clean(owner.s) : '',
-      contract: after(items, /^Номер договора:/i), deposit: true, from: per ? iso(per[1]) : '', to: per ? iso(per[2]) : '', opening: null, closing: null, totalIn: null, totalOut: null, days: [], rows: [], has: { knp: false, iik: false } };
+      contract: after(items, /^Номер договора:/i), opened: iso(after(items, /^Дата открытия:/i)), deposit: true, from: per ? iso(per[1]) : '', to: per ? iso(per[2]) : '', opening: null, closing: null, totalIn: null, totalOut: null, days: [], rows: [], has: { knp: false, iik: false } };
     // краткое содержание: «На Депозите 01.11.26» — на начало, последняя такая строка — на конец; обороты по видам
     const sumOf = (re) => { const l = items.find((i) => re.test(i.s.trim())); if (!l) return null; const a = sameLine(items, re).find((i) => /₸/.test(i.s)); return a ? num(a.s) : null; };
     const lbl = items.filter((i) => /^На Депозите \d{2}\.\d{2}\.\d{2}$/.test(i.s.trim()));
@@ -308,7 +308,7 @@
     const MON = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
     Object.keys(mon).sort().forEach((k) => { const m = mon[k], y = +k.slice(0, 4), mo = +k.slice(5, 7), end = k + '-' + String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0');
       st.rows.push({ n: '', date: end, time: '23:59:59', dir: 'in', sum: m.sum, name: 'АО «Kaspi Bank» — вознаграждение по депозиту', bin: '', iik: '', bik: '', knp: '', kbk: '', kbe: '',
-        purpose: 'Вознаграждение по депозиту за ' + MON[mo - 1] + ' ' + y + ' (' + m.n + ' начислений за вычетом налога), удержан КПН ' + fmtMoney(m.tax), ref: '', kind: 'dep_int', tax: m.tax, gross: r2(m.sum + m.tax), cnt: m.n, contract: st.contract }); });
+        purpose: 'Вознаграждение по депозиту за ' + MON[mo - 1] + ' ' + y + ' (' + m.n + ' начислений за вычетом налога), удержан КПН ' + fmtMoney(m.tax), ref: '', kind: 'dep_int', tax: m.tax, gross: r2(m.sum + m.tax), cnt: m.n, contract: st.contract, opened: st.opened }); });
     // сверка со справкой банка: начислено / удержано / выплачено за период должны совпасть с суммой строк выписки
     if (sprRow) { const all = Object.values(mon), net = r2(all.reduce((a, m) => a + m.sum, 0)), tax = r2(all.reduce((a, m) => a + m.tax, 0));
       st.cert = sprRow;

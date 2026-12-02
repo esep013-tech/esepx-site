@@ -6136,6 +6136,26 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   };
   // журнал отсутствующих оригиналов: блоки — контрагенты, банки, документы с ЭАВР (ЭАВР руководителю не показываем)
   const MD_BLK = { '': 'Контрагенты', bank: 'Банки', eavr: 'Документы с ЭАВР' };
+  // как настроить 1С под журнал оригиналов — одна инструкция для карточки робота, задачи и помощника
+  const MD_HOWTO = {
+    esep: ['Разработка ЕСЕП — настройка базы 1С (один раз):',
+      '1. Администрирование → Общие настройки → «Дополнительные реквизиты и сведения» — включить флажок.',
+      '2. Там же ссылка «Дополнительные сведения» → слева «Реализации ТМЗ и услуг» → «Создать»: наименование «Оригинал накладной», тип значения «Булево» → «Записать и закрыть». Ещё одно: «Оригинал доверенности», «Булево».',
+      '3. Слева «Поступления ТМЗ и услуг» → «Создать»: «Оригинал накладной», «Булево».',
+      '   Название может быть своим, но со словом «Оригинал»; у доверенности — со словом «дов» (например «Оригинал дов-сти/без дов-сти»).',
+      '4. Открыть данные для кабинета: Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» → «Состав» — регистр сведений «Дополнительные сведения», справочник «Наборы дополнительных реквизитов и сведений», план видов характеристик «Дополнительные реквизиты и сведения», документы «Реализация ТМЗ и услуг», «Поступление ТМЗ и услуг», «Электронный акт выполненных работ», справочник «Контрагенты» → «Сохранить и закрыть». Проверить: Управление → «Доступ к 1С».',
+      'Как отмечать: в документе — «Дополнительные сведения» (кнопка в шапке или «Ещё») → «Да», когда оригинал на руках. Не отмечено «Да» — оригинала нет. Доверенность проверяется, только если в реализации заполнены номер или дата доверенности.'],
+    '1c': ['Учёт оригиналов 1С — настройка базы 1С (один раз):',
+      '1. Включить учёт оригиналов первичных документов: Администрирование → Общие настройки (раздел про документы) → флажок «Учет оригиналов первичных документов». В списках документов появится колонка с состоянием оригинала.',
+      '2. Открыть данные для кабинета: Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» → «Состав» — найти по слову «оригинал» и отметить все три (константа «Использовать учет оригиналов первичных документов», справочник и регистр сведений «Состояния оригиналов первичных документов»), а также документы «Реализация ТМЗ и услуг», «Поступление ТМЗ и услуг», «Электронный акт выполненных работ», справочник «Контрагенты» → «Сохранить и закрыть». Проверить: Управление → «Доступ к 1С».',
+      'Как отмечать: в списке документов — значок в колонке состояния → «Оригинал получен». Всё остальное («Форма напечатана», «Оригиналы не все», пусто) — оригинала нет.',
+      'Если раньше состояния не вели — поставьте «Документы с» на дату, с которой начали отмечать, иначе в журнал попадут все документы.'],
+  };
+  function mdHowto(mode) {
+    const d = el('details', 'small'); const sm = el('summary', null, 'ℹ Как настроить 1С для этого принципа'); d.append(sm);
+    (MD_HOWTO[mode === '1c' ? '1c' : 'esep']).forEach((t, i) => { const p = el('div', i ? null : 'muted', t); p.style.margin = '4px 0'; d.append(p); });
+    return d;
+  }
   function mdSpec(mode, blk) {
     const esep = mode !== '1c';
     return {
@@ -6457,7 +6477,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 
   async function renderFeed() {
     const tk = ($('feed')._q = ($('feed')._q || 0) + 1);
-    let q = sb.from('events').select('*, robots(name)').eq('company_id', currentFirm.id).order('created_at', { ascending: false }).limit(100);
+    let q = sb.from('events').select('*, robots(name,code)').eq('company_id', currentFirm.id).order('created_at', { ascending: false }).limit(100);
     if (feedFilter !== 'all') q = q.eq('status', feedFilter);
     const per = $('feed-period').value;
     if (per && feedFilter !== 'new') q = q.gte('created_at', new Date(Date.now() - per * 864e5).toISOString());
@@ -6492,7 +6512,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (isDebts || (ev.details && ['stat_reports', 'ls_balances', 'kn_check', 'invoices', 'poa', 'missing_docs'].includes(ev.details.kind) && ev.robot_id)) {
         // отчёт живёт в карточке робота: из сообщения переходим туда (и сообщение считается просмотренным)
         const go = el('button', 'btn small', ev.superseded_at ? 'Открыть свежий отчёт в роботе →' : 'Открыть отчёт в роботе →'); go.type = 'button'; go.style.justifySelf = 'start';
-        go.onclick = () => { robotsOpen.add(ev.robot_id); sb.rpc('mark_events_seen', { p_company: currentFirm.id, p_robot: ev.robot_id }).then(() => updateBadges()); location.hash = '#f-' + currentFirm.id; };
+        // сразу на страницу робота (#f-<id>/rb/<код>); сообщение — просмотрено
+        go.onclick = () => { robotsOpen.add(ev.robot_id); sb.rpc('mark_events_seen', { p_company: currentFirm.id, p_robot: ev.robot_id }).then(() => { updateBadges(); refreshFirmFeedBadge(); }); location.hash = '#f-' + currentFirm.id + (ev.robots && ev.robots.code ? '/rb/' + ev.robots.code : ''); };
         c.append(go);
       }
       if (ev.id === focusEvent) { focusEvent = null; setTimeout(() => c.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120); }
@@ -6969,10 +6990,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
                 const { error } = await sb.rpc('set_robot_setting', { p_company: firmId, p_robot: rb.id, p_key: 'mode', p_value: ms.value });
                 if (error) { msg($(MSG), error.message || errText(error), 'err'); ms.value = (i.settings && i.settings.mode) || 'esep'; return; }
                 i.settings = { ...(i.settings || {}), mode: ms.value };
+                // другому принципу нужны другие объекты 1С — проверяем доступ (нет — администратору задача с чек-листом)
+                sb.functions.invoke('onec-need', { body: { action: 'robots', company_id: firmId, codes: ['missing_docs'] } }).catch(() => null);
                 msg($(MSG), ms.value === '1c' ? 'Запомнила: принцип 1С — оригинал есть, если у документа состояние «Оригинал получен» (в 1С должен быть включён учёт оригиналов). Нажмите «Проверить сейчас».'
                   : 'Запомнила: разработка ЕСЕП — доп. сведения «Оригинал…» документа и доверенности. Нажмите «Проверить сейчас».', 'ok');
               });
               rr.append(ms);
+              let hw = mdHowto(ms.value); ms.addEventListener('change', () => { const n2 = mdHowto(ms.value); hw.replaceWith(n2); hw = n2; });
+              setTimeout(() => { if (rr.parentNode) rr.after(hw); }, 0);
             }
             rr.append(go);
           } else if (srv && rb.code === 'counterparty_debts') { dt.value = lastDayPrevMonth(); rr.append(el('span', 'small muted', 'Долги на дату'), dt, go); }
@@ -7681,7 +7706,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.1';
+  const APP_VER = '2026-12-02.2';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -267,8 +267,13 @@
     const hdr = items.find((i) => /^По Депозиту за период/i.test(i.s.trim()));
     const per = hdr ? /с\s+(\d{2}\.\d{2}\.\d{2,4})\s+по\s+(\d{2}\.\d{2}\.\d{2,4})/i.exec(hdr.s) : null;
     const accIt = items.find((i) => /^KZ[0-9A-Z]{18}$/i.test(i.s.trim()));
-    const owner = items.find((i) => i.p === 1 && /^(ТОО|ИП|АО|КХ|ПК)\s/.test(i.s.trim()));
-    const st = { format: 'pdf', formatName: 'PDF (депозит)', bank: 'Kaspi Bank', account: accIt ? accIt.s.trim().toUpperCase() : '', ownerBin: '', ownerName: owner ? clean(owner.s) : '',
+    const owner = items.find((i) => hdr && i.p === hdr.p && /^(ТОО|ИП|АО|КХ|ПК)\s+["«]/.test(i.s.trim()) && i.s.trim().length < 90);
+    // справка о вознаграждении (Kaspi кладёт её первой страницей): БИН вкладчика и итоги «начислено / удержано / выплачено» — для сверки
+    const spr = items.find((i) => /ИИН\/БИН\s+\d{12}/.test(i.s)), sprBin = spr ? (/ИИН\/БИН\s+(\d{12})/.exec(spr.s) || [])[1] || '' : '';
+    const sprRow = (() => { const t = items.find((i) => /^Начислено$/i.test(i.s.trim())); if (!t) return null;
+      const v = items.filter((i) => i.p === t.p && i.y > t.y + 20 && i.y < t.y + 60 && /^\d[\d\s]*,\d{2}$/.test(i.s.trim())).sort((a, b) => a.x - b.x).map((i) => num(i.s));
+      return v.length >= 3 ? { gross: v[0], tax: v[1], net: v[2] } : null; })();
+    const st = { format: 'pdf', formatName: 'PDF (депозит)', bank: 'Kaspi Bank', account: accIt ? accIt.s.trim().toUpperCase() : '', ownerBin: sprBin, ownerName: owner ? clean(owner.s) : '',
       contract: after(items, /^Номер договора:/i), deposit: true, from: per ? iso(per[1]) : '', to: per ? iso(per[2]) : '', opening: null, closing: null, totalIn: null, totalOut: null, days: [], rows: [], has: { knp: false, iik: false } };
     // краткое содержание: «На Депозите 01.11.26» — на начало, последняя такая строка — на конец; обороты по видам
     const sumOf = (re) => { const l = items.find((i) => re.test(i.s.trim())); if (!l) return null; const a = sameLine(items, re).find((i) => /₸/.test(i.s)); return a ? num(a.s) : null; };
@@ -304,6 +309,10 @@
     Object.keys(mon).sort().forEach((k) => { const m = mon[k], y = +k.slice(0, 4), mo = +k.slice(5, 7), end = k + '-' + String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0');
       st.rows.push({ n: '', date: end, time: '23:59:59', dir: 'in', sum: m.sum, name: 'АО «Kaspi Bank» — вознаграждение по депозиту', bin: '', iik: '', bik: '', knp: '', kbk: '', kbe: '',
         purpose: 'Вознаграждение по депозиту за ' + MON[mo - 1] + ' ' + y + ' (' + m.n + ' начислений за вычетом налога), удержан КПН ' + fmtMoney(m.tax), ref: '', kind: 'dep_int', tax: m.tax, gross: r2(m.sum + m.tax), cnt: m.n, contract: st.contract }); });
+    // сверка со справкой банка: начислено / удержано / выплачено за период должны совпасть с суммой строк выписки
+    if (sprRow) { const all = Object.values(mon), net = r2(all.reduce((a, m) => a + m.sum, 0)), tax = r2(all.reduce((a, m) => a + m.tax, 0));
+      st.cert = sprRow;
+      if (Math.abs(net - sprRow.net) > 0.005 || Math.abs(tax - sprRow.tax) > 0.005) st.certWarn = 'Справка банка: выплачено ' + fmtMoney(sprRow.net) + ', удержано ' + fmtMoney(sprRow.tax) + ', а по строкам выписки ' + fmtMoney(net) + ' и ' + fmtMoney(tax) + '.'; }
     return st;
   }
 
@@ -350,6 +359,7 @@
     if (rows.length && !rows.some((r) => r.iik)) miss.push('счёта контрагента');
     // формат 1С не всегда подробнее: у Kaspi время есть в Excel и PDF, а в txt его нет; у Народного банка счёта контрагента нет ни в одном формате —
     // поэтому общий совет «грузите 1С» убран, пишем только, чего не хватает в этом файле (решение Жанны 01.12.2026)
+    if (st.certWarn) w.push({ level: 'red', text: st.certWarn }); else if (st.cert) w.push({ level: 'info', text: 'Справка банка о вознаграждении сходится с выпиской: начислено ' + fmtMoney(st.cert.gross) + ', удержано ' + fmtMoney(st.cert.tax) + ', выплачено ' + fmtMoney(st.cert.net) + '.' });
     if (miss.length && !st.deposit) w.push({ level: 'info', text: 'В этой выписке нет ' + miss.join(' и ') + '.' + ' Такие строки робот разбирает по контрагенту и тексту назначения, а где не уверен — оставит решение вам.' });
     st.warns = w; return st;
   }

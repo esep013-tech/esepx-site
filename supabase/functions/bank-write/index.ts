@@ -202,9 +202,13 @@ Deno.serve(async (req) => {
       if (!tp) return j({ ok: false, code: 'no_tpl', error: 'В 1С ещё нет ни одного проведённого «ПП входящее» с комментарием «вознаграждение по депозиту». Сделайте первый месяц вручную (ПП входящее + корректировка долга), дальше робот будет по образцу' });
       const made: string[] = []; let ppKey = '', ppNo = '', postErr = '';
       // уже есть такое поступление (тот же счёт, день, сумма) — второй раз не создаём
-      const dd = await call(base, PS + '?$format=json&$select=Ref_Key,Number&$filter=' + q(day + " and DeletionMark eq false and СчетОрганизации_Key eq guid'" + acc.Ref_Key + "' and СуммаДокумента eq " + sum));
+      // любое поступление по депозиту этим днём: та же сумма — уже есть; другая — в 1С за месяц уже что-то записано, расходится с выпиской — не дублируем, говорим
+      const money0 = (v: number) => Number(v || 0).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const dd = await call(base, PS + '?$format=json&$select=Ref_Key,Number,СуммаДокумента&$filter=' + q(day + " and DeletionMark eq false and СчетОрганизации_Key eq guid'" + acc.Ref_Key + "'"));
       if (dd.status !== 200) return j({ ok: false, error: '1С: ' + (dd.err || 'ошибка ' + dd.status) });
-      if ((dd.js.value || []).length) { ppKey = dd.js.value[0].Ref_Key; ppNo = String(dd.js.value[0].Number).replace(/^0+/, ''); made.push('ПП входящее №' + ppNo + ' уже было — не дублирую'); }
+      const same = (dd.js.value || []).find((x: any) => Math.abs(Number(x['СуммаДокумента'] || 0) - sum) < 0.005), other = (dd.js.value || [])[0];
+      if (same) { ppKey = same.Ref_Key; ppNo = String(same.Number).replace(/^0+/, ''); made.push('ПП входящее №' + ppNo + ' уже было — не дублирую'); }
+      else if (other) return j({ ok: false, code: 'bad', error: 'В 1С за ' + date.split('-').reverse().join('.') + ' по депозиту уже есть ПП входящее №' + String(other.Number).replace(/^0+/, '') + ' на ' + money0(other['СуммаДокумента']) + ', а по выписке вознаграждение ' + money0(sum) + '. Второй документ не создаю — исправьте сумму в 1С (и корректировку долга: 1151 — ' + money0(sum) + ', 3110 — ' + money0(tax) + ')' });
       const rb = await robot();
       if (!ppKey) {
         const cd: any = {};
@@ -231,7 +235,7 @@ Deno.serve(async (req) => {
       let korr = '';
       if (!kt) return j({ ok: true, key: ppKey, ot: 'ПлатежноеПоручениеВходящее', type: 'ПП входящее (вознаграждение по депозиту)', number: ppNo, posted: !postErr, sum, made, korr_error: 'нет образца корректировки долга (списание задолженности по банку, строки 1151 и 3110) — сделайте её вручную, дальше робот по образцу', post_error: postErr || undefined });
       const kd0 = await call(base, KS + '?$format=json&$select=Ref_Key,Number&$filter=' + q(day + " and DeletionMark eq false and ВидОперации eq 'СписаниеЗадолженности' and КонтрагентДебитор_Key eq guid'" + cpK + "'"));
-      if (kd0.status === 200 && (kd0.js.value || []).length) { korr = String(kd0.js.value[0].Number).replace(/^0+/, ''); made.push('корректировка долга №' + korr + ' уже была — не дублирую'); }
+      if (kd0.status === 200 && (kd0.js.value || []).length) { korr = String(kd0.js.value[0].Number).replace(/^0+/, ''); made.push('корректировка долга №' + korr + ' уже была — не дублирую, проверьте суммы: 1151 — ' + money0(sum) + ', 3110 — ' + money0(tax)); }
       else {
         const kd: any = {};
         for (const [k, v] of Object.entries(kt)) { if (k.includes('@') || ['Ref_Key', 'DataVersion', 'Number', 'Posted', 'DeletionMark'].includes(k)) continue; kd[k] = v; }

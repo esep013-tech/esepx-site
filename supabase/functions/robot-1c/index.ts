@@ -138,15 +138,19 @@ async function payHints(base: string, items: any[]) {
 
 // ---------- Подсказки к неотгруженным счетам: реализации после даты счёта ----------
 // 1) номер счёта в комментарии реализации; 2) тот же контрагент и та же сумма; 3) тот же контрагент частями. Одна реализация — к одному счёту.
+// Реализация, у которой основание — другой счёт на оплату, в подсказки не идёт: она уже закрывает свой счёт.
 async function shipHints(base: string, items: any[]) {
   const open = items.filter((x) => x.ship !== 'Отгружен' && x.date);
   if (!open.length) return;
   const from = open.reduce((m, x) => (x.date < m ? x.date : m), open[0].date) + 'T00:00:00';
-  const rs = await odata(base, 'Document_РеализацияТоваровУслуг?$format=json&$select=Ref_Key,Number,Date,СуммаДокумента,Контрагент_Key,Комментарий&$filter='
+  const rs = await odata(base, 'Document_РеализацияТоваровУслуг?$format=json&$select=Ref_Key,Number,Date,СуммаДокумента,Контрагент_Key,Комментарий,ДокументОснование,ДокументОснование_Type&$filter='
     + encodeURIComponent("Posted eq true and Date ge datetime'" + from + "'"));
   const docs = rs.map((r: any) => ({ no: String(r.Number || '').replace(/^0+/, ''), date: String(r.Date).slice(0, 10), sum: Number(r['СуммаДокумента'] || 0), ck: String(r['Контрагент_Key'] || ''),
-    text: String(r['Комментарий'] || '').toLowerCase(), used: false })).sort((a: any, b: any) => a.date.localeCompare(b.date));
-  const after = (x: any) => docs.filter((d: any) => !d.used && d.date >= x.date && d.sum > 0);
+    text: String(r['Комментарий'] || '').toLowerCase(), used: false,
+    // реализация уже оформлена по счёту (основание — счёт на оплату): к другим счетам её не подсказываем (решение Жанны 02.12.2026)
+    inv: /СчетНаОплату/.test(String(r['ДокументОснование_Type'] || '')) && r['ДокументОснование'] && !isEmptyKey(String(r['ДокументОснование'])) ? String(r['ДокументОснование']) : '' }))
+    .sort((a: any, b: any) => a.date.localeCompare(b.date));
+  const after = (x: any) => docs.filter((d: any) => !d.used && d.date >= x.date && d.sum > 0 && (!d.inv || d.inv === x.key));
   const ref = (d: any) => 'Реализация № ' + d.no + ' от ' + dm(d.date) + ' — ' + money2(d.sum);
   for (const x of open) {
     const n = normNo(x.number); if (!n) continue;

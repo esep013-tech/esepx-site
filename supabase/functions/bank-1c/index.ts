@@ -105,8 +105,9 @@ Deno.serve(async (req) => {
       (cl || []).forEach((c: any) => { const d = String(c.Description || '').trim().toUpperCase(); cur[c.Ref_Key] = /^[A-Z]{3}$/.test(d) ? d : ({ '398': 'KZT', '840': 'USD', '978': 'EUR', '643': 'RUB', '156': 'CNY' } as any)[String(c.Code || '').trim()] || d; });
       const list = L.filter((x: any) => !x.DeletionMark && /^KZ[0-9A-Z]{18}$/i.test(String(x['НомерСчета'] || '').replace(/\s/g, ''))).map((x: any) => {
         const iik = String(x['НомерСчета']).replace(/\s/g, '').toUpperCase(), cd = String(x['ДатаЗакрытия'] || '').slice(0, 10);
-        const bank = String(x.Description || '').replace(/^\s*KZ[0-9A-Z]{18}\s*(в\s+)?/i, '').replace(/[«»"]/g, '').trim().slice(0, 80);
-        return { iik, bank, cur: cur[x['ВалютаДенежныхСредств_Key']] || 'KZT', closed: cd && cd > '0001-01-01' ? cd : '' }; });
+        const raw = String(x.Description || ''), shut = /закрыт/i.test(raw); // «закрыт» в названии счёта в 1С — тоже закрытый счёт (02.12.2026)
+        const bank = raw.replace(/^\s*KZ[0-9A-Z]{18}\s*(в\s+)?/i, '').replace(/\s*\(?\s*закрыт\S*\s*\)?/ig, ' ').replace(/[«»"]/g, '').trim().slice(0, 80);
+        return { iik, bank, cur: cur[x['ВалютаДенежныхСредств_Key']] || 'KZT', closed: cd && cd > '0001-01-01' ? cd : shut ? new Date().toISOString().slice(0, 10) : '' }; });
       const sbW = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
       await sbW.from('companies').update({ onec_banks: list, onec_banks_at: new Date().toISOString() }).eq('id', id);
       return j({ ok: true, accounts: list });

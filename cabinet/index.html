@@ -7747,7 +7747,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.6';
+  const APP_VER = '2026-12-02.7';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9101,11 +9101,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function tkHideBar(x) {
     const boxes = [...x.querySelectorAll('.tk-firms')]; if (!boxes.length) return;
     const done = boxes.flatMap((b) => [...b.querySelectorAll('label.on')]), n = done.length; if (!n) return;
-    const hide = !!prefGet('tkHideDone', false);
+    const hide = prefGet('tkHideDone2', true); // 02.12.2026: отмеченные скрываются сами
     if (hide) done.forEach((l) => { l.hidden = true; const nx = l.nextElementSibling; if (nx && nx.classList.contains('tk-cm-w')) nx.hidden = true; const ce = l.parentElement; if (ce && ce.classList.contains('tk-fi') && ce.firstElementChild === l) ce.hidden = true; });
     const b = el('button', 'tk-hide', hide ? 'Показать отмеченные · ' + n : 'Скрыть отмеченные · ' + n); b.type = 'button'; b.setAttribute('aria-pressed', hide ? 'true' : 'false');
     b.title = hide ? 'Отмеченные пункты скрыты. Покажите их, если нужно снять галочку' : 'Оставить в списке только несделанные пункты';
-    b.onclick = () => { prefSet('tkHideDone', !hide); tasksDraw(); };
+    b.onclick = () => { prefSet('tkHideDone2', !hide); tasksDraw(); };
     boxes[0].before(b);
     if (hide && boxes.every((bx) => !bx.querySelector('label:not([hidden])'))) boxes[0].before(el('div', 'small muted', 'Все пункты отмечены.'));
   }

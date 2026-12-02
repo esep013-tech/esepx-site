@@ -2453,6 +2453,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   let vatLimit = 43250000;
   const VAT_WARN = 0.8; // «приближается» — от 80% порога
   const mln = (v) => (Math.round(Number(v) / 10000) / 100).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' млн ₸';
+  // коротко: до миллиона — в тысячах («480 тыс. ₸»), от миллиона — в миллионах (02.12.2026)
+  const sumShort = (v) => { const n = Math.abs(Number(v) || 0); return n >= 1e6 ? mln(v) : n >= 1000 ? Math.round(Number(v) / 1000).toLocaleString('ru-RU') + ' тыс. ₸' : tenge(v); };
   const vatApplies = (f) => f && f.tax_regime === 'general' && f.vat_payer === false;
   const vatLevel = (t) => t >= vatLimit ? 'bad' : t >= vatLimit * VAT_WARN ? 'warn' : 'ok';
   async function loadVatLimit() { const { data } = await sb.rpc('vat_threshold'); if (Number(data) > 0) vatLimit = Number(data); }
@@ -2561,7 +2563,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const BL = { invoices: 'Выданные счета на оплату', debts: 'Расчёты с контрагентами', poa: 'Доверенности', kn_check: 'Сообщения и уведомления от КГД', diag: 'Диагностика поступлений и реализаций', kaspi: 'Продажи Kaspi → 1С' };
     const seenT = new Set();
     D.list.forEach((t) => { if (!BL[t.task] || seenT.has(t.task)) return; seenT.add(t.task); const n = Number(t.open) || 0, nf = (t.firms || []).length;
-      const sub = n ? ['фирм: ' + nf, t.task === 'invoices' && Number(t.amount) > 0 ? mln(t.amount) : '', t.task === 'debts' ? 'нам ' + mln(t.dt || 0) + ' · мы ' + mln(t.kt || 0) : ''].filter(Boolean).join(' · ') : 'всё отработано';
+      const sub = n ? ['фирм: ' + nf, t.task === 'invoices' && Number(t.amount) > 0 ? sumShort(t.amount) : '', t.task === 'debts' ? 'нам должны ' + sumShort(t.dt || 0) + ' · мы должны ' + sumShort(t.kt || 0) : ''].filter(Boolean).join(' · ') : 'всё отработано';
       add('t:' + t.task, n ? '' : 'ok', BL[t.task], n || '✓', sub, null, !n); });
     if (!seenT.has('invoices')) add('t:invoices', 'ok', 'Выданные счета на оплату', '✓', 'необработанных нет', null, true);
     // порядок блоков — как расставил пользователь (перетаскиванием); новые блоки — в конец
@@ -7747,7 +7749,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.8';
+  const APP_VER = '2026-12-02.9';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9097,6 +9099,28 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!node) { tkFullId = ''; if (dlg.open) dlg.close(); return; }
     const sl = body.querySelector('.tk-full-l'), top = sl ? sl.scrollTop : 0, btop = body.scrollTop; body.replaceChildren(node); { const nl = body.querySelector('.tk-full-l'); if (nl) nl.scrollTop = top; } if (!dlg.open) dlg.showModal(); body.scrollTop = btop;
   }
+  // «Запустить проверку» в задаче робота (02.12.2026): по фирмам без галочки (все отмечены — по всем); галочки ставит кабинет, когда робот отработал
+  async function tkRobotRun(t, b) {
+    const firms = t.firms || [], left = firms.filter((f) => !f.done), ids = (left.length ? left : firms).map((f) => f.id);
+    if (!ids.length) return;
+    const { data: rb } = await sb.from('robots').select('id,name').eq('code', t.robot).maybeSingle(); if (!rb) { alert('Робот не найден.'); return; }
+    if (!confirm('Запустить «' + rb.name + '» по ' + ids.length + ' фирм(ам)' + (left.length ? ', где ещё нет галочки' : '') + '?')) return;
+    b.disabled = true; b.textContent = '⏳ Запускаю…';
+    let err = '', ok = '';
+    if (t.robot === 'esf_diagnostics' && canUipath) {
+      const { data: rq, error: e1 } = await sb.rpc('sync_request_create', { p_companies: ids });
+      if (e1 || !rq || !rq.id) err = e1 ? (e1.message || errText(e1)) : 'Ничего не запущено.';
+      else { const { data: st, error: e2 } = await sb.functions.invoke('orchestrator', { body: { action: 'diag_start', request_id: rq.id } });
+        if (e2 || !st || !st.ok) { await sb.rpc('sync_request_cancel', { p_id: rq.id, p_note: 'робот не принял запуск' }); err = 'Робот на ноутбуке не принял запуск: ' + ((st && st.error) || (e2 && e2.message) || 'не ответил'); }
+        else ok = 'Запущено по ' + rq.queued + ' фирм(ам): сначала синхронизация с ИС ЭСФ на ноутбуке, потом отчёт.'; }
+    } else {
+      let cd = null; if (t.robot === 'counterparty_debts') { const d = new Date((t.due0 || t.due || tkToday()) + 'T12:00:00'); d.setDate(0); cd = d.toLocaleDateString('sv-SE'); }
+      const { data, error } = await sb.rpc('queue_multi_run', { p_robot: rb.id, p_companies: ids, p_check_date: cd });
+      if (error) err = error.message || errText(error); else ok = data.queued ? 'Запущено по ' + data.queued + ' фирм(ам).' + ((data.skipped || []).length ? ' Пропущены: ' + data.skipped.map((x) => x.name + ' — ' + x.why).join('; ') + '.' : '') : 'Ничего не запущено: ' + (data.skipped || []).map((x) => x.name + ' — ' + x.why).join('; ');
+    }
+    b.disabled = false; b.textContent = '▶ Запустить проверку';
+    alert(err || (ok + ' Галочки по фирмам появятся сами, когда робот отработает.'));
+  }
   // «Скрыть отмеченные»: в длинном чек-листе остаются только несделанные пункты; «Показать отмеченные» возвращает их — там же можно снять галочку
   function tkHideBar(x) {
     const boxes = [...x.querySelectorAll('.tk-firms')]; if (!boxes.length) return;
@@ -9384,6 +9408,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const a = el('div', 'tk-act'), btn = (txt, cls, fn) => { const b = el('button', cls, txt); b.type = 'button'; b.onclick = fn; a.append(b); };
       tkHideBar(x);
       if (tkInFull) a.append(tkFullBtn(t.id));
+      if (t.robot && isAdmin && t.status !== 'done') btn('▶ Запустить проверку', null, (e) => tkRobotRun(t, e.currentTarget));
       if (t.status === 'new') btn('В работу', null, () => tkDo('task_action', { p_task: t.id, p_action: 'start' }));
       if (t.status === 'new' || t.status === 'work') btn(t.need_review && !creator ? 'Сдать на проверку' : 'Завершить', 'main', () => ck.onclick());
       if (t.status === 'review' && creator) { btn('Принять', 'main', () => tkDo('task_action', { p_task: t.id, p_action: 'accept' })); btn('Вернуть в работу', null, () => tkDo('task_action', { p_task: t.id, p_action: 'return' })); }

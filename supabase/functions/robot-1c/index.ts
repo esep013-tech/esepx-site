@@ -1010,10 +1010,19 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
   const from = (/^\d{4}-\d{2}-\d{2}$/.test(fromDate || '') ? fromDate! : '2023-01-01');
   const m = mode === '1c' ? '1c' : 'esep';
   const flt = encodeURIComponent("Posted eq true and DeletionMark eq false and Date ge datetime'" + from + "T00:00:00'");
+  // табличные части — чтобы назвать документ: товары или ОС — накладная, услуги — акт выполненных работ, оба — накладная и акт (решение Жанны 02.12.2026);
+  // в базе нет какой-то табличной части — читаем без неё
+  const withTp = async (head: string, tps: string[], tail: string) => {
+    try { return await odata(base, head + ',' + tps.map((t) => t + '/LineNumber').join(',') + tail); }
+    catch (_) { return await odata(base, head + tail); }
+  };
   const [real, rec] = await Promise.all([
-    odata(base, 'Document_РеализацияТоваровУслуг?$format=json&$select=Ref_Key,Number,Date,СуммаДокумента,Комментарий,ДоверенностьНомер,ДоверенностьДата,СпособВыпискиАктовВыполненныхРабот,Контрагент/Description&$expand=Контрагент&$filter=' + flt),
-    odata(base, 'Document_ПоступлениеТоваровУслуг?$format=json&$select=Ref_Key,Number,Date,СуммаДокумента,Комментарий,НомерВходящегоДокумента,ДатаВходящегоДокумента,Контрагент/Description&$expand=Контрагент&$filter=' + flt),
+    withTp('Document_РеализацияТоваровУслуг?$format=json&$select=Ref_Key,Number,Date,СуммаДокумента,Комментарий,ДоверенностьНомер,ДоверенностьДата,СпособВыпискиАктовВыполненныхРабот,Контрагент/Description', ['Товары', 'Услуги'], '&$expand=Контрагент&$filter=' + flt),
+    withTp('Document_ПоступлениеТоваровУслуг?$format=json&$select=Ref_Key,Number,Date,СуммаДокумента,Комментарий,НомерВходящегоДокумента,ДатаВходящегоДокумента,Контрагент/Description', ['Товары', 'Услуги', 'ОС'], '&$expand=Контрагент&$filter=' + flt),
   ]);
+  const kindOf = (d: any) => { const g = ((d['Товары'] || []).length + (d['ОС'] || []).length) > 0, s = (d['Услуги'] || []).length > 0;
+    return g && s ? 'Накладная и акт выполненных работ' : s ? 'Акт выполненных работ' : g ? 'Накладная' : ('Товары' in d || 'Услуги' in d ? 'Документ' : 'Накладная'); };
+  const withPoaTxt = (k: string) => k.includes(' и ') ? k.replace(' и ', ', ') + ' и доверенность' : k + ' и доверенность';
   // есть оригинал: ключи документов; для ЕСЕП — ещё и доверенности
   const has = new Set<string>(), hasPoa = new Set<string>(), no = new Set<string>(), noPoa = new Set<string>();
   const props: Record<string, { doc: string[]; poa: string[] }> = {};
@@ -1070,21 +1079,22 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
       onec: doc === 'Реализация' ? 'Документ.РеализацияТоваровУслуг' : 'Документ.ПоступлениеТоваровУслуг', comment: String(d['Комментарий'] || '').trim() || undefined });
   };
   for (const d of real) {
-    if (m === '1c') { if (!has.has(d.Ref_Key)) push(d, 'Реализация', stateOf!.get(d.Ref_Key) || 'Не отмечено'); continue; }
+    if (m === '1c') { if (!has.has(d.Ref_Key)) push(d, 'Реализация', stateOf!.get(d.Ref_Key) || 'Не отмечено', { kind: kindOf(d) }); continue; }
     const pn = String(d['ДоверенностьНомер'] || '').trim(), pd0 = String(d['ДоверенностьДата'] || '').slice(0, 10), pd = pd0.startsWith('0001') ? '' : pd0;
     const k = d.Ref_Key, withPoa = !!(pn || pd);
     // если в каком-то из сведений документа стоит «Да» — оригинал есть
     const noDoc = props['Реализация'].doc.length > 0 && !has.has(k);
     const noP = props['Реализация'].poa.length > 0 && withPoa && !hasPoa.has(k);
-    if (noDoc || noP) push(d, 'Реализация', noDoc && noP ? 'Накладная и доверенность' : noDoc ? 'Накладная' : 'Доверенность',
-      withPoa ? { poa: (pn ? '№ ' + pn.replace(/^0+/, '') : 'без номера') + (pd ? ' от ' + dmy(pd) : '') } : {});
+    const kd = kindOf(d);
+    if (noDoc || noP) push(d, 'Реализация', noDoc && noP ? withPoaTxt(kd) : noDoc ? kd : 'Доверенность',
+      { kind: kd, ...(withPoa ? { poa: (pn ? '№ ' + pn.replace(/^0+/, '') : 'без номера') + (pd ? ' от ' + dmy(pd) : '') } : {}) });
   }
   for (const d of rec) {
     const inc = String(d['НомерВходящегоДокумента'] || '').trim(), id = String(d['ДатаВходящегоДокумента'] || '').slice(0, 10);
-    const extra = inc ? { inc: '№ ' + inc + (id && !id.startsWith('0001') ? ' от ' + dmy(id) : '') } : {};
+    const extra: any = { kind: kindOf(d), ...(inc ? { inc: '№ ' + inc + (id && !id.startsWith('0001') ? ' от ' + dmy(id) : '') } : {}) };
     if (m === '1c') { if (!has.has(d.Ref_Key)) push(d, 'Поступление', stateOf!.get(d.Ref_Key) || 'Не отмечено', extra); continue; }
     if (!props['Поступление'].doc.length) continue;
-    if (!has.has(d.Ref_Key)) push(d, 'Поступление', 'Накладная', extra);
+    if (!has.has(d.Ref_Key)) push(d, 'Поступление', extra.kind, extra);
   }
   items.sort((a, b) => a.contractor.localeCompare(b.contractor, 'ru') || a.date.localeCompare(b.date));
   return { from, mode: m, items, checked: real.length + rec.length, unfilled: null as null | { real: number; rec: number; poa: number } };

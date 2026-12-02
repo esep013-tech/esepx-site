@@ -1496,7 +1496,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <h2 class="pgroup">Работа в кабинете</h2>
     <details class="card pset"><summary><span class="ps-t">Звук новых сообщений</span><span class="ps-v" id="ps-snd"></span></summary>
       <div class="stack">
-        <label class="gchip"><input type="checkbox" id="snd-on"> Звуковой сигнал, когда в кабинет приходит новое сообщение</label>
+        <label class="gchip"><input type="checkbox" id="snd-on"> Звуковой сигнал, когда в кабинет приходит новое сообщение (включён у всех, можно выключить)</label>
         <div class="row"><button class="btn ghost small" type="button" id="snd-test">▶ Послушать</button></div>
         <p class="small muted" style="margin:0">Звучит, пока кабинет открыт во вкладке браузера (её можно свернуть). Браузер разрешает звук после первого нажатия на странице — как в WhatsApp Web и Telegram Web. Когда кабинет закрыт, сообщения приходят в Telegram.</p>
       </div>
@@ -1739,7 +1739,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   const sndUnlock = () => { try { sndCtx = sndCtx || new (window.AudioContext || window.webkitAudioContext)(); if (sndCtx.state === 'suspended') sndCtx.resume(); } catch (e) { /* без звука */ } };
   ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, sndUnlock, { capture: true, passive: true }));
   function sndPlay(force) {
-    if (!force && (!prefGet('snd', false) || Date.now() - sndLast < 3000)) return;
+    if (!force && (!prefGet('snd', true) || Date.now() - sndLast < 3000)) return;
     sndLast = Date.now(); sndUnlock(); if (!sndCtx) return;
     // мягкий двойной сигнал: две ноты, плавное затухание
     [[880, 0], [1318.5, 0.16]].forEach(([f, t0]) => {
@@ -1750,7 +1750,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   }
   function sndInit() {
     const cb = $('snd-on'); if (!cb) return;
-    const show = () => { cb.checked = !!prefGet('snd', false); $('ps-snd').textContent = cb.checked ? 'включён' : 'выключен'; };
+    const show = () => { cb.checked = !!prefGet('snd', true); $('ps-snd').textContent = cb.checked ? 'включён' : 'выключен'; };
     if (cb._on) { show(); return; } cb._on = true;
     cb.addEventListener('change', () => { prefSet('snd', cb.checked); show(); if (cb.checked) sndPlay(true); });
     $('snd-test').onclick = () => sndPlay(true);
@@ -6310,7 +6310,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     row.append(pr, dx, dp, tgButton(ev, () => repPdf(vis, ev, F, done(), S, 'portrait'), () => fname(), tgNote));
     // печать, PDF и Excel — с комментариями (бухгалтеру) или без (директору)
     const nl = el('label', 'gchip'); const ncb = el('input'); ncb.type = 'checkbox'; ncb.checked = !!F.nt; ncb.onchange = () => { F.nt = ncb.checked; const { st, ...keep } = F; prefSet(PK, keep); };
-    nl.append(ncb, ' Печать, PDF и Excel — с комментариями'); nl.hidden = !ntHas(ev); row.append(nl);
+    nl.append(ncb, ' Печать, PDF и Excel — с комментариями'); nl.title = 'Без галочки — для руководителя, с галочкой — с комментариями бухгалтера'; row.append(nl);   // выбор есть всегда, даже пока комментариев нет
     box.append(row, tgNote);
     const w = el('div', 'scroll inv-scroll'); box.append(w);
     w.addEventListener('scroll', () => { F.st = w.scrollTop; });
@@ -7737,7 +7737,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-02.3';
+  const APP_VER = '2026-12-02.4';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

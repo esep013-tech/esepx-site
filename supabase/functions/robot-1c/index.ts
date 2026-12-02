@@ -994,9 +994,9 @@ async function runDiagnostics(robot: any, run: any) {
 // Принцип — настройка фирмы settings.mode:
 //   'esep' (по умолчанию) — разработка ЕСЕП: булевы доп. сведения документа («Оригинал накладной», «Оригинал дов-сти/без дов-сти»…).
 //      Названия в базах разные: берём доп. сведения из набора свойств документа; «дов» в названии — доверенность, иначе — сам документ.
-//      Как в UiPath «Журнал отсутствующих документов»: оригинала нет = в доп. сведении явно «Нет»; не заполнено — в журнал не идёт
-//      (считаем отдельно, чтобы напомнить отметить). Доверенность: «Нет» и в реализации есть номер или дата доверенности; нет ни того,
-//      ни другого — продажа без доверенности, строка про доверенность не нужна.
+//      Как в UiPath «Журнал отсутствующих документов»: оригинала нет = в доп. сведении не «Да». 1С «Нет» у булева доп. сведения не хранит
+//      (записи нет — в списке 1С показывается «Нет»), поэтому «нет записи» = «Нет» (проверено на ROOF Market 02.12.2026: записей «false» 0).
+//      Доверенность: в реализации есть номер или дата доверенности; нет ни того, ни другого — продажа без доверенности, строки про неё нет.
 //   '1c' — учёт оригиналов первичных документов 1С (РегистрСведений.СостоянияОригиналовПервичныхДокументов, общее состояние):
 //      «Оригинал получен» — есть, всё остальное (Форма напечатана, Оригиналы не все, нет записи) — нет.
 // Блоки: банки (в названии контрагента «банк») — отдельно; документы с ЭАВР — отдельно (руководителю в кабинете не показываются).
@@ -1057,7 +1057,7 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
     const ea = await odata(base, 'Document_ЭлектронныйАктВыполненныхРабот?$format=json&$select=ДокументОснование,ДокументОснование_Type,Статус&$filter=' + encodeURIComponent("DeletionMark eq false and Date ge datetime'" + addDays(from, -31) + "T00:00:00'"));
     ea.forEach((e: any) => { if (e['ДокументОснование'] && !isUndef(e['ДокументОснование_Type']) && !MD_EAVR_OFF.test(String(e['Статус'] || ''))) eavr.add(String(e['ДокументОснование'])); });
   } catch (_) { /* ЭАВР не опубликован — блок пустой */ }
-  const items: any[] = []; const unfilled = { real: 0, rec: 0, poa: 0 };
+  const items: any[] = [];
   const push = (d: any, doc: string, miss: string, extra: any = {}) => {
     const ctr = String((d['Контрагент'] && d['Контрагент'].Description) || 'Без контрагента').trim();
     const isEavr = eavr.has(d.Ref_Key) || (doc === 'Реализация' && /НаПортале/.test(String(d['СпособВыпискиАктовВыполненныхРабот'] || '')));
@@ -1069,11 +1069,9 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
     if (m === '1c') { if (!has.has(d.Ref_Key)) push(d, 'Реализация', stateOf!.get(d.Ref_Key) || 'Не отмечено'); continue; }
     const pn = String(d['ДоверенностьНомер'] || '').trim(), pd0 = String(d['ДоверенностьДата'] || '').slice(0, 10), pd = pd0.startsWith('0001') ? '' : pd0;
     const k = d.Ref_Key, withPoa = !!(pn || pd);
-    // явное «Нет»; если в каком-то из сведений документа стоит «Да» — оригинал есть
-    const noDoc = props['Реализация'].doc.length > 0 && no.has(k) && !has.has(k);
-    const noP = props['Реализация'].poa.length > 0 && withPoa && noPoa.has(k) && !hasPoa.has(k);
-    if (props['Реализация'].doc.length && !no.has(k) && !has.has(k)) unfilled.real++;
-    if (props['Реализация'].poa.length && withPoa && !noPoa.has(k) && !hasPoa.has(k)) unfilled.poa++;
+    // если в каком-то из сведений документа стоит «Да» — оригинал есть
+    const noDoc = props['Реализация'].doc.length > 0 && !has.has(k);
+    const noP = props['Реализация'].poa.length > 0 && withPoa && !hasPoa.has(k);
     if (noDoc || noP) push(d, 'Реализация', noDoc && noP ? 'Накладная и доверенность' : noDoc ? 'Накладная' : 'Доверенность',
       withPoa ? { poa: (pn ? '№ ' + pn.replace(/^0+/, '') : 'без номера') + (pd ? ' от ' + dmy(pd) : '') } : {});
   }
@@ -1082,11 +1080,10 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
     const extra = inc ? { inc: '№ ' + inc + (id && !id.startsWith('0001') ? ' от ' + dmy(id) : '') } : {};
     if (m === '1c') { if (!has.has(d.Ref_Key)) push(d, 'Поступление', stateOf!.get(d.Ref_Key) || 'Не отмечено', extra); continue; }
     if (!props['Поступление'].doc.length) continue;
-    if (no.has(d.Ref_Key) && !has.has(d.Ref_Key)) push(d, 'Поступление', 'Накладная', extra);
-    else if (!has.has(d.Ref_Key)) unfilled.rec++;
+    if (!has.has(d.Ref_Key)) push(d, 'Поступление', 'Накладная', extra);
   }
   items.sort((a, b) => a.contractor.localeCompare(b.contractor, 'ru') || a.date.localeCompare(b.date));
-  return { from, mode: m, items, checked: real.length + rec.length, unfilled: m === 'esep' ? unfilled : null };
+  return { from, mode: m, items, checked: real.length + rec.length, unfilled: null as null | { real: number; rec: number; poa: number } };
 }
 const docsWord = (n: number) => n % 10 === 1 && n % 100 !== 11 ? 'документ' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'документа' : 'документов';
 async function runMissingDocs(robot: any, run: any) {

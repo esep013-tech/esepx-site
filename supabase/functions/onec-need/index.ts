@@ -47,7 +47,10 @@ const NEEDS: Record<string, Need> = {
 };
 // как объект называется в «Настройке стандартного интерфейса OData»
 const KIND: Record<string, string> = { Constant: 'Константы', ChartOfCharacteristicTypes: 'Планы видов характеристик', Catalog: 'Справочники', Document: 'Документы', InformationRegister: 'Регистры сведений', AccumulationRegister: 'Регистры накопления', AccountingRegister: 'Регистры бухгалтерии', ChartOfAccounts: 'Планы счетов' };
-const LABEL: Record<string, string> = { 'InformationRegister_ДокументыФизическихЛиц': 'Регистры сведений → Паспортные данные физического лица (вместе с удостоверениями личности)' };   // в списке 1С называется не так, как в OData
+const LABEL: Record<string, string> = { 'InformationRegister_ДокументыФизическихЛиц': 'Регистры сведений → Паспортные данные физического лица (вместе с удостоверениями личности)',
+  // не публикация, а настройка самой базы (проверяется по данным 1С)
+  'Setup_ДопСведенияОригинал': 'Настройка 1С → включить «Дополнительные реквизиты и сведения» и создать доп. сведения «Оригинал накладной», «Оригинал доверенности» (Булево) для реализаций и «Оригинал накладной» для поступлений — порядок в «(админ) Как настроить 1С» у робота',
+  'Setup_УчетОригиналов': 'Настройка 1С → включить «Учет оригиналов первичных документов» (Администрирование → Общие настройки)' };   // в списке 1С называется не так, как в OData
 // что показывать человеку: «Виды контактной информации» 1С включает сама вместе с «Контактной информацией» — отдельным пунктом не выводим
 // «Документы, удостоверяющие личность» в 1С открываются вместе с «Паспортными данными физического лица» — один пункт (решение Жанны 01.12.2026)
 const SAME: Record<string, string> = { 'Catalog_ДокументыУдостоверяющиеЛичность': 'InformationRegister_ДокументыФизическихЛиц' };
@@ -76,6 +79,29 @@ Deno.serve(async (req) => {
         await db.from('onec_meta').upsert({ company_id: f.id, sets, at: new Date().toISOString() });
         return sets;
       } catch { return null; } finally { clearTimeout(t); }
+    };
+    // журнал оригиналов: кроме публикации — настроена ли сама база (доп. сведения «Оригинал…» / включён учёт оригиналов)
+    const od = async (f: any, path: string) => { const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 40000);
+      try { const r = await fetch(String(f.onec_url).replace(/\/+$/, '') + '/odata/standard.odata/' + path, { headers: { Accept: 'application/json', Authorization: basic() }, signal: ctl.signal }); return r.ok ? (await r.json()).value || [] : null; }
+      catch { return null; } finally { clearTimeout(t); } };
+    const needMiss = async (f: any, ft: string, sets: string[]) => {
+      const m = missingOf(sets, NEEDS[ft]);
+      try {
+        if (ft === 'missing_docs_esep' && !m.includes('Catalog_НаборыДополнительныхРеквизитовИСведений') && !m.includes('ChartOfCharacteristicTypes_ДополнительныеРеквизитыИСведения')) {
+          const st = await od(f, 'Catalog_НаборыДополнительныхРеквизитовИСведений?$format=json&$select=PredefinedDataName,ДополнительныеСведения');
+          const ch = await od(f, 'ChartOfCharacteristicTypes_ДополнительныеРеквизитыИСведения?$format=json&$select=Ref_Key,Description,ЭтоДополнительноеСведение&$filter=' + encodeURIComponent('DeletionMark eq false'));
+          if (st && ch) {
+            const nm = new Map(ch.filter((x: any) => x['ЭтоДополнительноеСведение']).map((x: any) => [x.Ref_Key, String(x.Description || '')]));
+            const ok = (pre: string) => { const s2 = st.find((x: any) => x.PredefinedDataName === pre); return !!s2 && (s2['ДополнительныеСведения'] || []).some((r: any) => /оригинал|наличие/i.test(String(nm.get(r['Свойство_Key']) || '')) && !/дов/i.test(String(nm.get(r['Свойство_Key']) || ''))); };
+            if (!ok('Документ_РеализацияТоваровУслуг') || !ok('Документ_ПоступлениеТоваровУслуг')) m.push('Setup_ДопСведенияОригинал');
+          }
+        }
+        if (ft === 'missing_docs_1c' && !m.includes('Constant_ИспользоватьУчетОригиналовПервичныхДокументов')) {
+          const c = await od(f, 'Constant_ИспользоватьУчетОригиналовПервичныхДокументов?$format=json');
+          if (c && c[0] && c[0].Value === false) m.push('Setup_УчетОригиналов');
+        }
+      } catch { /* проверка настройки не обязательна */ }
+      return m;
     };
     const missingOf = (sets: string[], need: Need) => { const S = new Set(sets), m = need.sets.filter((x) => !S.has(x)); (need.any || []).forEach((g) => { if (!g.some((x) => S.has(x))) m.push(g[0]); }); return m; };
     const tgAdmins = async (text: string) => {
@@ -177,8 +203,8 @@ Deno.serve(async (req) => {
       const sets = await metaOf(f); if (!sets) return j({ ok: true, skip: true, missing: [], note: '1С не ответила — проверка пропущена' });
       const out: any[] = [], buf: Buf = { f, who: '', items: [] };
       for (const ft of feats) {
-        let miss = missingOf(sets, NEEDS[ft]);
-        if (miss.length) { const fresh = await metaOf(f, true); if (fresh) miss = missingOf(fresh, NEEDS[ft]); }   // кэш мог устареть — проверить заново
+        let miss = await needMiss(f, ft, sets);
+        if (miss.length) { const fresh = await metaOf(f, true); if (fresh) miss = await needMiss(f, ft, fresh); }   // кэш мог устареть — проверить заново
         if (miss.length) out.push({ feature: ft, name: NEEDS[ft].name, missing: vis(miss).map((x) => ({ set: x, label: label(x) })), issue_id: p.dry && srv ? null : await report(f, ft, miss, buf) });
       }
       await flush(buf);
@@ -191,11 +217,12 @@ Deno.serve(async (req) => {
       const { data: f } = await db.from('companies').select('id,name,onec_url').eq('id', String(p.company_id || '')).maybeSingle();
       if (!f || !f.onec_url) return j({ ok: true, skip: true, robots: [] });
       const sets = await metaOf(f, true); if (!sets) return j({ ok: true, skip: true, robots: [], note: '1С не ответила' });
-      const { data: rs } = await db.from('company_robots').select('robots(code)').eq('company_id', f.id).eq('enabled', true);
+      // и включённые роботы, и подключённые, но ещё не «Готов к работе» (setup): доступ нужно открыть до включения
+      const { data: rs } = await db.from('company_robots').select('robots(code)').eq('company_id', f.id).or('enabled.eq.true,status.eq.setup');
       const feats = ['bank', 'bank_docs', 'bank_cash', 'inv', 'inv_pp', 'inv_poa', 'inv_poa_extra', 'akt', 'akt_make', ...((rs || []).map((r: any) => r.robots?.code).filter((c: string) => NEEDS[c]).flatMap((c: string) => NEEDS[c + '_docs'] ? [c, c + '_docs'] : [c]))];
       if (feats.includes('missing_docs')) feats.push(await mdFeat(f.id));
       const out: any[] = [], buf: Buf = { f, who: '', items: [] };
-      for (const ft of [...new Set(feats)]) { const miss = missingOf(sets, NEEDS[ft]); if (miss.length) out.push({ feature: ft, name: NEEDS[ft].name, missing: vis(miss).map((x) => ({ set: x, label: label(x) })), issue_id: await report(f, ft, miss, buf) }); }
+      for (const ft of [...new Set(feats)]) { const miss = await needMiss(f, ft, sets); if (miss.length) out.push({ feature: ft, name: NEEDS[ft].name, missing: vis(miss).map((x) => ({ set: x, label: label(x) })), issue_id: await report(f, ft, miss, buf) }); }
       await flush(buf);
       return j({ ok: true, robots: out });
     }
@@ -204,7 +231,7 @@ Deno.serve(async (req) => {
       const { data: is } = await db.from('onec_issues').select('*').eq('id', String(p.issue_id || '')).maybeSingle(); if (!is) return j({ ok: false, error: 'Заявка не найдена' });
       if (is.status === 'done') return j({ ok: true, already: true });
       const { data: f } = await db.from('companies').select('id,name,onec_url').eq('id', is.company_id).maybeSingle();
-      const sets = f ? await metaOf(f, true) : null, miss = sets ? missingOf(sets, NEEDS[is.feature] || { name: '', sets: is.missing }) : is.missing;
+      const sets = f ? await metaOf(f, true) : null, miss = sets ? (NEEDS[is.feature] ? await needMiss(f, is.feature, sets) : missingOf(sets, { name: '', sets: is.missing })) : is.missing;
       if (!p.force && sets && miss.length) { await db.from('onec_issues').update({ missing: miss, updated_at: new Date().toISOString() }).eq('id', is.id); try { await taskDone({ ...is, missing: miss }); } catch { /* галочки не обновились */ } }
       if (!p.force && sets && miss.length) return j({ ok: false, still: vis(miss).map((x: string) => ({ set: x, label: label(x) })), error: 'В 1С ещё закрыто: ' + vis(miss).map(label).join('; ') });
       await db.from('onec_issues').update({ status: 'done', done_at: new Date().toISOString(), done_by: uid, missing: miss, updated_at: new Date().toISOString() }).eq('id', is.id);

@@ -689,6 +689,8 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 .home-kpi{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
 .kpi[draggable="true"]{-webkit-user-drag:element}.kpi.drag,.fg-chip.drag{opacity:.4}.kpi.over,.fg-chip.over{outline:2px dashed var(--violet);outline-offset:2px}
 .home-firms{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.home-firms a{font:600 13px var(--body);color:var(--fg);background:var(--bg-2);border:1px solid var(--line);border-radius:999px;padding:6px 12px;text-decoration:none;white-space:nowrap}.home-firms a:hover{border-color:var(--green)}
+/* главная: группы и выбранные фирмы — компактно в одну строку, хвост за «… ещё N» (решение Жанны 03.12.2026) */
+.lf-one{gap:4px}.lf-one .fg-chip{font-size:12px;padding:4px 10px;gap:4px}.lf-one .fg-chip .fg-n{font-size:11px}.lf-one .fg-lbl{margin:0 2px 0 6px}.lf-one>.linkbtn{font-size:12px;padding:4px 8px}.home-firms.lf-one a{font-size:12px;padding:4px 10px}.home-firms .lf-sel{font-size:12px;margin-right:2px}.lf-more{white-space:nowrap;color:var(--violet)!important}.lf-hide{display:none!important}
 .home-okw{display:flex;flex-direction:column;gap:8px}.home-sec{font-size:18px;margin:6px 0 0}.home-okw .home-kpi .kpi{padding:10px 14px;gap:2px}.home-okw .home-kpi .kpi-n{font-size:20px}.home-okw .home-kpi{grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
 .hd-hide{display:none!important}
 .err-hd{display:flex;gap:8px;align-items:flex-start;cursor:pointer}.err-hd input{margin-top:3px;flex:none}
@@ -1900,6 +1902,31 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     b.addEventListener('dragleave', () => b.classList.remove('over'));
     b.addEventListener('drop', (e) => { if (!dragCur || dragCur.kind !== kind || dragCur.id === id) return; e.preventDefault(); const from = dragCur.id; dragCur = null; onDrop(from, id); });
   }
+  // одна строка на главной (решение Жанны 03.12.2026): метки, сколько влезает, хвост — за «… ещё N»; раскрыто/свёрнуто запоминается (prefSet).
+  // Элементы с классом lf-open (например «Подключить робота…») видны только в раскрытом списке. N — число скрытых меток (кнопки групп и ссылки на фирмы).
+  function lineFit(box, key, on) {
+    if (!box) return;
+    box.querySelectorAll(':scope > .lf-more').forEach((x) => x.remove());
+    const items = [...box.children]; items.forEach((x) => x.classList.remove('lf-hide'));
+    box.classList.toggle('lf-one', !!on);
+    if (!box._lfRO && window.ResizeObserver) { box._lfRO = new ResizeObserver(() => { const w = box.clientWidth; if (w && w !== box._lfW) { box._lfW = w; if (box._lfRe) box._lfRe(); } }); box._lfRO.observe(box); }
+    box._lfRe = () => lineFit(box, key, on); box._lfW = box.clientWidth;
+    if (!on || !items.length || !box.offsetParent) return;
+    const first = items[0], line = () => first.getBoundingClientRect().bottom, onLine = (x) => x.getBoundingClientRect().top < line() - 1;
+    const more = el('button', 'linkbtn small lf-more'); more.type = 'button';
+    if (items.every(onLine)) return;   // всё и так в одну строку
+    if (prefGet(key, false)) { more.textContent = 'Свернуть'; more.title = 'Показать одной строкой'; more.onclick = () => { prefSet(key, false); lineFit(box, key, on); }; box.append(more); return; }
+    items.forEach((x) => { if (x.classList.contains('lf-open')) x.classList.add('lf-hide'); });
+    more.textContent = '… ещё 99'; box.append(more);
+    const vis = () => items.filter((x) => !x.classList.contains('lf-hide'));
+    for (let v = vis(); !onLine(more) && v.length > 1; v = vis()) v[v.length - 1].classList.add('lf-hide');
+    // не оставлять в конце подпись («Готовые:») или ссылку без меток после неё
+    for (let v = vis(); v.length > 1 && !v[v.length - 1].matches('.fg-chip:not(.add), a'); v = vis()) v[v.length - 1].classList.add('lf-hide');
+    const n = items.filter((x) => x.classList.contains('lf-hide') && x.matches('.fg-chip:not(.add), a')).length;
+    more.textContent = n ? '… ещё ' + n : '…'; more.title = 'Показать весь список';
+    more.onclick = () => { prefSet(key, true); lineFit(box, key, on); };
+  }
+  const fmIsHome = () => { try { return fmPart === 'home'; } catch (e) { return false; } };
   function fgApply() { fgBar(); if (firmsDraw) firmsDraw(); renderTodo(); renderWorkStats(); }
   function fgBar() {
     const box = $('fg-bar'); if (!box) return;
@@ -1923,6 +1950,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       box.append(el('span', 'fg-lbl', 'Готовые:'));
       autos.forEach((g) => { const b = chip(g.name, g.ids.size, pk.on(g.key), 'auto' + (fgSel().all && !pk.on(g.key) ? ' ex' : '')); b.title = 'Собирается сама по профилю фирм. Можно выбрать несколько групп'; b.onclick = () => go(g.key); box.append(b); });
     }
+    lineFit(box, 'homeFgOpen', fmIsHome());
   }
   // кнопки групп над списком галочек: те же правила — несколько групп сразу, «Все» → все отмечены, нажатие на группу исключает её
   function fgMini(firms, onPick) {
@@ -2594,9 +2622,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const sec = (box, title, list) => { box.replaceChildren(); if (list.length) { const g = el('div', 'home-kpi'); g.append(...list.map(tile)); box.append(el('h2', 'home-sec', title), g); } box.hidden = !fgFirms.length || !list.length; };
     { const hf = $('home-firms'), cur = fgCur(); hf.replaceChildren();
       if (cur && cur.ids && cur.ids.size) { const list = fgFirms.filter((f) => cur.ids.has(f.id)).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
-        hf.append(el('span', 'small muted', cur.name + ' · ' + list.length + ':'), ...list.map((f) => { const a = el('a', null, f.name); a.href = '#f-' + f.id; a.title = 'Открыть фирму'; return a; }));
-        { const b = el('button', 'linkbtn small', 'Подключить робота к этим фирмам…'); b.type = 'button'; b.onclick = () => rbmOpen(null, list.map((f) => f.id)); hf.append(b); } }
-      hf.hidden = !hf.children.length; }
+        hf.append(el('span', 'small muted lf-sel', 'Выбрано: ' + cur.name + ' · ' + list.length), ...list.map((f) => { const a = el('a', null, f.name); a.href = '#f-' + f.id; a.title = 'Открыть фирму'; return a; }));
+        { const b = el('button', 'linkbtn small lf-open', 'Подключить робота к этим фирмам…'); b.type = 'button'; b.onclick = () => rbmOpen(null, list.map((f) => f.id)); hf.append(b); } }
+      hf.hidden = !hf.children.length; lineFit(hf, 'homeFirmsOpen', true); }
     sec($('home-info'), 'Информация', T.filter(isInfo));
     kb.replaceChildren(...T.filter(isTodo).map(tile));
     kb.hidden = !fgFirms.length || !kb.children.length;
@@ -3556,6 +3584,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     ['work-fold', 'todo', 'vat-box', 'done-card', 'home-firms', 'home-info', 'home-todo-h', 'home-kpi', 'home-need', 'home-ok', 'home-hint', 'hd-head', 'hd-list'].forEach((id) => $(id).classList.toggle('fm-hide', !isHome));
     document.querySelector('#v-firms .home-robo').classList.toggle('fm-hide', !isHome);
     $('fg-bar').classList.toggle('fm-hide', !isHome && !isList);
+    lineFit($('fg-bar'), 'homeFgOpen', isHome); lineFit($('home-firms'), 'homeFirmsOpen', true);
     if (fmPart !== 'firms') { $('f-firm').hidden = true; $('f-bulk').hidden = true; }
     homeView();
     if (fmPart === 'run' && $('mr-robot').options.length && !$('mr-firms').childNodes.length) { mrDraw(); mpLoad(); }
@@ -7880,7 +7909,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-03.3';
+  const APP_VER = '2026-12-03.5';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

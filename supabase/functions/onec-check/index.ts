@@ -43,7 +43,8 @@ function netError(e: unknown): Check {
 
 async function check(base: string): Promise<Check> {
   const at = new Date().toISOString();
-  if (!USER || !PASS) return { ok: false, code: 'no_secret', message: 'Логин и пароль 1С не заданы в секретах кабинета', at };
+  if (!USER)   // пароль может быть пустым (тестовая 1С)
+    return { ok: false, code: 'no_secret', message: 'Логин и пароль 1С не заданы в секретах кабинета', at };
   const root = base.replace(/\/+$/, '');
   let r;
   try { r = await get(root + '/odata/standard.odata/?$format=json', true); } catch (e) { return netError(e); }

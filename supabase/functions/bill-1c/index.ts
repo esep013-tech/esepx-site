@@ -27,7 +27,8 @@ Deno.serve(async (req) => {
     if (!/^[0-9a-f-]{36}$/i.test(id) || !m) return j({ ok: false, error: 'Не указаны фирма или месяц' }, 400);
     const { data: f } = await sbSrv.from('companies').select('id,name,onec_url').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
-    if (!USER || !PASS) return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
+    if (!USER)   // пароль может быть пустым (тестовая 1С)
+    return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
     const base = f.onec_url as string, y = Number(m[1]), mo = Number(m[2]);
     const from = m[1] + '-' + m[2] + '-01T00:00:00', to = (mo === 12 ? y + 1 : y) + '-' + String(mo === 12 ? 1 : mo + 1).padStart(2, '0') + '-01T00:00:00';
     const md = await get(base, '$metadata', 60000); if (md.status !== 200) return j({ ok: false, error: '1С не отдала список документов (ошибка ' + md.status + ')' });

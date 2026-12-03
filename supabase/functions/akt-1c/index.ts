@@ -55,7 +55,8 @@ Deno.serve(async (req) => {
     if (!srv) { const { data: mine } = await sbUser.from('companies').select('id').eq('id', id).maybeSingle(); if (!mine) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403); }
     const { data: f } = await sbSrv.from('companies').select('id,name,full_name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
-    if (!USER || !PASS) return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
+    if (!USER)   // пароль может быть пустым (тестовая 1С)
+    return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
     const base = f.onec_url as string;
     const get = async (path: string) => { const r = await call(base, path); if (r.status !== 200) throw new Error('1С: ' + (r.err || 'ошибка ' + r.status)); return r.js; };
     const list = async (path: string) => ((await get(path)).value || []) as any[];

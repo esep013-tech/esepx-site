@@ -135,7 +135,8 @@ Deno.serve(async (req) => {
     }
     const { data: f } = await sbSrv.from('companies').select('id,name,full_name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
-    if (!USER || !PASS) return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
+    if (!USER)   // пароль может быть пустым (тестовая 1С)
+    return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
     // счёт денег в документе — по правилу, а не из прошлого документа (решение Жанны 30.11.2026):
     // «депозит» в назначении платежа — 1050, валютный счёт фирмы — 1040, иначе 1030
     const chC: Record<string, string> = {};

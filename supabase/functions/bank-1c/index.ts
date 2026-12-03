@@ -91,7 +91,8 @@ Deno.serve(async (req) => {
     const { data: f } = await reader.from('companies').select('id,name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403);
     if (!f.onec_url) return j({ ok: false, code: 'no_1c', error: 'В профиле фирмы не указан адрес 1С — сверить выписку с 1С нельзя' });
-    if (!USER || !PASS) return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
+    if (!USER)   // пароль может быть пустым (тестовая 1С)
+    return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
     const base = f.onec_url as string;
     if (accsOnly) {
       // организация фирмы в базе — по БИН/ИИН; в базе одна организация — её счета

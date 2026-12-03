@@ -1161,7 +1161,8 @@ async function handleRun(runId: string, key = '', resume = false, tok = '') {
   const { data: took } = await db.from('robot_runs').update({ status: 'running', started_at: new Date().toISOString() }).eq('id', run.id).eq('status', 'queued').select('id');
   if (!took || !took.length) return;
   if (!h) { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), note: 'Серверный робот для «' + (robot?.name || '?') + '» не найден' }).eq('id', run.id); return; }
-  if (!USER || !PASS) { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), note: 'Логин и пароль 1С не заданы в секретах кабинета' }).eq('id', run.id); return; }
+  if (!USER)   // пароль может быть пустым (тестовая 1С)
+    { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), note: 'Логин и пароль 1С не заданы в секретах кабинета' }).eq('id', run.id); return; }
   try { await h(robot, run, { key, t0 }); }
   catch (e) { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), note: String((e as Error).message).slice(0, 2000) }).eq('id', run.id); }
 }
@@ -1204,7 +1205,8 @@ Deno.serve(async (req) => {
     }
     // порог НДС: оборот по 6010 (все подходящие фирмы или одна)
     if (p.vat_check) {
-      if (!USER || !PASS) return json({ ok: false, error: 'Логин и пароль 1С не заданы' }, 500);
+      if (!USER)   // пароль может быть пустым (тестовая 1С)
+    return json({ ok: false, error: 'Логин и пароль 1С не заданы' }, 500);
       // @ts-ignore EdgeRuntime есть в Supabase
       EdgeRuntime.waitUntil(vatCheck(p.company_id ? String(p.company_id) : undefined));
       return json({ ok: true, accepted: 'vat_check' });

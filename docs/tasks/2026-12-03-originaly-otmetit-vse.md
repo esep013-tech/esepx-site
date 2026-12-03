@@ -32,6 +32,7 @@
 - Файлы: `cabinet/index.html` (`saveMarks`, `markAllBox`, `listReport` — галочка в заголовке при `S.markAll`, `mdSpec` — `markAll: true`, `rbResRefresh` — массив ключей, APP_VER), `cabinet/version.json`, `cabinet/changelog.json`, `supabase/functions/assistant/index.ts` (GUIDE).
 - SQL: `supabase/migrations/20261203_event_marks_many.sql` — НЕ применён (нет доступа к базе); применить в esep-test.
 - Функция `assistant` — нужно выложить в esep-test (изменён GUIDE).
+- Выложено в test: слияние 89b212a (через временную ветку от origin/test 9269abf). Конфликты: APP_VER/version.json — .20 (на test было .19), notes — строка .20 + строки .19; changelog — все строки сохранены; GUIDE — версия test + строка про «отметить все».
 - Проверил сам: `node --check` встроенного скрипта cabinet/index.html — ОК; version.json и changelog.json — валидный JSON. В браузере не проверял.
 
 ## Проверка кода

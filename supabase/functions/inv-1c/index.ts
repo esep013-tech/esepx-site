@@ -1,5 +1,5 @@
 // Робот «Счета поставщиков»: счёт на оплату от поставщика → «Счёт на оплату поставщика» в 1С, по нему платёжное поручение исходящее и доверенность.
-// verify_jwt выключен: доступ проверяется внутри (вошедший пользователь; запись — bank_can_write).
+// verify_jwt выключен: доступ проверяется внутри — по роли в фирме (решение Жанны 03.12.2026): сверка и печать — firm_can(…, 'inv_view'), запись — bank_can_write.
 // Действия:
 //   Обычный счёт из 1С кабинет разбирает сам, в браузере (cabinet/inv.js); ИИ — только если счёт нестандартный и разобрать не вышло.
 //   read  { text }  — разбор текста счёта ИИ. Текст приходит из браузера уже без реквизитов: БИН, ИИК, БИК, телефоны и почта заменены
@@ -149,8 +149,8 @@ Deno.serve(async (req) => {
     const skey = req.headers.get('x-server-key') || ''; let srv = false;
     if (skey && (act === 'match' || act === 'meta')) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); srv = true; }
     const { data: u } = srv ? { data: { user: { email: 'сервер' } } } as any : await sbUser.auth.getUser(); if (!u || !u.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
-    // доступ: администратор ESEP или пользователь, которому открыт раздел (user_features 'inv'); по фирме — ниже bank_can_write
-    if (!srv) { const { data: ok } = await sbUser.rpc('has_feature', { p_feature: 'inv' }); if (!ok) return j({ ok: false, error: 'Раздел «Счета от поставщиков» вам пока не открыт' }, 403); }
+    // доступ: администратор ESEP или роль хотя бы в одной фирме, которой положены «Счета от поставщиков»; по фирме — ниже
+    if (!srv) { const { data: ok } = await sbUser.rpc('my_can_any', { p_action: 'inv_view' }); if (!ok) return j({ ok: false, error: 'У вашей роли нет доступа к «Счетам от поставщиков»' }, 403); }
 
     if (act === 'read') {
       if (!KEY) return j({ ok: false, error: 'ИИ не подключён: в секретах сервера нет ключа OPENAI_API_KEY' });
@@ -162,7 +162,12 @@ Deno.serve(async (req) => {
 
     const id = String(p.company_id || '');
     if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
-    const { data: can } = srv ? { data: true } : await sbUser.rpc('bank_can_write', { p_company: id }); if (!can) return j({ ok: false, error: 'Записывать в 1С могут владелец, главный бухгалтер и оператор 1С' }, 403);
+    // сверка с 1С и печать (только чтение) — по роли inv_view (сопровождение тоже); остальное пишет в 1С — bank_can_write
+    const ro = act === 'match' || act === 'docprint';
+    let can = srv;
+    if (!can && ro) { const { data } = await sbUser.rpc('firm_can', { p_company: id, p_action: 'inv_view' }); can = !!data; }
+    if (!can) { const { data } = await sbUser.rpc('bank_can_write', { p_company: id }); can = !!data; }
+    if (!can) return j({ ok: false, error: ro ? 'У вашей роли в этой фирме нет доступа к «Счетам от поставщиков»' : 'Записывать в 1С могут владелец, главный бухгалтер и оператор 1С' }, 403);
     const { data: f } = await sbSrv.from('companies').select('id,name,full_name,bin,onec_url,vat_payer').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
     if (!USER)   // пароль может быть пустым (тестовая 1С)

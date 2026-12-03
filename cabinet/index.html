@@ -2479,10 +2479,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const TAX_YEAR = { year: 2026, mrp: 4325, vatMrp: 10000, snrMrp: 600000 };
   let vatLimit = TAX_YEAR.mrp * TAX_YEAR.vatMrp;
   const snrLimit = TAX_YEAR.mrp * TAX_YEAR.snrMrp;
+  // с какого момента переход на ОУР при превышении предела упрощёнки — формулировку уточнит Жанна по ст. 716 НК РК: меняется только здесь
+  const SNR_SWITCH = 'с даты возникновения несоответствия (п. ст. 716 НК РК)';
   // памятка «Что делать при превышении предела упрощёнки» (блок «Порог НДС» на «Главной»)
   const SNR_MEMO = [
     'Предел упрощённой декларации в ' + TAX_YEAR.year + ' году — доход ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП за календарный год (' + (TAX_YEAR.mrp * TAX_YEAR.snrMrp).toLocaleString('ru-RU') + ' ₸).',
-    'Превысили — переход на общеустановленный режим с даты превышения (с какого момента считать налоги — уточните у налогового консультанта: источники расходятся).',
+    'Превысили — переход на общеустановленный режим ' + SNR_SWITCH + '.',
     'Уведомление о переходе — в течение 5 рабочих дней через Кабинет налогоплательщика или eGov.',
     'Упрощёнка — не плательщик НДС: постановка на учёт по НДС означает утрату права на упрощёнку. На общеустановленном режиме порог НДС — ' + TAX_YEAR.vatMrp.toLocaleString('ru-RU') + ' МРП (' + (TAX_YEAR.mrp * TAX_YEAR.vatMrp).toLocaleString('ru-RU') + ' ₸).',
     'Вернуться на упрощёнку можно только после полного календарного года на общеустановленном режиме с доходом не больше ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП.',
@@ -2729,7 +2731,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const sc2 = el('div', 'scroll'); sc2.append(t2);
         hb.append(el('div', 'small muted', 'Предел ' + tenge(snrLimit) + ' (' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП, МРП ' + TAX_YEAR.year + ' — ' + tenge(TAX_YEAR.mrp) + ') · доход — оборот с 1 января по счёту 6010 за вычетом возвратов, если его уже посчитала ежедневная проверка порога НДС; нет цифры — сверьте доход сами'), sc2);
         const memo = el('div', 'stack small'); memo.style.cssText = 'gap:4px;margin-top:10px'; memo.append(el('b', null, 'Что делать при превышении предела упрощёнки'));
-        const ol = el('ol'); ol.style.margin = '0'; SNR_MEMO.forEach((x) => ol.append(el('li', null, x))); memo.append(ol, el('div', 'muted', 'Это памятка, а не налоговая консультация: перед решением сверьтесь с Налоговым кодексом или налоговым консультантом.')); hb.append(memo); }
+        const ol = el('ol'); ol.style.margin = '0'; SNR_MEMO.forEach((x) => ol.append(el('li', null, x))); memo.append(ol, el('div', 'muted', 'Это памятка, а не налоговая консультация.')); hb.append(memo); }
     } else if (inTodo && !found && k !== 'rep' && !(k === 'ls' && $('vat-box').querySelector('[data-k="ls"]'))) hb.append(el('div', 'small muted', k === 'tax' ? 'Срок сдачи налоговой отчётности сейчас не идёт — просроченного нет. Таблица по фирмам появится, когда откроется срок сдачи.' : 'По фирмам этого отбора замечаний нет.'));
     else if (k === 'ls' && !$('vat-box').querySelector('[data-k="ls"]')) hb.append(el('div', 'small muted', 'Лицевые счета по фирмам этого отбора ещё не проверялись.'));
     hb.hidden = !k || !hb.children.length;

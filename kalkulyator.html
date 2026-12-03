@@ -362,13 +362,16 @@ document.querySelectorAll('.js-save').forEach(b=>b.addEventListener('click',doSa
 function calc(){
  const L=[],LK=[];let sub=0,kas=0,H=0,firms=0,kasN=0;
  const n1c=Math.max(0,...ALL.filter(x=>C1K.includes(x.k)).map(x=>keysOf(x).reduce((t,[k])=>t+(Q[k]||0),0)));
+ // фирма либо на ОУР, либо на СНР: подарки НДС и СНР вместе — не больше фирм с роботами 1С (сначала НДС, остаток — СНР)
+ let giftLeft=n1c;
  ALL.forEach(x=>{const isK=KAS.includes(x);let nx=0,sx=0,gx=0;
-  keysOf(x).forEach(([k,t])=>{const n=Q[k]||0,g=x.gift?Math.min(n,n1c):0,pay=n-g;nx+=n;gx+=g;sx+=pay*P[k];
+  keysOf(x).forEach(([k,t])=>{const n=Q[k]||0,g=x.gift?Math.min(n,giftLeft):0,pay=n-g;giftLeft-=g;nx+=n;gx+=g;sx+=pay*P[k];
    $('p_'+k).textContent=P[k]>0?f(P[k])+' за фирму в месяц'+(x.gift?' · '+GIFT_T:''):'в подарок';
    if(g)L.push([t+' × '+g,0]);
    if(pay){(isK?LK:L).push([t+' × '+pay,pay*P[k]]);if(isK)kas+=pay*P[k];else sub+=pay*P[k]}
    H+=n*hOf(k)});
-  if(isK)kasN+=nx;else firms=Math.max(firms,nx);
+  // подарочные фирмы в объём для скидки не идут
+  if(isK)kasN+=nx;else firms=Math.max(firms,nx-gx);
   // сводка в заголовке: число фирм и сумма — разными элементами, чтобы «1 фирма — 7 000 ₸» не читалось как «17 000»
   $('ss_'+x.k).innerHTML=nx?`<span class="sf">${firmsW(nx)}</span><span class="sm">— ${fp(sx)}${sx>0?' в месяц':''}${gx&&sx>0?`, ${gx} в подарок`:''}</span>`:esc(x.r?'не выбрано':P[x.k]>0?f(P[x.k])+' за фирму':'в подарок');$('s_'+x.k).classList.toggle('on',nx>0)});
  // скидки на роботов — предоплата + объём с потолком; Kaspi → 1С отдельной суммой, только скидка за предоплату и не больше своего потолка; подключение без скидки

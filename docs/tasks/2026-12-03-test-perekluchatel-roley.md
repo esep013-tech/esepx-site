@@ -25,7 +25,12 @@
 - Ссылка magiclink одноразовая, живёт по настройке OTP проекта; кабинет подтверждает её сразу.
 
 ## Сделано
-(заполняется ниже)
+- Коммиты (ветка `dev/test-roli`): `c23d914` — SQL и функция; `c6b0080` — кабинет.
+- Файлы: `supabase/migrations/20261203_test_vladelec.sql` (НЕ ПРИМЕНЯТЬ В БОЮ), `supabase/functions/test-login-as/index.ts`, `cabinet/index.html` (функция `testRoleBar()` перед `route()`, вызов в `route()` после `am_i_admin` — только при `IS_TEST`; при выходе плашка и кнопка убираются).
+- Функция `test-login-as`: verify_jwt = true; выкладывает в esep-test координатор (у программиста нет доступа к Supabase). Загрузчик: `import 'https://raw.githubusercontent.com/esep013-tech/esepx-site/c23d914/supabase/functions/test-login-as/index.ts'` (полный sha — в отчёте).
+- SQL применяет координатор только в esep-test; в конце файла — проверочный запрос (3 фирмы, роль owner, `is_admin_must_be_false` = false).
+- Проверил сам: `node --check` всех встроенных скриптов кабинета — ОК. `deno check` недоступен (deno не установлен). На esep-test не проверял — нет доступа.
+- Демо-владельцу в SQL поставлены `has_password: true` и `welcomed_at`, иначе кабинет при входе открыл бы «Придумайте пароль» / «Добро пожаловать»; пароля у него нет — вход только через «Войти как».
 
 ## Проверка кода
 

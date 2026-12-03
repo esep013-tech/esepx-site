@@ -2481,17 +2481,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const TAX_YEAR = { year: 2026, mrp: 4325, vatMrp: 10000, snrMrp: 600000 };
   let vatLimit = TAX_YEAR.mrp * TAX_YEAR.vatMrp;
   const snrLimit = TAX_YEAR.mrp * TAX_YEAR.snrMrp;
-  // с какого момента переход на ОУР при превышении порога СНР — номер пункта уточнит Жанна по ст. 716 НК РК: меняется только здесь
-  const SNR_SWITCH = 'с даты возникновения несоответствия (ст. 716 НК РК)';
-  // памятка «Что делать при превышении порога СНР» (фирма и блок «Порог СНР» на «Главной»); режим — полным названием
+  // переход на ОУР при утрате права на СНР — строго по ст. 716 НК РК (решение Жанны 03.12.2026: без толкований и «с первого числа месяца»); меняется только здесь
+  const SNR_SWITCH = 'с даты возникновения таких условий, уведомление о применяемом режиме — в течение 5 рабочих дней (п. 11 ст. 716 НК РК)';
+  // памятка «Если СНР применять нельзя» (фирма и блок «Порог СНР» на «Главной») — пересказ ст. 716 НК РК со ссылками на пункты
+  const SNR_MEMO_INTRO = 'Если возникли условия, при которых СНР на основе упрощённой декларации применять нельзя (доход выше предельного — в ' + TAX_YEAR.year + ' году ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП (' + (TAX_YEAR.mrp * TAX_YEAR.snrMrp).toLocaleString('ru-RU') + ' ₸) за календарный год, запрещённый вид деятельности по ПП РК № 970 и др.):';
   const SNR_MEMO = [
-    'Порог СНР на основе упрощённой декларации в ' + TAX_YEAR.year + ' году — доход ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП за календарный год (' + (TAX_YEAR.mrp * TAX_YEAR.snrMrp).toLocaleString('ru-RU') + ' ₸).',
-    'Превысили — переход на общеустановленный режим ' + SNR_SWITCH + '.',
-    'Уведомление о переходе — в течение 5 рабочих дней через Кабинет налогоплательщика или eGov.',
-    'Нарушение по запрещённому виду деятельности (договор или акт по коду ОКЭД из перечня ПП РК № 970) тоже переводит на общеустановленный режим ' + SNR_SWITCH + '.',
-    'ОКЭД из перечня, по которому фирма не работает: если код не используется — исключите его из регистрационных данных.',
-    'Специальный налоговый режим на основе упрощённой декларации не допускает НДС: постановка на учёт по НДС означает утрату права на этот режим. На общеустановленном режиме порог НДС — ' + TAX_YEAR.vatMrp.toLocaleString('ru-RU') + ' МРП (' + (TAX_YEAR.mrp * TAX_YEAR.vatMrp).toLocaleString('ru-RU') + ' ₸).',
-    'Вернуться на СНР на основе упрощённой декларации можно только после полного календарного года на общеустановленном режиме с доходом не больше ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП.',
+    'в течение 5 рабочих дней со дня возникновения таких условий представьте уведомление о применяемом режиме налогообложения (п. 11 ст. 716 НК РК);',
+    'датой начала ОУР будет дата, в которой возникли такие условия (п. 11 ст. 716 НК РК);',
+    'если сделка принесёт доход сверх предельного, уведомление подаётся до получения дохода по этой сделке (п. 11 ст. 716 НК РК). Крупные договоры отслеживайте сами — кабинет видит доход только по учёту в 1С;',
+    'если уведомление не подано, налоговый орган по итогам камерального контроля направляет уведомление о расхождениях (ст. 82 и 137 НК РК) и при непредставлении уведомления переводит на ОУР. Датой начала ОУР является дата, в которой возникло несоответствие, датой прекращения СНР — предшествующая ей дата (п. 12 ст. 716 НК РК);',
+    'вернуться на СНР можно не ранее чем через один календарный год применения ОУР и при доходе за последний календарный год не выше предельного (п. 7 ст. 716 НК РК).',
   ];
   // прочие условия, при которых СНР на основе упрощённой декларации не применяется (ст. 718 и 723 НК РК) — к памятке СНР
   const SNR_OTHER = [
@@ -2505,20 +2504,24 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   ];
   // памятка СНР целиком: что делать при превышении + прочие условия неприменения
   const snrMemoEl = () => { const d = el('div', 'stack small'); d.style.cssText = 'gap:4px;margin-top:10px';
-    const ol = el('ol'); ol.style.margin = '0'; SNR_MEMO.forEach((x) => ol.append(el('li', null, x)));
+    const ol = el('ul'); ol.style.margin = '0'; SNR_MEMO.forEach((x) => ol.append(el('li', null, x)));
     const ul = el('ul'); ul.style.margin = '0'; SNR_OTHER.forEach((x) => ul.append(el('li', null, x)));
-    d.append(el('b', null, 'Что делать при превышении порога СНР'), ol, el('b', null, 'СНР на основе упрощённой декларации также не применяется (ст. 718 и 723 НК РК)'), ul, el('div', 'muted', 'Это памятка, а не налоговая консультация.')); return d; };
+    d.append(el('b', null, 'Если СНР применять нельзя (ст. 716 НК РК)'), el('div', null, SNR_MEMO_INTRO), ol, el('div', null, SNR_OKED_UNUSED), el('b', null, 'СНР на основе упрощённой декларации также не применяется (ст. 718 и 723 НК РК)'), ul, el('div', 'muted', 'Это памятка, а не налоговая консультация.')); return d; };
   // проверка ОКЭД фирмы на СНР по перечню ПП РК № 970 (SQL private.snr_oked_check): строки для плашки и блока «Порог СНР»
   // любой код фирмы (основной или дополнительный) в перечне — СНР применять нельзя (решение Жанны 03.12.2026)
   const snrOkedHit = (h) => 'ОКЭД ' + h.code + ' (вид деятельности № ' + h.group_no + ' перечня, ПП РК № 970' + (h.note ? '; ' + h.note : '') + ') — СНР на основе упрощённой декларации применять нельзя.';
   const SNR_OKED_UNUSED = 'Если код не используется — исключите его из регистрационных данных.';
+  // откуда ОКЭД: реестры отдают только основной ОКЭД ТОО, у ИП — ничего; дополнительные — только вручную в «Реквизитах»
+  const SNR_OKED_SRC = 'Проверяются ОКЭД из «Реквизитов». Дополнительные ОКЭД внесите вручную — из реестра приходит только основной (у ТОО).';
   function snrOkedEl(chk, firmId) {
     const d = el('div', 'small'); if (!chk) return d;
     const hits = chk.hits || [];
-    if (chk.state === 'empty') { d.append('ОКЭД: не заполнены — заполните ОКЭД в '); const a = el('a', null, '«Реквизитах»'); a.href = '#req'; d.append(a, ', иначе проверить вид деятельности для СНР нельзя.'); return d; }
-    if (chk.state === 'ok') { d.textContent = 'ОКЭД: 🟢 запрещённых для СНР видов деятельности нет (ПП РК № 970).'; return d; }
+    const src = () => el('div', 'muted', SNR_OKED_SRC);
+    if (chk.state === 'empty') { d.append('ОКЭД: не заполнены — заполните ОКЭД в '); const a = el('a', null, '«Реквизитах»'); a.href = '#req'; d.append(a, ', иначе проверить вид деятельности для СНР нельзя (у ИП ОКЭД из реестра не приходит).', src()); return d; }
+    if (chk.state === 'ok') { d.append('ОКЭД: 🟢 запрещённых для СНР видов деятельности нет (ПП РК № 970).', src()); return d; }
     hits.forEach((h) => { const r = el('div', null, '🔴 Запрещённый вид деятельности: ' + snrOkedHit(h)); r.style.color = 'var(--bad)'; d.append(r); });
-    if (hits.length) d.append(el('div', 'muted', SNR_OKED_UNUSED));
+    if (hits.length) d.append(el('div', null, 'Переход на общеустановленный режим ' + SNR_SWITCH + '.'), el('div', 'muted', SNR_OKED_UNUSED));
+    d.append(src());
     return d;
   }
   // статус порога одной строкой — одинаково для НДС и СНР
@@ -2558,7 +2561,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // СНР: доход с 1 января (все доходы 6000-х счетов) к порогу 600 000 МРП; превышение — переход на ОУР (SNR_SWITCH)
       const t = Number(f.snr_income), lv = snrLevel(t), left = snrLimit - t;
       box.classList.add(lv === 'ok' ? 'ok' : lv);
-      box.append(el('div', null, 'Порог СНР: ' + LV_TXT[lv] + '. ' + (lv === 'bad' ? 'Превышен на ' + tenge(-left) + ' — переход на общеустановленный режим ' + SNR_SWITCH + ', уведомление в течение 5 рабочих дней. ' : 'До порога СНР на основе упрощённой декларации осталось ' + tenge(left) + ' ')));
+      box.append(el('div', null, 'Порог СНР: ' + LV_TXT[lv] + '. ' + (lv === 'bad' ? 'Превышен на ' + tenge(-left) + ' — переход на общеустановленный режим ' + SNR_SWITCH + '. ' : 'До порога СНР на основе упрощённой декларации осталось ' + tenge(left) + ' ')));
       if (f.onec_url) box.append(re());
       box.append(el('div', 'small muted', 'Порог СНР: ' + tenge(t) + ' из ' + tenge(snrLimit) + ' (' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП) · доход с 1 января ' + year + ': все доходы 6000-х счетов (возвраты и скидки 6020, 6030 — минус) · отчёт получен ' + fmt(f.snr_income_at) + ' · обновляется каждый день утром' + (f.snr_income_err ? ' · последняя проверка не удалась: ' + f.snr_income_err : '')));
       const bar = el('div', 'vat-bar'); const i = el('i'); i.style.width = Math.min(100, t / snrLimit * 100).toFixed(1) + '%'; bar.append(i); box.append(bar);
@@ -7627,8 +7630,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // фирма на СНР: у кода из перечня ПП РК № 970 — метка «запрещён для СНР» с видом деятельности и сноской
     if (!snrBan) { const { data } = await sb.from('snr_banned_oked').select('code,group_no,group_name,note').not('code', 'is', null); snrBan = new Map(); (data || []).forEach((x) => { if (!snrBan.has(x.code)) snrBan.set(x.code, []); snrBan.get(x.code).push(x); }); }
     const mark = () => { blk.querySelectorAll('.snr-ban').forEach((x) => x.remove()); if (!rqFirm || rqFirm.tax_regime !== 'simplified') return;
+      { const h = el('div', 'small muted snr-ban', 'СНР: ОКЭД проверяются по перечню ПП РК № 970. ' + SNR_OKED_SRC); h.style.margin = '0 0 6px'; blk.prepend(h); }
       [...blk.querySelectorAll('.rq-row')].forEach((r, n) => { const i = r.querySelector('input[type=text]'), code = i ? i.value.replace(/\D/g, '') : '', hs = snrBan.get(code) || []; if (!hs.length) return;
-        const m = el('div', 'small snr-ban', '🔴 Запрещён для СНР (ПП РК № 970): ' + hs.map((h) => 'вид деятельности № ' + h.group_no + ' «' + h.group_name + '»' + (h.note ? ' (' + h.note + ')' : '')).join('; ') + '. СНР на основе упрощённой декларации применять нельзя. ' + SNR_OKED_UNUSED);
+        const m = el('div', 'small snr-ban', '🔴 Запрещён для СНР (ПП РК № 970): ' + hs.map((h) => 'вид деятельности № ' + h.group_no + ' «' + h.group_name + '»' + (h.note ? ' (' + h.note + ')' : '')).join('; ') + '. СНР на основе упрощённой декларации применять нельзя; переход на общеустановленный режим ' + SNR_SWITCH + '. ' + SNR_OKED_UNUSED);
         m.style.cssText = 'margin:2px 0 6px;color:var(--bad)'; r.after(m); }); };
     mark(); blk.addEventListener('change', mark);
   }
@@ -7993,7 +7997,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-03.15';
+  const APP_VER = '2026-12-03.17';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9711,7 +9715,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         ['v2', 'Порог превышен — встать на регистрационный учёт по НДС не позднее 5 рабочих дней со дня превышения']] },
       { k: 'snr', t: 'Закрытие года: порог СНР', h: 'Порог СНР', f: 'simplified', s: [
         ['s1', 'Проверить доход за год к порогу СНР на основе упрощённой декларации (600 000 МРП) — робот «Контроль порога СНР»', ['«Порог СНР»', '#home/snr']],
-        ['s2', 'Порог превышен — переход на общеустановленный режим и уведомление в течение 5 рабочих дней (памятка — в блоке «Порог СНР»)']] },
+        ['s2', 'Порог превышен — переход на общеустановленный режим и уведомление в течение 5 рабочих дней (п. 11 ст. 716 НК РК; памятка — в блоке «Порог СНР»)']] },
       { k: 'hr', t: 'Закрытие года: кадры', h: 'Кадры', f: 'emp', s: [
         ['h1', 'График отпусков на следующий год — утвердить до конца года'],
         ['h2', 'Премии по итогам года'],

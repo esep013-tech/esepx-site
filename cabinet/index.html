@@ -697,7 +697,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 @media (max-width:640px){.top-work span{display:none}}
 .kpi-s{font-size:14px;line-height:1.35}
 .hd-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.hd-head h2{margin:0}
-#hd-list h3{margin:0 0 6px}#hd-list .hd-f{padding:10px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:3px}#hd-list .hd-f a{font-weight:700}#hd-list .hd-f .hd-i{font-size:14px;padding-left:14px}#hd-list .hd-ck{display:flex;align-items:flex-start;gap:8px;padding-left:0;cursor:pointer}#hd-list .hd-ck input{margin-top:2px;flex:none}#hd-list .hd-ck.mkd span{text-decoration:line-through;color:var(--muted)}#hd-list table{width:100%;border-collapse:collapse}#hd-list th,#hd-list td{text-align:left;padding:8px 10px 8px 0;border-top:1px solid var(--line);font-size:14px;vertical-align:top}#hd-list th{border-top:0;color:var(--muted);font-weight:600}
+#uq-list .scroll{overflow-x:auto}#uq-list table{width:100%;border-collapse:collapse}#uq-list th,#uq-list td{text-align:left;padding:6px 10px 6px 0;border-top:1px solid var(--line);font-size:14px;vertical-align:top}#uq-list th{border-top:0;color:var(--muted);font-weight:600}.uq{align-items:center;flex-wrap:wrap;gap:8px;text-align:left}#hd-list .uq.hd-i{display:flex;margin:2px 0 4px}#hd-list h3{margin:0 0 6px}#hd-list .hd-f{padding:10px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:3px}#hd-list .hd-f a{font-weight:700}#hd-list .hd-f .hd-i{font-size:14px;padding-left:14px}#hd-list .hd-ck{display:flex;align-items:flex-start;gap:8px;padding-left:0;cursor:pointer}#hd-list .hd-ck input{margin-top:2px;flex:none}#hd-list .hd-ck.mkd span{text-decoration:line-through;color:var(--muted)}#hd-list table{width:100%;border-collapse:collapse}#hd-list th,#hd-list td{text-align:left;padding:8px 10px 8px 0;border-top:1px solid var(--line);font-size:14px;vertical-align:top}#hd-list th{border-top:0;color:var(--muted);font-weight:600}
 #home-need h3{margin:0 0 6px}
 .need-r{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}.need-m{display:flex;flex-direction:column;gap:1px;flex:1 1 280px;min-width:0}.need-m b{font-weight:700;font-size:14px}
 .need-tag{font-size:11px;font-weight:700;border-radius:6px;padding:3px 8px;white-space:nowrap;border:1px solid var(--line)}.need-tag.bad{background:color-mix(in srgb,var(--bad) 18%,transparent);border-color:color-mix(in srgb,var(--bad) 55%,transparent)}.need-tag.warn{background:color-mix(in srgb,var(--warn) 22%,transparent);border-color:color-mix(in srgb,var(--warn) 55%,transparent)}
@@ -1314,6 +1314,13 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
             <li>supabase.com → проект esep-cabinet → Edge Functions → Secrets → добавьте UIPATH_CLIENT_ID (App ID) и UIPATH_CLIENT_SECRET (App Secret).</li>
           </ol>
         </div>
+      </div>
+      <div class="card stack" id="uq-card">
+        <h2>Очередь робота на компьютере ESEP</h2>
+        <p class="small muted" style="margin:0">Сюда попадают нажатия «↻ Обновить сейчас» в фирмах. Раз в минуту кабинет проверяет: если на компьютере ESEP нет работающих роботов и за ним никто не работает (мышь и клавиатура не трогались 5 минут) — запускает первую заявку. Пока вы сами работаете на компьютере ESEP, включите паузу.</p>
+        <label class="row small" style="gap:8px;align-items:center"><input type="checkbox" class="sw" id="uq-pause"><span>Пауза: не запускать из очереди</span></label>
+        <div id="uq-msg" class="msg" hidden></div>
+        <div id="uq-list" class="stack" style="gap:0"></div>
       </div>
       <form id="f-run" class="card stack">
         <h2>Запустить проверку</h2>
@@ -2650,11 +2657,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const fRow = (name, id, lines, tail) => { const d = el('div', 'hd-f'), a = el('a', null, name); a.href = '#f-' + id + (tail || ''); d.append(a); lines.forEach((l) => d.append(el('span', 'hd-i' + (l.cls ? ' ' + l.cls : ''), l.t || l))); hb.append(d); };
     const G = fgIds();
     if (k === 'rep') {
-      const today = tkToday(); let n = 0;
+      const today = tkToday(); let n = 0; const uqSeen = new Set();
       homeAu.forEach((x) => { const its = [...x.late, ...x.soon]; if (!its.length) return; n++;
         const d = el('div', 'hd-f'), h = el('b', null, x.a.title), b = el('button', 'btn small ghost', 'Открыть задачу'); b.type = 'button'; b.style.alignSelf = 'flex-start';
         b.onclick = () => { tkTab = 'mine'; tkOpen.add('auto:' + x.a.id); tasksDraw(); if (!document.body.classList.contains('tk-dock')) tkToggle(true); };
-        d.append(h); its.sort((p, q) => String(p.due).localeCompare(String(q.due))).forEach((i) => d.append(el('span', 'hd-i', (i.due < today ? '🔴 ' : '• ') + (i.name || 'пункт') + ' — срок ' + dRu(i.due) + (i.due < today ? ' (прошёл)' : ''))));
+        d.append(h); its.sort((p, q) => String(p.due).localeCompare(String(q.due))).forEach((i) => {
+          const sp = el('span', 'hd-i', (i.due < today ? '🔴 ' : '• ') + (i.name || 'пункт') + ' — срок ' + dRu(i.due) + (i.due < today ? ' (прошёл)' : '')); d.append(sp);
+          // просрочен, а отчёт уже сдан — «↻ Обновить сейчас»: «Мониторинг кабинета налогоплательщика» перепроверит фирму (одна кнопка на фирму)
+          const f = i.due < today && i.company_id && !uqSeen.has(i.company_id) && fgFirms.find((z) => z.id === i.company_id);
+          if (f && uqCan(f, 'kn_monitoring')) { uqSeen.add(i.company_id); const u = uqBox(i.company_id, 'kn_monitoring', { compact: true, onDone: () => tasksLoad() }); u.classList.add('hd-i'); sp.after(u); }
+        });
         d.append(b); hb.append(d); });
       if (!n) hb.append(el('div', 'small muted', 'Налоговых отчётов к сдаче сейчас нет — просроченного нет.' + (found ? ' Ниже — таблица налоговых отчётов по фирмам.' : '')));
     } else if (k === 'crit') {
@@ -6687,6 +6699,72 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // сколько прошло: «меньше минуты», «5 мин», «1 ч 20 мин»
   const waitTxt = (iso) => { const m = Math.max(0, Math.floor((Date.now() - new Date(iso)) / 60000)); return m < 1 ? 'меньше минуты' : m < 60 ? m + ' мин' : Math.floor(m / 60) + ' ч ' + (m % 60) + ' мин'; };
   const RUN_TXT = { queued: '⏳ в очереди', running: '▶ выполняется', done: '✓ готово', error: '⚠ с ошибкой' };
+  // ---------- «↻ Обновить сейчас»: роботы на компьютере ESEP обновляют фирму по кнопке, без администратора (решение Жанны 03.12.2026) ----------
+  // кнопка ставит заявку в очередь (uipath_ask), робот начинает сам, когда компьютер свободен; раз в час на фирму и робота, кто бы ни нажал
+  const UQ_CODES = ['kn_monitoring', 'statistics', 'esf_diagnostics'];
+  const UQ_ROLES = ['owner', 'chief_accountant', 'operator_1c', 'service'];
+  const uqCache = {};
+  function uqLoad(firmId, force) {
+    const c = uqCache[firmId];
+    if (!force && c && Date.now() - c.at < 5000) return c.p;
+    const p = sb.rpc('uipath_queue_state', { p_company: firmId }).then(({ data }) => { const m = {}; (Array.isArray(data) ? data : []).forEach((x) => { m[x.robot] = x; }); return m; }).catch(() => ({}));
+    uqCache[firmId] = { at: Date.now(), p }; return p;
+  }
+  // можно ли нажимать: роль в фирме (у руководителя кнопки нет; администратор — как обычный пользователь со своей ролью) и робот работает у фирмы
+  function uqCan(f, code) {
+    if (!f) return false;
+    const my = (f.memberships || []).find((m) => m.user_id === (user && user.id));
+    const role = f.role || (my && my.role);
+    if (!UQ_ROLES.includes(role)) return false;
+    if (!Array.isArray(f.company_robots)) return true;   // список роботов не загружен — проверит сервер
+    return f.company_robots.some((x) => x.robots && x.robots.code === code && x.enabled && x.status === 'active');
+  }
+  function uqBox(firmId, code, opt = {}) {
+    const w = el('div', 'row uq'), b = el('button', 'btn small' + (opt.compact ? ' ghost' : ''), '↻ Обновить сейчас'), t = el('span', 'small muted');
+    b.type = 'button'; w.append(b, t);
+    let st = null, polling = false, tick = null;
+    const isOpen = () => !!(st && (st.status === 'queued' || st.status === 'started'));
+    const draw = () => {
+      const left = st && st.wait_until ? Math.ceil((new Date(st.wait_until).getTime() - Date.now()) / 60000) : 0;
+      b.disabled = isOpen() || left > 0;
+      let s = '', cls = 'small muted';
+      if (st && st.status === 'queued') {
+        if (st.not_before && new Date(st.not_before) > new Date()) s = '⏳ За компьютером ESEP сейчас работают — робот попробует снова в ' + new Date(st.not_before).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        else s = st.busy || st.position > 1 ? '⏳ В очереди №' + (st.position || 1) + ' — начнётся после текущей работы робота' : '⏳ В очереди: робот начнёт в течение минуты';
+      } else if (st && st.status === 'started') s = '▶ Робот обновляет данные фирмы…';
+      else if (st && (st.status === 'error' || st.status === 'cancelled')) { s = '⚠ Обновление не получилось: ' + (st.note || 'робот на компьютере ESEP не ответил'); cls = 'small err-text'; }
+      else if (st && st.status === 'done' && st.finished_at) s = '✓ Обновлено ' + fmt(st.finished_at);
+      if (st && st.error) { s = st.error; cls = 'small err-text'; }
+      if (st && st.info) s = st.info + (s ? ' · ' + s : '');
+      if (left > 0 && !isOpen()) s += (s ? ' · ' : '') + 'Следующее обновление — через ' + left + ' мин.';
+      t.className = cls; t.textContent = s;
+      // обратный отсчёт раз в 30 с, пока кнопка на странице
+      if (left > 0 && !tick) tick = setInterval(() => { if (!w.isConnected) { clearInterval(tick); tick = null; return; } draw(); }, 30000);
+      if (left <= 0 && tick) { clearInterval(tick); tick = null; }
+    };
+    // пока заявка ждёт или идёт — спрашиваем раз в 30 с (только пока кнопка на странице); закончилась — перерисовать отчёт
+    const poll = async () => {
+      if (polling) return; polling = true;
+      while (w.isConnected && isOpen()) {
+        await new Promise((r) => setTimeout(r, 30000));
+        if (!w.isConnected) break;
+        const was = st; st = (await uqLoad(firmId, true))[code] || st; draw();
+        if (!isOpen() && was && st.status === 'done' && opt.onDone) opt.onDone();
+      }
+      polling = false;
+    };
+    b.onclick = async () => {
+      b.disabled = true;
+      const { data, error } = await sb.rpc('uipath_ask', { p_company: firmId, p_robot: code });
+      if (error) { st = { ...(st || {}), error: error.message || errText(error) }; draw(); b.disabled = false; return; }
+      if (!data || !data.ok) { st = { status: null, wait_until: data && data.wait_until, error: (data && data.error) || 'Не получилось поставить в очередь' }; draw(); return; }
+      st = { status: data.status || 'queued', position: data.position, busy: data.busy, wait_until: data.wait_until };
+      if (data.again) st.info = data.status === 'started' ? 'Робот уже обновляет эту фирму' : 'Уже в очереди';
+      delete uqCache[firmId]; draw(); poll();
+    };
+    uqLoad(firmId).then((m) => { st = m[code] || null; draw(); poll(); });
+    return w;
+  }
   const dDate = (d) => new Date(d).toLocaleDateString('ru-RU');
   // срок ЭЦП: предупреждение за 30 дней и после истечения — это условие для работы роботов
   function edsAlert(until) {
@@ -7112,18 +7190,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             renderRobots();
           };
           // диагностика: «Проверить сейчас» сверяет только то, что уже есть в 1С; синхронизацию 1С с ИС ЭСФ делает робот на компьютере ESEP —
-          // в фирме у всех одинаково (и у администратора): запрос администратору — обращение + Telegram. Запуск синхронизации — только в «Управлении» (решение Жанны 02.12.2026)
+          // по рабочим дням в 7:00 или по кнопке «↻ Обновить сейчас» ниже (очередь робота, раз в час; решение Жанны 03.12.2026)
           if (rb.code === 'esf_diagnostics') {
             const sw = el('div', 'small muted'); sw.style.marginTop = '6px';
-            sw.append('«Проверить сейчас» сверяет только то, что уже есть в 1С. Чтобы сначала подтянуть в 1С свежие ЭСФ, СНТ и ЭАВР из ИС ЭСФ, нужна синхронизация — её делает робот на компьютере ESEP (по рабочим дням в 7:00). ');
-            const sb2 = el('button', 'btn ghost small', 'Отправить запрос на синхронизацию'); sb2.type = 'button';
-            sb2.onclick = async () => {
-              sb2.disabled = true;
-              const { data, error } = await sb.rpc('sync_request_ask', { p_company: firmId });
-              if (error) { sb2.disabled = false; alert(error.message || errText(error)); return; }
-              sb2.textContent = data && data.again ? 'Запрос уже отправлен — администратор его видит' : '✓ Запрос отправлен администратору ESEP';
-            };
-            sw.append(sb2); notes.push(sw);
+            sw.append('«Проверить сейчас» сверяет только то, что уже есть в 1С. Чтобы сначала подтянуть в 1С свежие ЭСФ, СНТ и ЭАВР из ИС ЭСФ, нужна синхронизация — её делает робот на компьютере ESEP (по рабочим дням в 7:00). «↻ Обновить сейчас» — синхронизация по этой фирме и затем новый отчёт.');
+            notes.push(sw);
           }
           const FROM_LBL = { unpaid_invoices: 'Счета с', powers_of_attorney: 'Доверенности с', esf_diagnostics: 'Проверять с', missing_docs: 'Документы с' };
           if (srv && FROM_LBL[rb.code]) {
@@ -7162,6 +7233,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           if (rn && Date.now() - rn.at < 3 * 60000 && (rn.err || (o.run && (o.run.status === 'queued' || o.run.status === 'running')) || Date.now() - rn.at < 15000)) runTop.append(el('div', 'msg ' + (rn.err ? 'err' : 'ok'), rn.text));
         }
         runTop.append(...notes);
+        // роботы на компьютере ESEP: «↻ Обновить сейчас» — очередь робота, раз в час на фирму (у руководителя кнопки нет)
+        if (UQ_CODES.includes(rb.code) && !robotsEdit && uqCan(currentFirm, rb.code)) {
+          const uw = el('div', 'stack'); uw.style.gap = '4px';
+          uw.append(uqBox(firmId, rb.code, { onDone: () => { if (currentFirm && currentFirm.id === firmId) renderRobots(); } }),
+            el('div', 'tiny muted', 'Робот на компьютере ESEP обновит данные этой фирмы, когда освободится. Не чаще раза в час.'));
+          runTop.append(uw);
+        }
         if (!runTop.childNodes.length) runTop.remove();
       }
       // на вкладке «Роботы» карточка свёрнута до двух строк: название и главная строка; остальное — по нажатию
@@ -7861,7 +7939,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-03.2';
+  const APP_VER = '2026-12-03.13';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -8516,8 +8594,44 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     renderRunFirms();
     renderRunList();
     renderOrch();
+    renderUq();
     renderC1();
   }
+  // ---------- «Управление» → «Запуски»: очередь «↻ Обновить сейчас» и пауза ----------
+  const UQ_ST = { queued: '⏳ ждёт', started: '▶ работает', done: '✓ готово', error: '⚠ ошибка', cancelled: '— снято' };
+  let uqAdmTimer = null;
+  async function renderUq() {
+    clearTimeout(uqAdmTimer);
+    const { data, error } = await sb.rpc('uipath_queue_admin');
+    if (error || !data) { msg($('uq-msg'), errText(error), 'err'); return; }
+    msg($('uq-msg'), data.pause ? 'Пауза включена: заявки копятся, но робот их не начинает.' : '', 'ok');
+    $('uq-pause').checked = !!data.pause;
+    const box = $('uq-list'); box.replaceChildren();
+    const its = data.items || [];
+    if (!its.length) { box.append(el('div', 'small muted', 'Заявок за последние 2 дня нет.')); }
+    else {
+      const t = el('table'), hr = el('tr'); ['№', 'Фирма', 'Робот', 'Кто', 'Когда', 'Состояние', ''].forEach((h) => hr.append(el('th', null, h))); t.append(hr);
+      its.forEach((x) => {
+        const tr = el('tr'), a = el('a', null, x.firm); a.href = '#f-' + x.company_id + '/robots';
+        const fc = el('td'); fc.append(a);
+        const st = (UQ_ST[x.status] || x.status) + (x.fake ? ' (тест)' : '') + (x.note ? ' — ' + x.note : '') + (x.status === 'queued' && x.not_before && new Date(x.not_before) > new Date() ? ' · не раньше ' + fmt(x.not_before) : '');
+        const act = el('td');
+        if (x.status === 'queued') { const c = el('button', 'linkbtn small', 'Убрать из очереди'); c.type = 'button';
+          c.onclick = async () => { c.disabled = true; const { error: e } = await sb.rpc('uipath_queue_cancel', { p_id: x.id }); if (e) { c.disabled = false; alert(errText(e)); return; } renderUq(); }; act.append(c); }
+        tr.append(el('td', null, x.position ? String(x.position) : ''), fc, el('td', null, x.robot_name || x.robot), el('td', null, (x.who || '—') + (x.kind === 'schedule' ? ' · по расписанию' : '')),
+          el('td', null, fmt(x.created_at)), el('td', null, st), act);
+        t.append(tr);
+      });
+      const sc = el('div', 'scroll'); sc.append(t); box.append(sc);
+    }
+    if (its.some((x) => x.status === 'queued' || x.status === 'started') && location.hash.startsWith('#admin/runs')) uqAdmTimer = setTimeout(renderUq, 30000);
+  }
+  $('uq-pause').onchange = async () => {
+    const on = $('uq-pause').checked; $('uq-pause').disabled = true;
+    const { error } = await sb.rpc('uipath_queue_pause', { p_on: on }); $('uq-pause').disabled = false;
+    if (error) { $('uq-pause').checked = !on; msg($('uq-msg'), errText(error), 'err'); return; }
+    renderUq();
+  };
   async function renderOrch() {
     $('orch-row').hidden = true; $('orch-setup').hidden = true; msg($('orch-msg'), 'Проверяю связь с компьютером ESEP…', 'ok');
     const { data, error } = await sb.functions.invoke('orchestrator', { body: { action: 'processes' } });

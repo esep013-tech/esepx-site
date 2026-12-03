@@ -26,6 +26,7 @@
 // v16: tax_docs запоминает все формы фирмы (tax_form_seen → подсказки «добавить в профиль?»), учитывает несколько ОГД
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
+import { robotOn } from '../_shared/robot_on.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
@@ -36,14 +37,14 @@ function lastDayPrevMonth(): string {
 }
 
 async function activeCompanies(robotId: string, only?: string[]) {
-  let q = db.from('company_robots').select('company_id,is_trial,trial_until,companies!inner(name,full_name,bin,archived_at)')
+  let q = db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until,companies!inner(name,full_name,bin,archived_at)')
     .eq('robot_id', robotId).eq('status', 'active').eq('enabled', true).is('companies.archived_at', null);
   if (only) q = q.in('company_id', only);
   const { data, error } = await q;
   if (error) throw new Error(error.message);
   const now = Date.now();
   return (data ?? [])
-    .filter((r: any) => !r.is_trial || !r.trial_until || Date.parse(r.trial_until) > now)
+    .filter((r: any) => robotOn(r, now))
     .map((r: any) => ({ company_id: r.company_id, name: r.companies?.name, full_name: r.companies?.full_name, bin: r.companies?.bin, is_trial: r.is_trial, trial_until: r.trial_until }));
 }
 

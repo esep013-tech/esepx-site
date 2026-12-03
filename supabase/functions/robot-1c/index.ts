@@ -5,6 +5,7 @@
 // missing_docs — журнал отсутствующих оригиналов (принцип ЕСЕП: доп. сведения; принцип 1С: учёт оригиналов первичных документов).
 // Логин/пароль 1С — секреты ONEC_USER, ONEC_PASSWORD (как у onec-check).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { robotOn } from '../_shared/robot_on.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const USER = Deno.env.get('ONEC_USER') || '';
@@ -173,8 +174,8 @@ async function shipHints(base: string, items: any[]) {
 
 async function runInvoices(robot: any, run: any) {
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
-  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
-  const okLink = new Set((links || []).filter((l: any) => l.status === 'active' && l.enabled).map((l: any) => l.company_id));
+  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
+  const okLink = new Set((links || []).filter((l: any) => robotOn(l)).map((l: any) => l.company_id));
   const setOf: Record<string, any> = {}; (links || []).forEach((l: any) => { setOf[l.company_id] = l.settings || {}; });
   const errs: string[] = []; let done = 0;
   const list = (firms || []).filter((f: any) => okLink.has(f.id));
@@ -313,8 +314,8 @@ async function poaReceiptHints(base: string, items: any[], docs: any[]) {
 
 async function runPowers(robot: any, run: any) {
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
-  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
-  const okLink = new Set((links || []).filter((l: any) => l.status === 'active' && l.enabled).map((l: any) => l.company_id));
+  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
+  const okLink = new Set((links || []).filter((l: any) => robotOn(l)).map((l: any) => l.company_id));
   const setOf: Record<string, any> = {}; (links || []).forEach((l: any) => { setOf[l.company_id] = l.settings || {}; });
   const errs: string[] = []; let done = 0;
   const list = (firms || []).filter((f: any) => okLink.has(f.id));
@@ -683,8 +684,8 @@ const FIRM_LIMIT = 100000;
 async function runDebts(robot: any, run: any, ctx: { key?: string; t0?: number; tok?: string } = {}) {
   const tok = ctx.tok || crypto.randomUUID();
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
-  const { data: links } = await db.from('company_robots').select('company_id,status,enabled').eq('robot_id', robot.id).in('company_id', run.company_ids);
-  const okLink = new Set((links || []).filter((l: any) => l.status === 'active' && l.enabled).map((l: any) => l.company_id));
+  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until').eq('robot_id', robot.id).in('company_id', run.company_ids);
+  const okLink = new Set((links || []).filter((l: any) => robotOn(l)).map((l: any) => l.company_id));
   const list = (firms || []).filter((f: any) => okLink.has(f.id));
   const cd = /^\d{4}-\d{2}-\d{2}$/.test(String(run.check_date || '')) ? String(run.check_date) : kzToday();
   const errs: string[] = String(run.note || '').split('; ').filter((x) => x && list.some((f: any) => x.startsWith(f.name + ': ')));
@@ -950,8 +951,8 @@ async function diagnostics(base: string, fromDate?: string) {
 
 async function runDiagnostics(robot: any, run: any) {
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
-  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
-  const okLink = new Set((links || []).filter((l: any) => l.status === 'active' && l.enabled).map((l: any) => l.company_id));
+  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
+  const okLink = new Set((links || []).filter((l: any) => robotOn(l)).map((l: any) => l.company_id));
   const setOf: Record<string, any> = {}; (links || []).forEach((l: any) => { setOf[l.company_id] = l.settings || {}; });
   const errs: string[] = []; let done = 0;
   const list = (firms || []).filter((f: any) => okLink.has(f.id));
@@ -1102,8 +1103,8 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
 const docsWord = (n: number) => n % 10 === 1 && n % 100 !== 11 ? 'документ' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'документа' : 'документов';
 async function runMissingDocs(robot: any, run: any) {
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
-  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
-  const okLink = new Set((links || []).filter((l: any) => l.status === 'active' && l.enabled).map((l: any) => l.company_id));
+  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
+  const okLink = new Set((links || []).filter((l: any) => robotOn(l)).map((l: any) => l.company_id));
   const setOf: Record<string, any> = {}; (links || []).forEach((l: any) => { setOf[l.company_id] = l.settings || {}; });
   const errs: string[] = []; let done = 0;
   const list = (firms || []).filter((f: any) => okLink.has(f.id));

@@ -47,13 +47,21 @@ begin
     set full_name = coalesce(public.profiles.full_name, excluded.full_name),
         welcomed_at = coalesce(public.profiles.welcomed_at, excluded.welcomed_at);
 
-  -- владелец тех же демо-фирм, что и esep013@gmail.com
+  -- в фирме один владелец (триггер memberships_owner_guard): владелец демо-фирм — vladelec,
+  -- esep013@gmail.com (администратор ESEP) остаётся главным бухгалтером. Так применено в esep-test 03.12.2026.
+  alter table public.memberships disable trigger memberships_owner_guard;
+  alter table public.memberships disable trigger memberships_keep_owner;
   insert into public.memberships (company_id, user_id, role)
   select m.company_id, v_uid, 'owner'
-  from public.memberships m
-  join auth.users u on u.id = m.user_id
+  from public.memberships m join auth.users u on u.id = m.user_id
   where u.email = 'esep013@gmail.com' and m.role = 'owner'
-    and not exists (select 1 from public.memberships x where x.company_id = m.company_id and x.user_id = v_uid);
+  on conflict (company_id, user_id) do update set role = 'owner';
+  update public.memberships set role = 'chief_accountant'
+   where user_id = (select id from auth.users where email = 'esep013@gmail.com') and role = 'owner';
+  update public.companies set owner_id = v_uid
+   where owner_id = (select id from auth.users where email = 'esep013@gmail.com');
+  alter table public.memberships enable trigger memberships_owner_guard;
+  alter table public.memberships enable trigger memberships_keep_owner;
 end $$;
 
 -- проверка

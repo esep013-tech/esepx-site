@@ -10,7 +10,7 @@ const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, 
 
 const TEST_REF = 'ovupvwfxkueisrdputys';
 const DEMO = [
-  'esep013@gmail.com',                 // Администратор ESEP + владелец демо-фирм
+  'esep013@gmail.com',                 // Администратор ESEP + главный бухгалтер демо-фирм
   'esep013+vladelec@gmail.com',        // Владелец без прав администратора
   'esep013+rukovoditel@gmail.com',     // Руководитель
   'esep013+glavbuh@gmail.com',         // Главный бухгалтер

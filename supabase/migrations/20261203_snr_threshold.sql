@@ -37,6 +37,8 @@ do $$ begin
   end if;
 end $$;
 update public.robots set gift_1c = true where code in ('vat_threshold', 'snr_threshold') and not gift_1c;
+-- оба контролёра — в каталоге (до 03.12.2026 vat_threshold был выключен is_active = false; новый робот скопирован с ним), иначе gift_sync их не берёт
+update public.robots set is_active = true where code in ('vat_threshold', 'snr_threshold') and not is_active;
 
 -- 3. Чужие поля порогов меняет только сервер (robot-1c под service_role) — как было для vat_turnover*
 create or replace function private.guard_vat_turnover() returns trigger language plpgsql set search_path to '' as $function$

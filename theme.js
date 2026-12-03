@@ -46,8 +46,20 @@ if (/^test\./.test(location.hostname)) { try { var nr = document.createElement('
       root.removeAttribute('data-season');
       if (link) link.disabled = true;
     }
+    favicon();
     try { document.dispatchEvent(new CustomEvent('esep-season', { detail: { season: SEASON.id, on: on, user: !!byUser } })); } catch (e) {}
   }
+  // иконка вкладки: в сезон — праздничная версия (/img/fav/esep-<id>…), «Стандартный вид» — обычная
+  function favicon() {
+    var ls = document.querySelectorAll('link[data-fav]'), id = SEASON && seasonOn() ? SEASON.id : '';
+    for (var i = 0; i < ls.length; i++) {
+      var l = ls[i], std = l.getAttribute('data-std') || l.getAttribute('href');
+      l.setAttribute('data-std', std);
+      var h = id ? std.replace('/img/fav/esep', '/img/fav/esep-' + ({ newyear: 'ny' }[id] || id)) : std;
+      if (l.getAttribute('href') !== h) l.setAttribute('href', h);
+    }
+  }
+  if (SEASON) document.addEventListener('DOMContentLoaded', favicon);
   function setSeason(v, byUser) {
     try { if (v === 'off') localStorage.setItem(SKEY, 'off'); else localStorage.removeItem(SKEY); } catch (e) {}
     applySeason(byUser); paint();

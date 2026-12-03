@@ -1,65 +1,81 @@
-/* ESEP: новогоднее оформление (сезон newyear). Подключается из theme.js только в сезон и если пользователь не выбрал «Стандартный вид».
-   Всё — под html[data-season="newyear"]: снятие атрибута сразу возвращает обычный вид. Печать — без украшений. */
+/* ESEP: новогоднее оформление «Мягкая зима» (сезон newyear, выбор Жанны 03.12.2026). Подключается из theme.js только в сезон и если пользователь не выбрал «Стандартный вид».
+   Всё — под html[data-season="newyear"]: снятие атрибута сразу возвращает обычный вид. Элементы добавляет season-newyear.js. Печать — без украшений. */
 
-/* ---------- иконки меню кабинета «выдавлены в снегу» ---------- */
-html[data-season="newyear"] #nav .ni{
-  width:31px;height:31px;padding:4px;box-sizing:border-box;flex:none;opacity:1;
-  border:3px solid transparent;border-radius:10px;color:#f3f6ff;
-  background:radial-gradient(circle at 22% 28%,rgba(255,255,255,.9) 0 .7px,transparent 1.2px),radial-gradient(circle at 74% 18%,rgba(255,255,255,.85) 0 .6px,transparent 1.1px),radial-gradient(circle at 82% 70%,rgba(255,255,255,.9) 0 .7px,transparent 1.2px),radial-gradient(circle at 30% 80%,rgba(255,255,255,.75) 0 .5px,transparent 1px),radial-gradient(circle at 55% 52%,rgba(255,255,255,.55) 0 .5px,transparent 1px),linear-gradient(160deg,#35588a,#1f3557) padding-box,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Cfilter id='s' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.22' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeDiffuseLighting lighting-color='%23f4f7ff' surfaceScale='2.4' diffuseConstant='1.15'%3E%3CfeDistantLight azimuth='235' elevation='58'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Crect width='48' height='48' filter='url(%23s)'/%3E%3C/svg%3E") border-box;
-  background-size:auto,auto,auto,auto,auto,auto,48px 48px;
-  box-shadow:inset 0 2px 4px rgba(4,12,30,.65),inset 0 -1px 0 rgba(255,255,255,.18),0 1px 2px rgba(20,30,60,.35),0 0 0 1px rgba(150,165,200,.35);
-  filter:drop-shadow(0 0 .5px rgba(255,255,255,.4))
-}
-html[data-season="newyear"] #nav a.on .ni{color:#ffd66b;background:radial-gradient(circle at 22% 28%,rgba(255,255,255,.9) 0 .7px,transparent 1.2px),radial-gradient(circle at 74% 18%,rgba(255,255,255,.85) 0 .6px,transparent 1.1px),radial-gradient(circle at 82% 70%,rgba(255,255,255,.9) 0 .7px,transparent 1.2px),radial-gradient(circle at 30% 80%,rgba(255,255,255,.75) 0 .5px,transparent 1px),radial-gradient(circle at 55% 52%,rgba(255,255,255,.55) 0 .5px,transparent 1px),linear-gradient(160deg,#4a6fa8,#27406a) padding-box,url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Cfilter id='s' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.22' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeDiffuseLighting lighting-color='%23f4f7ff' surfaceScale='2.4' diffuseConstant='1.15'%3E%3CfeDistantLight azimuth='235' elevation='58'/%3E%3C/feDiffuseLighting%3E%3C/filter%3E%3Crect width='48' height='48' filter='url(%23s)'/%3E%3C/svg%3E") border-box;background-size:auto,auto,auto,auto,auto,auto,48px 48px;box-shadow:inset 0 2px 4px rgba(4,12,30,.6),0 0 0 1px rgba(255,214,107,.55),0 0 10px rgba(180,210,255,.45)}
-html[data-season="newyear"] #nav a:hover .ni,html[data-season="newyear"] #nav .linkbtn:hover .ni{color:#fff}
+/* ---------- шапка: под ней мягкие сугробы; сияние и сугробы — позади содержимого шапки (z-index:-1 внутри .top) ---------- */
+html[data-season="newyear"] header.top{padding-bottom:22px;border-bottom-color:transparent}
+.ny-sky{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.ny-aurora{position:absolute;left:-10%;right:-10%;top:-70px;height:210px;opacity:.75;filter:blur(18px);will-change:transform;
+  background:radial-gradient(38% 60% at 18% 30%,rgba(131,96,195,.75),transparent 70%),radial-gradient(34% 55% at 48% 20%,rgba(46,191,145,.6),transparent 70%),radial-gradient(30% 50% at 78% 30%,rgba(94,200,229,.45),transparent 70%),radial-gradient(30% 55% at 98% 15%,rgba(131,96,195,.55),transparent 70%);
+  animation:ny-aurora 22s ease-in-out infinite alternate}
+@keyframes ny-aurora{0%{transform:translateX(-4%) skewX(-4deg)}100%{transform:translateX(4%) skewX(5deg)}}
+.ny-star{position:absolute;width:2px;height:2px;border-radius:50%;background:#fff;box-shadow:0 0 4px 1px rgba(255,255,255,.7);animation:ny-tw 3.6s ease-in-out var(--dl) infinite}
+.ny-star.lg{width:3px;height:3px}
+@keyframes ny-tw{0%,100%{opacity:.25}50%{opacity:1}}
 
-/* ---------- снежные шапки: главная кнопка и карточки главной ---------- */
-html[data-season="newyear"] .btn:not(.ghost):not(.btn-ghost),
-html[data-season="newyear"] #home-need,html[data-season="newyear"] #vat-box,html[data-season="newyear"] #home-kpi .kpi,
-html[data-season="newyear"] .enter{position:relative}
-html[data-season="newyear"] .btn:not(.ghost):not(.btn-ghost)::before,
-html[data-season="newyear"] .enter::before,
-html[data-season="newyear"] #home-need::before,html[data-season="newyear"] #vat-box::before,html[data-season="newyear"] #home-kpi .kpi::before{
-  content:"";position:absolute;left:12%;right:10%;top:-6px;height:9px;pointer-events:none;z-index:1;
-  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 14' preserveAspectRatio='none'%3E%3Cpath d='M0 8Q8 1 16 5T34 5T52 6T70 4T88 6T106 4T120 8V14H0z' fill='%23ffffff'/%3E%3Cpath d='M4 8c5-3 9-2 13 0M30 5c6-3 10-2 14 1M60 6c6-4 12-3 16 0M92 5c5-2 9-1 12 1' stroke='%23dfe7f7' stroke-width='1.2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") 0 0/56px 100% repeat-x;
-  filter:drop-shadow(0 1px 1px rgba(60,80,130,.35))
-}
-html[data-season="newyear"] #home-need::before,html[data-season="newyear"] #vat-box::before,html[data-season="newyear"] #home-kpi .kpi::before{left:14px;right:14px;top:-7px;height:12px;background-size:84px 100%}
+.ny-drift{position:absolute;left:0;right:0;bottom:-1px;height:64px;z-index:-1;pointer-events:none}
+.ny-drift svg.back,.ny-drift svg.front{position:absolute;left:0;width:100%;display:block}
+.ny-drift .back{height:26px;bottom:5px}.ny-drift .front{height:26px;bottom:0}
+.ny-drift .back path{fill:color-mix(in srgb,#cbc1e2 70%,transparent)}
+.ny-drift .front path{fill:#f1edf9;filter:drop-shadow(0 -1px 3px rgba(20,10,50,.25))}
+.ny-firs{position:absolute;right:210px;bottom:8px;width:150px;height:60px}
+header.top:not(:has(.ny-balls)) .ny-firs{right:3%;bottom:4px;width:80px;height:32px} /* сайт: низко у правого края, под кнопкой «Войти», не на ссылках */
 
-/* светлая тема: белое на белом не видно — голубоватый контур снега и плитки посветлее */
-html[data-theme="light"][data-season="newyear"] .btn:not(.ghost):not(.btn-ghost)::before,html[data-theme="light"][data-season="newyear"] .enter::before,html[data-theme="light"][data-season="newyear"] #home-need::before,html[data-theme="light"][data-season="newyear"] #vat-box::before,html[data-theme="light"][data-season="newyear"] #home-kpi .kpi::before{filter:drop-shadow(0 0 .8px #8ea3cf) drop-shadow(0 1px 1.5px rgba(60,80,130,.45))}
-html[data-theme="light"][data-season="newyear"] #nav .ni{box-shadow:inset 0 2px 4px rgba(4,12,30,.55),inset 0 -1px 0 rgba(255,255,255,.18),0 1px 3px rgba(40,60,110,.35),0 0 0 1px #b9c6e2}
+/* линейная ёлочка: сайт — рядом с логотипом, кабинет — у заголовка «Главная» */
+.ny-tree{flex:none;width:30px;height:38px;overflow:visible;align-self:flex-end;margin-left:-6px}
+.ny-tree .ny-star5{transform-origin:20px 7px;animation:ny-twinkle 4.5s ease-in-out infinite}
+@keyframes ny-twinkle{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.75;transform:scale(.9)}}
+html[data-season="newyear"] #fm-title:has(+ #fm-sub:not([hidden]))::after{content:"";display:inline-block;width:30px;height:38px;margin-left:10px;vertical-align:-4px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 50'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238360c3'/%3E%3Cstop offset='1' stop-color='%232ebf91'/%3E%3C/linearGradient%3E%3CradialGradient id='s' cx='40%25' cy='35%25' r='70%25'%3E%3Cstop offset='0' stop-color='%23fff3c4'/%3E%3Cstop offset='.5' stop-color='%23f5c451'/%3E%3Cstop offset='1' stop-color='%23d99a1e'/%3E%3C/radialGradient%3E%3C/defs%3E%3Cpath d='M20 12L12.5 22.5H16L9 32.5H13L5.5 43H34.5L27 32.5H31L24 22.5H27.5Z' fill='none' stroke='url(%23g)' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M20 43v4.5' stroke='url(%23g)' stroke-width='1.6' stroke-linecap='round'/%3E%3Cpath d='M14.5 27.5Q20 30.5 26 26.5M11 38Q20 41.5 29.5 36.5' fill='none' stroke='%23f5c451' stroke-width='1.3' stroke-linecap='round' stroke-dasharray='.1 3.2' opacity='.95'/%3E%3Cpath d='M20 2.2l1.5 3.1 3.4.5-2.5 2.4.6 3.4-3-1.6-3 1.6.6-3.4-2.5-2.4 3.4-.5z' fill='url(%23s)'/%3E%3C/svg%3E") center/contain no-repeat}
+
+/* стеклянные шары на нитях — шапка кабинета справа (сами клики не ловят) */
+.ny-balls{position:absolute;right:28px;top:0;height:calc(100% - 6px);max-height:96px;width:auto;aspect-ratio:150/124;overflow:visible;pointer-events:none;color:var(--fg,#fff)}
+.ny-gb{transform-box:view-box}
+
+/* светлая тема: сияние слабее, звёзды и сугробы с сиреневым оттенком */
+html[data-theme="light"] .ny-aurora{opacity:.45}
+html[data-theme="light"] .ny-star{background:#8f78c9;box-shadow:0 0 3px rgba(131,96,195,.5)}
+html[data-theme="light"] .ny-drift .back path{fill:#e7e0f4}
+html[data-theme="light"] .ny-drift .front path{fill:#fff;filter:drop-shadow(0 -1px 3px rgba(80,60,140,.18))}
 @media (prefers-color-scheme:light){
-  html:not([data-theme="dark"])[data-season="newyear"] .btn:not(.ghost):not(.btn-ghost)::before,html:not([data-theme="dark"])[data-season="newyear"] .enter::before,html:not([data-theme="dark"])[data-season="newyear"] #home-need::before,html:not([data-theme="dark"])[data-season="newyear"] #vat-box::before,html:not([data-theme="dark"])[data-season="newyear"] #home-kpi .kpi::before{filter:drop-shadow(0 0 .8px #8ea3cf) drop-shadow(0 1px 1.5px rgba(60,80,130,.45))}
-  html:not([data-theme="dark"])[data-season="newyear"] #nav .ni{box-shadow:inset 0 2px 4px rgba(4,12,30,.55),inset 0 -1px 0 rgba(255,255,255,.18),0 1px 3px rgba(40,60,110,.35),0 0 0 1px #b9c6e2}
+  html:not([data-theme="dark"]) .ny-aurora{opacity:.45}
+  html:not([data-theme="dark"]) .ny-star{background:#8f78c9;box-shadow:0 0 3px rgba(131,96,195,.5)}
+  html:not([data-theme="dark"]) .ny-drift .back path{fill:#e7e0f4}
+  html:not([data-theme="dark"]) .ny-drift .front path{fill:#fff;filter:drop-shadow(0 -1px 3px rgba(80,60,140,.18))}
 }
-
-/* ---------- гирлянда под фирменной полосой ---------- */
-.ny-garland{display:none}
-html[data-season="newyear"] .ny-garland{display:block;position:fixed;left:0;right:0;top:3px;height:15px;z-index:11;pointer-events:none;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='15'%3E%3Cpath d='M0 2Q12 9 24 2T48 2T72 2T96 2' fill='none' stroke='%232f5d43' stroke-width='1.3'/%3E%3Crect x='10.4' y='4.2' width='3.2' height='2.4' rx='.6' fill='%233c3f4a'/%3E%3Cellipse cx='12' cy='9.6' rx='2.6' ry='3.6' fill='%23e8434f'/%3E%3Cellipse cx='11.2' cy='8.4' rx='.8' ry='1.3' fill='%23fff' opacity='.6'/%3E%3Crect x='34.4' y='4.2' width='3.2' height='2.4' rx='.6' fill='%233c3f4a'/%3E%3Cellipse cx='36' cy='9.6' rx='2.6' ry='3.6' fill='%23f2b632'/%3E%3Cellipse cx='35.2' cy='8.4' rx='.8' ry='1.3' fill='%23fff' opacity='.6'/%3E%3Crect x='58.4' y='4.2' width='3.2' height='2.4' rx='.6' fill='%233c3f4a'/%3E%3Cellipse cx='60' cy='9.6' rx='2.6' ry='3.6' fill='%232fb67a'/%3E%3Cellipse cx='59.2' cy='8.4' rx='.8' ry='1.3' fill='%23fff' opacity='.6'/%3E%3Crect x='82.4' y='4.2' width='3.2' height='2.4' rx='.6' fill='%233c3f4a'/%3E%3Cellipse cx='84' cy='9.6' rx='2.6' ry='3.6' fill='%233f8ff0'/%3E%3Cellipse cx='83.2' cy='8.4' rx='.8' ry='1.3' fill='%23fff' opacity='.6'/%3E%3C/svg%3E") 0 0/96px 15px repeat-x}
-html[data-season="newyear"] .ny-garland.site{position:absolute;top:4px;z-index:21}
-html[data-season="newyear"] .ny-garland::before,html[data-season="newyear"] .ny-garland::after{content:"";position:absolute;inset:0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='15'%3E%3Cdefs%3E%3CradialGradient id='g0'%3E%3Cstop offset='0' stop-color='%23ff8a92' stop-opacity='.95'/%3E%3Cstop offset='1' stop-color='%23ff8a92' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='g2'%3E%3Cstop offset='0' stop-color='%237cf0b8' stop-opacity='.95'/%3E%3Cstop offset='1' stop-color='%237cf0b8' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='12' cy='9.6' r='6.5' fill='url(%23g0)'/%3E%3Cellipse cx='12' cy='9.6' rx='2.4' ry='3.3' fill='%23fff' opacity='.55'/%3E%3Ccircle cx='60' cy='9.6' r='6.5' fill='url(%23g2)'/%3E%3Cellipse cx='60' cy='9.6' rx='2.4' ry='3.3' fill='%23fff' opacity='.55'/%3E%3C/svg%3E") 0 0/96px 15px repeat-x;animation:ny-tw 2.6s ease-in-out infinite}
-html[data-season="newyear"] .ny-garland::after{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='15'%3E%3Cdefs%3E%3CradialGradient id='g1'%3E%3Cstop offset='0' stop-color='%23ffe08a' stop-opacity='.95'/%3E%3Cstop offset='1' stop-color='%23ffe08a' stop-opacity='0'/%3E%3C/radialGradient%3E%3CradialGradient id='g3'%3E%3Cstop offset='0' stop-color='%239cc8ff' stop-opacity='.95'/%3E%3Cstop offset='1' stop-color='%239cc8ff' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='36' cy='9.6' r='6.5' fill='url(%23g1)'/%3E%3Cellipse cx='36' cy='9.6' rx='2.4' ry='3.3' fill='%23fff' opacity='.55'/%3E%3Ccircle cx='84' cy='9.6' r='6.5' fill='url(%23g3)'/%3E%3Cellipse cx='84' cy='9.6' rx='2.4' ry='3.3' fill='%23fff' opacity='.55'/%3E%3C/svg%3E");animation-delay:-1.3s}
-@keyframes ny-tw{0%,100%{opacity:.15}50%{opacity:1}}
-
-/* ---------- ёлка: кабинет — у заголовка «Главная», сайт — рядом с логотипом ---------- */
-.ny-tree{display:none}
-html[data-season="newyear"] .ny-tree{display:inline-block;flex:none;width:28px;height:34px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 36'%3E%3Cdefs%3E%3ClinearGradient id='t' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%2345c98d'/%3E%3Cstop offset='1' stop-color='%2317734d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='12.6' y='29' width='4.8' height='5' rx='1' fill='%237a4b2c'/%3E%3Cpath d='M15 6l7.2 8.4h-3l5.6 6.6h-3.2L28 28.6H2l6.4-7.6H5.2l5.6-6.6h-3z' fill='url(%23t)'/%3E%3Cpath d='M8.4 14.4c2 1.4 4.4 1.6 7 .4M6 21c3 2 7.4 2.4 11.6.2M4.6 27.6c4.8 1.8 11 1.8 16.8-.4' fill='none' stroke='%23ffd66b' stroke-width='.9' stroke-linecap='round' opacity='.95'/%3E%3Cpath d='M11 14.4h-1.6l2-2.4zM20.4 21h1.8l-2.2-2.6zM3.4 28.4h2.4l1.6-2z' fill='%23fff' opacity='.9'/%3E%3Ccircle cx='12' cy='17.2' r='1.3' fill='%23e8434f'/%3E%3Ccircle cx='18.4' cy='16.4' r='1.2' fill='%233f8ff0'/%3E%3Ccircle cx='9.4' cy='24' r='1.4' fill='%23f2b632'/%3E%3Ccircle cx='16.2' cy='23.6' r='1.3' fill='%23e8434f'/%3E%3Ccircle cx='21.6' cy='25.4' r='1.3' fill='%23ffffff'/%3E%3Ccircle cx='13' cy='27' r='1.2' fill='%233f8ff0'/%3E%3Cpath d='M15 .6l1.5 3 3.3.5-2.4 2.3.6 3.3-3-1.6-3 1.6.6-3.3-2.4-2.3 3.3-.5z' fill='%23ffd24a' stroke='%23e0a91a' stroke-width='.5'/%3E%3C/svg%3E") center/contain no-repeat;pointer-events:none}
-html[data-season="newyear"] #fm-title:has(+ #fm-sub:not([hidden]))::after{content:"";display:inline-block;width:30px;height:36px;margin-left:10px;vertical-align:-6px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 36'%3E%3Cdefs%3E%3ClinearGradient id='t' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%2345c98d'/%3E%3Cstop offset='1' stop-color='%2317734d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='12.6' y='29' width='4.8' height='5' rx='1' fill='%237a4b2c'/%3E%3Cpath d='M15 6l7.2 8.4h-3l5.6 6.6h-3.2L28 28.6H2l6.4-7.6H5.2l5.6-6.6h-3z' fill='url(%23t)'/%3E%3Cpath d='M8.4 14.4c2 1.4 4.4 1.6 7 .4M6 21c3 2 7.4 2.4 11.6.2M4.6 27.6c4.8 1.8 11 1.8 16.8-.4' fill='none' stroke='%23ffd66b' stroke-width='.9' stroke-linecap='round' opacity='.95'/%3E%3Cpath d='M11 14.4h-1.6l2-2.4zM20.4 21h1.8l-2.2-2.6zM3.4 28.4h2.4l1.6-2z' fill='%23fff' opacity='.9'/%3E%3Ccircle cx='12' cy='17.2' r='1.3' fill='%23e8434f'/%3E%3Ccircle cx='18.4' cy='16.4' r='1.2' fill='%233f8ff0'/%3E%3Ccircle cx='9.4' cy='24' r='1.4' fill='%23f2b632'/%3E%3Ccircle cx='16.2' cy='23.6' r='1.3' fill='%23e8434f'/%3E%3Ccircle cx='21.6' cy='25.4' r='1.3' fill='%23ffffff'/%3E%3Ccircle cx='13' cy='27' r='1.2' fill='%233f8ff0'/%3E%3Cpath d='M15 .6l1.5 3 3.3.5-2.4 2.3.6 3.3-3-1.6-3 1.6.6-3.3-2.4-2.3 3.3-.5z' fill='%23ffd24a' stroke='%23e0a91a' stroke-width='.5'/%3E%3C/svg%3E") center/contain no-repeat}
 
 /* ---------- снегопад: снежинки-кристаллы в слое ПОД содержимым (z-index:-1) — карточки, таблицы, формы и панели с фоном закрывают снег, текст не перебивается ---------- */
 #ny-snow{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:-1}
 html:not([data-season="newyear"]) #ny-snow{display:none}
 
-/* ---------- помощник: шапка и шарф (SVG добавляет season-newyear.js) ---------- */
-html:not([data-season="newyear"]) .rb-ny{display:none}
-html[data-season="newyear"] #ai-fab-btn .rb-head>path:first-of-type,html[data-season="newyear"] #ai-fab-btn .rb-head>circle:first-of-type{display:none}
+/* ---------- помощник: новый, в шапке с помпоном и шарфе (SVG подставляет season-newyear.js); выглядывает из-за правого края, как раньше ---------- */
+#ai-fab-btn svg.rb-ny{overflow:visible}
+#ai-fab-btn .rn-float{animation:ny-float 5s ease-in-out infinite}
+@keyframes ny-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
+#ai-fab-btn .rn-eye{transform-box:fill-box;transform-origin:50% 50%;animation:rb-blink 6s infinite}
+#ai-fab-btn .rb-pom{transform-box:fill-box;transform-origin:80% 0;animation:ny-pom 4.5s ease-in-out infinite}
+@keyframes ny-pom{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(7deg)}}
+#ai-fab-btn .rb-tail{transform-box:fill-box;transform-origin:100% 0;animation:ny-tail 3.2s ease-in-out infinite}
+@keyframes ny-tail{0%,100%{transform:rotate(0) skewY(0)}50%{transform:rotate(7deg) skewY(-4deg)}}
 
-@media (prefers-reduced-motion:reduce){html[data-season="newyear"] .ny-garland::before,html[data-season="newyear"] .ny-garland::after{animation:none;opacity:.6}#ny-snow{display:none}}
-@media (max-width:600px){html[data-season="newyear"] .ny-tree{width:22px;height:27px}html[data-season="newyear"] #fm-title:has(+ #fm-sub:not([hidden]))::after{width:24px;height:29px;vertical-align:-4px;margin-left:8px}}
+/* ---------- телефон ---------- */
+@media (max-width:600px){
+  html[data-season="newyear"] header.top{padding-bottom:18px}
+  .ny-drift .back,.ny-drift .front{height:20px}
+  .ny-firs{right:104px;width:96px;height:40px;bottom:6px}
+  header.top:not(:has(.ny-balls)) .ny-firs{right:12px;width:64px;height:26px;bottom:3px}
+  .ny-balls{right:2px;max-height:70px}
+  .ny-balls .ny-gb:nth-of-type(3){display:none}
+  .ny-star.d{display:none}
+  .ny-tree{width:24px;height:30px}
+  html[data-season="newyear"] #fm-title:has(+ #fm-sub:not([hidden]))::after{width:24px;height:30px;margin-left:8px}
+}
+
+@media (prefers-reduced-motion:reduce){
+  .ny-aurora,.ny-star,.ny-tree .ny-star5,#ai-fab-btn .rn-float,#ai-fab-btn .rn-eye,#ai-fab-btn .rb-pom,#ai-fab-btn .rb-tail{animation:none!important}
+  #ny-snow{display:none}
+}
 
 @media print{
-  #ny-snow,.ny-garland,.ny-tree,.rb-ny{display:none!important}
-  html[data-season="newyear"] .btn::before,html[data-season="newyear"] .enter::before,html[data-season="newyear"] #home-need::before,html[data-season="newyear"] #vat-box::before,html[data-season="newyear"] .kpi::before,html[data-season="newyear"] #fm-title::after{display:none!important;content:none!important}
-  html[data-season="newyear"] #nav .ni{width:18px;height:18px;padding:0;border:0;background:none;box-shadow:none;filter:none;color:inherit}
+  #ny-snow,.ny-sky,.ny-drift,.ny-balls,.ny-tree{display:none!important}
+  html[data-season="newyear"] header.top{padding-bottom:0}
+  html[data-season="newyear"] #fm-title::after{display:none!important;content:none!important}
 }

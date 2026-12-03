@@ -12,71 +12,79 @@
 //         ls_start -> «Обновить» лицевые счета: сегодняшняя проверка ЛС по своим фирмам заново (RPC ls_refresh_request)
 //                     и запуск «Мониторинга КН» как по расписанию (ПоРасписанию = true: робот берёт только то, что попросил кабинет)
 //         ls_state {job_id} -> состояние этого задания (ждёт робота / работает / закончено / ошибка)
-// По расписанию (база, заголовок x-server-key): только diag_start {request_id} — «Диагностика» каждый рабочий день в 07:00
+// Очередь «↻ Обновить сейчас» (база, x-server-key, cron раз в минуту): queue_kick — см. queueKick ниже.
+// Сам UiPath (токен, задания, запуск) — в _shared/uipath.ts; UIPATH_FAKE=1 (esep-test) — в cloud.uipath.com не ходим.
+// По расписанию (база, заголовок x-server-key): diag_start {request_id} — «Диагностика» каждый рабочий день в 07:00
 //         (private.diag_schedule_kick). Робот не принял запуск — запрос закрывается с пометкой, отчёты по старым данным не строятся.
 // Пользователям названия инструментов не показываем: «робот на компьютере ESEP».
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { ACTIVE, busyUser, jobsOf, orch, titleOf, uipathActive, uipathFake, uipathJob, uipathOnline, uipathReady, uipathRelease, uipathStart, uipathStartKey, uipathToken } from '../_shared/uipath.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-const ORG = Deno.env.get('UIPATH_ORG') || 'esep';
-const TEN = Deno.env.get('UIPATH_TENANT') || 'DefaultTenant';
-const FOLDER = Deno.env.get('UIPATH_FOLDER_ID') || '6103440';
-const CID = Deno.env.get('UIPATH_CLIENT_ID');
-const CSEC = Deno.env.get('UIPATH_CLIENT_SECRET');
-const BASE = `https://cloud.uipath.com/${ORG}/${TEN}/orchestrator_`;
-const ACTIVE = ['Pending', 'Running', 'Resumed', 'Suspended', 'Stopping', 'Terminating'];
+const RETRY_MIN = 5;   // за компьютером человек — повтор через 5 мин
+const FAKE_MS = 2 * 60e3;   // заглушка теста: «робот работает» 2 мин
 
-// права приложения бывают выданы по-разному (OR.Jobs целиком или только .Read/.Write) — пробуем варианты по очереди
-const SCOPES = ['OR.Jobs OR.Execution.Read', 'OR.Jobs OR.Execution', 'OR.Jobs.Write OR.Jobs.Read OR.Execution.Read', 'OR.Jobs.Write OR.Jobs.Read OR.Execution'];
-async function token(): Promise<string> {
-  let last = '';
-  for (const scope of SCOPES) {
-    const r = await fetch('https://cloud.uipath.com/identity_/connect/token', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: CID!, client_secret: CSEC!, scope }),
-    });
-    const t = await r.json().catch(() => ({}));
-    if (r.ok && t.access_token) return t.access_token;
-    last = t.error_description || t.error || String(r.status);
-    if (t.error !== 'invalid_scope') break;
+// Очередь «↻ Обновить сейчас» (cron раз в минуту, private.uipath_queue_kick → x-server-key):
+// 1) заявки «на компьютере» — по состоянию задания: идёт → ждём; закончилось → done/error; busy_user → снова в очередь через 5 мин;
+// 2) пауза в «Управлении» или компьютер занят (любое активное задание в папке / робот не подключён) → ничего не делаем;
+// 3) свободен → берём первую заявку (uipath_queue_take), готовим данные (uipath_queue_prepare) и запускаем робота.
+async function queueKick(db: any) {
+  const { data: cfg, error } = await db.rpc('uipath_queue_cfg');
+  if (error) return { ok: false, error: error.message };
+  const fake = uipathFake();
+  if (!fake && !uipathReady()) return { ok: true, idle: 'робот не подключён к кабинету' };
+  const tk = fake ? '' : await uipathToken();
+  let open = 0;
+  for (const s of (cfg.started || []) as any[]) {
+    const age = Date.now() - new Date(s.started_at).getTime();
+    if (s.fake) {
+      if (age < FAKE_MS) { open++; continue; }
+      if (cfg.fake_user) await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'queued', p_note: 'за компьютером ESEP работает человек — повтор через ' + RETRY_MIN + ' мин. (тест)', p_retry_min: RETRY_MIN });
+      else await db.rpc('uipath_queue_fake_done', { p_id: s.id });
+      continue;
+    }
+    if (fake) { open++; continue; }   // настоящая заявка в тесте — не трогаем
+    if (!s.job_id) {   // запуск не дошёл до робота
+      if (age > 5 * 60e3) await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'error', p_note: 'робот на компьютере ESEP не принял запуск' });
+      else open++;
+      continue;
+    }
+    try {
+      const x = await uipathJob(Number(s.job_id), tk);
+      if (!x.over) { open++; continue; }
+      if (busyUser(x)) await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'queued', p_note: 'за компьютером ESEP работает человек — повтор через ' + RETRY_MIN + ' мин.', p_retry_min: RETRY_MIN });
+      else if (x.state === 'Successful') await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'done' });
+      else await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'error', p_note: 'робот закончил с ошибкой' + (x.info ? ': ' + x.info.slice(0, 200) : '') });
+    } catch (e) { open++; console.error('queue_kick job', s.job_id, String((e as Error).message ?? e)); }
   }
-  if (/invalid_scope/.test(last)) throw new Error('UiPath: у приложения «ESEP кабинет» не хватает прав. В Admin → External Applications → ESEP кабинет → Orchestrator API Access → вкладка Application scope(s) отметьте OR.Jobs и OR.Execution (или OR.Execution.Read) и сохраните.');
-  throw new Error('UiPath не выдал доступ: ' + last + '. Проверьте App ID и App Secret.');
-}
-async function orch(path: string, tk: string, init: RequestInit = {}) {
-  const r = await fetch(BASE + path, { ...init, headers: { Authorization: 'Bearer ' + tk, 'X-UIPATH-OrganizationUnitId': FOLDER, 'Content-Type': 'application/json', Accept: 'application/json', ...(init.headers || {}) } });
-  const txt = await r.text(); let b: any = {}; try { b = JSON.parse(txt); } catch { b = { message: txt }; }
-  if (!r.ok) throw new Error(friendly(b.message || b.errorMessage || String(r.status)));
-  return b;
-}
-// как процесс называется в кабинете; null — робот переехал на сервер кабинета, в списке запуска его не показываем
-const PROC: [RegExp, string | null][] = [
-  [/ДтКт|Дт\.?\s?Кт|контрагент/i, null],
-  [/Неоплач|счета на оплату|Доверен/i, null],
-  [/Диагност/i, 'Синхронизация с ИС ЭСФ (для диагностики)'],
-  // 25.11.2026: робот разделён на два; «Запрос ЛС» вручную не запускаем — лицевые счета запрашиваются один раз в день по расписанию
-  [/Статист/i, 'Статистика — проверка отчётов по всем фирмам'],
-  [/Запрос\s*\.?\s*ЛС/i, null],
-  [/Проверка[\s.]*нового[\s.]*КН/i, null],   // старый робот, его работу делает «Мониторинг.КН» — в списке запуска не показываем (25.11.2026)
-  [/Мониторинг/i, 'Мониторинг кабинета налогоплательщика (проверка КН)'],
-  [/оригинал|Журнал/i, 'Журнал отсутствующих оригиналов'],
-  [/налог|ЛС/i, 'Долги по налогам'],
-];
-function titleOf(name: string): { title: string; hidden: boolean } {
-  for (const [re, t] of PROC) if (re.test(name)) return { title: t || name, hidden: t === null };
-  return { title: name, hidden: false };
-}
-function friendly(m: string) {
-  if (/robot|machine|runtime|license/i.test(m)) return 'Нет свободного робота на компьютере ESEP — проверьте, что компьютер включён.';
-  if (/folder|permission|not authorized|forbidden/i.test(m)) return 'Кабинету не хватает прав на запуск робота: ' + m;
-  return m;
-}
-async function jobsOf(name: string, tk: string, top = 5) {
-  const flt = encodeURIComponent("ReleaseName eq '" + name.replace(/'/g, "''") + "'");
-  const b = await orch('/odata/Jobs?$select=Id,State,CreationTime,StartTime,EndTime,Info,HostMachineName&$orderby=CreationTime desc&$top=' + top + '&$filter=' + flt, tk);
-  return (b.value || []).map((x: any) => ({ id: x.Id, state: x.State, created: x.CreationTime, start: x.StartTime, end: x.EndTime, machine: x.HostMachineName,
-    info: x.State === 'Faulted' || x.State === 'Stopped' ? String(x.Info || '').slice(0, 400) : undefined }));
+  if (open) return { ok: true, busy: 'заявка уже на компьютере' };
+  if (cfg.pause) return { ok: true, idle: 'пауза' };
+  if (!cfg.queued) return { ok: true, idle: 'очередь пуста' };
+  if (fake) {
+    if (cfg.fake_busy) return { ok: true, busy: 'занят (тест)' };
+  } else {
+    const act = await uipathActive(tk);
+    if (act.length) return { ok: true, busy: act[0].release + ' · ' + act[0].state };
+    if ((await uipathOnline(tk)) === false) return { ok: true, busy: 'робот не подключён (компьютер выключен?)' };
+  }
+  const { data: t, error: te } = await db.rpc('uipath_queue_take', { p_fake: fake });
+  if (te) return { ok: false, error: te.message };
+  if (!t) return { ok: true, idle: 'нечего брать' };
+  if (fake) return { ok: true, started: t.id, fake: true };
+  try {
+    const { data: prep, error: pe } = await db.rpc('uipath_queue_prepare', { p_id: t.id });
+    if (pe) throw new Error(/does not exist/.test(pe.message) ? 'обновление этого робота по кнопке ещё не готово' : pe.message);
+    const job = await uipathStart(t.robot, (prep && prep.args) || {}, tk);
+    if (!job.id) throw new Error('робот не принял запуск');
+    await db.rpc('uipath_queue_mark', { p_id: t.id, p_status: 'started', p_job: job.id });
+    if (t.robot === 'esf_diagnostics' && prep && prep.ref_id) await db.from('sync_requests').update({ job_id: job.id }).eq('id', prep.ref_id);
+    return { ok: true, started: t.id, job_id: job.id };
+  } catch (e) {
+    const m = String((e as Error).message ?? e);
+    await db.rpc('uipath_queue_mark', { p_id: t.id, p_status: 'error', p_note: m.replace(/UiPath|Orchestrator/g, 'робот').slice(0, 250) });
+    return { ok: false, error: m };
+  }
 }
 
 Deno.serve(async (req) => {
@@ -91,44 +99,40 @@ Deno.serve(async (req) => {
     if (skey) {
       db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
       const { data: ok } = await db.rpc('server_robot_key_ok', { p_key: skey });
-      if (!ok || p.action !== 'diag_start') return j({ ok: false, error: 'Нет доступа' }, 403);
+      if (!ok || (p.action !== 'diag_start' && p.action !== 'queue_kick')) return j({ ok: false, error: 'Нет доступа' }, 403);
+      if (p.action === 'queue_kick') return j(await queueKick(db));
       const rid0 = String(p.request_id || '');
       if (/^[0-9a-f-]{36}$/i.test(rid0)) late = (m) => db.from('sync_requests').update({ finished_at: new Date().toISOString(), note: 'по расписанию не запущено: ' + m.slice(0, 200) }).eq('id', rid0).is('finished_at', null).is('job_id', null);
     }
     const diag = p.action === 'diag_start' || p.action === 'diag_state' || p.action === 'diag_stop' || p.action === 'ls_start' || p.action === 'ls_state';
     const { data: adm } = db ? { data: true } : await sb.rpc(diag ? 'can_run_uipath' : 'am_i_admin');
     if (!adm) return j({ ok: false, error: diag ? (p.action === 'ls_start' || p.action === 'ls_state' ? 'Запуск робота вам не разрешён' : 'Запуск синхронизации с ИС ЭСФ вам не разрешён') : 'Только для администратора ESEP' }, 403);
-    if (!CID || !CSEC) { if (late) await late('робот не подключён к кабинету'); return j({ ok: false, need_setup: true, error: 'UiPath ещё не подключён к кабинету' }); }
-    const tk = await token();
+    if (!uipathReady() || uipathFake()) { if (late) await late('робот не подключён к кабинету'); return j({ ok: false, need_setup: true, error: 'UiPath ещё не подключён к кабинету' }); }
+    const tk = await uipathToken();
     if (p.action === 'diag_start') {
       const rid = String(p.request_id || '');
       if (!/^[0-9a-f-]{36}$/i.test(rid)) return j({ ok: false, error: 'Нет запроса на синхронизацию' }, 400);
       // по расписанию: не получилось запустить — запрос закрываем сразу, иначе он провисит 2 часа и не даст запустить вручную
       const drop = async (why: string) => { if (late) await late(why); };
-        const b = await orch("/odata/Releases?$select=Key,Name&$filter=" + encodeURIComponent("contains(Name,'Диагностик')"), tk);
-        const rel = (b.value || [])[0];
+        const rel = await uipathRelease('esf_diagnostics', tk);
         if (!rel) { await drop('робот не найден'); return j({ ok: false, error: 'Робот синхронизации с ИС ЭСФ не найден на компьютере ESEP' }); }
         const busy = (await jobsOf(rel.Name, tk, 10)).find((x: any) => ACTIVE.includes(x.state));
         if (busy) { await drop('робот уже ' + (busy.state === 'Pending' ? 'ждёт в очереди' : 'работает')); return j({ ok: false, busy: true, error: 'Синхронизация с ИС ЭСФ уже ' + (busy.state === 'Pending' ? 'ждёт свободного робота' : 'выполняется') + ' — дождитесь окончания.' }); }
-        const s = await orch('/odata/Jobs/UiPath.Server.Configuration.OData.StartJobs', tk, { method: 'POST', body: JSON.stringify({ startInfo: { ReleaseKey: rel.Key, Strategy: 'ModernJobsCount', JobsCount: 1, InputArguments: '{}' } }) });
-        const job = (s.value || [])[0] || {};
-        if (job.Id) { if (db) await db.from('sync_requests').update({ job_id: job.Id }).eq('id', rid); else await sb.rpc('sync_request_job', { p_id: rid, p_job: job.Id }); }
+        const job = await uipathStartKey(rel.Key, {}, tk);
+        if (job.id) { if (db) await db.from('sync_requests').update({ job_id: job.id }).eq('id', rid); else await sb.rpc('sync_request_job', { p_id: rid, p_job: job.id }); }
         else await drop('робот не принял запуск');
-        return j({ ok: true, job_id: job.Id, state: job.State, name: rel.Name });
+        return j({ ok: true, job_id: job.id, state: job.state, name: rel.Name });
     }
     if (p.action === 'ls_start') {
       const { data: q, error: qe } = await sb.rpc('ls_refresh_request');
       if (qe) return j({ ok: false, error: qe.message });
       if (!q || !q.firms) return j({ ok: false, error: 'Нет фирм, по которым можно обновить лицевые счета' });
-      let b = await orch("/odata/Releases?$select=Key,Name&$filter=" + encodeURIComponent("contains(Name,'Мониторинг')"), tk);
-      let rel = (b.value || [])[0];
-      if (!rel) { b = await orch("/odata/Releases?$select=Key,Name&$filter=" + encodeURIComponent("contains(Name,'КН')"), tk); rel = (b.value || []).find((x: any) => !/КНП/.test(x.Name)); }
+      const rel = await uipathRelease('kn_monitoring', tk);
       if (!rel) return j({ ok: false, error: 'Робот «Мониторинг кабинета налогоплательщика» не найден на компьютере ESEP' });
       const busy = (await jobsOf(rel.Name, tk, 10)).find((x: any) => ACTIVE.includes(x.state));
       if (busy) return j({ ok: true, busy: true, firms: q.firms, name: rel.Name });
-      const s = await orch('/odata/Jobs/UiPath.Server.Configuration.OData.StartJobs', tk, { method: 'POST', body: JSON.stringify({ startInfo: { ReleaseKey: rel.Key, Strategy: 'ModernJobsCount', JobsCount: 1, InputArguments: JSON.stringify({ 'ПоРасписанию': true }) } }) });
-      const job = (s.value || [])[0] || {};
-      return j({ ok: true, job_id: job.Id, state: job.State, firms: q.firms, name: rel.Name });
+      const job = await uipathStartKey(rel.Key, { 'ПоРасписанию': true }, tk);
+      return j({ ok: true, job_id: job.id, state: job.state, firms: q.firms, name: rel.Name });
     }
     if (p.action === 'ls_state') {
       const jid = Number(p.job_id || 0); if (!jid) return j({ ok: false, error: 'Нет задания' }, 400);
@@ -145,8 +149,7 @@ Deno.serve(async (req) => {
     }
     if (p.action === 'diag_stop') {
       const kill = p.mode === 'kill', rid = String(p.request_id || '');
-      const b = await orch("/odata/Releases?$select=Key,Name&$filter=" + encodeURIComponent("contains(Name,'Диагностик')"), tk);
-      const rel = (b.value || [])[0];
+      const rel = await uipathRelease('esf_diagnostics', tk);
       const act = rel ? (await jobsOf(rel.Name, tk, 10)).filter((x: any) => ACTIVE.includes(x.state)) : [];
       // флаг для робота: в начале следующей фирмы он его увидит и дальше не пойдёт
       await sb.rpc('robot_stop_request', { p_robot_code: 'esf_diagnostics', p_note: kill ? 'прервано пользователем' : 'остановлено пользователем' });
@@ -174,9 +177,8 @@ Deno.serve(async (req) => {
         const busy = (await jobsOf(name, tk, 10)).find((x: any) => ACTIVE.includes(x.state));
         if (busy) return j({ ok: false, busy: true, error: '«' + titleOf(name).title + '» уже ' + (busy.state === 'Pending' ? 'ждёт свободного робота' : 'выполняется') + ' — второй раз не запускаю. Дождитесь окончания.' });
       }
-      const b = await orch('/odata/Jobs/UiPath.Server.Configuration.OData.StartJobs', tk, { method: 'POST', body: JSON.stringify({ startInfo: { ReleaseKey: key, Strategy: 'ModernJobsCount', JobsCount: 1, InputArguments: '{}' } }) });
-      const job = (b.value || [])[0] || {};
-      return j({ ok: true, job_id: job.Id, state: job.State });
+      const job = await uipathStartKey(key, {}, tk);
+      return j({ ok: true, job_id: job.id, state: job.state });
     }
     return j({ ok: false, error: 'action: processes, jobs, start, diag_start, diag_state, diag_stop, ls_start или ls_state' }, 400);
   } catch (e) {

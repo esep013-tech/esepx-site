@@ -90,8 +90,9 @@ html.embed .res{position:static}
 /* ярлычок «в пакете» / «отдельно»: пилюля на верхней кромке карточки услуги — не занимает место в строке с названием */
 .tag{display:inline-block;flex-shrink:0;padding:0 8px;border-radius:999px;border:1px solid var(--line-strong,var(--line));background:var(--bg-2);color:var(--muted);font:700 11px/16px var(--font-body);letter-spacing:.02em;white-space:nowrap;vertical-align:middle}.tag.pk{color:var(--success,var(--green));border-color:currentColor}
 .svc{position:relative}.svc.tg{margin-top:16px}
-.svc>summary>.tag{position:absolute;top:0;left:18px;transform:translateY(-50%);z-index:1}
-.wt td.wn .tag{display:block;width:fit-content;margin:3px 0 1px}
+.svc>summary>.tags{position:absolute;top:0;left:18px;transform:translateY(-50%);z-index:1;display:flex;gap:6px}
+.tag.gift{display:inline-flex;align-items:center;gap:4px;background:var(--gradient-brand,linear-gradient(90deg,#8360c3,#2ebf91));border-color:transparent;color:#fff}.tag.gift svg{width:12px;height:12px;flex:none}
+.wt td.wn .tags{display:flex;flex-wrap:wrap;gap:6px;margin:3px 0 1px}
 .svc>.hint,.svc>.row{margin-left:18px;margin-right:18px}.svc>.row:last-child{margin-bottom:10px}
 .svc>summary:focus-visible{outline:3px solid var(--green);outline-offset:-3px;border-radius:20px}
 .rules{margin:12px 0 0;padding-left:20px;font-size:15px;line-height:1.55}.rules li{margin:0 0 8px}
@@ -131,7 +132,7 @@ table.wt{border-collapse:collapse;width:100%;font-size:15px}
  .wt td[data-l]::before{content:attr(data-l);color:var(--muted);font-size:13px;flex:0 0 140px}
  .wt td:empty{display:none}
  .wt tr.st td.wn{padding-left:0}
- .wt td.wn{flex-wrap:wrap;gap:2px 8px}.wt td.wn .tag{display:inline-block;margin:0}.wt td.wn .dsc{flex-basis:100%}
+ .wt td.wn{flex-wrap:wrap;gap:2px 8px}.wt td.wn .tags{margin:0}.wt td.wn .dsc{flex-basis:100%}
 }
 </style>
 </head>
@@ -179,7 +180,7 @@ table.wt{border-collapse:collapse;width:100%;font-size:15px}
   <thead><tr><th>Услуга / ступень</th><th>Цена ₸</th><th>Минут (на проверку / на единицу)</th><th>Раз в месяц / штук</th><th>Часов в месяц</th><th>Экономия ₸</th><th>Цена от экономии, %</th></tr></thead>
   <tbody id="wt_body"></tbody>
  </table></div>
- <p class="note">Часы и экономия — на одну фирму в месяц. У контролёров к минутам добавлены переключение между фирмами и заметки — настраиваются в блоке «Как считаем время», 0 — не учитывать. У пакета «Все контролёры» — сумма всех проверок. Цена 0 — «в подарок»; Контроль порога НДС и Контроль порога СНР — в подарок к роботам 1С, их время входит в «Выгоду». Цвет: зелёный — укладывается в цель, янтарный — дороже цели до 1,5 раза, красный — дороже.</p>
+ <p class="note">Часы и экономия — на одну фирму в месяц. У контролёров к минутам добавлены переключение между фирмами и заметки — настраиваются в блоке «Как считаем время», 0 — не учитывать. У пакета «Все контролёры» — сумма всех проверок. Цена 0 — «в подарок»; Контроль порога НДС и Контроль порога СНР — в подарок фирмам с пакетом или роботами 1С (не больше их числа), остальным — по цене; время входит в «Выгоду». Цвет: зелёный — укладывается в цель, янтарный — дороже цели до 1,5 раза, красный — дороже.</p>
  <div class="wfoot"><button type="button" class="btn sbtn js-save" disabled>Сохранить цены и время</button><span class="js-save-st sst"></span></div>
 </details>
 
@@ -216,7 +217,7 @@ table.wt{border-collapse:collapse;width:100%;font-size:15px}
   <li><b>Расчёты с контрагентами</b> — кабинет сам делит долги по срокам, отчёт можно красиво распечатать и к каждой строке написать заметку: кто и за что должен. Вместо распечатанных актов сверки с пометками от руки и кучи бумажек, в которых сложно что-то найти.</li>
   <li><b>Мониторинг кабинета налогоплательщика, Доверенности под контролем, Журнал отсутствующих оригиналов, Контроль выданных счетов на оплату</b> — всё по всем фирмам в одном месте, с историей и задачами. Чем больше фирм, тем заметнее разница.</li>
   <li><b>Пакет «Все контролёры»</b> будет пополняться новыми роботами.</li>
-  <li><b>Контроль порога НДС</b> и <b>Контроль порога СНР</b> — в подарок к любому роботу, работающему с 1С (Диагностика поступлений и реализаций, Расчёты с контрагентами, Доверенности под контролем, Контроль выданных счетов на оплату, Журнал отсутствующих оригиналов, Разноска выписок, Счета от поставщиков, Акты сверки, Kaspi → 1С). Цены у них нет, в оплату они не идут, а сэкономленное время честно учтено в «Выгоде».</li>
+  <li><b>Контроль порога НДС</b> и <b>Контроль порога СНР</b> — по 500 ₸ за фирму, если нужны отдельно, и в подарок, если у фирмы есть пакет или любой робот, работающий с 1С (Диагностика поступлений и реализаций, Расчёты с контрагентами, Доверенности под контролем, Контроль выданных счетов на оплату, Журнал отсутствующих оригиналов, Разноска выписок, Счета от поставщиков, Акты сверки, Kaspi → 1С). Подарочных фирм считаем не больше, чем фирм с роботами 1С, остальные платят; сэкономленное время учтено в «Выгоде» по всем фирмам.</li>
  </ul>
 </details>
 </main>
@@ -233,8 +234,8 @@ const GROUPS=[
  {t:'Контролёры — входят в пакет «Все контролёры»',items:[
   {k:'kn',n:'Мониторинг кабинета налогоплательщика',d:'Проверяет кабинет налогоплательщика: раз в неделю (по понедельникам и в день уплаты налогов) — отрицательное сальдо на лицевых счетах, новые сообщения и уведомления налоговой, необработанные уведомления за последние 2 месяца; в период сдачи отчётности — сдана ли налоговая отчётность, пока отчёт не будет принят.',p:2400,m:12,fq:4.3},
   {k:'stat',n:'Статистика',d:'Раз в неделю проверяет кабинет респондента статистики: какие отчёты нужно сдать и в какие сроки, и срок действия ключа ЭЦП.',p:1200,m:5,fq:4.3},
-  {k:'vat',n:'Контроль порога НДС',d:'Каждый день считает оборот с 1 января по счёту 6010 (минус возвраты 6020) и сколько осталось до порога постановки на учёт по НДС. Для фирм на общеустановленном режиме, не плательщиков НДС.',p:0,gift:1,m:3,fq:21},
-  {k:'snr',n:'Контроль порога СНР',d:'Для фирм на СНР на основе упрощённой декларации: считает доход с 1 января по данным 1С и сколько осталось до предела 600 000 МРП в год.',p:0,gift:1,m:3,fq:21},
+  {k:'vat',n:'Контроль порога НДС',d:'Каждый день считает оборот с 1 января по счёту 6010 (минус возвраты 6020) и сколько осталось до порога постановки на учёт по НДС. Для фирм на общеустановленном режиме, не плательщиков НДС.',p:500,gift:1,m:3,fq:21},
+  {k:'snr',n:'Контроль порога СНР',d:'Для фирм на СНР на основе упрощённой декларации: считает доход с 1 января по данным 1С и сколько осталось до предела 600 000 МРП в год.',p:500,gift:1,m:3,fq:21},
   {k:'diag',n:'Диагностика поступлений и реализаций',d:'Синхронизирует 1С с порталом ЭСФ: выданные и полученные ЭСФ, СНТ и ЭАВР. Показывает, что нужно сделать: сколько документов не подтверждено или без документа-основания, неподтверждённые выданные ЭАВР по каждому контрагенту, непроведённые реализации со способом выписки и сроки выписки ЭСФ.',p:3000,m:10,fq:21},
   {k:'debts',n:'Расчёты с контрагентами (дебет / кредит)',d:'Отчёт о взаиморасчётах с контрагентами по срокам долга: кто должен вам и кому должны вы, банки отдельно. Отчёт из 1С на выбранную дату.',p:1000,m:20,fq:1},
   {k:'poa',n:'Доверенности под контролем',d:'Контролирует незакрытые доверенности — просроченные и действующие. Показывает, по каким доверенностям нужно запросить закрывающие документы.',p:500,m:8,fq:4.3},
@@ -264,9 +265,10 @@ const KEY='esepCalc7',OLD='esepCalc6';
 const rd=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}};
 // Kaspi → 1С до переделки 3 (03.12.2026): 3 ступени с другими границами — старые kas1/kas2 и штуки не переносим, берём новые по умолчанию
 const KAS_OLD=['kas1','kas2','q_kas0','q_kas1','q_kas2'];
-// подарки (Контроль порога НДС и СНР) — бесплатно к любому роботу, работающему с 1С: цены нет, время в «Выгоде» считается
-const GIFT=['vat','snr'],GIFT_T='в подарок к роботам 1С';
-const norm=o=>{if(o&&o.kas3==null){o={...o};KAS_OLD.forEach(k=>delete o[k])}const r={};Object.keys(DEF).forEach(k=>{const v=o&&o[k]!=null&&o[k]!==''?Number(o[k]):NaN;r[k]=isFinite(v)?v:DEF[k]});if(!(r.pctGoal>0))r.pctGoal=DEF.pctGoal;GIFT.forEach(k=>r[k]=0);return r};
+// подарки (Контроль порога НДС и СНР): отдельно — по цене за фирму; фирмам с пакетом или любым роботом, работающим с 1С, — в подарок.
+// Подарочных фирм = min(фирм контролёра, фирм с роботами 1С), остальные платят. Время считается всегда (для «Выгоды»).
+const GIFT_T='в подарок к роботам 1С',C1K=['pack','diag','debts','poa','unpaid','orig','vyp','inv','akt','kas'];
+const norm=o=>{if(o&&o.kas3==null){o={...o};KAS_OLD.forEach(k=>delete o[k])}const r={};Object.keys(DEF).forEach(k=>{const v=o&&o[k]!=null&&o[k]!==''?Number(o[k]):NaN;r[k]=isFinite(v)?v:DEF[k]});if(!(r.pctGoal>0))r.pctGoal=DEF.pctGoal;return r};
 const same=(a,b)=>JSON.stringify(norm(a))===JSON.stringify(norm(b));
 const s7=rd(KEY),s6=rd(OLD);
 // старые цены (до 03.12.2026): ступени актов от 21 и Kaspi → 1С новые — берём новые по умолчанию
@@ -290,7 +292,8 @@ const setP=(k,v)=>{P[k]=num(v);if(k==='pctGoal'&&!(P[k]>0))P[k]=DEF.pctGoal;if(s
 const stepper=k=>`<div class="step" data-k="${k}"><button type="button" aria-label="Меньше" data-d="-1">−</button><input id="q_${k}" inputmode="numeric" aria-label="Количество фирм" value="${Q[k]}"><button type="button" aria-label="Больше" data-d="1">+</button></div>`;
 // контролёр (есть m) — в пакете; ввод в 1С по объёму и Kaspi — отдельно
 const CTL=ALL.filter(x=>x.m!=null);
-const tag=x=>x.k==='pack'?'':x.gift?'<span class="tag pk">в пакете · в подарок</span>':x.m!=null?'<span class="tag pk">в пакете</span>':'<span class="tag">отдельно</span>';
+const GIFT_SVG='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="12" height="3" rx=".8"/><path d="M3 9v5h10V9M8 6v8M8 6C6.8 3.6 4.4 3.4 4.4 4.9 4.4 6 6.3 6 8 6zM8 6c1.2-2.4 3.6-2.6 3.6-1.1C11.6 6 9.7 6 8 6z"/></svg>';
+const tag=x=>x.k==='pack'?'':'<span class="tags">'+(x.m!=null?'<span class="tag pk">в пакете</span>':'<span class="tag">отдельно</span>')+(x.gift?`<span class="tag gift">${GIFT_SVG}${GIFT_T}</span>`:'')+'</span>';
 const packList=()=>`<p class="hint"><b>Входят в пакет:</b> ${CTL.map(x=>esc(x.n)+(x.gift?' (в подарок)':'')).join(', ')}.</p>`;
 const svc=(x,body)=>`<details class="card svc${tag(x)?' tg':''}" id="s_${x.k}"><summary>${tag(x)}<span class="sn">${x.n}</span><span class="ss" id="ss_${x.k}"></span></summary><p class="hint">${x.d}</p>${x.k==='pack'?packList():''}${body}</details>`;
 const grp=g=>`<h2 class="gh">${g.t}</h2>`+g.items.map(x=>x.r?
@@ -323,7 +326,7 @@ const buildWorth=()=>{
  $('w_goal').value=sv(P.pctGoal);
  $('wt_body').innerHTML=GROUPS.map(g=>`<tr class="gr"><td colspan="7">${esc(g.t)}</td></tr>`+g.items.map(x=>{
   if(x.k==='pack')return `<tr><td class="wn">${esc(x.n)}<span class="dsc">часы — сумма всех проверок ниже, с переключением и заметками</span></td><td data-l="Цена ₸">${wIn(x.k,'Цена ₸, '+x.n)}</td><td data-l="Минут">—</td><td data-l="Раз в месяц">—</td>${wRes(x.k)}</tr>`;
-  if(!x.r)return `<tr><td class="wn">${esc(x.n)}${tag(x)}<span class="dsc" id="wx_${x.k}"></span></td><td data-l="Цена ₸">${x.gift?esc(GIFT_T):wIn(x.k,'Цена ₸, '+x.n)}</td><td data-l="Минут на проверку">${wIn('m_'+x.k,'Минут на проверку, '+x.n)}</td><td data-l="Раз в месяц">${wIn('f_'+x.k,'Раз в месяц, '+x.n)}</td>${wRes(x.k)}</tr>`;
+  if(!x.r)return `<tr><td class="wn">${esc(x.n)}${tag(x)}<span class="dsc" id="wx_${x.k}"></span></td><td data-l="Цена ₸">${wIn(x.k,'Цена ₸, '+x.n)}</td><td data-l="Минут на проверку">${wIn('m_'+x.k,'Минут на проверку, '+x.n)}</td><td data-l="Раз в месяц">${wIn('f_'+x.k,'Раз в месяц, '+x.n)}</td>${wRes(x.k)}</tr>`;
   return `<tr class="rb"><td class="wn">${esc(x.n)}${tag(x)}</td><td></td><td data-l="Минут на ${x.un}">${wIn('u_'+x.k,'Минут на '+x.un+', '+x.n)}</td><td></td><td></td><td></td><td></td></tr>`+
    x.r.map((r,i)=>`<tr class="st"><td class="wn">${esc(r[0])}</td><td data-l="Цена ₸">${wIn(x.k+i,'Цена ₸, '+x.n+', '+r[0])}</td><td></td><td data-l="Штук в месяц">${wIn('q_'+x.k+i,'Штук в месяц, '+x.n+', '+r[0])}</td>${wRes(x.k+i)}</tr>`).join('')}).join('')).join('');
  document.querySelectorAll('#wt_body input').forEach(i=>i.addEventListener('input',()=>setP(i.id.slice(2),i.value)))};
@@ -357,11 +360,16 @@ const doSave=()=>{
 document.querySelectorAll('.js-save').forEach(b=>b.addEventListener('click',doSave));
 function calc(){
  const L=[],LK=[];let sub=0,kas=0,H=0,firms=0,kasN=0;
- ALL.forEach(x=>{const isK=KAS.includes(x);let nx=0,sx=0;
-  keysOf(x).forEach(([k,t])=>{const n=Q[k]||0;nx+=n;sx+=n*P[k];$('p_'+k).textContent=P[k]>0?f(P[k])+' за фирму в месяц':x.gift?GIFT_T:'в подарок';if(n){(isK?LK:L).push([t+' × '+n,n*P[k]]);if(isK)kas+=n*P[k];else sub+=n*P[k];H+=n*hOf(k)}});
+ const n1c=Math.max(0,...ALL.filter(x=>C1K.includes(x.k)).map(x=>keysOf(x).reduce((t,[k])=>t+(Q[k]||0),0)));
+ ALL.forEach(x=>{const isK=KAS.includes(x);let nx=0,sx=0,gx=0;
+  keysOf(x).forEach(([k,t])=>{const n=Q[k]||0,g=x.gift?Math.min(n,n1c):0,pay=n-g;nx+=n;gx+=g;sx+=pay*P[k];
+   $('p_'+k).textContent=P[k]>0?f(P[k])+' за фирму в месяц'+(x.gift?' · '+GIFT_T:''):'в подарок';
+   if(g)L.push([t+' × '+g,0]);
+   if(pay){(isK?LK:L).push([t+' × '+pay,pay*P[k]]);if(isK)kas+=pay*P[k];else sub+=pay*P[k]}
+   H+=n*hOf(k)});
   if(isK)kasN+=nx;else firms=Math.max(firms,nx);
   // сводка в заголовке: число фирм и сумма — разными элементами, чтобы «1 фирма — 7 000 ₸» не читалось как «17 000»
-  $('ss_'+x.k).innerHTML=nx?`<span class="sf">${firmsW(nx)}</span><span class="sm">— ${fp(sx)}${sx>0?' в месяц':''}</span>`:esc(x.r?'не выбрано':P[x.k]>0?f(P[x.k])+' за фирму':x.gift?GIFT_T:'в подарок');$('s_'+x.k).classList.toggle('on',nx>0)});
+  $('ss_'+x.k).innerHTML=nx?`<span class="sf">${firmsW(nx)}</span><span class="sm">— ${fp(sx)}${sx>0?' в месяц':''}${gx&&sx>0?`, ${gx} в подарок`:''}</span>`:esc(x.r?'не выбрано':P[x.k]>0?f(P[x.k])+' за фирму':'в подарок');$('s_'+x.k).classList.toggle('on',nx>0)});
  // скидки на роботов — предоплата + объём с потолком; Kaspi → 1С отдельной суммой, только скидка за предоплату и не больше своего потолка; подключение без скидки
  const dPre=pre===6?P.d6:pre===12?P.d12:0,dVol=firms>=P.dvN?P.dv:0,dTot=Math.min(P.cap,dPre+dVol),month=sub*(1-dTot/100),dKas=Math.min(dPre,P.kasCap),kasM=kas*(1-dKas/100),once=kasN*P.kc,all=month+kasM;
  $('t_month').textContent=f(month);$('bar_t').textContent=f(month);

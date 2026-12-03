@@ -28,6 +28,33 @@ const day = (v: unknown) => { const m = String(v || '').match(/^\d{4}-\d{2}-\d{2
 const title = (s: string) => s.toLowerCase().replace(/(^|[\s\-«"(])([a-zа-яёәғқңөұүһі])/g, (_m, a, b) => a + b.toUpperCase());
 const sentence = (s: string) => { const t = s.trim().toLowerCase(); return t ? t[0].toUpperCase() + t.slice(1) : t; };
 
+// реестр юрлиц (портал «Открытые данные»): адрес, основной ОКЭД (с кодом по справочнику), руководитель — дописывает в out
+async function egovUL(bin: string, out: any) {
+  if (!EGOV_KEY) out.errors.push('Не задан ключ портала «Открытые данные»');
+  else {
+    const src = encodeURIComponent(JSON.stringify({ size: 5, query: { bool: { must: [{ match: { bin } }] } } }));
+    // портал бывает медленным: ждём до 45 с и при сбое пробуем ещё раз
+    const gu = EGOV + '/gbd_ul/v1?apiKey=' + encodeURIComponent(EGOV_KEY) + '&source=' + src;
+    let g = await call(gu, {}, 45000);
+    if (g.status === 0 || g.status >= 500) { await new Promise((r) => setTimeout(r, 2000)); g = await call(gu, {}, 45000); }
+    const row = Array.isArray(g.body) ? g.body.find((x: any) => String(x.bin) === bin) : null;
+    if (g.status === 200 && row) {
+      out.addr = String(row.addressru || '').replace(/,?\s*тел\.?\s*[:+\d(].*$/i, '').trim() || null;
+      out.oked = row.okedru ? sentence(String(row.okedru)) : null;
+      // код ОКЭД по справочнику (public.oked): название сравниваем без регистра, пробелов и знаков («какойлибо» = «какой-либо»); берём, только если код один
+      if (out.oked) { const nk = (t: string) => t.toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]/g, ''); const want = nk(out.oked);
+        const { data: all } = await adm.from('oked').select('code,name'); const hit = (all || []).filter((o: any) => nk(String(o.name)) === want);
+        if (hit.length === 1) { out.oked_code = hit[0].code; out.oked = hit[0].name; }
+        else if (!hit.length) { const near = (all || []).filter((o: any) => nk(String(o.name)).startsWith(want)); if (near.length) out.oked_near = near.slice(0, 5).map((o: any) => o.code + ' — ' + o.name); } }
+      out.director = row.director ? title(String(row.director)) : null;
+      out.status = row.statusru || null; out.name_reg = row.nameru || null;
+      if (!out.reg_date) out.reg_date = day(row.datereg);
+      out.sources.push('портал «Открытые данные» data.egov.kz');
+    } else if (g.status === 200) out.errors.push('В реестре юридических лиц запись не найдена');
+    else out.errors.push('Портал «Открытые данные» не ответил' + (g.status ? ' (ответ ' + g.status + ')' : ' вовремя') + ' — попробуйте сверить позже');
+  }
+}
+
 async function check(bin: string) {
   const kind = isUL(bin) ? 'UL' : 'IP';
   const out: any = { bin, kind, at: new Date().toISOString(), errors: [] as string[], sources: [] as string[] };
@@ -63,32 +90,33 @@ async function check(bin: string) {
     else out.errors.push('КГД, ликвидация: ' + (liq.error || 'ответ ' + liq.status));
   }
   // адрес, вид деятельности и руководитель — только для юрлиц (в реестре Минюста ИП нет)
-  if (kind === 'UL') {
-    if (!EGOV_KEY) out.errors.push('Не задан ключ портала «Открытые данные»');
-    else {
-      const src = encodeURIComponent(JSON.stringify({ size: 5, query: { bool: { must: [{ match: { bin } }] } } }));
-      // портал бывает медленным: ждём до 45 с и при сбое пробуем ещё раз
-      const gu = EGOV + '/gbd_ul/v1?apiKey=' + encodeURIComponent(EGOV_KEY) + '&source=' + src;
-      let g = await call(gu, {}, 45000);
-      if (g.status === 0 || g.status >= 500) { await new Promise((r) => setTimeout(r, 2000)); g = await call(gu, {}, 45000); }
-      const row = Array.isArray(g.body) ? g.body.find((x: any) => String(x.bin) === bin) : null;
-      if (g.status === 200 && row) {
-        out.addr = String(row.addressru || '').replace(/,?\s*тел\.?\s*[:+\d(].*$/i, '').trim() || null;
-        out.oked = row.okedru ? sentence(String(row.okedru)) : null;
-        // код ОКЭД по справочнику (public.oked): название сравниваем без регистра, пробелов и знаков («какойлибо» = «какой-либо»); берём, только если код один
-        if (out.oked) { const nk = (t: string) => t.toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]/g, ''); const want = nk(out.oked);
-          const { data: all } = await adm.from('oked').select('code,name'); const hit = (all || []).filter((o: any) => nk(String(o.name)) === want);
-          if (hit.length === 1) { out.oked_code = hit[0].code; out.oked = hit[0].name; }
-          else if (!hit.length) { const near = (all || []).filter((o: any) => nk(String(o.name)).startsWith(want)); if (near.length) out.oked_near = near.slice(0, 5).map((o: any) => o.code + ' — ' + o.name); } }
-        out.director = row.director ? title(String(row.director)) : null;
-        out.status = row.statusru || null; out.name_reg = row.nameru || null;
-        if (!out.reg_date) out.reg_date = day(row.datereg);
-        out.sources.push('портал «Открытые данные» data.egov.kz');
-      } else if (g.status === 200) out.errors.push('В реестре юридических лиц запись не найдена');
-      else out.errors.push('Портал «Открытые данные» не ответил' + (g.status ? ' (ответ ' + g.status + ')' : ' вовремя') + ' — попробуйте сверить позже');
-    }
-  }
+  if (kind === 'UL') await egovUL(bin, out);
   return out;
+}
+
+// раз в день (cron private.oked_daily_kick): основной ОКЭД ТОО из реестра против «Реквизитов» — только у фирм с подключённым
+// «Контролем порога НДС» или «Контролем порога СНР» (public.oked_daily_firms). «Реквизиты» не меняем: при расхождении — задача
+// пользователям фирмы подтвердить через «Сверить с госпорталами» (public.oked_change_task, повтор — только когда прежняя закрыта)
+const okedN = (v: unknown) => String(v || '').replace(/\D/g, '');
+async function okedDaily() {
+  const { data: firms, error } = await adm.rpc('oked_daily_firms');
+  if (error) return { ok: false, error: error.message };
+  let checked = 0, tasks = 0; const errors: string[] = [];
+  for (const f of (firms || []) as any[]) {
+    const bin = okedN(f.bin); if (!/^\d{12}$/.test(bin) || !isUL(bin)) continue;
+    const out: any = { bin, kind: 'UL', at: new Date().toISOString(), errors: [] as string[], sources: [] as string[] };
+    await egovUL(bin, out); checked++;
+    if (!out.oked_code) { if (out.errors.length) errors.push(f.name + ': ' + out.errors.join('; ')); }
+    else {
+      const o0 = (Array.isArray(f.requisites?.oked) ? f.requisites.oked : [])[0] || [], had = okedN(o0[0]);
+      if (had !== out.oked_code) {
+        const { data: t, error: e2 } = await adm.rpc('oked_change_task', { p_company: f.id, p_old: had ? had + (o0[1] ? ' — ' + o0[1] : '') : '', p_new: out.oked_code + ' — ' + out.oked, p_code: out.oked_code });
+        if (e2) errors.push(f.name + ': ' + e2.message); else tasks += Number(t) || 0;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 1600));   // портал «Открытые данные»: не больше 40 запросов в минуту
+  }
+  return { ok: true, firms: (firms || []).length, checked, tasks, errors };
 }
 
 // платежи в бюджет из КГД после даты проверки ЛС по КБК с долгом (остатков ЛС без «Токена ЛС» КГД не отдаёт) — запись в public.ls_kgd
@@ -135,6 +163,11 @@ Deno.serve(async (req) => {
       const { data: ok } = await adm.rpc('server_robot_key_ok', { p_key: key });
       if (!ok) return j({ ok: false, error: 'Нет доступа' }, 403);
       if (p.oked_load) return j(await okedLoad());
+      if (p.oked_daily) {   // отвечаем сразу, сверка идёт в фоне (результат — в журнале функции)
+        // @ts-ignore EdgeRuntime есть в Supabase
+        EdgeRuntime.waitUntil(okedDaily().then((r) => console.log('oked_daily', JSON.stringify(r))));
+        return j({ ok: true, accepted: 'oked_daily' });
+      }
       if (p.ls_kgd) {   // утренняя проверка платежей по долгам ЛС (private.ls_kgd_kick)
         const { data: c } = await adm.from('companies').select('id,bin').eq('id', String(p.ls_kgd)).maybeSingle();
         const b = String(c?.bin || '').replace(/\D/g, ''); if (!c || !/^\d{12}$/.test(b)) return j({ ok: false, error: 'Нет БИН/ИИН' });

@@ -929,6 +929,11 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <h2 id="home-todo-h" class="home-sec" hidden>Что нужно сделать</h2>
     <div id="home-need" class="card stack" hidden style="gap:0"></div>
     <div id="home-kpi" class="home-kpi" hidden></div>
+    <!-- «Закрытие года» (01.12–31.12): ниже счётчиков и «Требует решения»; пункты чек-листа — шаблоны задач TK_TPL (ye) -->
+    <details class="card fold" id="home-ye" hidden>
+      <summary><h2 id="home-ye-h">Закрытие года</h2><span class="small muted" id="home-ye-sum"></span></summary>
+      <div id="home-ye-b" class="stack" style="gap:8px;margin-top:12px"></div>
+    </details>
     <div id="home-ok" class="home-okw" hidden></div>
     <div id="home-hint" class="small muted" hidden>Нажмите на блок — откроется страница с фирмами. Блоки и свои группы фирм можно перетаскивать мышью: порядок запомнится.</div>
     <!-- страница блока -->
@@ -1860,6 +1865,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     ['noemp', 'Без работников', (f) => f.has_employees === false],
     ['susp', 'Приостановленные', fgSuspended],
   ];
+  // правило готовой группы по ключу (ТОО, ИП, НДС, работники) — одно для групп фирм и для отбора фирм по шаблону задачи
+  const fgTest = (k) => { const a = FG_AUTO.find((x) => x[0] === k); return a ? a[2] : () => true; };
   const fgCustom = () => (Array.isArray(prefGet('fgroups', [])) ? prefGet('fgroups', []) : []).filter((g) => g && g.id && g.name && Array.isArray(g.ids));
   // группы для данного списка фирм: только непустые; готовая группа «все фирмы целиком» не показывается
   function fgList(firms) {
@@ -2670,6 +2677,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (nb.children.length) nb.prepend(el('h3', null, 'Требует решения'));
     nb.hidden = !nb.children.length;
     $('home-todo-h').hidden = nb.hidden && kb.hidden;
+    yeDraw();
   }
   // ---------- страница блока главной (#home/<блок>): на ней только этот блок, с фирмами; «← Главная» — назад ----------
   const HD_TITLE = { rep: 'Налоговые отчёты к сдаче', crit: 'Отчёты роботов — не разобрано', work: 'Работа роботов', done: 'Сделано', tax: 'Налоговая отчётность', stat: 'Статистика', ls: 'Налоговая задолженность (лицевые счета)', vat: 'Порог НДС', gaps: 'Профиль фирм не заполнен', tsug: 'Новые формы отчётов',
@@ -2677,7 +2685,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function homeView() {
     if (!$('hd-head')) return;
     const k = fmPart === 'home' ? homeKey : '', hide = (id, on) => { const e = typeof id === 'string' ? $(id) : id; if (e) e.classList.toggle('hd-hide', !!on); };
-    ['home-firms', 'home-info', 'home-todo-h', 'home-kpi', 'home-ok', 'home-need', 'home-hint'].forEach((id) => hide(id, !!k)); hide(document.querySelector('#v-firms .home-robo'), !!k);
+    ['home-firms', 'home-info', 'home-todo-h', 'home-kpi', 'home-ye', 'home-ok', 'home-need', 'home-hint'].forEach((id) => hide(id, !!k)); hide(document.querySelector('#v-firms .home-robo'), !!k);
     $('hd-head').hidden = !k; $('hd-title').textContent = HD_TITLE[k] || 'Блок';
     const task = k.indexOf('t:') === 0 ? k.slice(2) : k === 'ls' ? 'ls_balances' : '';
     const inTodo = !!task || k === 'tax' || k === 'rep' || k === 'gaps' || k === 'tsug';
@@ -8026,7 +8034,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-03.7';
+  const APP_VER = '2026-12-03.8';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9695,7 +9703,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // регламент задачи — отдельным блоком: шаги по порядку; постановщик может изменить
       if (t.reg) { const rb = el('div', 'tk-reg'), hd = el('div', 'tk-reg-h'); hd.append(el('b', null, '📋 Регламент'));
         if (t.created_by === user.id) { const ed = el('button', 'linkbtn', 'изменить'); ed.type = 'button'; ed.onclick = () => { taskDialog(t); setTimeout(() => { $('tk-reg').scrollIntoView({ block: 'center' }); $('tk-reg').focus(); }, 60); }; hd.append(ed); }
-        const ol = el('ol'); String(t.reg).split(/\n+/).map((v) => v.trim()).filter(Boolean).forEach((v) => ol.append(el('li', null, v))); rb.append(hd, ol); x.append(rb); }
+        // ссылки [«…»](#…) и https://… в шагах регламента кликабельны — тем же разбором, что текст задачи (tkBody)
+        const ol = el('ol'); String(t.reg).split(/\n+/).map((v) => v.trim()).filter(Boolean).forEach((v) => { const li = el('li'); li.append(...tkBody(v).childNodes); ol.append(li); }); rb.append(hd, ol); x.append(rb); }
       // чек-лист задачи: отмечают исполнитель и постановщик
       if ((t.checklist || []).length) {
         const cb = el('div', 'tk-firms'), dn = t.checklist.filter((u) => u.done).length; cb.append(el('div', 'small muted', 'Чек-лист: ' + dn + ' из ' + t.checklist.length));
@@ -9786,9 +9795,90 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // в названии прошлый месяц и год, в первый месяц квартала — «за декабрь и 4 квартал 2026»
     { t: 'Отправить ЭСФ за {прошлый месяц и квартал}', r: 'month:1', d: 1, dl: 5, dlt: '18:00', o: { mq: '2' } },
     { t: 'ЭАВР за {прошлый месяц и квартал}', r: 'month:1', d: 1, dl: 5, dlt: '18:00', o: { mq: '2' } },
+    // «Закрытие года» (ye): разовые, в списке шаблонов только с 01.11 по 31.01; начало 01.12, крайний срок — последний рабочий день декабря 18:00;
+    // f — какие фирмы попадают (tkFitsF), h — короткое название в карточке «Закрытие года» на «Главной». Черновик чек-листа — Жанна правит на тесте
+    ...[
+      { t: 'Закрытие года: первичные документы и учёт', h: 'Первичные документы и учёт', f: '1c',
+        reg: 'Собрать недостающие первичные документы (акты, накладные, счета-фактуры) — робот «Журнал отсутствующих оригиналов», [«Запуск и отчёты»](#runall)\nСверить ЭСФ портала с 1С — робот «Диагностика поступлений и реализаций», [«Запуск и отчёты»](#runall)\nЗакрыть все месяцы года: амортизация ОС и НМА, расходы будущих периодов, переоценка валюты\nРеформация баланса — после закрытия декабря' },
+      { t: 'Закрытие года: инвентаризация и расчёты с контрагентами', h: 'Инвентаризация и расчёты с контрагентами', f: 'all',
+        reg: 'Инвентаризация активов, обязательств, запасов и денег\nАкты сверки с ключевыми поставщиками и покупателями — на [«Главной»](#home) кнопка «Загрузить акт сверки»\nДебиторская и кредиторская задолженность, сомнительные и безнадёжные долги — робот «Расчёты с контрагентами», колонка «Больше 3 лет — к списанию»; списание — при основаниях по Налоговому кодексу' },
+      { t: 'Закрытие года: сверка с бюджетом', h: 'Сверка с бюджетом', f: 'all',
+        reg: 'Проверить лицевые счета и долги по налогам — блок [«Налоговая задолженность»](#home/ls) на «Главной»\nДолги и пени погасить до конца года' },
+      { t: 'Закрытие года: авансы КПН — ФНО 101.02', h: 'Авансы КПН — ФНО 101.02', f: 'too-general',
+        reg: 'Сравнить уплаченные за год авансы КПН с ожидаемым КПН\nПри необходимости скорректировать авансовые платежи (ФНО 101.02) до конца декабря' },
+      { t: 'Закрытие года: порог НДС', h: 'Порог НДС', f: 'novat',
+        reg: 'Проверить оборот за год к порогу НДС — блок [«Порог НДС»](#home/vat) на «Главной»\nПорог превышен — встать на регистрационный учёт по НДС' },
+      { t: 'Закрытие года: кадры', h: 'Кадры', f: 'emp',
+        reg: 'График отпусков на следующий год — утвердить до конца года\nПремии по итогам года\nЗарплата за декабрь, налоги и взносы — в задачах «Начисление заработной платы за декабрь» и «Оплата налогов за декабрь» (их ставит кабинет сам)' },
+      { t: 'Закрытие года: учётная политика, договоры, ЭЦП, доверенности', h: 'Учётная политика, договоры, ЭЦП, доверенности', f: 'all',
+        reg: 'Учётная политика на следующий год\nРевизия и продление договоров\nСроки ЭЦП — [«Реквизиты»](#req), тема «ЭЦП»\nДоверенности — робот «Доверенности под контролем»' },
+    ].map((x) => Object.assign(x, { ye: true, dlt: '18:00', b: 'Основа: edubuh.kz, pro1c.kz, uchet.kz, 1cbit.kz' })),
   ];
+  const TK_YE = TK_TPL.filter((x) => x.ye);
+  // сезон шаблонов «Закрытие года» — ноябрь, декабрь, январь (по дате Казахстана)
+  const tkKzDate = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Qyzylorda' });
+  const tkYeSeason = () => [1, 11, 12].includes(Number(tkKzDate().slice(5, 7)));
+  // даты «Закрытия года»: в ноябре и декабре — начало 01.12 и крайний срок 31.12 этого года (выходной — последний рабочий день перед ним, prev_workday);
+  // в январе год уже прошёл — даты не подставляются
+  const tkYeWin = () => { const d = tkKzDate(), m = Number(d.slice(5, 7)), y = d.slice(0, 4); return m === 11 || m === 12 ? { due: y + '-12-01', dl: y + '-12-31' } : { due: '', dl: '' }; };
+  // ---------- карточка «Закрытие <год> года» на «Главной»: с 01.12 по 31.12, независимо от оформления; пункты — шаблоны TK_YE ----------
+  // фирмы — выбранной сверху группы (или все мои), по правилу шаблона; задача уже стоит, если у меня есть задача с тем же названием, поставленная в этом году
+  const yeFirms = (x) => { const G = fgIds(); return fgFirms.filter((f) => (!G || G.has(f.id)) && tkFitsF(f, x.f)); };
+  const yeHave = (x, y) => tasks.some((t) => t.title === x.t && (t.assignee_id === user.id || t.created_by === user.id) && String(t.created_at || '').slice(0, 4) === y);
+  function yeDraw() {
+    const box = $('home-ye'); if (!box || !user) return;
+    const d = tkKzDate(), y = d.slice(0, 4), items = TK_YE.map((x) => ({ x, n: yeFirms(x).length })).filter((i) => i.n);
+    box.hidden = d.slice(5, 7) !== '12' || String(prefGet('yeHide', '')) === y || !fgFirms.length || !items.length;
+    if (box.hidden) return;
+    if (!box.dataset.init) { box.dataset.init = '1'; box.open = !prefGet('yeFold', false); box.addEventListener('toggle', () => { if (prefGet('yeFold', false) === box.open) prefSet('yeFold', !box.open); }); }
+    $('home-ye-h').textContent = 'Закрытие ' + y + ' года';
+    const done = items.filter((i) => yeHave(i.x, y)).length;
+    $('home-ye-sum').textContent = 'дела конца года по вашим фирмам' + (done ? ' · задач поставлено: ' + done + ' из ' + items.length : '');
+    const b = $('home-ye-b'); b.replaceChildren();
+    const ul = el('ul', 'small'); ul.style.margin = '0';
+    items.forEach((i) => ul.append(el('li', null, i.x.h + ' — ' + i.n + ' ' + plural(i.n, 'фирма', 'фирмы', 'фирм') + (yeHave(i.x, y) ? ' · задача поставлена ✓' : ''))));
+    const row = el('div', 'row'), go = el('button', 'btn small', 'Поставить задачи'), hide = el('button', 'linkbtn small', 'Скрыть до следующего года'); row.style.cssText = 'gap:12px;flex-wrap:wrap;align-items:center'; go.type = hide.type = 'button';
+    go.onclick = () => yeDialog(items.map((i) => i.x), y);
+    hide.onclick = () => { prefSet('yeHide', Number(y)); box.hidden = true; };
+    row.append(go, hide);
+    b.append(ul, el('div', 'small muted', 'Каждый пункт — отдельная задача вам с подходящими фирмами, шагами и крайним сроком — последний рабочий день декабря, 18:00. Зарплата и налоги за декабрь — в задачах, которые кабинет ставит сам.'), row);
+  }
+  // окно «Поставить задачи»: отмеченные пункты → задачи мне (task_save + крайний срок + регламент — как форма задачи); вторую такую же за год не ставит
+  function yeDialog(list, y) {
+    const d = document.createElement('dialog'); d.style.width = 'min(520px,calc(100vw - 32px))';
+    const cur = fgCur(), boxes = list.map((x) => { const l = el('label', 'small'), c = el('input'), n = yeFirms(x).length; c.type = 'checkbox'; c.checked = true; l.style.cssText = 'display:flex;gap:8px;align-items:flex-start';
+      l.append(c, el('span', null, x.t + ' — ' + n + ' ' + plural(n, 'фирма', 'фирмы', 'фирм'))); return { x, c, l }; });
+    const res = el('div', 'stack small'); res.style.gap = '4px';
+    d.append(el('h2', null, 'Закрытие ' + y + ' года — поставить задачи'),
+      el('p', 'small muted', 'Исполнитель — вы. Фирмы — ' + (cur ? 'группы «' + cur.name + '»' : 'все ваши') + ', в каждую задачу только подходящие (ТОО/ИП, НДС, работники, режим). Начало — 01.12, крайний срок — последний рабочий день декабря, 18:00.'));
+    const lb = el('div', 'stack'); lb.style.gap = '6px'; lb.append(...boxes.map((b) => b.l)); d.append(lb, res);
+    const row = el('div', 'row'), go = el('button', 'btn small', 'Поставить'), no = el('button', 'btn ghost small', 'Закрыть'); go.type = no.type = 'button'; row.style.cssText = 'gap:8px;margin-top:12px';
+    row.append(go, no); d.append(row); document.body.append(d);
+    no.onclick = () => { d.close(); d.remove(); };
+    go.onclick = async () => {
+      go.disabled = true; res.replaceChildren(el('span', 'muted', 'Ставлю задачи…')); await tasksLoad();
+      const out = [], { data: dlw } = await sb.rpc('prev_workday', { p_date: y + '-12-31' }), dl = dlw || y + '-12-31';
+      for (const b of boxes.filter((z) => z.c.checked)) {
+        const x = b.x, firms = yeFirms(x).map((f) => f.id);
+        if (yeHave(x, y)) { out.push(['muted', x.t + ' — уже поставлена']); continue; }
+        if (!firms.length) { out.push(['muted', x.t + ' — подходящих фирм нет']); continue; }
+        const { data: tid, error } = await sb.rpc('task_save', { p_id: null, p_title: x.t, p_body: x.b || '', p_assignee: user.id, p_due: y + '-12-01', p_review: false, p_firms: firms, p_repeat: null, p_every: 1, p_due_time: null, p_plan: null });
+        if (error) { out.push(['err', x.t + ' — не поставлена: ' + (error.message || errText(error))]); continue; }
+        const errs = [];
+        { const { error: e1 } = await sb.rpc('task_set_deadline', { p_task: tid, p_deadline: dl, p_no_due: false }); if (e1) errs.push('крайний срок: ' + (e1.message || errText(e1)));
+          else { const { error: e2 } = await sb.rpc('task_set_deadline_time', { p_task: tid, p_time: x.dlt }); if (e2) errs.push('время крайнего срока: ' + (e2.message || errText(e2))); } }
+        if (x.reg) { const { error: e3 } = await sb.rpc('task_set_reg', { p_task: tid, p_reg: x.reg }); if (e3) errs.push('регламент: ' + (e3.message || errText(e3))); }
+        out.push([errs.length ? 'err' : 'ok', x.t + ' — поставлена · ' + firms.length + ' ' + plural(firms.length, 'фирма', 'фирмы', 'фирм') + (errs.length ? '; не записано: ' + errs.join('; ') : '')]);
+      }
+      await tasksLoad(); yeDraw();
+      res.replaceChildren(...(out.length ? out : [['muted', 'Ничего не отмечено.']]).map(([c, t]) => { const r = el('div', c === 'muted' ? 'muted' : null, (c === 'ok' ? '✓ ' : c === 'err' ? '✕ ' : '· ') + t); if (c === 'err') r.style.color = 'var(--bad)'; return r; }));
+      go.disabled = false; no.textContent = 'Готово';
+    };
+    d.showModal();
+  }
   // ближайший срок по шаблону: не раньше сегодня
   function tkTplDue(x) {
+    if (x.ye) return tkYeWin().due;
     if (x.dl) return tkTplWin(x).due;
     if (!x.r || (!/^day/.test(x.r) && !x.wd && !x.d)) return '';
     const iso = (d) => d.toLocaleDateString('sv-SE'), now = new Date(); now.setHours(12, 0, 0, 0);
@@ -9849,7 +9939,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const tkSusp = (f) => !!f.reports_suspended && (!f.reports_suspended_until || f.reports_suspended_until >= tkToday());
   // кто попадает в список по шаблону: '1c' — фирмы с 1С (начисление ЗП: и ИП без работников — налоги начисляются);
   // '1c-emp' — с 1С и с работниками (выплата ЗП); остальные шаблоны — все фирмы. Приостановленные не попадают никогда.
-  const tkFits = (f) => !tkSusp(f) && (!tkTplF || tkTplF === 'all' || (!!f.onec_url && (tkTplF !== '1c-emp' || f.has_employees !== false)));
+  // «Закрытие года»: too / ip / vat / novat / emp — как готовые группы фирм (fgTest), general — ОУР, too-general — ТОО на ОУР
+  const TK_F = { '1c': (f) => !!f.onec_url, '1c-emp': (f) => !!f.onec_url && f.has_employees !== false,
+    too: fgTest('too'), ip: fgTest('ip'), vat: fgTest('vat'), novat: fgTest('novat'), emp: fgTest('emp'),
+    general: (f) => f.tax_regime === 'general', 'too-general': (f) => fgTest('too')(f) && f.tax_regime === 'general' };
+  const TK_F_LBL = { '1c': ' — с 1С', '1c-emp': ' — с 1С и работниками', too: ' — ТОО', ip: ' — ИП', vat: ' — плательщики НДС', novat: ' — без НДС', emp: ' — с работниками', general: ' — на ОУР', 'too-general': ' — ТОО на ОУР' };
+  const tkFitsF = (f, k) => !tkSusp(f) && (!k || k === 'all' || (TK_F[k] ? TK_F[k](f) : true));
+  const tkFits = (f) => tkFitsF(f, tkTplF);
   const tkWhos = () => tkEdit ? [$('tk-who').value] : [...document.querySelectorAll('#tk-whos input:checked')].map((c) => c.value);
   function tkFirmsDraw(keep) {
     const whosAll = tkWhos(), whos = whosAll.filter((w) => w !== user.id); let allow = null;
@@ -9872,7 +9968,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           tkPfSync(); };
         if (!mini) row.append(el('span', 'small muted', 'Отбор:')); row.append(b); }
       $('tk-groups').replaceChildren(...(mini || n1 ? [row] : [])); }
-    $('tk-firms-lbl').textContent = (whos.length ? (whosAll.length > 1 && tkShared() ? 'Фирмы — в общей задаче каждый видит только свои фирмы' : 'Фирмы — каждому исполнителю в задачу попадут только его фирмы') : 'Фирмы') + (tkTplF === '1c' ? ' — с 1С' : tkTplF === '1c-emp' ? ' — с 1С и работниками' : '') + (tkMyFirms.some(tkSusp) ? ' · без приостановленных' : '') + (tkTplF ? '' : ' (необязательно)');
+    $('tk-firms-lbl').textContent = (whos.length ? (whosAll.length > 1 && tkShared() ? 'Фирмы — в общей задаче каждый видит только свои фирмы' : 'Фирмы — каждому исполнителю в задачу попадут только его фирмы') : 'Фирмы') + (TK_F_LBL[tkTplF] || '') + (tkMyFirms.some(tkSusp) ? ' · без приостановленных' : '') + (tkTplF ? '' : ' (необязательно)');
     $('tk-review-wrap').hidden = !whos.length; tkPfSync();
     { const many = !tkEdit && whosAll.length > 1; $('tk-share').hidden = !many; $('tk-whos-lbl').textContent = many ? (tkShared() ? 'Исполнители — одна общая задача на всех' : 'Исполнители — каждый получит свою задачу') : 'Исполнители';
       $('tk-save').textContent = tkEdit ? 'Сохранить' : many ? (tkShared() ? 'Поставить общую задачу · ' + whosAll.length + ' чел.' : 'Поставить задачи · ' + whosAll.length) : 'Поставить задачу'; }
@@ -9881,7 +9977,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('tk-share').querySelectorAll('button').forEach((b) => { b.onclick = () => { $('tk-share').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); tkFirmsDraw(); }; });
   async function taskDialog(t) {
     tkEdit = t || null; msg($('tk-msg'), '', 'ok');
-    const [{ data: pp }, { data: ff }] = await Promise.all([sb.rpc('task_people'), sb.from('companies').select('id,name,full_name,bin,vat_payer,onec_url,has_employees,reports_suspended,reports_suspended_until,tags,memberships!inner(user_id)').eq('memberships.user_id', user.id).is('archived_at', null).order('name')]);
+    const [{ data: pp }, { data: ff }] = await Promise.all([sb.rpc('task_people'), sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,onec_url,has_employees,reports_suspended,reports_suspended_until,tags,memberships!inner(user_id)').eq('memberships.user_id', user.id).is('archived_at', null).order('name')]);
     tkPeople = pp || []; tkMyFirms = ff || [];
     const sel = $('tk-who'); sel.replaceChildren();
     const o0 = el('option', null, 'Я — ' + ((profile && profile.full_name) || 'себе')); o0.value = user.id; sel.append(o0);
@@ -9920,15 +10016,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // шаблон с началом и крайним сроком: пока крайний срок этого месяца не прошёл — этот месяц (начало могло уже наступить), иначе — следующий
   const tkTplWin = (x) => { const n = new Date(); n.setHours(12, 0, 0, 0); for (let i = 0; i < 3; i++) { const y = n.getFullYear() + Math.floor((n.getMonth() + i) / 12), mo = (n.getMonth() + i) % 12, last = new Date(y, mo + 1, 0).getDate();
       const iso = (dd) => y + '-' + String(mo + 1).padStart(2, '0') + '-' + String(Math.min(dd, last)).padStart(2, '0'); if (new Date(iso(x.dl) + 'T12:00:00') >= n) return { due: x.d ? iso(x.d) : '', dl: iso(x.dl) }; } return { due: '', dl: '' }; };
-  const tkTplDl = (x) => x.dl ? tkTplWin(x).dl : '';
-  const tkTplTxt = (x) => { const due = tkTplDue(x) || tkTplDl(x); return tkIcon(x.t) + tkTitleFor(x.t, due) + (x.r && due ? ' · ' + tkRepText(x.r, due).trim() + (x.o && x.o.mq === '1' ? ' — в последний день месяца, до ' + (x.dlt || '18:00') : x.dl && !x.d ? ' (крайний срок)' : x.o && x.o.last ? ', до последнего рабочего дня месяца' : x.dl ? ', крайний срок ' + x.dl + '-го' : '') : ''); };
+  const tkTplDl = (x) => x.ye ? tkYeWin().dl : x.dl ? tkTplWin(x).dl : '';
+  const tkTplTxt = (x) => { const due = tkTplDue(x) || tkTplDl(x); return tkIcon(x.t) + tkTitleFor(x.t, due) + (x.ye ? ' · разово, до последнего рабочего дня декабря' : '') + (x.r && due ? ' · ' + tkRepText(x.r, due).trim() + (x.o && x.o.mq === '1' ? ' — в последний день месяца, до ' + (x.dlt || '18:00') : x.dl && !x.d ? ' (крайний срок)' : x.o && x.o.last ? ', до последнего рабочего дня месяца' : x.dl ? ', крайний срок ' + x.dl + '-го' : '') : ''); };
   const tkTplGet = (v) => { if (/^s:/.test(v)) return TK_TPL[Number(v.slice(2))] || null; const u = /^u:/.test(v) ? tkTpls.find((z) => z.id === v.slice(2)) : null; return u ? tkTplNorm(u) : null; };
   function tkTplFill() {
     const sl = $('tk-tpl'); sl.replaceChildren(); const o = el('option', null, '— без шаблона —'); o.value = ''; sl.append(o);
     const grp = (label, items) => { if (!items.length) return; const g = document.createElement('optgroup'); g.label = label; items.forEach(([v, text]) => { const q = el('option', null, text); q.value = v; g.append(q); }); sl.append(g); };
     grp('Мои шаблоны', tkTpls.filter((u) => u.mine).map((u) => ['u:' + u.id, tkTplTxt(tkTplNorm(u))]));
     grp('Поделились со мной', tkTpls.filter((u) => !u.mine).map((u) => ['u:' + u.id, tkTplTxt(tkTplNorm(u)) + ' — ' + u.owner]));
-    const hid = tkTplHidden(); grp('Стандартные', TK_TPL.map((x, i) => [x, i]).filter(([x]) => !hid.has(x.t)).map(([x, i]) => ['s:' + i, tkTplTxt(x)]));
+    const hid = tkTplHidden(), ys = tkYeSeason(); grp('Стандартные', TK_TPL.map((x, i) => [x, i]).filter(([x]) => !hid.has(x.t) && (!x.ye || ys)).map(([x, i]) => ['s:' + i, tkTplTxt(x)]));
   }
   // поиск шаблона по любому слову из названия (в обычном списке набор «налог» прыгал на «Начисление…»): список сужается, Enter берёт первый найденный
   function tkTplFind() {
@@ -9940,7 +10036,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('tk-tpl-q').oninput = tkTplFind;
   $('tk-tpl-q').onkeydown = (e) => { if (e.key !== 'Enter') return; e.preventDefault(); const o = [...$('tk-tpl').options].find((x) => x.value && !x.disabled); if (o && $('tk-tpl-q').value.trim()) { $('tk-tpl').value = o.value; $('tk-tpl').onchange(); } };
   $('tk-tpl').onchange = () => { if ($('tk-tpl-q').value) { const v = $('tk-tpl').value; $('tk-tpl-q').value = ''; tkTplFind(); $('tk-tpl').value = v; } const x = tkTplGet($('tk-tpl').value); tkOpts = x && x.o ? x.o : null; if (!x) { tkTplF = ''; tkFirmsDraw(); return; } $('tk-reg').value = x.reg || '';
-    $('tk-title').value = tkTitleFor(x.t, tkTplDue(x) || tkTplDl(x)); if (x.user) $('tk-body').value = x.body; $('tk-rep').value = x.r; if ($('tk-rep').selectedIndex < 0) $('tk-rep').value = '';
+    $('tk-title').value = tkTitleFor(x.t, tkTplDue(x) || tkTplDl(x)); if (x.user) $('tk-body').value = x.body; else if (x.b) $('tk-body').value = x.b; $('tk-rep').value = x.r; if ($('tk-rep').selectedIndex < 0) $('tk-rep').value = '';
     $('tk-due').value = tkTplDue(x); $('tk-plan').value = x.p ? String(x.p) : '';
     // ежемесячный срок, выпавший на выходной или праздник, — следующий рабочий день (календарь кабинета)
     $('tk-dl').value = tkTplDl(x); $('tk-dl-time').value = x.dlt || '';
@@ -9949,7 +10045,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!x.p) { $('tk-time').value = ''; $('tk-time-t').value = ''; $('tk-time-t').dataset.manual = ''; }
     tkAutoTime(); tkRepHint();
     // срок с переносом НАЗАД (на предыдущий рабочий день) — показать сразу настоящие даты по календарю кабинета
-    if (x.o && x.o.back) { const v = $('tk-tpl').value, due = $('tk-due').value, dl = $('tk-dl').value;
+    // «Закрытие года» — только крайний срок 31.12 переносится на последний рабочий день перед ним; начало 01.12 остаётся
+    if ((x.o && x.o.back) || x.ye) { const v = $('tk-tpl').value, due = x.ye ? '' : $('tk-due').value, dl = $('tk-dl').value;
       Promise.all([due, dl].map((d) => d ? sb.rpc('prev_workday', { p_date: d }) : { data: '' })).then(([a, b]) => { if ($('tk-tpl').value !== v) return; if (a.data) $('tk-due').value = a.data; if (b.data) $('tk-dl').value = b.data; tkRepHint(); }); }
     // свой шаблон помнит фирмы; по стандартному галочки сразу стоят на всех подходящих фирмах — лишние можно снять
     if (x.user) { tkTplF = ''; const have = new Set(tkMyFirms.map((f) => f.id)); tkFirmsDraw(new Set(x.firms.filter((id) => have.has(id)))); }

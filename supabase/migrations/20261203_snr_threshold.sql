@@ -90,9 +90,12 @@ declare c record; g record; cur record; has1c boolean; want boolean;
 begin
   select id, tax_regime, vat_payer, archived_at into c from public.companies where id = p_company;
   if c.id is null then return; end if;
+  -- «робот 1С работает» — то же правило, что private.robot_on: включён, «Готов к работе», пробный — не истёк
   has1c := c.archived_at is null and exists (
     select 1 from public.company_robots cr join public.robots r on r.id = cr.robot_id
-     where cr.company_id = p_company and cr.enabled and r.needs_cloud_1c and not r.gift_1c);
+     where cr.company_id = p_company and cr.enabled and cr.status = 'active' and (not cr.is_trial or cr.trial_until is null or cr.trial_until > now())
+       and r.needs_cloud_1c and not r.gift_1c);
+  perform set_config('esep.gift_sync', '1', true);   -- свои изменения: триггер gift_bought их не считает покупкой
   for g in select id, code from public.robots where gift_1c and is_active loop
     want := has1c and case g.code
       when 'vat_threshold' then c.tax_regime = 'general' and c.vat_payer = false
@@ -101,7 +104,8 @@ begin
     select * into cur from public.company_robots where company_id = p_company and robot_id = g.id;
     if want then
       if cur.robot_id is null then
-        insert into public.company_robots(company_id, robot_id, enabled, status, is_trial, gift) values (p_company, g.id, true, 'active', false, true);
+        insert into public.company_robots(company_id, robot_id, enabled, status, is_trial, gift) values (p_company, g.id, true, 'active', false, true)
+        on conflict (company_id, robot_id) do nothing;
       elsif cur.gift or not cur.enabled or cur.is_trial then
         -- отключённый или пробный контролёр становится подарком; купленный отдельно (включён, не пробный, не подарок) — не трогаем
         update public.company_robots set enabled = true, status = 'active', is_trial = false, trial_until = null, gift = true
@@ -111,6 +115,7 @@ begin
       update public.company_robots set enabled = false where company_id = p_company and robot_id = g.id;
     end if;
   end loop;
+  perform set_config('esep.gift_sync', '', true);
 end $function$;
 revoke all on function private.gift_sync(uuid) from public, anon, authenticated;
 
@@ -125,7 +130,7 @@ begin
 end $function$;
 revoke all on function private.gift_sync_cr() from public, anon, authenticated;
 drop trigger if exists gift_sync on public.company_robots;
-create trigger gift_sync after insert or delete or update of enabled on public.company_robots for each row execute function private.gift_sync_cr();
+create trigger gift_sync after insert or delete or update of enabled, status, is_trial, trial_until on public.company_robots for each row execute function private.gift_sync_cr();
 
 create or replace function private.gift_sync_co() returns trigger language plpgsql security definer set search_path to '' as $function$
 begin
@@ -137,6 +142,31 @@ drop trigger if exists gift_sync on public.companies;
 create trigger gift_sync after update of tax_regime, vat_payer, archived_at on public.companies for each row
   when (old.tax_regime is distinct from new.tax_regime or old.vat_payer is distinct from new.vat_payer or old.archived_at is distinct from new.archived_at)
   execute function private.gift_sync_co();
+
+-- 5а. Контролёр куплен: администратор (или пользователь) включает его не через gift_sync — подарочная метка снимается.
+--     Пробный период: контролёр, не подходящий фирме по режиму (НДС — только ОУР без НДС, СНР — только упрощённая декларация), не добавляется
+--     (start_firm_trial / start_robot_trial — строка просто не пишется, остальные роботы пробного ставятся как обычно).
+create or replace function private.gift_bought() returns trigger language plpgsql security definer set search_path to '' as $function$
+declare v_code text; c record;
+begin
+  select code into v_code from public.robots where id = new.robot_id and gift_1c;
+  if v_code is null then return new; end if;
+  if new.is_trial and new.enabled then
+    select tax_regime, vat_payer into c from public.companies where id = new.company_id;
+    if not case v_code when 'vat_threshold' then c.tax_regime = 'general' and c.vat_payer = false
+                       when 'snr_threshold' then c.tax_regime = 'simplified' else true end then
+      return null;
+    end if;
+  end if;
+  if coalesce(current_setting('esep.gift_sync', true), '') <> '1' and new.gift
+     and (tg_op = 'INSERT' or (new.enabled and not old.enabled) or (new.status = 'active' and old.status is distinct from 'active') or new.is_trial) then
+    new.gift := false;
+  end if;
+  return new;
+end $function$;
+revoke all on function private.gift_bought() from public, anon, authenticated;
+drop trigger if exists gift_bought on public.company_robots;
+create trigger gift_bought before insert or update on public.company_robots for each row execute function private.gift_bought();
 
 -- 6. Разовая досинхронизация существующих фирм
 do $$ declare r record; begin

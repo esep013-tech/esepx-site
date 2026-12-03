@@ -7503,7 +7503,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (setup && !canEdit) box.append(el('div', 'small muted', 'Подключать и отключать роботов могут владелец, главный бухгалтер и сопровождение фирмы.'));
 
     // ---- доступные
-    const avail = setup ? robotsCatalog.filter((r) => !enabled.has(r.id)) : [];
+    // контролёры порогов — только подходящий фирме по режиму: НДС — ОУР без НДС, СНР — упрощённая декларация
+    const ctlFits = (r) => r.code === 'vat_threshold' ? currentFirm.tax_regime === 'general' && currentFirm.vat_payer === false : r.code === 'snr_threshold' ? currentFirm.tax_regime === 'simplified' : true;
+    const avail = setup ? robotsCatalog.filter((r) => !enabled.has(r.id) && ctlFits(r)) : [];
     if (avail.length) {
       const h2 = el('div', 'sec-h'); h2.style.marginTop = '14px'; h2.append(el('h3', null, 'Доступные')); box.append(h2);
       const accLine = el('div', 'card small access-line');
@@ -7851,6 +7853,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // справочник ОКЭД (1112 кодов, Бюро национальной статистики): подсказки при наборе кода или названия; выбрали — код и название заполняются оба
   let rqOked = null, snrBan = null;
+  // перечень ПП РК № 970: код → виды деятельности (один раз за сеанс)
+  async function snrBanLoad() { if (snrBan) return snrBan; const { data } = await sb.from('snr_banned_oked').select('code,group_no,group_name,note').not('code', 'is', null);
+    snrBan = new Map(); (data || []).forEach((x) => { if (!snrBan.has(x.code)) snrBan.set(x.code, []); snrBan.get(x.code).push(x); }); return snrBan; }
   async function rqOkedHook(body) {
     const blk = body.querySelector('[data-list="oked"]'); if (!blk) return;
     if (!rqOked) { const { data } = await sb.from('oked').select('code,name').order('code').limit(2000); rqOked = data || [];
@@ -7859,13 +7864,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       i.addEventListener('change', () => { const m = i.value.match(/^(\d{5}) — (.+)$/); if (!m) return; const ins = i.closest('.rq-row').querySelectorAll('input[type=text]'); if (ins.length >= 2) { ins[0].value = m[1]; ins[1].value = m[2]; } }); });
     bind(); new MutationObserver(bind).observe(blk, { childList: true, subtree: true });
     // фирма на СНР: у кода из перечня ПП РК № 970 — метка «запрещён для СНР» с видом деятельности и сноской
-    if (!snrBan) { const { data } = await sb.from('snr_banned_oked').select('code,group_no,group_name,note').not('code', 'is', null); snrBan = new Map(); (data || []).forEach((x) => { if (!snrBan.has(x.code)) snrBan.set(x.code, []); snrBan.get(x.code).push(x); }); }
+    await snrBanLoad();
     const mark = () => { blk.querySelectorAll('.snr-ban').forEach((x) => x.remove()); if (!rqFirm || rqFirm.tax_regime !== 'simplified') return;
       { const h = el('div', 'small muted snr-ban', 'СНР: ОКЭД проверяются по перечню ПП РК № 970. ' + SNR_OKED_SRC); h.style.margin = '0 0 6px'; blk.prepend(h); }
       [...blk.querySelectorAll('.rq-row')].forEach((r, n) => { const i = r.querySelector('input[type=text]'), code = i ? i.value.replace(/\D/g, '') : '', hs = snrBan.get(code) || []; if (!hs.length) return;
         const m = el('div', 'small snr-ban', '🔴 Запрещён для СНР (ПП РК № 970): ' + hs.map((h) => 'вид деятельности № ' + h.group_no + ' «' + h.group_name + '»' + (h.note ? ' (' + h.note + ')' : '')).join('; ') + '. СНР на основе упрощённой декларации применять нельзя; переход на общеустановленный режим ' + SNR_SWITCH + '. ' + SNR_OKED_UNUSED);
         m.style.cssText = 'margin:2px 0 6px;color:var(--bad)'; r.after(m); }); };
     mark(); blk.addEventListener('change', mark);
+    blk.addEventListener('click', (e) => { if (e.target.closest('.rq-x')) setTimeout(mark); });   // ✕ удалил строку — метки пересчитать
   }
   function rqCollect() {
     const body = $('rq-body'), q = { f: {} };
@@ -7982,6 +7988,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function rqPageLoad() {
     const { data } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,tags,memberships!inner(role,user_id),company_tax_forms(form_code,off),company_robots(status,enabled,robots(name,sort_order))').eq('memberships.user_id', user.id).is('archived_at', null).order('name');
     rqAll = (data || []).map((f) => ({ ...f, role: ((f.memberships || []).find((m) => m.user_id === user.id) || {}).role || null }));
+    if (rqAll.some((f) => f.tax_regime === 'simplified')) await snrBanLoad();
     rqPageDraw();
   }
   // столбцы таблицы: стандартные поля, порталы (каждый портал — свой тег), свои порталы и свои поля всех фирм
@@ -8001,7 +8008,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     add('Налоговые формы', 'Налоговые формы', (f) => (f.company_tax_forms || []).filter((x) => !x.off).map((x) => x.form_code).sort((a, b) => a.localeCompare(b, 'ru', { numeric: true })).join(', '));
     add('Роботы (подключены)', 'Роботы', (f) => (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled && x.robots).sort((a, b) => (a.robots.sort_order || 0) - (b.robots.sort_order || 0)).map((x) => x.robots.name).join('\n'));
     RQ_FIELDS.forEach(([k, label, kind]) => { if (k !== 'sec') add(label, RQ_FTAG[k] || 'Прочее', (f) => kind === 'kbe' ? rqKbe(f) : kind === 'date' ? rqDmy((R(f).f || {})[k]) : (R(f).f || {})[k], ['kgd', 'kgd2', 'addr_legal', 'dir_name', 'dir_phone'].includes(k)); });
-    add('ОКЭД', 'ОКЭД', (f) => lines(R(f).oked, (o) => o.filter(Boolean).join(' — ')), true);
+    // у фирмы на СНР код из перечня ПП РК № 970 — та же метка, что в карточке реквизитов
+    const okBan = (f, o) => { const hs = f.tax_regime === 'simplified' && snrBan ? snrBan.get(String(o[0] || '').replace(/\D/g, '')) || [] : []; return hs.length ? ' — 🔴 запрещён для СНР (ПП РК № 970, вид деятельности № ' + hs.map((h) => h.group_no).join(', ') + ')' : ''; };
+    add('ОКЭД', 'ОКЭД', (f) => lines(R(f).oked, (o) => o.filter(Boolean).join(' — ') + okBan(f, o)), true);
     add('Банковские счета', 'Банк', (f) => lines(R(f).banks, (o) => [o[0], o[1] ? 'БИК ' + o[1] : '', o[2] ? 'ИИК ' + o[2] : '', o[5] || '', o[3] ? '(основной)' : ''].filter(Boolean).join(', ')));
     add('ККМ', 'ККМ', (f) => lines(R(f).kkm, (o) => [o[0], o[1] ? 'рег. № ' + o[1] : '', o[2] ? 'зав. № ' + o[2] : '', o[3] ? 'ОФД ' + o[3] : '', o[4]].filter(Boolean).join(', ')));
     const seen = new Set(), low = (t) => String(t || '').trim().toLowerCase();

@@ -7939,7 +7939,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-03.13';
+  const APP_VER = '2026-12-03.16';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -8612,8 +8612,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     else {
       const t = el('table'), hr = el('tr'); ['№', 'Фирма', 'Робот', 'Кто', 'Когда', 'Состояние', ''].forEach((h) => hr.append(el('th', null, h))); t.append(hr);
       its.forEach((x) => {
-        const tr = el('tr'), a = el('a', null, x.firm); a.href = '#f-' + x.company_id + '/robots';
-        const fc = el('td'); fc.append(a);
+        const tr = el('tr'), fc = el('td');
+        if (x.company_id) { const a = el('a', null, x.firm); a.href = '#f-' + x.company_id + '/robots'; fc.append(a); } else fc.textContent = x.firm;   // плановая — все фирмы с роботом
         const st = (UQ_ST[x.status] || x.status) + (x.fake ? ' (тест)' : '') + (x.note ? ' — ' + x.note : '') + (x.status === 'queued' && x.not_before && new Date(x.not_before) > new Date() ? ' · не раньше ' + fmt(x.not_before) : '');
         const act = el('td');
         if (x.status === 'queued') { const c = el('button', 'linkbtn small', 'Убрать из очереди'); c.type = 'button';

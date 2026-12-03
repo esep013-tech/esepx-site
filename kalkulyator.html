@@ -174,7 +174,7 @@ table.wt{border-collapse:collapse;width:100%;font-size:15px}
  <summary>Цена и экономия</summary>
  <p class="hint" id="w_rate"></p>
  <label class="goal" for="w_goal">Цель: цена робота не больше <input id="w_goal" inputmode="decimal"> % от стоимости сэкономленного времени</label>
- <p class="note">Правило: клиент должен оставлять себе большую часть экономии — ориентир 20–30 %, т. е. робот окупается в 3–5 раз. Цифра настраивается.</p>
+ <p class="note">Считаем только сэкономленные часы. Но робот даёт больше: всё в одном месте, нет ошибок ручной работы, не пропущены сроки и штрафы. Поэтому цель — 50 %: цена не больше половины стоимости сэкономленного времени, вторая половина и всё остальное — выгода клиента (решение Жанны 03.12.2026). Цифра настраивается.</p>
  <div class="wt-wrap"><table class="wt">
   <thead><tr><th>Услуга / ступень</th><th>Цена ₸</th><th>Минут (на проверку / на единицу)</th><th>Раз в месяц / штук</th><th>Часов в месяц</th><th>Экономия ₸</th><th>Цена от экономии, %</th></tr></thead>
   <tbody id="wt_body"></tbody>
@@ -237,7 +237,7 @@ const GROUPS=[
 ];
 const ALL=GROUPS.flatMap(g=>g.items);
 const KAS=GROUPS.filter(g=>g.sep).flatMap(g=>g.items);
-const DEF={kc:60000,d6:10,d12:15,dv:15,dvN:10,cap:25,goal:10000,sal:300000,days:20,hrs:8,kRest:12,kDist:13,kErr:15,pctGoal:25};
+const DEF={kc:60000,d6:10,d12:15,dv:15,dvN:10,cap:25,goal:10000,sal:300000,days:20,hrs:8,kRest:12,kDist:13,kErr:15,pctGoal:50};
 ALL.forEach(x=>{if(x.r){DEF['u_'+x.k]=x.u;x.r.forEach((r,i)=>{DEF[x.k+i]=r[1];DEF['q_'+x.k+i]=r[2]})}else{DEF[x.k]=x.p;if(x.m!=null){DEF['m_'+x.k]=x.m;DEF['f_'+x.k]=x.fq}}});
 const keysOf=x=>x.r?x.r.map((r,i)=>[x.k+i,x.n+', '+r[0]]):[[x.k,x.n]];
 // часов экономии на 1 фирму в месяц: проверки — минуты × раз в месяц × (1 + отдых + отвлечения), ввод данных — ещё + перепроверка ошибок
@@ -362,7 +362,7 @@ function calc(){
  const b=$('typ_bar');b.style.width=Math.min(100,typ/P.goal*100)+'%';b.className=typ>P.goal?'over':'';
  $('typ_note').textContent=(typ<=P.goal?`Укладывается в цель ${f(P.goal)}, запас ${f(P.goal-typ)}.`:`Дороже цели ${f(P.goal)} на ${f(typ-P.goal)}.`)+` С выписками 31–100 строк: ${f(typ2)}.`;
  $('hr_rest').textContent=P.kRest;$('hr_dist').textContent=P.kDist;$('hr_err').textContent=P.kErr;
- const g=P.pctGoal;
+ const g=P.pctGoal>0?P.pctGoal:50;
  ALL.forEach(x=>keysOf(x).forEach(([k])=>{const hh=hOf(k),e=hh*rate,pc=e>0?P[k]/e*100:null;
   $('wh_'+k).textContent=fh(hh);$('we_'+k).textContent=f(e);
   const c=pc==null?'':pc<=g?'ok':pc<=g*1.5?'mid':'bad';

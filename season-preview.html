@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap">
 <!-- Витрина для выбора новогоднего оформления: макет «Главной» кабинета в трёх направлениях.
      Только для test.esepx.kz, ссылок на неё нет, в main не переносить. Всё — SVG и CSS, без картинок кроме логотипа.
-     Адрес для скриншотов: ?v=a|b|c|0&t=dark|light&w=390 -->
+     Адрес: ?v=g|g2|d|a|b|c|0&t=dark|light&r=new|old&p=peek|full&w=390&gallery=1 -->
 <style>
 *{box-sizing:border-box}
 html,body{margin:0}
@@ -80,15 +80,30 @@ body.light .pv-grp button{border-color:#d4cce3}
 .vat .bar{height:8px;border-radius:4px;background:var(--bg-3);overflow:hidden;margin:10px 0 6px}
 .vat .bar b{display:block;height:100%;width:62%;background:var(--grad);border-radius:4px}
 
-/* помощник: целиком в окне, не прячется за край */
+/* помощник: как в кабинете — «выглядывает» из-за правого края (наполовину за краем), наряд виден на левой, видимой половине */
 .robot{position:absolute;right:18px;bottom:18px;z-index:8;width:92px;height:108px;filter:drop-shadow(0 8px 14px rgba(20,10,45,.38))}
-.robot svg{width:100%;height:100%;overflow:visible}
+.robot svg{display:block;width:100%;height:100%;overflow:visible;transform-origin:50% 60%;transition:transform .5s cubic-bezier(.3,1.3,.5,1)}
+.robot.peek{right:0;bottom:110px}
+.robot.peek svg{transform:translateX(50%) rotate(-9deg);animation:rb-peek 9s ease-in-out infinite}
+.robot.peek:hover svg{transform:translateX(18%) rotate(-12deg);animation:none}
+.robot.peek .rb-head{transform:rotate(-8deg)}.robot.peek .rb-look{transform:translateX(-6px)}
+.robot.peek .rb-ground{display:none}
+@keyframes rb-peek{0%,70%,100%{transform:translateX(50%) rotate(-9deg)}78%,90%{transform:translateX(30%) rotate(-13deg)}}
+.rb-head{transform-origin:70px 100px;transition:transform .4s cubic-bezier(.3,1.3,.5,1)}.rb-look{transition:transform .4s}
 .rb-eyes{transform-origin:70px 64px;animation:rb-blink 6s infinite}
-.rb-head{transform-origin:70px 100px;animation:rb-nod 7s ease-in-out infinite}
 @keyframes rb-blink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.08)}}
-@keyframes rb-nod{0%,100%{transform:rotate(0)}50%{transform:rotate(-4deg)}}
-.rb-pom{transform-origin:113px 22px;animation:rb-pom 7s ease-in-out infinite}
-@keyframes rb-pom{0%,100%{transform:rotate(0)}50%{transform:rotate(6deg)}}
+.robot .r-old,.robot .r-new{display:none}
+.robot[data-r="old"] .r-old,.robot[data-r="new"] .r-new{display:block}
+.robot:not(.ny) .ny-only{display:none}
+.robot.ny .ny-hide{display:none}
+/* помпон и хвост шарфа живые: помпон чуть качается, хвост шарфа развевается влево — в сторону экрана */
+.rb-pom{transform-box:fill-box;transform-origin:80% 0;animation:rb-pom 4.5s ease-in-out infinite}
+@keyframes rb-pom{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(7deg)}}
+.rb-tail{transform-box:fill-box;transform-origin:100% 0;animation:rb-tail 3.2s ease-in-out infinite}
+@keyframes rb-tail{0%,100%{transform:rotate(0) skewY(0)}50%{transform:rotate(7deg) skewY(-4deg)}}
+.rn-float{animation:rn-float 5s ease-in-out infinite}
+@keyframes rn-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.5px)}}
+.rn-eye{transform-box:fill-box;transform-origin:50% 50%;animation:rb-blink 6s infinite}
 
 /* слой «неба»: снег, сияние, звёзды — ЗА текстом и карточками */
 .sky{position:absolute;left:0;right:0;top:0;height:360px;z-index:0;pointer-events:none;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)}
@@ -105,8 +120,8 @@ body.light .pv-grp button{border-color:#d4cce3}
 .mock[data-v="a"][data-t="light"] .m-nav a.on .ni{filter:drop-shadow(0 0 4px rgba(110,150,230,.55))}
 .mock[data-v="a"][data-t="light"] .m-nav a.on::after{filter:brightness(.62) saturate(2.4)}
 .hero h1{display:inline-flex;align-items:flex-end;gap:10px}
-.mock[data-v="a"] .tree{flex:none;width:30px;height:38px;margin-bottom:4px;overflow:visible}
-.mock[data-v="a"] .tree .star{transform-origin:20px 7px;animation:twinkle 4.5s ease-in-out infinite}
+.mock .tree{flex:none;width:30px;height:38px;margin-bottom:4px;overflow:visible}
+.mock .tree .star{transform-origin:20px 7px;animation:twinkle 4.5s ease-in-out infinite}
 @keyframes twinkle{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.75;transform:scale(.9)}}
 .mock[data-v="a"] .btn:not(.ghost){box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 6px 18px -6px rgba(131,96,195,.6)}
 .mock[data-v="a"] .need{background:linear-gradient(160deg,rgba(214,231,255,.07),transparent 40%),var(--bg-2)}
@@ -150,6 +165,58 @@ body.light .pv-grp button{border-color:#d4cce3}
 .mock[data-v="c"] .card{box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 6px 18px -12px rgba(10,5,30,.6)}
 .mock[data-v="c"][data-t="light"] .card{box-shadow:0 6px 18px -12px rgba(60,40,110,.35)}
 
+/* ====================== Г. Мягкая зима (сборка Жанны) ====================== */
+.mock[data-v="g"] .m-top,.mock[data-v="g2"] .m-top{padding-bottom:30px;border-bottom:0;background:transparent}
+.mock[data-v="g"] .aurora,.mock[data-v="g2"] .aurora{position:absolute;left:-10%;right:-10%;top:-40px;height:250px;opacity:.85;filter:blur(18px);
+  background:radial-gradient(38% 60% at 18% 30%,rgba(131,96,195,.75),transparent 70%),radial-gradient(34% 55% at 48% 20%,rgba(46,191,145,.6),transparent 70%),radial-gradient(30% 50% at 78% 30%,rgba(94,200,229,.45),transparent 70%),radial-gradient(30% 55% at 98% 15%,rgba(131,96,195,.55),transparent 70%);
+  background-size:140% 100%;animation:aurora 22s ease-in-out infinite alternate}
+.mock[data-t="light"][data-v="g"] .aurora,.mock[data-t="light"][data-v="g2"] .aurora{opacity:.5}
+.mock[data-v="g"] .star-dot,.mock[data-v="g2"] .star-dot{position:absolute;width:2px;height:2px;border-radius:50%;background:#fff;box-shadow:0 0 4px 1px rgba(255,255,255,.7);animation:tw 3.6s ease-in-out var(--dl) infinite}
+.mock[data-v="g"] .star-dot.lg,.mock[data-v="g2"] .star-dot.lg{width:3px;height:3px}
+.mock[data-t="light"][data-v="g"] .star-dot,.mock[data-t="light"][data-v="g2"] .star-dot{background:#8f78c9;box-shadow:0 0 3px rgba(131,96,195,.5)}
+.drift{position:absolute;left:0;right:0;bottom:0;height:64px;pointer-events:none;z-index:1}
+.drift svg{position:absolute;left:0;bottom:0;width:100%;display:block}
+.drift .back{height:30px;bottom:5px}.drift .front{height:30px}
+.drift .back path{fill:color-mix(in srgb,#cbc1e2 70%,transparent)}
+.drift .front path{fill:#f1edf9;filter:drop-shadow(0 -1px 3px rgba(20,10,50,.25))}
+.mock[data-t="light"] .drift .back path{fill:#e7e0f4}.mock[data-t="light"] .drift .front path{fill:#fff;filter:drop-shadow(0 -1px 3px rgba(80,60,140,.18))}
+.drift .roundfirs{position:absolute;left:auto;right:250px;bottom:8px;width:150px;height:60px}
+.mock[data-v="g"] .flake,.mock[data-v="g2"] .flake{filter:blur(var(--b))}
+.mock[data-t="light"][data-v="g"] .flake,.mock[data-t="light"][data-v="g2"] .flake{background:#fff;box-shadow:0 0 0 1px rgba(131,96,195,.16),0 1px 3px rgba(80,60,140,.35);filter:none}
+.gballs{position:absolute;right:28px;top:-30px;width:150px;height:124px;overflow:visible}
+.gballs .gb{transform-box:view-box;cursor:default}
+.gballs .gb circle{pointer-events:auto}
+.softtree{position:absolute;right:30px;top:-18px;width:78px;height:96px;overflow:visible}
+.softtree .lt{animation:lt 5.5s ease-in-out var(--dl) infinite}
+@keyframes lt{0%,100%{opacity:.35}50%{opacity:1}}
+
+/* ====================== Д. Традиционный Новый год ====================== */
+.mock[data-v="d"]{--ny-red:#b8222f;--ny-green:#1d4a38;--ny-gold:#d4a640}
+.mock[data-v="d"] .m-top{padding-top:26px;background:linear-gradient(100deg,#2b1a2a,#1c3128);border-bottom:1px solid rgba(212,166,64,.45)}
+.mock[data-v="d"][data-t="light"] .m-top{background:linear-gradient(100deg,#fffaf1,#f5efe2)}
+.mock[data-v="d"] .m-strip{background:linear-gradient(90deg,#b8222f,#d4a640,#1d4a38,#d4a640,#b8222f)}
+.garland{position:absolute;left:0;right:0;top:3px;height:26px;z-index:3;pointer-events:none;overflow:visible}
+.garland .bulb{animation:bulb 4.2s ease-in-out var(--dl) infinite}
+@keyframes bulb{0%,100%{opacity:1}50%{opacity:.55}}
+.branch{position:absolute;right:240px;top:0;width:220px;height:81px;z-index:1;pointer-events:none;overflow:visible}
+.d-deco{position:absolute;right:20px;top:-26px;width:190px;height:104px;overflow:visible}
+.mock[data-v="d"] .hero{min-height:74px}
+.mock[data-v="d"] .tree .star,.d-deco .star{transform-box:fill-box;transform-origin:50% 50%;animation:twinkle 4.5s ease-in-out infinite}
+.mock[data-v="d"] .need{background:linear-gradient(160deg,rgba(212,166,64,.08),transparent 40%),var(--bg-2)}
+.mock[data-v="d"] .kpi.hot .n{background:linear-gradient(90deg,#c9303d,#d4a640);-webkit-background-clip:text;background-clip:text}
+.mock[data-v="d"] .flake{opacity:calc(var(--o) * .8)}
+.mock[data-v="d"][data-t="light"] .flake{background:#fff;box-shadow:0 0 0 1px rgba(150,120,60,.18),0 1px 3px rgba(120,90,40,.3)}
+
+/* ---------- галерея помощника (крупно) ---------- */
+.gal{display:none;flex-wrap:wrap;gap:18px;justify-content:center;padding:24px 16px 48px}
+body.gallery .gal{display:flex}body.gallery .pv-stage{display:none}
+.gal figure{margin:0;display:grid;gap:8px;justify-items:center;font-size:13px;color:#c3c0c8}
+body.light .gal figure{color:#5f5872}
+.gal .box{position:relative;width:250px;height:290px;border-radius:18px;background:#271d3b;border:1px solid #4a405e;overflow:hidden}
+body.light .gal .box{background:#fff;border-color:#e2dcec}
+.gal .box .robot{width:184px;height:216px;right:33px;bottom:34px}
+.gal .box .robot.peek{right:0;bottom:34px}
+
 /* ---------- телефон (контейнер ≤ 600 px) ---------- */
 @container (max-width:600px){
   .m-nav{display:none}
@@ -161,6 +228,14 @@ body.light .pv-grp button{border-color:#d4cce3}
   .grid2{grid-template-columns:1fr}
   .runs th:nth-child(3),.runs td:nth-child(3){display:none}
   .robot{width:66px;height:78px;right:12px;bottom:14px}
+  .robot.peek{right:0;bottom:90px}
+  .drift .roundfirs{right:52px;width:96px;height:40px}
+  .gballs{right:4px;width:112px;height:96px}
+  .gballs .gb:nth-of-type(3){display:none}
+  .softtree{right:8px;top:-12px;width:60px;height:74px}
+  .branch{right:52px;width:120px;height:44px}
+  .d-deco{right:0;top:-14px;width:140px;height:77px}
+  .mock[data-v="g"] .star-dot.d,.mock[data-v="g2"] .star-dot.d{display:none}
   .mock[data-v="b"] .balls{right:4px;width:112px;height:96px}
   .mock[data-v="b"] .ball:nth-of-type(3){display:none}
   .mock[data-v="b"] .star-dot.d{display:none}
@@ -173,12 +248,42 @@ body.light .pv-grp button{border-color:#d4cce3}
 <body>
 <div class="pv-bar">
   <b>Новогоднее оформление — выбор</b>
-  <div class="pv-grp" id="g-v"><span>Вариант</span><button data-v="a">А. Морозное стекло и золото</button><button data-v="b">Б. Северное сияние</button><button data-v="c">В. Бумажная зима</button><button data-v="0">Без оформления</button></div>
-  <div class="pv-grp" id="g-t"><span>Тема</span><button data-t="dark">Тёмная</button><button data-t="light">Светлая</button></div>
-  <div class="pv-grp" id="g-w"><span>Экран</span><button data-w="1280">Компьютер</button><button data-w="390">Телефон</button></div>
+  <div class="pv-grp"><span>Вариант</span><button data-k="v" data-val="g">Г. Мягкая зима</button><button data-k="v" data-val="g2">Г2. Мягкая зима с ёлкой</button><button data-k="v" data-val="d">Д. Традиционный</button><button data-k="v" data-val="a">А</button><button data-k="v" data-val="b">Б</button><button data-k="v" data-val="c">В</button><button data-k="v" data-val="0">Без оформления</button></div>
+  <div class="pv-grp"><span>Помощник</span><button data-k="r" data-val="new">Новый</button><button data-k="r" data-val="old">Старый</button><button data-k="p" data-val="peek">Выглядывает</button><button data-k="p" data-val="full">Целиком</button><button data-k="gal">Крупно</button></div>
+  <div class="pv-grp"><span>Тема</span><button data-k="t" data-val="dark">Тёмная</button><button data-k="t" data-val="light">Светлая</button></div>
+  <div class="pv-grp"><span>Экран</span><button data-k="w" data-val="1280">Компьютер</button><button data-k="w" data-val="390">Телефон</button></div>
   <p class="pv-desc" id="pv-desc"></p>
 </div>
 
+<!-- общие градиенты и фильтры: в отдельном видимом SVG (в скрытом SVG Chrome не рисует градиенты) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <radialGradient id="rb-shell" cx="34%" cy="22%" r="85%"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#eceef6"/><stop offset="1" stop-color="#b9bcd6"/></radialGradient>
+  <linearGradient id="rb-metal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b5778"/><stop offset="1" stop-color="#211d38"/></linearGradient>
+  <linearGradient id="rb-visor" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b2c6b"/><stop offset=".6" stop-color="#1c1436"/><stop offset="1" stop-color="#120c26"/></linearGradient>
+  <linearGradient id="rb-acc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9a78e0"/><stop offset="1" stop-color="#2ebf91"/></linearGradient>
+  <filter id="rb-glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <filter id="rb-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3"/></filter>
+  <filter id="soft-glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="1.8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <radialGradient id="rn-shell" cx="32%" cy="20%" r="90%"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#f3f1fa"/><stop offset="1" stop-color="#c9c3e0"/></radialGradient>
+  <linearGradient id="rn-rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#aea6cf"/></linearGradient>
+  <linearGradient id="rn-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8360c3"/><stop offset="1" stop-color="#2ebf91"/></linearGradient>
+  <linearGradient id="rn-screen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2d2254"/><stop offset=".55" stop-color="#181033"/><stop offset="1" stop-color="#0f0a22"/></linearGradient>
+  <linearGradient id="rn-eye" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9b8ff"/><stop offset="1" stop-color="#6ff2c9"/></linearGradient>
+  <linearGradient id="ny-red" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f0424f"/><stop offset=".6" stop-color="#c81e30"/><stop offset="1" stop-color="#931527"/></linearGradient>
+  <linearGradient id="ny-fur" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe3f1"/></linearGradient>
+  <radialGradient id="ny-pom" cx="38%" cy="32%" r="70%"><stop offset="0" stop-color="#fff"/><stop offset=".7" stop-color="#eef0f8"/><stop offset="1" stop-color="#cfd4e6"/></radialGradient>
+  <linearGradient id="ny-scarf" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8360c3"/><stop offset="1" stop-color="#2ebf91"/></linearGradient>
+  <linearGradient id="ny-scarf2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6f68c0"/><stop offset="1" stop-color="#2ebf91"/></linearGradient>
+  <linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8360c3"/><stop offset="1" stop-color="#2ebf91"/></linearGradient>
+  <radialGradient id="sg" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#fff3c4"/><stop offset=".5" stop-color="#f5c451"/><stop offset="1" stop-color="#d99a1e"/></radialGradient>
+  <linearGradient id="fir1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3fd3a3"/><stop offset="1" stop-color="#1a8566"/></linearGradient>
+  <linearGradient id="fir2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2fae88"/><stop offset="1" stop-color="#146b52"/></linearGradient>
+  <linearGradient id="fir3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a088dc"/><stop offset="1" stop-color="#6a48b3"/></linearGradient>
+  <linearGradient id="dgreen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2f7454"/><stop offset="1" stop-color="#173f2f"/></linearGradient>
+  <linearGradient id="dgold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6dc8a"/><stop offset="1" stop-color="#c08f2b"/></linearGradient>
+  <linearGradient id="dred" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d63a48"/><stop offset="1" stop-color="#8f1622"/></linearGradient>
+</defs></svg>
+<div class="gal" id="gal"></div>
 <div class="pv-stage" id="stage">
 <div class="mock" id="mock" data-v="a" data-t="dark">
   <div class="m-strip"></div>
@@ -248,23 +353,10 @@ body.light .pv-grp button{border-color:#d4cce3}
     </main>
   </div>
 
-  <div class="robot" title="Помощник ESEP">
-  <svg viewBox="0 0 140 164" aria-hidden="true">
-  <defs>
-    <radialGradient id="rb-shell" cx="34%" cy="22%" r="85%"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#eceef6"/><stop offset="1" stop-color="#b9bcd6"/></radialGradient>
-    <linearGradient id="rb-metal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b5778"/><stop offset="1" stop-color="#211d38"/></linearGradient>
-    <linearGradient id="rb-visor" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b2c6b"/><stop offset=".6" stop-color="#1c1436"/><stop offset="1" stop-color="#120c26"/></linearGradient>
-    <linearGradient id="rb-acc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9a78e0"/><stop offset="1" stop-color="#2ebf91"/></linearGradient>
-    <filter id="rb-glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-    <filter id="rb-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3"/></filter>
-    <!-- новогодний костюм: шапка и шарф -->
-    <linearGradient id="ny-red" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f0424f"/><stop offset=".6" stop-color="#c81e30"/><stop offset="1" stop-color="#931527"/></linearGradient>
-    <linearGradient id="ny-fur" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe3f1"/></linearGradient>
-    <radialGradient id="ny-pom" cx="38%" cy="32%" r="70%"><stop offset="0" stop-color="#fff"/><stop offset=".7" stop-color="#eef0f8"/><stop offset="1" stop-color="#cfd4e6"/></radialGradient>
-    <linearGradient id="ny-scarf" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8360c3"/><stop offset="1" stop-color="#2ebf91"/></linearGradient>
-    <linearGradient id="ny-tail" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4fa9a6"/><stop offset="1" stop-color="#2ebf91"/></linearGradient>
-  </defs>
-  <ellipse cx="70" cy="155" rx="34" ry="5" fill="#140b2a" opacity=".35" filter="url(#rb-soft)"/>
+  <div class="robot peek ny" id="robot" data-r="new" title="Помощник ESEP">
+  <!-- старый робот (как в кабинете); новогодний наряд съехал влево — к экрану, чтобы быть видным при выглядывании -->
+  <svg class="r-old" viewBox="0 0 140 164" aria-hidden="true">
+  <ellipse class="rb-ground" cx="70" cy="155" rx="34" ry="5" fill="#140b2a" opacity=".35" filter="url(#rb-soft)"/>
   <g class="rb-body">
     <rect x="30" y="116" width="13" height="30" rx="6.5" fill="url(#rb-shell)" stroke="#a9acc8" stroke-width=".6" transform="rotate(10 36 118)"/>
     <rect x="97" y="116" width="13" height="30" rx="6.5" fill="url(#rb-shell)" stroke="#a9acc8" stroke-width=".6" transform="rotate(-10 104 118)"/>
@@ -272,34 +364,75 @@ body.light .pv-grp button{border-color:#d4cce3}
     <path d="M47 147c15 4 31 4 46 0" fill="none" stroke="#9fa2c0" stroke-width=".8" opacity=".7"/>
     <circle cx="70" cy="132" r="7.5" fill="#1c1436" stroke="url(#rb-acc)" stroke-width="2"/><circle cx="70" cy="132" r="2.6" fill="#7df3cd" filter="url(#rb-glow)"/>
     <rect x="61" y="98" width="18" height="16" rx="4" fill="url(#rb-metal)"/><ellipse cx="70" cy="113" rx="21" ry="5.5" fill="url(#rb-metal)"/>
-    <!-- шарф в цветах бренда -->
-    <g class="ny-scarf">
-      <path d="M84 113c4 0 7 2 8 5l5 21c.4 2-1 3.6-3 3.8l-6 .6c-2 .2-3.6-1-4-3l-4-23z" fill="url(#ny-tail)"/>
-      <path d="M85 124l8-1M87 132l8-1" stroke="#fff" stroke-opacity=".35" stroke-width="2"/>
-      <path d="M88 143.4l.6 4M91 143.1l.6 4M94 142.8l.6 4" stroke="#2ebf91" stroke-width="1.6" stroke-linecap="round"/>
+    <g class="ny-only">
+      <path class="rb-tail" d="M50 112c-7 1-16 3-24 9-2.4 1.8-1.2 4.6 1.6 4.4 7-.6 14-1.8 21-1.4 2.6.2 4.4-1.6 4-4z" fill="url(#ny-scarf)"/>
       <path d="M46 108c15-6 33-6 48 0 2 .8 3 2.6 2.6 4.6l-.8 4c-.4 2-2.4 3-4.4 2.4-13-4-29-4-42 0-2 .6-4-.4-4.4-2.4l-.8-4c-.4-2 .6-3.8 1.8-4.6z" fill="url(#ny-scarf)"/>
       <path d="M58 106.3l-1.2 12.2M70 105.6v12.4M82 106.3l1.2 12.2" stroke="#fff" stroke-opacity=".28" stroke-width="2.2"/>
-      <path d="M48 110c14-5 30-5 44 0" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.2" stroke-linecap="round"/>
     </g>
   </g>
   <g class="rb-head">
+    <g class="ny-hide"><path d="M70 27V15" stroke="#4a4666" stroke-width="2.4" stroke-linecap="round"/><circle cx="70" cy="12" r="4" fill="url(#rb-acc)" filter="url(#rb-glow)"/></g>
     <circle cx="25" cy="64" r="9.5" fill="url(#rb-metal)"/><circle cx="25" cy="64" r="5" fill="none" stroke="#7df3cd" stroke-width="1.6" opacity=".9"/>
     <circle cx="115" cy="64" r="9.5" fill="url(#rb-metal)"/><circle cx="115" cy="64" r="5" fill="none" stroke="#7df3cd" stroke-width="1.6" opacity=".9"/>
     <rect x="26" y="26" width="88" height="76" rx="36" fill="url(#rb-shell)" stroke="#a9acc8" stroke-width=".7"/>
+    <ellipse class="ny-hide" cx="54" cy="39" rx="22" ry="7" fill="#fff" opacity=".85" transform="rotate(-14 54 39)" filter="url(#rb-soft)"/>
     <rect x="37" y="45" width="66" height="41" rx="20.5" fill="url(#rb-visor)" stroke="#0e0a1e" stroke-width=".8"/>
     <path d="M45 56c4-6 12-8 22-8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".22"/>
-    <g filter="url(#rb-glow)" fill="none" stroke="#7df3cd" stroke-linecap="round"><g class="rb-eyes">
+    <g class="rb-look"><g class="rb-eyes" filter="url(#rb-glow)" fill="none" stroke="#7df3cd" stroke-linecap="round">
       <circle cx="56" cy="64" r="6.4" stroke-width="3"/><circle cx="84" cy="64" r="6.4" stroke-width="3"/>
       <path d="M62 77c4.6 3 11.4 3 16 0" stroke-width="2" opacity=".85"/>
     </g></g>
-    <!-- шапка: колпак, меховой край, помпон -->
-    <g class="ny-hat">
-      <path d="M33 38C33 17 49 5 70 5c13 0 24 4 33 12 5 4.6 8.6 9.6 10.6 15.4.6 1.8-.8 3.2-2.4 2.6-3.6-1.6-6.4-1.2-8 .8L104 40z" fill="url(#ny-red)"/>
-      <path d="M48 14c6-4 13-6 21-6" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="3" stroke-linecap="round"/>
-      <path d="M29 41c0-4 3-7 7-7.4 22-2.4 46-2.4 68 0 4 .4 7 3.4 7 7.4v1c0 4-3.4 7-7.4 6.6-22-2.2-44-2.2-66 0-4 .4-8.6-2.6-8.6-6.6z" fill="url(#ny-fur)" stroke="#d4d9ea" stroke-width=".6"/>
-      <path d="M38 38.6c2 1.6 4 1.6 6 0M54 37.6c2 1.6 4 1.6 6 0M70 37.4c2 1.6 4 1.6 6 0M86 37.6c2 1.6 4 1.6 6 0M100 38.4c1.6 1.4 3.4 1.4 5 0" fill="none" stroke="#c9cfe3" stroke-width="1" stroke-linecap="round"/>
-      <g class="rb-pom"><circle cx="113" cy="35" r="7.5" fill="url(#ny-pom)" stroke="#d4d9ea" stroke-width=".6"/><path d="M109 32.5c1.2-1.6 3-2.2 4.6-2" fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/></g>
+    <g class="ny-only">
+      <path d="M107 38C107 17 91 5 70 5c-13 0-24 4-33 12-5 4.6-8.6 9.6-10.6 15.4-.6 1.8.8 3.2 2.4 2.6 3.6-1.6 6.4-1.2 8 .8L36 40z" fill="url(#ny-red)"/>
+      <path d="M92 14c-6-4-13-6-21-6" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="3" stroke-linecap="round"/>
+      <path d="M111 41c0-4-3-7-7-7.4-22-2.4-46-2.4-68 0-4 .4-7 3.4-7 7.4v1c0 4 3.4 7 7.4 6.6 22-2.2 44-2.2 66 0 4 .4 8.6-2.6 8.6-6.6z" fill="url(#ny-fur)" stroke="#d4d9ea" stroke-width=".6"/>
+      <g class="rb-pom"><circle cx="27" cy="35" r="7.5" fill="url(#ny-pom)" stroke="#d4d9ea" stroke-width=".6"/><path d="M23.4 32.5c1.2-1.6 3-2.2 4.6-2" fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/></g>
     </g>
+  </g>
+  </svg>
+
+  <!-- новый робот: мягкие формы, глянцевая оболочка, стеклянный экран-лицо, акценты в градиенте ESEP -->
+  <svg class="r-new" viewBox="0 0 140 164" aria-hidden="true">
+  <ellipse class="rb-ground" cx="70" cy="157" rx="28" ry="4.5" fill="#140b2a" opacity=".3" filter="url(#rb-soft)"/>
+  <g class="rn-float">
+  <g class="rb-body">
+    <rect x="34" y="113" width="12" height="25" rx="6" fill="url(#rn-shell)" stroke="#cdc8e0" stroke-width=".6" transform="rotate(20 40 115)"/>
+    <rect x="94" y="113" width="12" height="25" rx="6" fill="url(#rn-shell)" stroke="#cdc8e0" stroke-width=".6" transform="rotate(-20 100 115)"/>
+    <path d="M70 105c16 0 26 9.5 26 23 0 14-11 22-26 22s-26-8-26-22c0-13.5 10-23 26-23z" fill="url(#rn-shell)" stroke="#cdc8e0" stroke-width=".6"/>
+    <path d="M55 114c4-3 9-4.4 14-4.6" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" opacity=".9"/>
+    <rect x="59" y="125" width="22" height="5.5" rx="2.75" fill="url(#rn-grad)" filter="url(#rb-glow)"/>
+    <g class="ny-only">
+      <path class="rb-tail" d="M49 106c-5 6-11 13-19 18-2.2 1.4-1.2 4.4 1.4 4.2 7-.8 13-7 18.6-14 1.8-2.4 1.6-6.4-1-8.2z" fill="url(#ny-scarf2)"/>
+      <path class="rb-tail" style="animation-delay:-1.2s" d="M52 108c-1.6 7-4.4 14-9 20-1.4 2 .6 4 2.8 2.8 5-3 8.6-10 10.4-17 .6-2.6-2.4-5.6-4.2-5.8z" fill="url(#ny-scarf)"/>
+      <path d="M32 125.4l-2.6 2.6M35 126.6l-2 3M44.4 129l-1 3.4M47.4 129.6l-.4 3.4" stroke="#2ebf91" stroke-width="1.4" stroke-linecap="round"/>
+      <path d="M45 101c16 5.4 34 5.4 50 0 2.2-.8 4.2.8 4 3l-.6 5.6c-.2 2-2 3.4-4 2.8-15-3.6-30-3.6-45 0-2 .6-3.8-.8-4-2.8l-.6-5.6c-.2-2.2 1.8-3.8 4-3z" fill="url(#ny-scarf)"/>
+      <path d="M57 103.4l-.8 9M70 104.4v9M83 103.4l.8 9" stroke="#fff" stroke-opacity=".32" stroke-width="2.4"/>
+    </g>
+  </g>
+  <g class="rb-head">
+    <g class="ny-hide"><path d="M70 22v-8" stroke="#8f8aad" stroke-width="2.4" stroke-linecap="round"/><circle cx="70" cy="11" r="4.4" fill="url(#rn-grad)" filter="url(#rb-glow)"/></g>
+    <rect x="13" y="51" width="13" height="26" rx="6.5" fill="url(#rn-grad)"/><rect x="16" y="55" width="3" height="10" rx="1.5" fill="#fff" opacity=".45"/>
+    <rect x="114" y="51" width="13" height="26" rx="6.5" fill="url(#rn-grad)"/>
+    <rect x="21" y="22" width="98" height="81" rx="37" fill="url(#rn-shell)" stroke="url(#rn-rim)" stroke-width="1.2"/>
+    <path class="ny-hide" d="M38 36c9-6.4 20-9 32-9" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".9"/>
+    <rect x="31" y="39" width="78" height="51" rx="25.5" fill="url(#rn-screen)"/>
+    <rect x="31" y="39" width="78" height="51" rx="25.5" fill="none" stroke="url(#rn-grad)" stroke-width="1.6" opacity=".95"/>
+    <path d="M40 50c5-5 13-7.6 23-7.6" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".2"/>
+    <path d="M96 44l-14 42" stroke="#fff" stroke-width="7" opacity=".04"/>
+    <g class="rb-look"><g filter="url(#rb-glow)">
+      <rect class="rn-eye" x="49" y="53" width="11" height="17" rx="5.5" fill="url(#rn-eye)"/>
+      <rect class="rn-eye" x="80" y="53" width="11" height="17" rx="5.5" fill="url(#rn-eye)"/>
+      <path d="M63 78c4.4 2.6 9.6 2.6 14 0" fill="none" stroke="#7df3cd" stroke-width="2" stroke-linecap="round"/>
+    </g></g>
+    <g class="ny-only">
+      <path d="M113 33C112 13 95 2 72 2 55 2 41 8 31 18 25 24 20 31 16 39c-1.4 3 1.6 5 3.8 3 3.6-3.4 7.2-5 10.8-5.4z" fill="url(#ny-red)"/>
+      <path d="M31 18c6 4 10 10 12 16" fill="none" stroke="#6d0c1c" stroke-opacity=".35" stroke-width="2" stroke-linecap="round"/>
+      <path d="M56 9c8-3 17-4 26-2" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="3" stroke-linecap="round"/>
+      <rect x="23" y="26" width="94" height="15" rx="7.5" fill="url(#ny-fur)" stroke="#d6dbeb" stroke-width=".6" transform="rotate(-5 70 34)"/>
+      
+      <g class="rb-pom"><circle cx="15" cy="44" r="8" fill="url(#ny-pom)" stroke="#d6dbeb" stroke-width=".6"/><path d="M11.4 41c1.2-1.6 3-2.2 4.6-2" fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/></g>
+    </g>
+  </g>
   </g>
   </svg>
   </div>
@@ -308,21 +441,26 @@ body.light .pv-grp button{border-color:#d4cce3}
 
 <script>
 (function () {
-  var mock = document.getElementById('mock'), sky = document.getElementById('sky'), deco = document.getElementById('hero-deco'), paper = document.getElementById('paper'), stage = document.getElementById('stage'), tdeco = document.getElementById('title-deco');
+  var $ = function (id) { return document.getElementById(id); };
+  var mock = $('mock'), sky = $('sky'), deco = $('hero-deco'), paper = $('paper'), stage = $('stage'), tdeco = $('title-deco'), top = $('top'), robot = $('robot');
+  var RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
   var DESC = {
-    a: 'А. Морозное стекло и золото: шапка из матового стекла с тонкой морозной кромкой; иконки меню прежние, у выбранного пункта — мягкое морозное свечение; линейная ёлка в цветах ESEP с золотой звездой у заголовка; редкие мягкие снежинки с глубиной — падают за текстом и карточками.',
-    b: 'Б. Северное сияние: по верхней полосе и шапке медленно переливается сияние в цветах ESEP, мерцают точечные звёзды; у заголовка на тонких нитях чуть качаются 2–3 стеклянных шара.',
-    c: 'В. Бумажная зима: внизу шапки — объёмные снежные холмы из бумаги, на них вырезанные ели; тихий редкий снег. Спокойно и уютно, без блеска.',
-    '0': 'Без оформления — как кабинет выглядит сейчас (для сравнения). Помощник — в шапке и шарфе во всех вариантах.'
+    g: 'Г. Мягкая зима: шапка — сияние в цветах ESEP со звёздочками (из Б); под логотипом и шапкой — мягкая волнистая линия сугробов (из В); у заголовка — линейная ёлочка (из А); справа из-за сугроба выглядывают округлые пушистые ёлочки; стеклянные шары на нитях раскачиваются от «ветра» и затухают, при наведении мыши — качаются сильнее; редкий мягкий снег.',
+    g2: 'Г2. Мягкая зима с ёлкой: всё как в Г, но вместо шаров — небольшая мягкая наряженная ёлка с тёплыми огоньками, которые медленно мерцают.',
+    d: 'Д. Традиционный Новый год: красный, тёмно-зелёный, золото. Гирлянда тёплых лампочек по верхней кромке, ветка хвои с шарами и бантом в шапке, наряженная ёлка со звездой и подарки у заголовка, лёгкий снег.',
+    a: 'А. Морозное стекло и золото: матовая шапка, морозное свечение у выбранного пункта меню, линейная ёлка с золотой звездой, мягкие снежинки с глубиной.',
+    b: 'Б. Северное сияние: сияние в цветах ESEP по полосе и шапке, мерцающие звёзды, стеклянные шары на нитях.',
+    c: 'В. Бумажная зима: бумажные снежные холмы внизу шапки, вырезанные ели, тихий снег.',
+    '0': 'Без оформления — как кабинет выглядит сейчас (для сравнения).'
   };
-  var TREE = '<svg class="tree" viewBox="0 0 40 50" aria-hidden="true"><defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8360c3"/><stop offset="1" stop-color="#2ebf91"/></linearGradient><radialGradient id="sg" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#fff3c4"/><stop offset=".5" stop-color="#f5c451"/><stop offset="1" stop-color="#d99a1e"/></radialGradient><filter id="sglow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="1.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' +
+  var TREE = '<svg class="tree" viewBox="0 0 40 50" aria-hidden="true">' +
     '<path d="M20 12L12.5 22.5H16L9 32.5H13L5.5 43H34.5L27 32.5H31L24 22.5H27.5Z" fill="none" stroke="url(#tg)" stroke-width="1.6" stroke-linejoin="round"/>' +
     '<path d="M20 43v4.5" stroke="url(#tg)" stroke-width="1.6" stroke-linecap="round"/>' +
     '<path d="M14.5 27.5Q20 30.5 26 26.5M11 38Q20 41.5 29.5 36.5" fill="none" stroke="#f5c451" stroke-width="1.3" stroke-linecap="round" stroke-dasharray=".1 3.2" opacity=".95"/>' +
-    '<path class="star" d="M20 2.2l1.5 3.1 3.4.5-2.5 2.4.6 3.4-3-1.6-3 1.6.6-3.4-2.5-2.4 3.4-.5z" fill="url(#sg)" filter="url(#sglow)"/></svg>';
-  function ball(x, len, r, c1, c2, id) {
+    '<path class="star" d="M20 2.2l1.5 3.1 3.4.5-2.5 2.4.6 3.4-3-1.6-3 1.6.6-3.4-2.5-2.4 3.4-.5z" fill="url(#sg)" filter="url(#soft-glow)"/></svg>';
+  function ball(x, len, r, c1, c2, id, cls) {
     var cy = len + r;
-    return '<g class="ball" style="transform-origin:' + x + 'px 0px">' +
+    return '<g class="' + (cls || 'ball') + '" style="transform-origin:' + x + 'px 0px">' +
       '<line x1="' + x + '" y1="0" x2="' + x + '" y2="' + (len - 2) + '" stroke="currentColor" stroke-opacity=".45" stroke-width=".8"/>' +
       '<rect x="' + (x - 2.6) + '" y="' + (len - 3) + '" width="5.2" height="4" rx="1" fill="#d9c58a"/>' +
       '<defs><radialGradient id="' + id + '" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".25" stop-color="' + c1 + '" stop-opacity=".85"/><stop offset="1" stop-color="' + c2 + '" stop-opacity=".95"/></radialGradient></defs>' +
@@ -332,6 +470,7 @@ body.light .pv-grp button{border-color:#d4cce3}
       '</g>';
   }
   var BALLS = '<svg class="balls" viewBox="0 0 150 118" aria-hidden="true" style="color:var(--fg)">' + ball(30, 46, 13, '#9a78e0', '#4b2f8a', 'bb1') + ball(78, 70, 16, '#5fe0b6', '#167a5c', 'bb2') + ball(122, 34, 11, '#8fd3ef', '#2c6f9a', 'bb3') + '</svg>';
+  var GBALLS = '<svg class="gballs" viewBox="0 0 150 124" aria-hidden="true" style="color:var(--fg)">' + ball(30, 46, 13, '#9a78e0', '#4b2f8a', 'gb1', 'gb') + ball(78, 72, 16, '#5fe0b6', '#167a5c', 'gb2', 'gb') + ball(122, 34, 11, '#8fd3ef', '#2c6f9a', 'gb3', 'gb') + '</svg>';
   var PAPER = '<svg class="hills back" viewBox="0 0 1200 30" preserveAspectRatio="none" aria-hidden="true"><path class="hill1" d="M0 30V18C80 6 160 4 250 14S420 26 520 12 700 0 800 10 980 24 1080 12 1170 6 1200 10V30z"/></svg>' +
     '<svg class="firs" viewBox="0 0 150 58" aria-hidden="true">' +
       '<g fill="#6e55a8"><path d="M30 6L18 24h5L13 38h6L8 52h44L41 38h6L37 24h5z"/></g>' +
@@ -340,6 +479,66 @@ body.light .pv-grp button{border-color:#d4cce3}
       '<path d="M76 0L61 22h6L54 40h7L46 56h30z" fill="#000" opacity=".12"/>' +
     '</svg>' +
     '<svg class="hills" viewBox="0 0 1200 34" preserveAspectRatio="none" aria-hidden="true"><path class="hill2" d="M0 34V22C60 12 140 10 220 18S380 30 470 22 640 6 760 14 900 30 1010 22 1150 10 1200 16V34z"/></svg>';
+  /* Г: мягкие сугробы и округлые ёлочки-капли, выглядывающие из-за сугроба */
+  var cap = function (x, y, w) { return '<path d="M' + (x - w) + ' ' + (y + 5) + 'c' + (w * .3) + ' -5 ' + (w * .7) + ' -7 ' + w + ' -7s' + (w * .7) + ' 2 ' + w + ' 7c-' + (w * .35) + ' -1.6 -' + (w * .6) + ' 1.4 -' + w + ' 0s-' + (w * .65) + ' -1.6 -' + w + ' 0z" fill="#fff" opacity=".92"/>'; };
+  var ROUNDFIRS = '<svg class="roundfirs" viewBox="0 0 150 60" aria-hidden="true">' +
+    '<path d="M38 4C47 16 60 31 60 44c0 11-9.6 18-22 18S16 55 16 44C16 31 29 16 38 4z" fill="url(#fir1)"/>' + cap(38, 8, 7) +
+    '<path d="M30 20c-4 6-7 13-7 20" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="2.4" stroke-linecap="round"/>' +
+    '<circle cx="90" cy="46" r="20" fill="url(#fir2)"/><circle cx="90" cy="26" r="14" fill="url(#fir2)"/><circle cx="90" cy="12" r="8.5" fill="url(#fir2)"/>' + cap(90, 5, 6) +
+    '<path d="M80 22c2-4 5-6 9-7" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="2.2" stroke-linecap="round"/>' +
+    '<path d="M128 22c6 8 13 16 13 24 0 7-6 12-13 12s-13-5-13-12c0-8 7-16 13-24z" fill="url(#fir3)"/>' + cap(128, 24, 4.5) +
+    '</svg>';
+  var DRIFT = '<div class="drift">' +
+    '<svg class="back" viewBox="0 0 1200 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 30V20C100 4 200 4 300 16S500 28 600 14 800 2 900 14 1100 26 1200 12V30Z"/></svg>' +
+    ROUNDFIRS +
+    '<svg class="front" viewBox="0 0 1200 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 30V18C120 6 220 8 330 18S540 30 660 20 860 8 980 18 1150 24 1200 16V30Z"/></svg></div>';
+  /* Г2: мягкая наряженная ёлка с тёплыми огоньками */
+  var LIGHTS = [[30, 36, '#ffd27a'], [46, 41, '#ffb36b'], [38, 30, '#fff1c1'], [22, 58, '#ffb36b'], [36, 63, '#ffd27a'], [52, 58, '#fff1c1'], [44, 52, '#ffd27a'], [16, 80, '#fff1c1'], [30, 84, '#ffd27a'], [46, 85, '#ffb36b'], [60, 80, '#ffd27a'], [28, 74, '#ffb36b']];
+  var SOFTTREE = '<svg class="softtree" viewBox="0 0 78 96" aria-hidden="true">' +
+    '<ellipse cx="39" cy="91" rx="30" ry="5" fill="#fff" opacity=".85"/>' +
+    '<path d="M6 80C6 66 21 56 39 56S72 66 72 80c0 6-9 9-33 9S6 86 6 80z" fill="url(#fir2)"/>' +
+    '<path d="M13 61c0-12 12-22 26-22s26 10 26 22c0 5-8 8-26 8s-26-3-26-8z" fill="url(#fir1)"/>' +
+    '<path d="M20 42c0-11 9-21 19-21s19 10 19 21c0 4.6-7 7-19 7s-19-2.4-19-7z" fill="url(#fir1)"/>' +
+    '<path d="M24 31c3-5 7-8 12-9.4M17 52c3-4 7-7 12-8.6M11 72c3-4 8-7 13-8.4" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="2.2" stroke-linecap="round"/>' +
+    '<path d="M22 44q17 8 34-2M15 64q24 10 48-2M10 84q29 8 58-2" fill="none" stroke="#f5c451" stroke-width=".9" opacity=".7"/>' +
+    LIGHTS.map(function (l, i) { return '<circle class="lt" style="--dl:-' + (i * 0.9).toFixed(1) + 's" cx="' + l[0] + '" cy="' + l[1] + '" r="2.3" fill="' + l[2] + '" filter="url(#soft-glow)"/>'; }).join('') +
+    '<path class="star" d="M39 6.5l2.3 4.6 5 .8-3.7 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.7-3.5 5-.8z" fill="url(#sg)" stroke="#f5c451" stroke-width="1.6" stroke-linejoin="round" filter="url(#soft-glow)"/>' +
+    '</svg>';
+  /* Д: ветка хвои с шарами и бантом; ёлка со звездой и подарки */
+  function branch() {
+    var s = '<svg class="branch" viewBox="0 0 180 66" aria-hidden="true"><path d="M-4 6C40 12 96 10 184 2" fill="none" stroke="#4a3424" stroke-width="3" stroke-linecap="round"/>', x, cols = ['#1d4a38', '#2c6b4f', '#3f8a63'];
+    for (x = 2; x < 176; x += 3.4) {
+      var y = 6 + Math.sin(x / 180 * Math.PI) * 4.5 - x / 180 * 4, c = cols[Math.round(x) % 3];
+      s += '<path d="M' + x.toFixed(1) + ' ' + y.toFixed(1) + 'l' + (9 + (x % 7)).toFixed(1) + ' ' + (13 + (x % 5)).toFixed(1) + 'M' + x.toFixed(1) + ' ' + y.toFixed(1) + 'l' + (10 + (x % 4)).toFixed(1) + ' -' + (7 + (x % 3)).toFixed(1) + '" stroke="' + c + '" stroke-width="2.3" stroke-linecap="round"/>';
+    }
+    s += '<line x1="58" y1="12" x2="58" y2="30" stroke="#d4a640" stroke-width=".8"/><circle cx="58" cy="39" r="9" fill="url(#dred)"/><ellipse cx="55" cy="35.5" rx="2.6" ry="1.5" fill="#fff" opacity=".7"/><rect x="55.5" y="28" width="5" height="3.5" rx="1" fill="#d4a640"/>' +
+      '<line x1="128" y1="9" x2="128" y2="22" stroke="#d4a640" stroke-width=".8"/><circle cx="128" cy="30" r="8" fill="url(#dgold)"/><ellipse cx="125.4" cy="27" rx="2.2" ry="1.3" fill="#fff" opacity=".75"/><rect x="125.6" y="20" width="4.8" height="3.4" rx="1" fill="#b98d2c"/>' +
+      '<g transform="translate(96 12)"><path d="M0 0C-6-8-16-8-15-1-14 5-6 4 0 0zM0 0C6-8 16-8 15-1 14 5 6 4 0 0z" fill="url(#dred)"/><path d="M-1 1L-7 16-3 14-1 18M1 1L6 15 2 14 1 18" fill="#a81c29"/><circle r="3" fill="#c42a37"/></g>' +
+      '<line x1="160" y1="5" x2="160" y2="14" stroke="#d4a640" stroke-width=".8"/><circle cx="160" cy="20" r="6" fill="url(#dgreen)" stroke="#d4a640" stroke-width=".8"/></svg>';
+    return s;
+  }
+  var DDECO = '<svg class="d-deco" viewBox="0 0 190 104" aria-hidden="true">' +
+    '<path d="M140 10L118 40h9l-17 26h11l-19 29h77l-19-29h11l-17-26h9z" fill="url(#dgreen)" stroke="#173f2f" stroke-width="1" stroke-linejoin="round"/>' +
+    '<rect x="136" y="95" width="8" height="8" rx="1.5" fill="#5a3b26"/>' +
+    '<path d="M124 36q16 8 32-2M115 60q25 11 50-3M106 88q34 12 68-4" fill="none" stroke="#d4a640" stroke-width="1.4" stroke-linecap="round"/>' +
+    '<circle cx="132" cy="48" r="3.4" fill="url(#dred)"/><circle cx="150" cy="54" r="3" fill="url(#dgold)"/><circle cx="124" cy="74" r="3.6" fill="url(#dgold)"/><circle cx="146" cy="78" r="3.8" fill="url(#dred)"/><circle cx="162" cy="72" r="3" fill="url(#dgold)"/><circle cx="116" cy="92" r="3" fill="url(#dred)"/><circle cx="168" cy="92" r="3.4" fill="url(#dred)"/>' +
+    '<path class="star" d="M140 1.5l2.6 5.2 5.7.8-4.1 4 1 5.7-5.2-2.7-5.1 2.7 1-5.7-4.2-4 5.8-.8z" fill="url(#dgold)" filter="url(#soft-glow)"/>' +
+    '<rect x="44" y="74" width="30" height="28" rx="3" fill="url(#dred)"/><rect x="56" y="74" width="6" height="28" fill="#e3bb5a"/><rect x="42" y="70" width="34" height="8" rx="2" fill="#c42a37"/><rect x="56" y="70" width="6" height="8" fill="#e3bb5a"/>' +
+    '<path d="M59 70c-4-7-12-8-11-2 1 4 7 3 11 2zM59 70c4-7 12-8 11-2-1 4-7 3-11 2z" fill="#e3bb5a"/>' +
+    '<rect x="78" y="84" width="24" height="18" rx="3" fill="url(#dgreen)"/><rect x="87" y="84" width="5" height="18" fill="#c42a37"/><rect x="76" y="81" width="28" height="6" rx="2" fill="#2c6b4f"/><rect x="87" y="81" width="5" height="6" fill="#c42a37"/>' +
+    '<rect x="20" y="88" width="20" height="14" rx="2.5" fill="url(#dgold)"/><rect x="28" y="88" width="4" height="14" fill="#b8222f"/><path d="M30 88c-3-5-8-5-7-1 1 2.4 4 2 7 1zM30 88c3-5 8-5 7-1-1 2.4-4 2-7 1z" fill="#b8222f"/>' +
+    '</svg>';
+  function garland() {
+    var w = mock.clientWidth, span = 110, n = Math.ceil(w / span), s = '<svg class="garland" viewBox="0 0 ' + w + ' 26" width="' + w + '" height="26" aria-hidden="true"><path d="', i, t, b = '', cols = ['#ffcf6b', '#ff8a5c', '#f6e6b0', '#e2434f', '#ffcf6b', '#7fd6a4'], k = 0;
+    for (i = 0; i < n; i++) s += (i ? '' : 'M0 3') + 'Q' + (i * span + span / 2) + ' 17 ' + ((i + 1) * span) + ' 3';
+    s += '" fill="none" stroke="#3a3428" stroke-width="1.1" opacity=".8"/>';
+    for (i = 0; i < n; i++) [.2, .5, .8].forEach(function (t) {
+      var x = i * span + t * span, y = (1 - t) * (1 - t) * 3 + 2 * (1 - t) * t * 17 + t * t * 3, c = cols[k % cols.length];
+      b += '<g class="bulb" style="--dl:-' + ((k * 1.37) % 4.2).toFixed(2) + 's"><circle cx="' + x.toFixed(1) + '" cy="' + (y + 7).toFixed(1) + '" r="7" fill="' + c + '" opacity=".28" filter="url(#rb-soft)"/><rect x="' + (x - 1.8).toFixed(1) + '" y="' + (y - .5).toFixed(1) + '" width="3.6" height="3.4" rx=".8" fill="#5b5446"/><ellipse cx="' + x.toFixed(1) + '" cy="' + (y + 6.6).toFixed(1) + '" rx="3.3" ry="4.6" fill="' + c + '"/><ellipse cx="' + (x - 1).toFixed(1) + '" cy="' + (y + 5).toFixed(1) + '" rx=".9" ry="1.6" fill="#fff" opacity=".7"/></g>';
+      k++;
+    });
+    return s + b + '</svg>';
+  }
   function flakes(cfg) {
     var h = '', i, n = cfg.n;
     for (i = 0; i < n; i++) {
@@ -353,26 +552,68 @@ body.light .pv-grp button{border-color:#d4cce3}
     pos.forEach(function (p, i) { h += '<i class="star-dot' + (i % 4 === 0 ? ' lg' : '') + (i % 2 ? ' d' : '') + '" style="left:' + p[0] + '%;top:' + p[1] + 'px;--dl:-' + (i * 0.7).toFixed(1) + 's"></i>'; });
     return h;
   }
+  /* шары Г: маятник с затуханием — «ветер» иногда подталкивает, наведение мыши качает сильнее */
+  var raf = 0;
+  function physics() {
+    cancelAnimationFrame(raf);
+    var els = Array.prototype.slice.call(mock.querySelectorAll('.gb'));
+    if (!els.length) return;
+    var L = [46, 72, 34], st = els.map(function (el, i) { return { el: el, a: (i - 1) * 3, w: 0, k: 300 / L[i], next: 1 + i * 1.3 }; }), last = performance.now(), T = 0;
+    els.forEach(function (el, i) { el.addEventListener('mouseenter', function () { st[i].w += (st[i].a >= 0 ? 1 : -1) * 38; }); });
+    if (RM) return;
+    function step(now) {
+      var dt = Math.min(.05, (now - last) / 1000); last = now; T += dt;
+      st.forEach(function (s) {
+        if (T > s.next) { s.w += (Math.random() < .5 ? -1 : 1) * (8 + Math.random() * 10); s.next = T + 3.5 + Math.random() * 3; }
+        s.w += (-s.k * s.a - 0.75 * s.w) * dt; s.a += s.w * dt;
+        s.el.style.transform = 'rotate(' + s.a.toFixed(2) + 'deg)';
+      });
+      raf = requestAnimationFrame(step);
+    }
+    raf = requestAnimationFrame(step);
+  }
   function render(v) {
-    sky.innerHTML = ''; deco.innerHTML = ''; tdeco.innerHTML = ''; paper.innerHTML = ''; paper.hidden = true;
+    sky.innerHTML = ''; deco.innerHTML = ''; paper.innerHTML = ''; paper.hidden = true; tdeco.innerHTML = '';
+    top.querySelectorAll('.drift,.garland,.branch').forEach(function (e) { e.remove(); });
     if (v === 'a') { sky.innerHTML = flakes({ n: 36, size: [2.5, 4, 7], op: [.4, .6, .45], blur: [.4, .8, 2.2], dur: [22, 15, 10], sway: 30 }); tdeco.innerHTML = TREE; }
     if (v === 'b') { sky.innerHTML = '<div class="aurora"></div>' + stars(); deco.innerHTML = BALLS; }
     if (v === 'c') { sky.innerHTML = flakes({ n: 20, size: [4, 5.5, 7], op: [.8, .9, .95], blur: [0, 0, 0], dur: [26, 20, 16], sway: 18 }); paper.innerHTML = PAPER; paper.hidden = false; }
+    if (v === 'g' || v === 'g2') {
+      sky.innerHTML = '<div class="aurora"></div>' + stars() + flakes({ n: 16, size: [3, 4.5, 6], op: [.55, .7, .6], blur: [.3, .6, 1.4], dur: [24, 18, 13], sway: 22 });
+      top.insertAdjacentHTML('beforeend', DRIFT); tdeco.innerHTML = TREE;
+      deco.innerHTML = v === 'g' ? GBALLS : SOFTTREE;
+    }
+    if (v === 'd') {
+      sky.innerHTML = flakes({ n: 18, size: [2.5, 3.5, 5], op: [.45, .6, .5], blur: [.3, .6, 1.2], dur: [24, 18, 13], sway: 20 });
+      top.insertAdjacentHTML('beforeend', garland() + branch()); deco.innerHTML = DDECO;
+    }
+    physics();
   }
-  var q = new URLSearchParams(location.search), st = { v: q.get('v') || 'a', t: q.get('t') || 'dark', w: q.get('w') || '1280' };
+  var q = new URLSearchParams(location.search), st = { v: q.get('v') || 'g', t: q.get('t') || 'dark', w: q.get('w') || '1280', r: q.get('r') || 'new', p: q.get('p') || 'peek' };
+  var gallery = q.get('gallery') === '1';
+  function buildGallery() {
+    var g = $('gal'), html = robot.innerHTML, items = [['old', '', 'Старый — обычный'], ['old', 'ny', 'Старый — новогодний'], ['new', '', 'Новый — обычный'], ['new', 'ny', 'Новый — новогодний'], ['old', 'ny peek', 'Старый — выглядывает'], ['new', 'ny peek', 'Новый — выглядывает'], ['new', 'peek', 'Новый — выглядывает, без наряда']];
+    g.innerHTML = items.map(function (it) { return '<figure><div class="box"><div class="robot ' + it[1] + '" data-r="' + it[0] + '">' + html + '</div></div><figcaption>' + it[2] + '</figcaption></figure>'; }).join('');
+  }
   function apply() {
     mock.dataset.v = st.v; mock.dataset.t = st.t; document.body.classList.toggle('light', st.t === 'light');
     stage.classList.toggle('phone', st.w === '390');
+    robot.dataset.r = st.r; robot.classList.toggle('peek', st.p === 'peek'); robot.classList.toggle('ny', st.v !== '0');
+    document.body.classList.toggle('gallery', gallery);
     render(st.v);
-    document.getElementById('pv-desc').textContent = DESC[st.v] || '';
-    document.querySelectorAll('.pv-grp button').forEach(function (b) { var k = b.dataset.v ? 'v' : b.dataset.t ? 't' : 'w'; b.setAttribute('aria-pressed', String(b.dataset[k] === st[k])); });
-    var u = new URL(location.href); u.searchParams.set('v', st.v); u.searchParams.set('t', st.t); if (st.w === '390') u.searchParams.set('w', '390'); else u.searchParams.delete('w');
+    $('pv-desc').textContent = gallery ? 'Помощник крупно: старый и новый, обычный и новогодний; внизу — как он выглядывает из-за правого края (так он стоит в кабинете).' : (DESC[st.v] || '');
+    document.querySelectorAll('.pv-grp button[data-k]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.k === 'gal' ? gallery : (!gallery || b.dataset.k === 't') && st[b.dataset.k] === b.dataset.val)); });
+    var u = new URL(location.href); ['v', 't', 'r', 'p'].forEach(function (k) { u.searchParams.set(k, st[k]); });
+    if (st.w === '390') u.searchParams.set('w', '390'); else u.searchParams.delete('w');
+    if (gallery) u.searchParams.set('gallery', '1'); else u.searchParams.delete('gallery');
     history.replaceState(null, '', u);
   }
-  document.querySelectorAll('.pv-grp button').forEach(function (b) {
-    b.onclick = function () { var k = b.dataset.v ? 'v' : b.dataset.t ? 't' : 'w'; st[k] = b.dataset[k]; apply(); };
+  document.querySelectorAll('.pv-grp button[data-k]').forEach(function (b) {
+    b.onclick = function () { if (b.dataset.k === 'gal') gallery = !gallery; else { if (b.dataset.k !== 't') gallery = false; st[b.dataset.k] = b.dataset.val; } apply(); };
   });
+  buildGallery();
   apply();
+  addEventListener('resize', function () { if (st.v === 'd') render('d'); });
 })();
 </script>
 </body>

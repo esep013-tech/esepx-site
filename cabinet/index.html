@@ -2519,13 +2519,28 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
 
   // ---------- порог НДС (общеустановленный режим, не плательщик НДС): оборот с 1 января по 6010 ----------
-  let vatLimit = 43250000;
+  // налоговые пределы года — обновлять раз в год (МРП — закон о бюджете; доли МРП — Налоговый кодекс). Порог НДС с сервера (vat_threshold), если есть, важнее.
+  // 2026: МРП 4 325 ₸; порог НДС — 10 000 МРП (только ОУР); предел упрощённой декларации — 600 000 МРП дохода за календарный год
+  const TAX_YEAR = { year: 2026, mrp: 4325, vatMrp: 10000, snrMrp: 600000 };
+  let vatLimit = TAX_YEAR.mrp * TAX_YEAR.vatMrp;
+  const snrLimit = TAX_YEAR.mrp * TAX_YEAR.snrMrp;
+  // с какого момента переход на ОУР при превышении предела упрощёнки — формулировку уточнит Жанна по ст. 716 НК РК: меняется только здесь
+  const SNR_SWITCH = 'с даты возникновения несоответствия (п. ст. 716 НК РК)';
+  // памятка «Что делать при превышении предела упрощёнки» (блок «Порог НДС» на «Главной»)
+  const SNR_MEMO = [
+    'Предел упрощённой декларации в ' + TAX_YEAR.year + ' году — доход ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП за календарный год (' + (TAX_YEAR.mrp * TAX_YEAR.snrMrp).toLocaleString('ru-RU') + ' ₸).',
+    'Превысили — переход на общеустановленный режим ' + SNR_SWITCH + '.',
+    'Уведомление о переходе — в течение 5 рабочих дней через Кабинет налогоплательщика или eGov.',
+    'Упрощёнка — не плательщик НДС: постановка на учёт по НДС означает утрату права на упрощёнку. На общеустановленном режиме порог НДС — ' + TAX_YEAR.vatMrp.toLocaleString('ru-RU') + ' МРП (' + (TAX_YEAR.mrp * TAX_YEAR.vatMrp).toLocaleString('ru-RU') + ' ₸).',
+    'Вернуться на упрощёнку можно только после полного календарного года на общеустановленном режиме с доходом не больше ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП.',
+  ];
   const VAT_WARN = 0.8; // «приближается» — от 80% порога
   const mln = (v) => (Math.round(Number(v) / 10000) / 100).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' млн ₸';
   // коротко: до миллиона — в тысячах («480 тыс. ₸»), от миллиона — в миллионах (02.12.2026)
   const sumShort = (v) => { const n = Math.abs(Number(v) || 0); return n >= 1e6 ? mln(v) : n >= 1000 ? Math.round(Number(v) / 1000).toLocaleString('ru-RU') + ' тыс. ₸' : tenge(v); };
   const vatApplies = (f) => f && f.tax_regime === 'general' && f.vat_payer === false;
   const vatLevel = (t) => t >= vatLimit ? 'bad' : t >= vatLimit * VAT_WARN ? 'warn' : 'ok';
+  const snrLevel = (t) => t >= snrLimit ? 'bad' : t >= snrLimit * VAT_WARN ? 'warn' : 'ok';
   async function loadVatLimit() { const { data } = await sb.rpc('vat_threshold'); if (Number(data) > 0) vatLimit = Number(data); }
   function vatNote(f) {
     const box = $('firm-vat'); box.replaceChildren(); box.className = 'vat-note';
@@ -2604,7 +2619,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const crit = homeEv ? homeEv.crit.filter((e) => !G || G.has(e.company_id)) : [];
     const inv = homeTodo.find((t) => t.task === 'invoices'), invN = inv ? Number(inv.open) || 0 : 0;
     homeAu = auT; homeCrit = crit;
-    const D = homeD || { list: [], taxw: [], gaps: [], sugs: [], vf: [], lsc: null, year: new Date().getFullYear() };
+    const D = homeD || { list: [], taxw: [], gaps: [], sugs: [], vf: [], sf: [], lsc: null, year: new Date().getFullYear() };
     const open = (k) => () => { location.hash = '#home/' + encodeURIComponent(k); };
     const T = [];   // блоки: k — ключ, ok — всё в порядке (уходит строкой ниже)
     const add = (k, cls, label, n, sub, go, ok) => T.push({ k, cls, label, n, sub, go: go || open(k), ok: !!ok });
@@ -2627,7 +2642,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // порог НДС: сколько фирм близко к порогу; ниже — самая близкая
     { const all = D.vf.filter((f) => f.vat_turnover != null && f.vat_turnover_year === D.year);
       if (all.length) { const hot = all.filter((f) => vatLevel(Number(f.vat_turnover)) !== 'ok'), bad = hot.some((f) => vatLevel(Number(f.vat_turnover)) === 'bad'), top = all.slice().sort((a, b) => b.vat_turnover - a.vat_turnover)[0], left = vatLimit - Number(top.vat_turnover);
-        add('vat', bad ? 'bad' : hot.length ? 'warn' : 'ok', 'Порог НДС', hot.length || '✓', top.name + ': ' + (left < 0 ? 'превышен на ' + tenge(-left) : 'осталось ' + tenge(left)), null, !hot.length); } }
+        add('vat', bad ? 'bad' : hot.length ? 'warn' : 'ok', 'Порог НДС', hot.length || '✓', top.name + ': ' + (left < 0 ? 'превышен на ' + tenge(-left) : 'осталось ' + tenge(left)), null, !hot.length); }
+      // только фирмы на упрощёнке — тот же блок «Порог НДС»: предел упрощённой декларации и памятка на странице блока
+      else if ((D.sf || []).length) { const sh = D.sf.filter((f) => f.vat_turnover != null && f.vat_turnover_year === D.year && snrLevel(Number(f.vat_turnover)) !== 'ok');
+        add('vat', sh.some((f) => snrLevel(Number(f.vat_turnover)) === 'bad') ? 'bad' : sh.length ? 'warn' : 'ok', 'Порог НДС', sh.length || '✓', 'упрощёнка: предел ' + mln(snrLimit) + ' · фирм ' + D.sf.length, null, !sh.length); } }
     if (D.gaps.length) add('gaps', 'warn', 'Профиль фирм не заполнен', D.gaps.length, 'без этого список отчётов неполный');
     if (D.sugs.length) add('tsug', '', 'Новые формы отчётов', D.sugs.length, 'найдены в КН, нет в профиле');
     // по отчётам роботов: счета, расчёты, доверенности, уведомления КГД, диагностика, Kaspi
@@ -2755,7 +2773,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       all.forEach((f) => { const tr = el('tr'), a = el('a', null, f.name), td = el('td'); a.href = '#f-' + f.id; td.append(a); const has = f.vat_turnover != null && f.vat_turnover_year === homeD.year, v = Number(f.vat_turnover), lv = has ? vatLevel(v) : '';
         tr.append(td, el('td', null, has ? tenge(v) : '—'), el('td', null, has ? (vatLimit - v < 0 ? 'превышен на ' + tenge(v - vatLimit) : tenge(vatLimit - v)) : '—'), el('td', null, !has ? 'ещё не проверено' : lv === 'bad' ? '🔴 превышен' : lv === 'warn' ? '🟠 близко к порогу' : '🟢 в норме'), el('td', null, has ? fmt(f.vat_turnover_at) : '—')); t.append(tr); });
       const sc = el('div', 'scroll'); sc.append(t); hb.append(el('div', 'small muted', 'Порог ' + tenge(vatLimit) + ' (10 000 МРП) · оборот с 1 января по счёту 6010 за вычетом возвратов · фирмы на общеустановленном режиме без НДС'), sc);
-      if (!all.length) hb.replaceChildren(el('div', 'small muted', 'Фирм, для которых считается порог НДС, в этом отборе нет.'));
+      if (!all.length) hb.replaceChildren(el('div', 'small muted', 'Фирм на общеустановленном режиме без НДС, для которых считается порог НДС, в этом отборе нет.'));
+      // упрощённая декларация: не плательщик НДС, свой предел — 600 000 МРП дохода за год; оборот — если робот порога НДС уже считал фирму
+      const sf = (homeD.sf || []).slice().sort((a, b) => (Number(b.vat_turnover) || 0) - (Number(a.vat_turnover) || 0));
+      if (sf.length) { const h = el('h3', null, 'Упрощённая декларация — предел дохода за год: ' + sf.length + ' ' + plural(sf.length, 'фирма', 'фирмы', 'фирм')); h.style.marginTop = '18px'; hb.append(h);
+        const t2 = el('table'), h2 = el('tr'); ['Фирма', 'Доход с 1 января', 'Осталось до предела', 'Состояние'].forEach((x) => h2.append(el('th', null, x))); t2.append(h2);
+        sf.forEach((f) => { const tr = el('tr'), a = el('a', null, f.name), td = el('td'); a.href = '#f-' + f.id; td.append(a); const has = f.vat_turnover != null && f.vat_turnover_year === homeD.year, v = Number(f.vat_turnover), lv = has ? snrLevel(v) : '';
+          tr.append(td, el('td', null, has ? tenge(v) + ' (на ' + fmt(f.vat_turnover_at) + ')' : '—'), el('td', null, has ? (snrLimit - v < 0 ? 'превышен на ' + tenge(v - snrLimit) : tenge(snrLimit - v)) : '—'), el('td', null, !has ? 'доход не считается — сверьте сами' : lv === 'bad' ? '🔴 предел превышен' : lv === 'warn' ? '🟠 близко к пределу' : '🟢 в норме')); t2.append(tr); });
+        const sc2 = el('div', 'scroll'); sc2.append(t2);
+        hb.append(el('div', 'small muted', 'Предел ' + tenge(snrLimit) + ' (' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП, МРП ' + TAX_YEAR.year + ' — ' + tenge(TAX_YEAR.mrp) + ') · доход — оборот с 1 января по счёту 6010 за вычетом возвратов, если его уже посчитала ежедневная проверка порога НДС; нет цифры — сверьте доход сами'), sc2);
+        const memo = el('div', 'stack small'); memo.style.cssText = 'gap:4px;margin-top:10px'; memo.append(el('b', null, 'Что делать при превышении предела упрощёнки'));
+        const ol = el('ol'); ol.style.margin = '0'; SNR_MEMO.forEach((x) => ol.append(el('li', null, x))); memo.append(ol, el('div', 'muted', 'Это памятка, а не налоговая консультация.')); hb.append(memo); }
     } else if (inTodo && !found && k !== 'rep' && !(k === 'ls' && $('vat-box').querySelector('[data-k="ls"]'))) hb.append(el('div', 'small muted', k === 'tax' ? 'Срок сдачи налоговой отчётности сейчас не идёт — просроченного нет. Таблица по фирмам появится, когда откроется срок сдачи.' : 'По фирмам этого отбора замечаний нет.'));
     else if (k === 'ls' && !$('vat-box').querySelector('[data-k="ls"]')) hb.append(el('div', 'small muted', 'Лицевые счета по фирмам этого отбора ещё не проверялись.'));
     hb.hidden = !k || !hb.children.length;
@@ -2766,14 +2794,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   try { const v = JSON.parse(sessionStorage.getItem('esep-ls-pay') || 'null'); if (v) { lsPay = v.p || {}; lsPayAt = v.at; } } catch (e) { /* без памяти */ }
   async function renderTodo0() {
     const box = $('todo'); if (!box) return;
-    const [{ data, error }, { data: vf0 }, { data: tw }, { data: gp }, { data: sgs }, { data: lsc0 }] = await Promise.all([sb.rpc('my_todo'),
-      sb.from('companies').select('id,name,tax_regime,vat_payer,vat_turnover,vat_turnover_at,vat_turnover_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'general').eq('vat_payer', false).is('archived_at', null), sb.rpc('my_tax_window'), sb.rpc('my_profile_gaps'), sb.rpc('my_tax_suggestions'), sb.rpc('my_ls_control')]);
+    const [{ data, error }, { data: vf0 }, { data: tw }, { data: gp }, { data: sgs }, { data: lsc0 }, { data: sf0 }] = await Promise.all([sb.rpc('my_todo'),
+      sb.from('companies').select('id,name,tax_regime,vat_payer,vat_turnover,vat_turnover_at,vat_turnover_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'general').eq('vat_payer', false).is('archived_at', null), sb.rpc('my_tax_window'), sb.rpc('my_profile_gaps'), sb.rpc('my_tax_suggestions'), sb.rpc('my_ls_control'),
+      // упрощёнка: предел дохода за год (оборот — из тех же полей робота порога НДС, если он считал фирму)
+      sb.from('companies').select('id,name,tax_regime,vat_turnover,vat_turnover_at,vat_turnover_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'simplified').is('archived_at', null)]);
     let list = (error ? [] : data || []);
     let taxw = tw || [], gaps = gp || [], sugs = sgs || [];
     // выбрана группа фирм — сводка считается только по ней
     const G = fgIds(), grp = fgCur();
     // отбор по группам действует на все блоки главной, в том числе на порог НДС и лицевые счета (решение Жанны 25.11.2026)
-    const vf = (vf0 || []).filter((f) => !G || G.has(f.id));
+    const vf = (vf0 || []).filter((f) => !G || G.has(f.id)), sf = (sf0 || []).filter((f) => !G || G.has(f.id));
     let lsc = lsc0;
     if (G && lsc0 && lsc0.firms) { const gn = new Set(fgFirms.filter((f) => G.has(f.id)).map((f) => f.name)), db = (lsc0.debts || []).filter((d) => G.has(d.id)), ok = (lsc0.ok || []).filter((n) => gn.has(n)); lsc = { ...lsc0, debts: db, ok, firms: db.length + ok.length }; }
     if (G) {
@@ -2880,7 +2910,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     vbox.hidden = !vbox.children.length && !vat.length;
     const open = new Set([...box.querySelectorAll('.todo-r[data-open]')].map((x) => x.dataset.k));
     box.hidden = !list.length && !taxw.length && !gaps.length && !sugs.length && !G; homeTodo = error ? [] : data || [];
-    homeD = { list, taxw, gaps, sugs, vf, lsc, year };
+    homeD = { list, taxw, gaps, sugs, vf, sf, lsc, year };
     box.replaceChildren(el('h3', null, 'Что осталось сделать' + (grp ? ' · ' + grp.name : '')));
     if (!list.length && !taxw.length && !gaps.length && !sugs.length) box.append(el('div', 'small muted', G ? 'По фирмам этой группы замечаний нет.' : 'Замечаний нет.'));
     const vatRow = vbox.querySelector('.ctl-row[data-k="vat"]'); let vatAfter = vatRow;
@@ -8034,7 +8064,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-03.8';
+  const APP_VER = '2026-12-03.9';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9536,7 +9566,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let list = tkTab === 'mine' ? mine : set;
     if (inFirm && tkFirmOnly) list = list.filter((t) => t.firms.some((f) => f.id === currentFirm.id));
     // отбор задач по группам фирм (свой, отдельно от главной): задачи без фирм видны всегда (решение Жанны 01.12.2026)
-    if (!fgFirms.length && !tkFgLoad) { tkFgLoad = true; sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,reports_suspended,reports_suspended_until,tags,memberships!inner(user_id)').eq('memberships.user_id', me).is('archived_at', null).order('name')
+    if (!fgFirms.length && !tkFgLoad) { tkFgLoad = true; sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,reports_suspended,reports_suspended_until,tags,onec_url,memberships!inner(user_id)').eq('memberships.user_id', me).is('archived_at', null).order('name')
       .then(({ data }) => { if (!fgFirms.length && data && data.length) { fgFirms = data; tasksDraw(); } }); }   // открыли не «Главную» — фирмы для групп загружаем сами
     const tkG = (() => { const gb = $('tk-fg'), groups = fgList(fgFirms), st = (() => { const v = prefGet('tkfg', null); return v && Array.isArray(v.keys) ? { all: false, keys: v.keys.map(String) } : { all: false, keys: [] }; })(), pk = fgCalc(st, groups, fgFirms.map((f) => f.id));
       gb.replaceChildren(); gb.hidden = tkTab === 'rep' || groups.length < 1 || fgFirms.length < 2;
@@ -9777,6 +9807,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return r;
   }
   // шаблоны задач — общие для всех: название, повтор и число/день недели срока (m — месяцы для квартальных и полугодовых)
+  // источники чек-листа «Закрытие года» — строка в описании задач (решение Жанны: можно убрать)
+  const YE_BASE = 'Основа: edubuh.kz, pro1c.kz, uchet.kz, 1cbit.kz';
   const TK_TPL = [
     { t: 'Разложить текущие документы по местам', r: 'day:1', p: 30 },
     // раз в месяц за прошлый месяц: начало 1-го, крайний срок 5-го (выходной — следующий рабочий день); {месяц} — прошлый: с 01.12 → «за ноябрь»
@@ -9796,23 +9828,40 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     { t: 'Отправить ЭСФ за {прошлый месяц и квартал}', r: 'month:1', d: 1, dl: 5, dlt: '18:00', o: { mq: '2' } },
     { t: 'ЭАВР за {прошлый месяц и квартал}', r: 'month:1', d: 1, dl: 5, dlt: '18:00', o: { mq: '2' } },
     // «Закрытие года» (ye): разовые, в списке шаблонов только с 01.11 по 31.01; начало 01.12, крайний срок — последний рабочий день декабря 18:00;
-    // f — какие фирмы попадают (tkFitsF), h — короткое название в карточке «Закрытие года» на «Главной». Черновик чек-листа — Жанна правит на тесте
+    // f — какие фирмы попадают (tkFitsF), h — раздел чек-листа на «Главной», s — пункты [ключ, текст, ссылка [«название», #адрес] — если есть робот или раздел кабинета];
+    // регламент задачи (reg) собирается из пунктов. Черновик чек-листа — Жанна правит на тесте
     ...[
-      { t: 'Закрытие года: первичные документы и учёт', h: 'Первичные документы и учёт', f: '1c',
-        reg: 'Собрать недостающие первичные документы (акты, накладные, счета-фактуры) — робот «Журнал отсутствующих оригиналов», [«Запуск и отчёты»](#runall)\nСверить ЭСФ портала с 1С — робот «Диагностика поступлений и реализаций», [«Запуск и отчёты»](#runall)\nЗакрыть все месяцы года: амортизация ОС и НМА, расходы будущих периодов, переоценка валюты\nРеформация баланса — после закрытия декабря' },
-      { t: 'Закрытие года: инвентаризация и расчёты с контрагентами', h: 'Инвентаризация и расчёты с контрагентами', f: 'all',
-        reg: 'Инвентаризация активов, обязательств, запасов и денег\nАкты сверки с ключевыми поставщиками и покупателями — на [«Главной»](#home) кнопка «Загрузить акт сверки»\nДебиторская и кредиторская задолженность, сомнительные и безнадёжные долги — робот «Расчёты с контрагентами», колонка «Больше 3 лет — к списанию»; списание — при основаниях по Налоговому кодексу' },
-      { t: 'Закрытие года: сверка с бюджетом', h: 'Сверка с бюджетом', f: 'all',
-        reg: 'Проверить лицевые счета и долги по налогам — блок [«Налоговая задолженность»](#home/ls) на «Главной»\nДолги и пени погасить до конца года' },
-      { t: 'Закрытие года: авансы КПН — ФНО 101.02', h: 'Авансы КПН — ФНО 101.02', f: 'too-general',
-        reg: 'Сравнить уплаченные за год авансы КПН с ожидаемым КПН\nПри необходимости скорректировать авансовые платежи (ФНО 101.02) до конца декабря' },
-      { t: 'Закрытие года: порог НДС', h: 'Порог НДС', f: 'novat',
-        reg: 'Проверить оборот за год к порогу НДС — блок [«Порог НДС»](#home/vat) на «Главной»\nПорог превышен — встать на регистрационный учёт по НДС' },
-      { t: 'Закрытие года: кадры', h: 'Кадры', f: 'emp',
-        reg: 'График отпусков на следующий год — утвердить до конца года\nПремии по итогам года\nЗарплата за декабрь, налоги и взносы — в задачах «Начисление заработной платы за декабрь» и «Оплата налогов за декабрь» (их ставит кабинет сам)' },
-      { t: 'Закрытие года: учётная политика, договоры, ЭЦП, доверенности', h: 'Учётная политика, договоры, ЭЦП, доверенности', f: 'all',
-        reg: 'Учётная политика на следующий год\nРевизия и продление договоров\nСроки ЭЦП — [«Реквизиты»](#req), тема «ЭЦП»\nДоверенности — робот «Доверенности под контролем»' },
-    ].map((x) => Object.assign(x, { ye: true, dlt: '18:00', b: 'Основа: edubuh.kz, pro1c.kz, uchet.kz, 1cbit.kz' })),
+      { k: 'prim', t: 'Закрытие года: первичные документы и учёт', h: 'Первичные документы и учёт', f: '1c', s: [
+        ['p1', 'Собрать недостающие первичные документы (акты, накладные, счета-фактуры) — робот «Журнал отсутствующих оригиналов»', ['«Запуск и отчёты»', '#runall']],
+        ['p2', 'Сверить ЭСФ портала с 1С — робот «Диагностика поступлений и реализаций»', ['«Диагностика поступлений и реализаций»', '#home/t:diag']],
+        ['p3', 'Закрыть все месяцы года: амортизация ОС и НМА, расходы будущих периодов, переоценка валюты'],
+        ['p4', 'Реформация баланса — после закрытия декабря']] },
+      { k: 'inv', t: 'Закрытие года: инвентаризация и расчёты с контрагентами', h: 'Инвентаризация и расчёты с контрагентами', f: 'all', s: [
+        ['i1', 'Инвентаризация активов, обязательств, запасов и денег'],
+        ['i2', 'Акты сверки с ключевыми поставщиками и покупателями — на «Главной» кнопка «Загрузить акт сверки»', ['«Главная»', '#home']],
+        ['i3', 'Дебиторская и кредиторская задолженность, сомнительные и безнадёжные долги — колонка «Больше 3 лет — к списанию»; списание — при основаниях по Налоговому кодексу', ['«Расчёты с контрагентами»', '#home/t:debts']]] },
+      { k: 'bud', t: 'Закрытие года: сверка с бюджетом', h: 'Сверка с бюджетом', f: 'all', s: [
+        ['b1', 'Проверить лицевые счета и долги по налогам', ['«Налоговая задолженность»', '#home/ls']],
+        ['b2', 'Долги и пени погасить до конца года']] },
+      { k: 'kpn', t: 'Закрытие года: авансы КПН — ФНО 101.02', h: 'Авансы КПН — ФНО 101.02', f: 'too-general', s: [
+        ['k1', 'Сравнить уплаченные за год авансы КПН с ожидаемым КПН'],
+        ['k2', 'При необходимости скорректировать авансовые платежи (ФНО 101.02) до конца декабря']] },
+      { k: 'vat', t: 'Закрытие года: порог НДС', h: 'Порог НДС', f: 'novat-general', s: [
+        ['v1', 'Проверить оборот за год к порогу НДС (10 000 МРП)', ['«Порог НДС»', '#home/vat']],
+        ['v2', 'Порог превышен — встать на регистрационный учёт по НДС не позднее 5 рабочих дней со дня превышения']] },
+      { k: 'snr', t: 'Закрытие года: предел упрощёнки', h: 'Предел упрощёнки', f: 'simplified', s: [
+        ['s1', 'Проверить доход за год к пределу упрощённой декларации (600 000 МРП)', ['«Порог НДС»', '#home/vat']],
+        ['s2', 'Предел превышен — переход на общеустановленный режим и уведомление в течение 5 рабочих дней (памятка — в блоке «Порог НДС»)']] },
+      { k: 'hr', t: 'Закрытие года: кадры', h: 'Кадры', f: 'emp', s: [
+        ['h1', 'График отпусков на следующий год — утвердить до конца года'],
+        ['h2', 'Премии по итогам года'],
+        ['h3', 'Зарплата за декабрь, налоги и взносы — в задачах «Начисление заработной платы за декабрь» и «Оплата налогов за декабрь» (их ставит кабинет сам)']] },
+      { k: 'pol', t: 'Закрытие года: учётная политика, договоры, ЭЦП, доверенности', h: 'Учётная политика, договоры, ЭЦП, доверенности', f: 'all', s: [
+        ['a1', 'Учётная политика на следующий год'],
+        ['a2', 'Ревизия и продление договоров'],
+        ['a3', 'Сроки ЭЦП — тема «ЭЦП»', ['«Реквизиты»', '#req']],
+        ['a4', 'Доверенности — робот «Доверенности под контролем»', ['«Доверенности»', '#home/t:poa']]] },
+    ].map((x) => Object.assign(x, { ye: true, dlt: '18:00', b: YE_BASE, reg: x.s.map((p) => p[1] + (p[2] ? ' — [' + p[2][0] + '](' + p[2][1] + ')' : '')).join('\n') })),
   ];
   const TK_YE = TK_TPL.filter((x) => x.ye);
   // сезон шаблонов «Закрытие года» — ноябрь, декабрь, январь (по дате Казахстана)
@@ -9821,36 +9870,90 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // даты «Закрытия года»: в ноябре и декабре — начало 01.12 и крайний срок 31.12 этого года (выходной — последний рабочий день перед ним, prev_workday);
   // в январе год уже прошёл — даты не подставляются
   const tkYeWin = () => { const d = tkKzDate(), m = Number(d.slice(5, 7)), y = d.slice(0, 4); return m === 11 || m === 12 ? { due: y + '-12-01', dl: y + '-12-31' } : { due: '', dl: '' }; };
-  // ---------- карточка «Закрытие <год> года» на «Главной»: с 01.12 по 31.12, независимо от оформления; пункты — шаблоны TK_YE ----------
-  // фирмы — выбранной сверху группы (или все мои), по правилу шаблона; задача уже стоит, если у меня есть задача с тем же названием, поставленная в этом году
+  // ---------- чек-лист «Закрытие <год> года» на «Главной»: с 01.12 по 31.12, независимо от оформления; разделы и пункты — шаблоны TK_YE ----------
+  // фирмы раздела — выбранной сверху группы (или все мои), по правилу шаблона; задача уже стоит, если у меня есть задача с тем же названием, поставленная в этом году;
+  // галочки — у каждого пользователя свои, на все устройства: ui_prefs.yeMarks = { '<год>': ['раздел:пункт', …] }
   const yeFirms = (x) => { const G = fgIds(); return fgFirms.filter((f) => (!G || G.has(f.id)) && tkFitsF(f, x.f)); };
   const yeHave = (x, y) => tasks.some((t) => t.title === x.t && (t.assignee_id === user.id || t.created_by === user.id) && String(t.created_at || '').slice(0, 4) === y);
+  const yeMarks = (y) => { const v = prefGet('yeMarks', {}); return new Set(v && Array.isArray(v[y]) ? v[y] : []); };
+  const yeMarkSet = (y, key, on) => { const v = Object.assign({}, prefGet('yeMarks', {})), s = yeMarks(y); if (on) s.add(key); else s.delete(key); v[y] = [...s]; prefSet('yeMarks', v); };
+  // задача из пункта чек-листа: «Закрытие года: <пункт до « — »>» (короткое начало — пункт целиком), в описании — пункт и ссылка «перейти»
+  const yePointTask = (x, p) => ({ t: 'Закрытие года: ' + (p[1].split(' — ')[0].length >= 30 ? p[1].split(' — ')[0] : p[1]), b: p[1] + (p[2] ? '\nПерейти: [' + p[2][0] + '](' + p[2][1] + ')' : '') + '\n' + YE_BASE, dlt: x.dlt, f: x.f });
+  // годовая отчётность за год: сроки из справочника tax_forms (period годовой, due_m/due_d — в следующем году), только формы фирм пользователя
+  let yeFno = null;
+  async function yeFnoLoad(y) {
+    yeFno = { y, list: [] };
+    const [{ data: tf, error: e1 }, { data: cf }] = await Promise.all([sb.from('tax_forms').select('code,name,period,due_m,due_d,conditional').eq('is_active', true),
+      sb.from('companies').select('id,company_tax_forms(form_code,off),memberships!inner(user_id)').eq('memberships.user_id', user.id).is('archived_at', null)]);
+    if (e1 || !tf) return;
+    const yearly = new Map(tf.filter((f) => /^(y|year|annual|год)/i.test(String(f.period || '')) && Number(f.due_m) >= 1 && Number(f.due_m) <= 12 && Number(f.due_d) >= 1).map((f) => [f.code, f]));
+    const by = new Map(); (cf || []).forEach((c) => (c.company_tax_forms || []).filter((x) => !x.off && yearly.has(x.form_code)).forEach((x) => { if (!by.has(x.form_code)) by.set(x.form_code, new Set()); by.get(x.form_code).add(c.id); }));
+    yeFno.list = [...by.entries()].map(([code, ids]) => { const f = yearly.get(code); return { code, ids, cond: !!f.conditional, due: (Number(y) + 1) + '-' + String(f.due_m).padStart(2, '0') + '-' + String(f.due_d).padStart(2, '0') }; })
+      .sort((a, b) => a.due.localeCompare(b.due) || a.code.localeCompare(b.code, 'ru', { numeric: true }));
+    yeDraw();
+  }
   function yeDraw() {
     const box = $('home-ye'); if (!box || !user) return;
     const d = tkKzDate(), y = d.slice(0, 4), items = TK_YE.map((x) => ({ x, n: yeFirms(x).length })).filter((i) => i.n);
     box.hidden = d.slice(5, 7) !== '12' || String(prefGet('yeHide', '')) === y || !fgFirms.length || !items.length;
     if (box.hidden) return;
     if (!box.dataset.init) { box.dataset.init = '1'; box.open = !prefGet('yeFold', false); box.addEventListener('toggle', () => { if (prefGet('yeFold', false) === box.open) prefSet('yeFold', !box.open); }); }
+    if (!yeFno || yeFno.y !== y) yeFnoLoad(y);
     $('home-ye-h').textContent = 'Закрытие ' + y + ' года';
-    const done = items.filter((i) => yeHave(i.x, y)).length;
-    $('home-ye-sum').textContent = 'дела конца года по вашим фирмам' + (done ? ' · задач поставлено: ' + done + ' из ' + items.length : '');
+    const mk = yeMarks(y), keys = items.flatMap((i) => i.x.s.map((p) => i.x.k + ':' + p[0])), done = keys.filter((k) => mk.has(k)).length;
+    $('home-ye-sum').textContent = 'Сделано ' + done + ' из ' + keys.length;
     const b = $('home-ye-b'); b.replaceChildren();
-    const ul = el('ul', 'small'); ul.style.margin = '0';
-    items.forEach((i) => ul.append(el('li', null, i.x.h + ' — ' + i.n + ' ' + plural(i.n, 'фирма', 'фирмы', 'фирм') + (yeHave(i.x, y) ? ' · задача поставлена ✓' : ''))));
-    const row = el('div', 'row'), go = el('button', 'btn small', 'Поставить задачи'), hide = el('button', 'linkbtn small', 'Скрыть до следующего года'); row.style.cssText = 'gap:12px;flex-wrap:wrap;align-items:center'; go.type = hide.type = 'button';
+    { const bar = el('div', 'vat-bar'), i = el('i'); i.style.width = (keys.length ? done / keys.length * 100 : 0).toFixed(1) + '%'; bar.style.color = 'var(--green)'; bar.style.marginTop = '0'; bar.append(i);
+      b.append(el('div', 'small muted', 'Чек-лист конца года по вашим фирмам' + (fgCur() ? ' (группа «' + fgCur().name + '»)' : '') + '. Галочки — ваши, видны на всех ваших устройствах. «→ в мои задачи» ставит пункт задачей вам: подходящие фирмы, крайний срок — последний рабочий день декабря, 18:00.'), bar); }
+    // сроки годовой отчётности — только по формам ваших фирм из справочника
+    if (yeFno && yeFno.y === y) { const G = fgIds(), fl = yeFno.list.map((f) => ({ ...f, n: [...f.ids].filter((id) => !G || G.has(id)).length })).filter((f) => f.n);
+      if (fl.length) b.append(el('div', 'small', '🗓 Годовая отчётность за ' + y + ' по вашим фирмам: ' + fl.map((f) => 'ФНО ' + f.code + ' — до ' + dRu(f.due) + (f.cond ? ' (при условии)' : '') + ' (' + f.n + ' ' + plural(f.n, 'фирма', 'фирмы', 'фирм') + ')').join('; ') + '.')); }
+    items.forEach(({ x, n }) => {
+      const sec = el('div', 'stack'); sec.style.gap = '4px';
+      sec.append(el('b', null, x.h + ' — ' + n + ' ' + plural(n, 'фирма', 'фирмы', 'фирм')));
+      x.s.forEach((p) => {
+        const key = x.k + ':' + p[0], r = el('div'), l = el('label', 'small'), c = el('input'), px = yePointTask(x, p); r.style.cssText = 'display:flex;gap:6px 12px;align-items:flex-start;flex-wrap:wrap';
+        l.style.cssText = 'display:flex;gap:8px;align-items:flex-start;flex:1 1 280px;cursor:pointer'; c.type = 'checkbox'; c.checked = mk.has(key);
+        const tx = el('span', null, p[1]); if (c.checked) { tx.style.textDecoration = 'line-through'; tx.style.opacity = '.65'; }
+        c.onchange = () => { yeMarkSet(y, key, c.checked); yeDraw(); };
+        l.append(c, tx); r.append(l);
+        const acts = el('span', 'small'); acts.style.cssText = 'display:flex;gap:12px;align-items:center;flex-wrap:wrap';
+        if (p[2]) { const a = el('a', null, 'перейти → ' + p[2][0]); a.href = p[2][1]; acts.append(a); }
+        if (yeHave(px, y)) acts.append(el('span', 'muted', 'в задачах ✓'));
+        else { const tb = el('button', 'linkbtn small', '→ в мои задачи'); tb.type = 'button'; tb.title = 'Поставить этот пункт задачей себе, с подходящими фирмами';
+          tb.onclick = async () => { tb.disabled = true; tb.textContent = 'ставлю…'; await tasksLoad(); const { data: dlw } = await sb.rpc('prev_workday', { p_date: y + '-12-31' });
+            const [cls, t] = await yeCreate(px, yeFirms(x).map((f) => f.id), y, dlw || y + '-12-31');
+            if (cls === 'err') { tb.disabled = false; tb.textContent = '→ в мои задачи'; alert(t); return; }
+            await tasksLoad(); yeDraw(); }; acts.append(tb); }
+        r.append(acts); sec.append(r);
+      });
+      b.append(sec);
+    });
+    const row = el('div', 'row'), go = el('button', 'linkbtn small', 'Поставить разделы задачами…'), hide = el('button', 'linkbtn small', 'Скрыть до следующего года'); row.style.cssText = 'gap:16px;flex-wrap:wrap;align-items:center'; go.type = hide.type = 'button';
     go.onclick = () => yeDialog(items.map((i) => i.x), y);
     hide.onclick = () => { prefSet('yeHide', Number(y)); box.hidden = true; };
-    row.append(go, hide);
-    b.append(ul, el('div', 'small muted', 'Каждый пункт — отдельная задача вам с подходящими фирмами, шагами и крайним сроком — последний рабочий день декабря, 18:00. Зарплата и налоги за декабрь — в задачах, которые кабинет ставит сам.'), row);
+    row.append(go, hide); b.append(row);
   }
-  // окно «Поставить задачи»: отмеченные пункты → задачи мне (task_save + крайний срок + регламент — как форма задачи); вторую такую же за год не ставит
+  // одна задача мне: task_save + крайний срок + время + регламент (те же вызовы, что форма задачи); вторую такую же за год не ставит
+  async function yeCreate(x, firms, y, dl) {
+    if (yeHave(x, y)) return ['muted', x.t + ' — уже поставлена'];
+    if (!firms.length) return ['muted', x.t + ' — подходящих фирм нет'];
+    const { data: tid, error } = await sb.rpc('task_save', { p_id: null, p_title: x.t, p_body: x.b || '', p_assignee: user.id, p_due: y + '-12-01', p_review: false, p_firms: firms, p_repeat: null, p_every: 1, p_due_time: null, p_plan: null });
+    if (error) return ['err', x.t + ' — не поставлена: ' + (error.message || errText(error))];
+    const errs = [];
+    { const { error: e1 } = await sb.rpc('task_set_deadline', { p_task: tid, p_deadline: dl, p_no_due: false }); if (e1) errs.push('крайний срок: ' + (e1.message || errText(e1)));
+      else { const { error: e2 } = await sb.rpc('task_set_deadline_time', { p_task: tid, p_time: x.dlt }); if (e2) errs.push('время крайнего срока: ' + (e2.message || errText(e2))); } }
+    if (x.reg) { const { error: e3 } = await sb.rpc('task_set_reg', { p_task: tid, p_reg: x.reg }); if (e3) errs.push('регламент: ' + (e3.message || errText(e3))); }
+    return [errs.length ? 'err' : 'ok', x.t + ' — поставлена · ' + firms.length + ' ' + plural(firms.length, 'фирма', 'фирмы', 'фирм') + (errs.length ? '; не записано: ' + errs.join('; ') : '')];
+  }
+  // окно «Поставить разделы задачами»: отмеченные разделы → задачи мне (yeCreate)
   function yeDialog(list, y) {
     const d = document.createElement('dialog'); d.style.width = 'min(520px,calc(100vw - 32px))';
     const cur = fgCur(), boxes = list.map((x) => { const l = el('label', 'small'), c = el('input'), n = yeFirms(x).length; c.type = 'checkbox'; c.checked = true; l.style.cssText = 'display:flex;gap:8px;align-items:flex-start';
       l.append(c, el('span', null, x.t + ' — ' + n + ' ' + plural(n, 'фирма', 'фирмы', 'фирм'))); return { x, c, l }; });
     const res = el('div', 'stack small'); res.style.gap = '4px';
     d.append(el('h2', null, 'Закрытие ' + y + ' года — поставить задачи'),
-      el('p', 'small muted', 'Исполнитель — вы. Фирмы — ' + (cur ? 'группы «' + cur.name + '»' : 'все ваши') + ', в каждую задачу только подходящие (ТОО/ИП, НДС, работники, режим). Начало — 01.12, крайний срок — последний рабочий день декабря, 18:00.'));
+      el('p', 'small muted', 'Исполнитель — вы. Фирмы — ' + (cur ? 'группы «' + cur.name + '»' : 'все ваши') + ', в каждую задачу только подходящие (ТОО/ИП, НДС, работники, режим). Пункты раздела — шагами в регламенте задачи. Начало — 01.12, крайний срок — последний рабочий день декабря, 18:00.'));
     const lb = el('div', 'stack'); lb.style.gap = '6px'; lb.append(...boxes.map((b) => b.l)); d.append(lb, res);
     const row = el('div', 'row'), go = el('button', 'btn small', 'Поставить'), no = el('button', 'btn ghost small', 'Закрыть'); go.type = no.type = 'button'; row.style.cssText = 'gap:8px;margin-top:12px';
     row.append(go, no); d.append(row); document.body.append(d);
@@ -9858,18 +9961,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     go.onclick = async () => {
       go.disabled = true; res.replaceChildren(el('span', 'muted', 'Ставлю задачи…')); await tasksLoad();
       const out = [], { data: dlw } = await sb.rpc('prev_workday', { p_date: y + '-12-31' }), dl = dlw || y + '-12-31';
-      for (const b of boxes.filter((z) => z.c.checked)) {
-        const x = b.x, firms = yeFirms(x).map((f) => f.id);
-        if (yeHave(x, y)) { out.push(['muted', x.t + ' — уже поставлена']); continue; }
-        if (!firms.length) { out.push(['muted', x.t + ' — подходящих фирм нет']); continue; }
-        const { data: tid, error } = await sb.rpc('task_save', { p_id: null, p_title: x.t, p_body: x.b || '', p_assignee: user.id, p_due: y + '-12-01', p_review: false, p_firms: firms, p_repeat: null, p_every: 1, p_due_time: null, p_plan: null });
-        if (error) { out.push(['err', x.t + ' — не поставлена: ' + (error.message || errText(error))]); continue; }
-        const errs = [];
-        { const { error: e1 } = await sb.rpc('task_set_deadline', { p_task: tid, p_deadline: dl, p_no_due: false }); if (e1) errs.push('крайний срок: ' + (e1.message || errText(e1)));
-          else { const { error: e2 } = await sb.rpc('task_set_deadline_time', { p_task: tid, p_time: x.dlt }); if (e2) errs.push('время крайнего срока: ' + (e2.message || errText(e2))); } }
-        if (x.reg) { const { error: e3 } = await sb.rpc('task_set_reg', { p_task: tid, p_reg: x.reg }); if (e3) errs.push('регламент: ' + (e3.message || errText(e3))); }
-        out.push([errs.length ? 'err' : 'ok', x.t + ' — поставлена · ' + firms.length + ' ' + plural(firms.length, 'фирма', 'фирмы', 'фирм') + (errs.length ? '; не записано: ' + errs.join('; ') : '')]);
-      }
+      for (const b of boxes.filter((z) => z.c.checked)) out.push(await yeCreate(b.x, yeFirms(b.x).map((f) => f.id), y, dl));
       await tasksLoad(); yeDraw();
       res.replaceChildren(...(out.length ? out : [['muted', 'Ничего не отмечено.']]).map(([c, t]) => { const r = el('div', c === 'muted' ? 'muted' : null, (c === 'ok' ? '✓ ' : c === 'err' ? '✕ ' : '· ') + t); if (c === 'err') r.style.color = 'var(--bad)'; return r; }));
       go.disabled = false; no.textContent = 'Готово';
@@ -9939,11 +10031,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const tkSusp = (f) => !!f.reports_suspended && (!f.reports_suspended_until || f.reports_suspended_until >= tkToday());
   // кто попадает в список по шаблону: '1c' — фирмы с 1С (начисление ЗП: и ИП без работников — налоги начисляются);
   // '1c-emp' — с 1С и с работниками (выплата ЗП); остальные шаблоны — все фирмы. Приостановленные не попадают никогда.
-  // «Закрытие года»: too / ip / vat / novat / emp — как готовые группы фирм (fgTest), general — ОУР, too-general — ТОО на ОУР
+  // «Закрытие года»: too / ip / vat / novat / emp — как готовые группы фирм (fgTest), general — ОУР, too-general — ТОО на ОУР, novat-general — ОУР без НДС (порог НДС), simplified — упрощённая декларация
   const TK_F = { '1c': (f) => !!f.onec_url, '1c-emp': (f) => !!f.onec_url && f.has_employees !== false,
     too: fgTest('too'), ip: fgTest('ip'), vat: fgTest('vat'), novat: fgTest('novat'), emp: fgTest('emp'),
-    general: (f) => f.tax_regime === 'general', 'too-general': (f) => fgTest('too')(f) && f.tax_regime === 'general' };
-  const TK_F_LBL = { '1c': ' — с 1С', '1c-emp': ' — с 1С и работниками', too: ' — ТОО', ip: ' — ИП', vat: ' — плательщики НДС', novat: ' — без НДС', emp: ' — с работниками', general: ' — на ОУР', 'too-general': ' — ТОО на ОУР' };
+    general: (f) => f.tax_regime === 'general', 'too-general': (f) => fgTest('too')(f) && f.tax_regime === 'general',
+    'novat-general': (f) => fgTest('novat')(f) && f.tax_regime === 'general', simplified: (f) => f.tax_regime === 'simplified' };
+  const TK_F_LBL = { '1c': ' — с 1С', '1c-emp': ' — с 1С и работниками', too: ' — ТОО', ip: ' — ИП', vat: ' — плательщики НДС', novat: ' — без НДС', emp: ' — с работниками', general: ' — на ОУР', 'too-general': ' — ТОО на ОУР', 'novat-general': ' — ОУР без НДС', simplified: ' — на упрощёнке' };
   const tkFitsF = (f, k) => !tkSusp(f) && (!k || k === 'all' || (TK_F[k] ? TK_F[k](f) : true));
   const tkFits = (f) => tkFitsF(f, tkTplF);
   const tkWhos = () => tkEdit ? [$('tk-who').value] : [...document.querySelectorAll('#tk-whos input:checked')].map((c) => c.value);

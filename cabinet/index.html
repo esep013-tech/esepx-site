@@ -2481,6 +2481,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const TAX_YEAR = { year: 2026, mrp: 4325, vatMrp: 10000, snrMrp: 600000 };
   let vatLimit = TAX_YEAR.mrp * TAX_YEAR.vatMrp;
   const snrLimit = TAX_YEAR.mrp * TAX_YEAR.snrMrp;
+  let thOn = null;   // фирмы пользователя с подключённым контролёром порога { vat: Set, snr: Set } (threshold_on_mine; правило robot_on)
   // переход на ОУР при утрате права на СНР — строго по ст. 716 НК РК (решение Жанны 03.12.2026: без толкований и «с первого числа месяца»); меняется только здесь
   const SNR_SWITCH = 'с даты возникновения таких условий, уведомление о применяемом режиме — в течение 5 рабочих дней (п. 11 ст. 716 НК РК)';
   // памятка «Если СНР применять нельзя» (фирма и блок «Порог СНР» на «Главной») — пересказ ст. 716 НК РК со ссылками на пункты
@@ -2541,6 +2542,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // СНР на основе упрощённой декларации — свой контролёр «Контроль порога СНР» и свои поля snr_income* (решение Жанны 03.12.2026)
     const snr = !!f && f.tax_regime === 'simplified', P = snr ? 'snr_income' : 'vat_turnover';
     if (!vatApplies(f) && !snr) { box.hidden = true; return; }
+    // порог считается только при подключённом контролёре (подарком или куплен; правило robot_on) — решение Жанны 03.12.2026
+    if (f._thOn === undefined) { box.hidden = true; sb.rpc('firm_threshold_on', { p_company: f.id }).then(({ data }) => { f._thOn = data || { vat: false, snr: false }; if (currentFirm === f) vatNote(f); }); return; }
+    if (!(snr ? f._thOn.snr : f._thOn.vat)) { box.hidden = false; const a = el('a', null, 'роботы фирмы'); a.href = '#f-' + f.id + '/team/robots';
+      box.append(el('div', 'small muted', null)); box.lastChild.append((snr ? 'Порог СНР' : 'Порог НДС') + ': контролёр «' + (snr ? 'Контроль порога СНР' : 'Контроль порога НДС') + '» не подключён — ', a, '.'); return; }
     // ↻ — пересчитать сейчас (рядом с цифрой)
     const re = () => {
       const b = el('button', 'vat-re'); b.append(el('span', 'vat-re-i', '↻'), ' Обновить'); b.type = 'button'; b.title = 'Пересчитать оборот сейчас'; b.setAttribute('aria-label', 'Пересчитать оборот сейчас');
@@ -2802,18 +2807,21 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   try { const v = JSON.parse(sessionStorage.getItem('esep-ls-pay') || 'null'); if (v) { lsPay = v.p || {}; lsPayAt = v.at; } } catch (e) { /* без памяти */ }
   async function renderTodo0() {
     const box = $('todo'); if (!box) return;
-    const [{ data, error }, { data: vf0 }, { data: tw }, { data: gp }, { data: sgs }, { data: lsc0 }, { data: sf0 }, { data: so0 }] = await Promise.all([sb.rpc('my_todo'),
+    const [{ data, error }, { data: vf0 }, { data: tw }, { data: gp }, { data: sgs }, { data: lsc0 }, { data: sf0 }, { data: so0 }, { data: th0 }] = await Promise.all([sb.rpc('my_todo'),
       sb.from('companies').select('id,name,tax_regime,vat_payer,vat_turnover,vat_turnover_at,vat_turnover_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'general').eq('vat_payer', false).is('archived_at', null), sb.rpc('my_tax_window'), sb.rpc('my_profile_gaps'), sb.rpc('my_tax_suggestions'), sb.rpc('my_ls_control'),
       // СНР на основе упрощённой декларации: доход за год — поля контролёра «Контроль порога СНР» (snr_income*)
       sb.from('companies').select('id,name,tax_regime,snr_income,snr_income_at,snr_income_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'simplified').is('archived_at', null),
       // СНР: проверка ОКЭД по перечню ПП РК № 970 (без 1С)
-      sb.rpc('snr_oked_mine')]);
+      sb.rpc('snr_oked_mine'),
+      // какие фирмы под контролем порога: только с подключённым контролёром (подарком или куплен)
+      sb.rpc('threshold_on_mine')]);
     let list = (error ? [] : data || []);
     let taxw = tw || [], gaps = gp || [], sugs = sgs || [];
     // выбрана группа фирм — сводка считается только по ней
     const G = fgIds(), grp = fgCur();
     // отбор по группам действует на все блоки главной, в том числе на порог НДС и лицевые счета (решение Жанны 25.11.2026)
-    const vf = (vf0 || []).filter((f) => !G || G.has(f.id)), sf = (sf0 || []).filter((f) => !G || G.has(f.id)), so = (Array.isArray(so0) ? so0 : []).filter((f) => !G || G.has(f.company_id));
+    thOn = { vat: new Set((th0 && th0.vat) || []), snr: new Set((th0 && th0.snr) || []) };
+    const vf = (vf0 || []).filter((f) => (!G || G.has(f.id)) && thOn.vat.has(f.id)), sf = (sf0 || []).filter((f) => (!G || G.has(f.id)) && thOn.snr.has(f.id)), so = (Array.isArray(so0) ? so0 : []).filter((f) => !G || G.has(f.company_id));
     let lsc = lsc0;
     if (G && lsc0 && lsc0.firms) { const gn = new Set(fgFirms.filter((f) => G.has(f.id)).map((f) => f.name)), db = (lsc0.debts || []).filter((d) => G.has(d.id)), ok = (lsc0.ok || []).filter((n) => gn.has(n)); lsc = { ...lsc0, debts: db, ok, firms: db.length + ok.length }; }
     if (G) {
@@ -9792,7 +9800,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         c.onchange = () => { yeMarkSet(y, key, c.checked); yeDraw(); };
         l.append(c, tx); r.append(l);
         const acts = el('span', 'small'); acts.style.cssText = 'display:flex;gap:12px;align-items:center;flex-wrap:wrap';
-        if (p[2]) { const a = el('a', null, 'перейти → ' + p[2][0]); a.href = p[2][1]; acts.append(a); }
+        // «Порог НДС» / «Порог СНР»: цифры есть только у фирм с подключённым контролёром — без него ссылки на блок нет
+        const thOff = (x.k === 'vat' || x.k === 'snr') && thOn && !yeFirms(x).some((f) => thOn[x.k].has(f.id));
+        if (p[2] && thOff) acts.append(el('span', 'muted', 'контролёр «' + (x.k === 'vat' ? 'Контроль порога НДС' : 'Контроль порога СНР') + '» не подключён'));
+        else if (p[2]) { const a = el('a', null, 'перейти → ' + p[2][0]); a.href = p[2][1]; acts.append(a); }
         if (yeHave(px, y)) acts.append(el('span', 'muted', 'в задачах ✓'));
         else { const tb = el('button', 'linkbtn small', '→ в мои задачи'); tb.type = 'button'; tb.title = 'Поставить этот пункт задачей себе, с подходящими фирмами';
           tb.onclick = async () => { tb.disabled = true; tb.textContent = 'ставлю…'; await tasksLoad(); const { data: dlw } = await sb.rpc('prev_workday', { p_date: y + '-12-31' });

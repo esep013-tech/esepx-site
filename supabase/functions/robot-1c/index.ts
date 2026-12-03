@@ -789,7 +789,15 @@ async function vatCheck(companyId?: string) {
   let q = db.from('companies').select('id,name,onec_url,tax_regime').or('tax_regime.eq.simplified,and(tax_regime.eq.general,vat_payer.eq.false)').is('archived_at', null).not('onec_url', 'is', null);
   if (companyId) q = q.eq('id', companyId);
   const { data: firms } = await q;
-  const list = firms || [];
+  // считаем только там, где контролёр подключён (подарком или куплен) — правило private.robot_on: включён, «Готов к работе», пробный не истёк (решение Жанны 03.12.2026)
+  const { data: rbs } = await db.from('robots').select('id,code').in('code', ['vat_threshold', 'snr_threshold']);
+  const rid: Record<string, string> = {}; (rbs || []).forEach((r: any) => { rid[r.code] = r.id; });
+  const ids = (firms || []).map((f: any) => f.id), on = new Set<string>();
+  if (ids.length) {
+    const { data: crs } = await db.from('company_robots').select('company_id,robot_id,enabled,status,is_trial,trial_until').in('company_id', ids).in('robot_id', Object.values(rid));
+    (crs || []).forEach((c: any) => { if (c.enabled && c.status === 'active' && (!c.is_trial || !c.trial_until || Date.parse(c.trial_until) > Date.now())) on.add(c.company_id + ':' + c.robot_id); });
+  }
+  const list = (firms || []).filter((f: any) => on.has(f.id + ':' + rid[f.tax_regime === 'simplified' ? 'snr_threshold' : 'vat_threshold']));
   for (let i = 0; i < list.length; i += 3) {
     await Promise.all(list.slice(i, i + 3).map(async (f: any) => {
       const snr = f.tax_regime === 'simplified';   // результат — в поля своего контролёра, не смешивать

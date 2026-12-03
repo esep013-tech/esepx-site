@@ -427,6 +427,16 @@ body .numInputWrapper span.arrowUp:after{border-bottom-color:var(--fg)}.numInput
 .tag.wait{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)}
 .tag.ok{color:var(--green);border-color:color-mix(in srgb,var(--green) 50%,transparent)}
 .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 8px;margin-left:6px}
+/* «Закрытие года» на «Главной»: свёрнут в одну строку — заголовок, «выполнено N из M», полоска */
+#home-ye>summary{flex-wrap:wrap;align-items:center;row-gap:6px}#home-ye .ye-s{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}#home-ye .ye-bar{flex:1 1 160px;min-width:120px;margin:0;color:var(--green)}
+/* памятки (СНР) — свёрнуты: «Памятка СНР ▸», раскрыта — «▾» */
+.memo-fold>summary{font-weight:700;color:var(--accent-text);gap:6px}.memo-fold>summary::after{content:'▸';margin-left:0;transform:none;color:inherit}.memo-fold[open]>summary::after{content:'▾';transform:none}
+/* новогодний сезон (theme.js ставит html[data-season=newyear]; «Стандартный вид» его снимает): шапка Деда Мороза на углу и ветка ели по верхнему краю, без анимации */
+html[data-season="newyear"] #home-ye{position:relative;overflow:visible;padding-top:22px}
+html[data-season="newyear"] #home-ye::before{content:'';position:absolute;left:-14px;top:-22px;width:58px;height:50px;transform:rotate(-18deg);pointer-events:none;background:no-repeat center/contain url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 56'%3E%3Cpath d='M8 44 C14 20 30 6 46 8 C54 9 58 16 57 24 C52 18 46 17 42 22 C36 30 34 38 34 44 Z' fill='%23d62f3a'/%3E%3Cpath d='M46 8 C54 9 58 16 57 24 C55 21 52 19 49 19' fill='%23b51f2b'/%3E%3Crect x='4' y='40' width='36' height='11' rx='5.5' fill='%23fff' stroke='%23e6e6e6'/%3E%3Ccircle cx='57' cy='27' r='6' fill='%23fff' stroke='%23e6e6e6'/%3E%3C/svg%3E")}
+html[data-season="newyear"] #home-ye::after{content:'';position:absolute;left:44px;right:12px;top:4px;height:14px;pointer-events:none;opacity:.9;background:repeat-x left center/40px 14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 14'%3E%3Cpath d='M0 7 H40' stroke='%235b8a3c' stroke-width='1.6'/%3E%3Cpath d='M4 7 l3-5 M10 7 l3 5 M16 7 l3-5 M22 7 l3 5 M28 7 l3-5 M34 7 l3 5' stroke='%232f7a3a' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='10' r='2.2' fill='%23d62f3a'/%3E%3C/svg%3E")}
+/* «в подарок к роботам 1С» — контролёры порога НДС и СНР, подключённые подарком (company_robots.gift) */
+.tag.gift{display:inline-flex;align-items:center;gap:5px;color:var(--accent-text);border-color:color-mix(in srgb,var(--accent-text) 45%,transparent);background:color-mix(in srgb,var(--accent-text) 10%,transparent)}.tag.gift svg{flex:none}
 
 /* лента */
 .feed{display:grid;gap:10px}
@@ -927,6 +937,12 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <!-- выбрана группа фирм — список её фирм, нажатие открывает фирму (решение Жанны 01.12.2026) -->
     <div id="home-firms" class="home-firms" hidden></div>
     <div id="home-info" class="home-okw" hidden></div>
+    <!-- «Закрытие года» (01.12–31.12): сразу под информационной панелью, выше «Требует решения» (решение Жанны 03.12.2026);
+         свёрнут в одну строку «🎄 Закрытие <год> года — выполнено N из M» с полоской; в новогодний сезон — шапка и ветка ели (CSS по html[data-season=newyear]) -->
+    <details class="card fold ye-card" id="home-ye" hidden>
+      <summary><span class="ye-s"><b id="home-ye-h">🎄 Закрытие года</b><span class="small muted" id="home-ye-sum"></span></span><span class="vat-bar ye-bar"><i id="home-ye-bar"></i></span></summary>
+      <div id="home-ye-b" class="stack" style="gap:8px;margin-top:12px"></div>
+    </details>
     <h2 id="home-todo-h" class="home-sec" hidden>Что нужно сделать</h2>
     <div id="home-need" class="card stack" hidden style="gap:0"></div>
     <div id="home-kpi" class="home-kpi" hidden></div>
@@ -1867,6 +1883,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     ['noemp', 'Без работников', (f) => f.has_employees === false],
     ['susp', 'Приостановленные', fgSuspended],
   ];
+  // правило готовой группы по ключу (ТОО, ИП, НДС, работники) — одно для групп фирм и для отбора фирм по шаблону задачи
+  const fgTest = (k) => { const a = FG_AUTO.find((x) => x[0] === k); return a ? a[2] : () => true; };
   const fgCustom = () => (Array.isArray(prefGet('fgroups', [])) ? prefGet('fgroups', []) : []).filter((g) => g && g.id && g.name && Array.isArray(g.ids));
   // группы для данного списка фирм: только непустые; готовая группа «все фирмы целиком» не показывается
   function fgList(firms) {
@@ -2517,44 +2535,116 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
 
   // ---------- порог НДС (общеустановленный режим, не плательщик НДС): оборот с 1 января по 6010 ----------
-  let vatLimit = 43250000;
+  // налоговые пределы года — обновлять раз в год (МРП — закон о бюджете; доли МРП — Налоговый кодекс). Порог НДС с сервера (vat_threshold), если есть, важнее.
+  // 2026: МРП 4 325 ₸; порог НДС — 10 000 МРП (только ОУР без НДС); порог СНР на основе упрощённой декларации — 600 000 МРП дохода за календарный год
+  const TAX_YEAR = { year: 2026, mrp: 4325, vatMrp: 10000, snrMrp: 600000 };
+  let vatLimit = TAX_YEAR.mrp * TAX_YEAR.vatMrp;
+  const snrLimit = TAX_YEAR.mrp * TAX_YEAR.snrMrp;
+  let thOn = null;   // фирмы пользователя с подключённым контролёром порога { vat: Set, snr: Set } (threshold_on_mine; правило robot_on)
+  // переход на ОУР при утрате права на СНР — строго по ст. 716 НК РК (решение Жанны 03.12.2026: без толкований и «с первого числа месяца»); меняется только здесь
+  const SNR_SWITCH = 'с даты возникновения таких условий, уведомление о применяемом режиме — в течение 5 рабочих дней (п. 11 ст. 716 НК РК)';
+  // памятка «Если СНР применять нельзя» (фирма и блок «Порог СНР» на «Главной») — пересказ ст. 716 НК РК со ссылками на пункты
+  const SNR_MEMO_INTRO = 'Если возникли условия, при которых СНР на основе упрощённой декларации применять нельзя (доход выше предельного — в ' + TAX_YEAR.year + ' году ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП (' + (TAX_YEAR.mrp * TAX_YEAR.snrMrp).toLocaleString('ru-RU') + ' ₸) за календарный год, запрещённый вид деятельности по ПП РК № 970 и др.):';
+  const SNR_MEMO = [
+    'в течение 5 рабочих дней со дня возникновения таких условий представьте уведомление о применяемом режиме налогообложения (п. 11 ст. 716 НК РК);',
+    'датой начала ОУР будет дата, в которой возникли такие условия (п. 11 ст. 716 НК РК);',
+    'если сделка принесёт доход сверх предельного, уведомление подаётся до получения дохода по этой сделке (п. 11 ст. 716 НК РК). Крупные договоры отслеживайте сами — кабинет видит доход только по учёту в 1С;',
+    'если уведомление не подано, налоговый орган по итогам камерального контроля направляет уведомление о расхождениях (ст. 82 и 137 НК РК) и при непредставлении уведомления переводит на ОУР. Датой начала ОУР является дата, в которой возникло несоответствие, датой прекращения СНР — предшествующая ей дата (п. 12 ст. 716 НК РК);',
+    'вернуться на СНР можно не ранее чем через один календарный год применения ОУР и при доходе за последний календарный год не выше предельного (п. 7 ст. 716 НК РК).',
+  ];
+  // прочие условия, при которых СНР на основе упрощённой декларации не применяется (ст. 718 и 723 НК РК) — к памятке СНР
+  const SNR_OTHER = [
+    'доход за календарный год больше ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП;',
+    'доля участия юридических лиц в фирме больше 25 %;',
+    'учредитель или участник фирмы участвует в других юридических лицах, применяющих СНР;',
+    'некоммерческие организации;',
+    'участники специальных экономических зон и участники «Астана Хаб»;',
+    'деятельность по договору о совместной деятельности;',
+    'виды деятельности из перечня, утверждённого ПП РК № 970 (запрещённые ОКЭД).',
+  ];
+  // памятка СНР целиком: что делать при превышении + прочие условия неприменения
+  // свёрнута по умолчанию: «Памятка СНР ▸» раскрывается по нажатию (решение Жанны 03.12.2026)
+  const snrMemoEl = () => { const w = document.createElement('details'); w.className = 'fold memo-fold'; w.style.marginTop = '10px'; w.append(el('summary', 'small', 'Памятка СНР'));
+    const d = el('div', 'stack small'); d.style.cssText = 'gap:4px;margin-top:6px'; w.append(d);
+    const ol = el('ul'); ol.style.margin = '0'; SNR_MEMO.forEach((x) => ol.append(el('li', null, x)));
+    const ul = el('ul'); ul.style.margin = '0'; SNR_OTHER.forEach((x) => ul.append(el('li', null, x)));
+    d.append(el('b', null, 'Если СНР применять нельзя (ст. 716 НК РК)'), el('div', null, SNR_MEMO_INTRO), ol, el('div', null, SNR_OKED_UNUSED), el('b', null, 'СНР на основе упрощённой декларации также не применяется (ст. 718 и 723 НК РК)'), ul, el('div', 'muted', 'Это памятка, а не налоговая консультация.')); return w; };
+  // проверка ОКЭД фирмы на СНР по перечню ПП РК № 970 (SQL private.snr_oked_check): строки для плашки и блока «Порог СНР»
+  // любой код фирмы (основной или дополнительный) в перечне — СНР применять нельзя (решение Жанны 03.12.2026)
+  const snrOkedHit = (h) => 'ОКЭД ' + h.code + ' (вид деятельности № ' + h.group_no + ' перечня, ПП РК № 970' + (h.note ? '; ' + h.note : '') + ') — СНР на основе упрощённой декларации применять нельзя.';
+  const SNR_OKED_UNUSED = 'Если код не используется — исключите его из регистрационных данных.';
+  // откуда ОКЭД: реестры отдают только основной ОКЭД ТОО, у ИП — ничего; дополнительные — только вручную в «Реквизитах»
+  const SNR_OKED_SRC = 'Проверяются ОКЭД из «Реквизитов». Дополнительные ОКЭД внесите вручную — из реестра приходит только основной (у ТОО).';
+  function snrOkedEl(chk, firmId) {
+    const d = el('div', 'small'); if (!chk) return d;
+    const hits = chk.hits || [];
+    const src = () => el('div', 'muted', SNR_OKED_SRC);
+    if (chk.state === 'empty') { d.append('ОКЭД: не заполнены — заполните ОКЭД в '); const a = el('a', null, '«Реквизитах»'); a.href = '#req'; d.append(a, ', иначе проверить вид деятельности для СНР нельзя (у ИП ОКЭД из реестра не приходит).', src()); return d; }
+    if (chk.state === 'ok') { d.append('ОКЭД: 🟢 запрещённых для СНР видов деятельности нет (ПП РК № 970).', src()); return d; }
+    hits.forEach((h) => { const r = el('div', null, '🔴 Запрещённый вид деятельности: ' + snrOkedHit(h)); r.style.color = 'var(--bad)'; d.append(r); });
+    if (hits.length) d.append(el('div', null, 'Переход на общеустановленный режим ' + SNR_SWITCH + '.'), el('div', 'muted', SNR_OKED_UNUSED));
+    d.append(src());
+    return d;
+  }
+  // статус порога одной строкой — одинаково для НДС и СНР
+  const LV_TXT = { ok: '🟢 в норме', warn: '🟠 близко к порогу', bad: '🔴 превышен' };
   const VAT_WARN = 0.8; // «приближается» — от 80% порога
   const mln = (v) => (Math.round(Number(v) / 10000) / 100).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' млн ₸';
   // коротко: до миллиона — в тысячах («480 тыс. ₸»), от миллиона — в миллионах (02.12.2026)
   const sumShort = (v) => { const n = Math.abs(Number(v) || 0); return n >= 1e6 ? mln(v) : n >= 1000 ? Math.round(Number(v) / 1000).toLocaleString('ru-RU') + ' тыс. ₸' : tenge(v); };
   const vatApplies = (f) => f && f.tax_regime === 'general' && f.vat_payer === false;
   const vatLevel = (t) => t >= vatLimit ? 'bad' : t >= vatLimit * VAT_WARN ? 'warn' : 'ok';
+  const snrLevel = (t) => t >= snrLimit ? 'bad' : t >= snrLimit * VAT_WARN ? 'warn' : 'ok';
   async function loadVatLimit() { const { data } = await sb.rpc('vat_threshold'); if (Number(data) > 0) vatLimit = Number(data); }
   function vatNote(f) {
     const box = $('firm-vat'); box.replaceChildren(); box.className = 'vat-note';
     // общеустановленный режим, но НДС не указан — подсказываем, почему порог не считается
     if (f && f.tax_regime === 'general' && f.vat_payer == null) { box.hidden = false; box.classList.add('warn'); box.append(el('div', null, 'Порог НДС не считается: в профиле фирмы не указано, плательщик ли она НДС. Владелец фирмы может указать это в «Профиль и люди».')); return; }
-    if (!vatApplies(f)) { box.hidden = true; return; }
+    // СНР на основе упрощённой декларации — свой контролёр «Контроль порога СНР» и свои поля snr_income* (решение Жанны 03.12.2026)
+    const snr = !!f && f.tax_regime === 'simplified', P = snr ? 'snr_income' : 'vat_turnover';
+    if (!vatApplies(f) && !snr) { box.hidden = true; return; }
+    // порог считается только при подключённом контролёре (подарком или куплен; правило robot_on) — решение Жанны 03.12.2026
+    if (f._thOn === undefined) { box.hidden = true; sb.rpc('firm_threshold_on', { p_company: f.id }).then(({ data }) => { f._thOn = data || { vat: false, snr: false }; if (currentFirm === f) vatNote(f); }); return; }
+    if (!(snr ? f._thOn.snr : f._thOn.vat)) { box.hidden = false; const a = el('a', null, 'роботы фирмы'); a.href = '#f-' + f.id + '/team/robots';
+      box.append(el('div', 'small muted', null)); box.lastChild.append((snr ? 'Порог СНР' : 'Порог НДС') + ': контролёр «' + (snr ? 'Контроль порога СНР' : 'Контроль порога НДС') + '» не подключён — ', a, '.'); return; }
     // ↻ — пересчитать сейчас (рядом с цифрой)
     const re = () => {
       const b = el('button', 'vat-re'); b.append(el('span', 'vat-re-i', '↻'), ' Обновить'); b.type = 'button'; b.title = 'Пересчитать оборот сейчас'; b.setAttribute('aria-label', 'Пересчитать оборот сейчас');
       b.onclick = async () => { b.disabled = true; b.classList.add('spin'); await sb.rpc('vat_check_now', { p_company: f.id });
         const t0 = Date.now(); const poll = async () => {
-          const { data } = await sb.from('companies').select('vat_turnover,vat_turnover_at,vat_turnover_err,vat_turnover_year').eq('id', f.id).maybeSingle();
-          if (data && data.vat_turnover_at !== f.vat_turnover_at) { if (currentFirm && currentFirm.id === f.id) { Object.assign(currentFirm, data); vatNote(currentFirm); } return; }
+          const { data } = await sb.from('companies').select(P + ',' + P + '_at,' + P + '_err,' + P + '_year').eq('id', f.id).maybeSingle();
+          if (data && data[P + '_at'] !== f[P + '_at']) { if (currentFirm && currentFirm.id === f.id) { Object.assign(currentFirm, data); vatNote(currentFirm); } return; }
           if (Date.now() - t0 < 60000) setTimeout(poll, 3000); else { b.disabled = false; b.classList.remove('spin'); }
         }; setTimeout(poll, 3000); };
       return b;
     };
     box.hidden = false;
     const year = new Date().getFullYear();
-    if (f.vat_turnover == null || f.vat_turnover_year !== year) {
-      const d = el('div', null, f.onec_url ? 'Порог НДС: оборот с 1 января ещё не посчитан' + (f.vat_turnover_err ? ' — ' + f.vat_turnover_err : '') + '. ' : 'Порог НДС: чтобы считать оборот, укажите в профиле фирмы облачную 1С.');
+    if (f[P] == null || f[P + '_year'] !== year) {
+      const d = el('div', null, f.onec_url ? (snr ? 'Порог СНР: доход' : 'Порог НДС: оборот') + ' с 1 января ещё не посчитан' + (f[P + '_err'] ? ' — ' + f[P + '_err'] : '') + '. ' : (snr ? 'Порог СНР' : 'Порог НДС') + ': чтобы считать оборот, укажите в профиле фирмы облачную 1С.');
       box.append(d); if (f.onec_url) box.append(re());
+    } else if (snr) {
+      // СНР: доход с 1 января (все доходы 6000-х счетов) к порогу 600 000 МРП; превышение — переход на ОУР (SNR_SWITCH)
+      const t = Number(f.snr_income), lv = snrLevel(t), left = snrLimit - t;
+      box.classList.add(lv === 'ok' ? 'ok' : lv);
+      box.append(el('div', null, 'Порог СНР: ' + LV_TXT[lv] + '. ' + (lv === 'bad' ? 'Превышен на ' + tenge(-left) + ' — переход на общеустановленный режим ' + SNR_SWITCH + '. ' : 'До порога СНР на основе упрощённой декларации осталось ' + tenge(left) + ' ')));
+      if (f.onec_url) box.append(re());
+      box.append(el('div', 'small muted', 'Порог СНР: ' + tenge(t) + ' из ' + tenge(snrLimit) + ' (' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП) · доход с 1 января ' + year + ': все доходы 6000-х счетов (возвраты и скидки 6020, 6030 — минус) · отчёт получен ' + fmt(f.snr_income_at) + ' · обновляется каждый день утром' + (f.snr_income_err ? ' · последняя проверка не удалась: ' + f.snr_income_err : '')));
+      const bar = el('div', 'vat-bar'); const i = el('i'); i.style.width = Math.min(100, t / snrLimit * 100).toFixed(1) + '%'; bar.append(i); box.append(bar);
+      if (lv !== 'ok') box.append(snrMemoEl());
     } else {
       const t = Number(f.vat_turnover), lv = vatLevel(t), left = vatLimit - t;
       box.classList.add(lv === 'ok' ? 'ok' : lv);
-      const main = el('div', null, lv === 'bad' ? '🔴 Порог НДС превышен на ' + tenge(-left) + ' — встать на регистрационный учёт по НДС не позднее 5 рабочих дней со дня превышения. '
-        : (lv === 'warn' ? '🟠 Приближается порог НДС. ' : '') + 'До постановки на регистрационный учёт по НДС осталось ' + tenge(left) + ' ');
+      const main = el('div', null, 'Порог НДС: ' + LV_TXT[lv] + '. ' + (lv === 'bad' ? 'Превышен на ' + tenge(-left) + ' — встать на регистрационный учёт по НДС не позднее 5 рабочих дней со дня превышения. '
+        : 'До постановки на регистрационный учёт по НДС осталось ' + tenge(left) + ' '));
       box.append(main); if (f.onec_url) box.append(re());
       box.append(el('div', 'small muted', 'Отчёт получен ' + fmt(f.vat_turnover_at) + ' · оборот с 1 января ' + year + ' по счёту 6010 (за вычетом возвратов 6020): ' + tenge(t) + ' из ' + tenge(vatLimit) + ' (10 000 МРП) · обновляется каждый день утром' + (f.vat_turnover_err ? ' · последняя проверка не удалась: ' + f.vat_turnover_err : '')));
       const bar = el('div', 'vat-bar'); const i = el('i'); i.style.width = Math.min(100, t / vatLimit * 100).toFixed(1) + '%'; bar.append(i); box.append(bar);
     }
+    // СНР: отдельным пунктом — ОКЭД по перечню ПП РК № 970 (без 1С, по «Реквизитам»; считается при каждом открытии)
+    if (snr) { const ph = el('div'); box.append(ph);
+      sb.rpc('firm_snr_oked', { p_company: f.id }).then(({ data }) => { if (!data || !ph.isConnected) return; ph.replaceWith(snrOkedEl(data, f.id));
+        if (data.state === 'banned') { box.classList.remove('ok', 'warn'); box.classList.add('bad'); } }); }
   }
 
   // ---------- что осталось сделать: короткая сводка по каждому роботу во всех фирмах ----------
@@ -2602,7 +2692,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const crit = homeEv ? homeEv.crit.filter((e) => !G || G.has(e.company_id)) : [];
     const inv = homeTodo.find((t) => t.task === 'invoices'), invN = inv ? Number(inv.open) || 0 : 0;
     homeAu = auT; homeCrit = crit;
-    const D = homeD || { list: [], taxw: [], gaps: [], sugs: [], vf: [], lsc: null, year: new Date().getFullYear() };
+    const D = homeD || { list: [], taxw: [], gaps: [], sugs: [], vf: [], sf: [], so: [], lsc: null, year: new Date().getFullYear() };
     const open = (k) => () => { location.hash = '#home/' + encodeURIComponent(k); };
     const T = [];   // блоки: k — ключ, ok — всё в порядке (уходит строкой ниже)
     const add = (k, cls, label, n, sub, go, ok) => T.push({ k, cls, label, n, sub, go: go || open(k), ok: !!ok });
@@ -2625,7 +2715,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // порог НДС: сколько фирм близко к порогу; ниже — самая близкая
     { const all = D.vf.filter((f) => f.vat_turnover != null && f.vat_turnover_year === D.year);
       if (all.length) { const hot = all.filter((f) => vatLevel(Number(f.vat_turnover)) !== 'ok'), bad = hot.some((f) => vatLevel(Number(f.vat_turnover)) === 'bad'), top = all.slice().sort((a, b) => b.vat_turnover - a.vat_turnover)[0], left = vatLimit - Number(top.vat_turnover);
-        add('vat', bad ? 'bad' : hot.length ? 'warn' : 'ok', 'Порог НДС', hot.length || '✓', top.name + ': ' + (left < 0 ? 'превышен на ' + tenge(-left) : 'осталось ' + tenge(left)), null, !hot.length); } }
+        add('vat', bad ? 'bad' : hot.length ? 'warn' : 'ok', 'Порог НДС', hot.length || '✓', top.name + ': ' + (left < 0 ? 'превышен на ' + tenge(-left) : 'осталось ' + tenge(left)), null, !hot.length); }
+    }
+    // порог СНР — отдельный блок (контролёр «Контроль порога СНР»): фирмы на СНР на основе упрощённой декларации
+    // + ОКЭД по перечню ПП РК № 970: любой код в перечне — как «превышен», ОКЭД не заполнены — «внимание»
+    { const all = (D.sf || []).filter((f) => f.snr_income != null && f.snr_income_year === D.year), so = D.so || [];
+      const okBad = so.filter((x) => x.state === 'banned'), okWarn = so.filter((x) => x.state === 'empty');
+      if (all.length || so.length) { const hot = all.filter((f) => snrLevel(Number(f.snr_income)) !== 'ok'), bad = hot.some((f) => snrLevel(Number(f.snr_income)) === 'bad') || okBad.length, top = all.slice().sort((a, b) => b.snr_income - a.snr_income)[0], left = top ? snrLimit - Number(top.snr_income) : 0;
+        const n = new Set([...hot.map((f) => f.id), ...okBad.map((x) => x.company_id), ...okWarn.map((x) => x.company_id)]).size;
+        add('snr', bad ? 'bad' : n ? 'warn' : 'ok', 'Порог СНР', n || '✓', okBad.length ? 'запрещённый ОКЭД: ' + okBad.length + ' ' + plural(okBad.length, 'фирма', 'фирмы', 'фирм') : top ? top.name + ': ' + (left < 0 ? 'превышен на ' + tenge(-left) : 'осталось ' + tenge(left)) : 'доход ещё не посчитан', null, !n); } }
     if (D.gaps.length) add('gaps', 'warn', 'Профиль фирм не заполнен', D.gaps.length, 'без этого список отчётов неполный');
     if (D.sugs.length) add('tsug', '', 'Новые формы отчётов', D.sugs.length, 'найдены в КН, нет в профиле');
     // по отчётам роботов: счета, расчёты, доверенности, уведомления КГД, диагностика, Kaspi
@@ -2642,7 +2740,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       dragOrder(b, 'kpi', t.k, (from, to) => { const keys = T.map((x) => x.k), i = keys.indexOf(from), j = keys.indexOf(to); if (i < 0 || j < 0) return; keys.splice(j, 0, keys.splice(i, 1)[0]); prefSet('homeOrder', keys); homeDraw(); });
       return b; };
     // три блока: «Информация» — порог НДС, сделано, работа роботов; «Что нужно сделать» — замечания и мои задачи; «Готово» — без замечаний
-    const INFO = new Set(['vat', 'done', 'work']), isInfo = (t) => INFO.has(t.k), isTodo = (t) => !isInfo(t) && (!t.ok || t.k === 'tasks');
+    const INFO = new Set(['vat', 'snr', 'done', 'work']), isInfo = (t) => INFO.has(t.k), isTodo = (t) => !isInfo(t) && (!t.ok || t.k === 'tasks');
     const sec = (box, title, list) => { box.replaceChildren(); if (list.length) { const g = el('div', 'home-kpi'); g.append(...list.map(tile)); box.append(el('h2', 'home-sec', title), g); } box.hidden = !fgFirms.length || !list.length; };
     { const hf = $('home-firms'), cur = fgCur(); hf.replaceChildren();
       if (cur && cur.ids && cur.ids.size) { const list = fgFirms.filter((f) => cur.ids.has(f.id)).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
@@ -2675,21 +2773,22 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (nb.children.length) nb.prepend(el('h3', null, 'Требует решения'));
     nb.hidden = !nb.children.length;
     $('home-todo-h').hidden = nb.hidden && kb.hidden;
+    yeDraw();
   }
   // ---------- страница блока главной (#home/<блок>): на ней только этот блок, с фирмами; «← Главная» — назад ----------
-  const HD_TITLE = { rep: 'Налоговые отчёты к сдаче', crit: 'Отчёты роботов — не разобрано', work: 'Работа роботов', done: 'Сделано', tax: 'Налоговая отчётность', stat: 'Статистика', ls: 'Налоговая задолженность (лицевые счета)', vat: 'Порог НДС', gaps: 'Профиль фирм не заполнен', tsug: 'Новые формы отчётов',
+  const HD_TITLE = { snr: 'Порог СНР', rep: 'Налоговые отчёты к сдаче', crit: 'Отчёты роботов — не разобрано', work: 'Работа роботов', done: 'Сделано', tax: 'Налоговая отчётность', stat: 'Статистика', ls: 'Налоговая задолженность (лицевые счета)', vat: 'Порог НДС', gaps: 'Профиль фирм не заполнен', tsug: 'Новые формы отчётов',
     't:invoices': 'Выданные счета на оплату', 't:debts': 'Расчёты с контрагентами', 't:poa': 'Доверенности', 't:kn_check': 'Уведомления и сообщения от КГД', 't:diag': 'Диагностика поступлений и реализаций', 't:kaspi': 'Продажи Kaspi → 1С' };
   function homeView() {
     if (!$('hd-head')) return;
     const k = fmPart === 'home' ? homeKey : '', hide = (id, on) => { const e = typeof id === 'string' ? $(id) : id; if (e) e.classList.toggle('hd-hide', !!on); };
-    ['home-firms', 'home-info', 'home-todo-h', 'home-kpi', 'home-ok', 'home-need', 'home-hint'].forEach((id) => hide(id, !!k)); hide(document.querySelector('#v-firms .home-robo'), !!k);
+    ['home-firms', 'home-info', 'home-todo-h', 'home-kpi', 'home-ye', 'home-ok', 'home-need', 'home-hint'].forEach((id) => hide(id, !!k)); hide(document.querySelector('#v-firms .home-robo'), !!k);
     $('hd-head').hidden = !k; $('hd-title').textContent = HD_TITLE[k] || 'Блок';
     const task = k.indexOf('t:') === 0 ? k.slice(2) : k === 'ls' ? 'ls_balances' : '';
     const inTodo = !!task || k === 'tax' || k === 'rep' || k === 'gaps' || k === 'tsug';
-    hide('todo', !inTodo); hide('vat-box', !(k === 'vat' || k === 'ls')); hide('work-fold', k !== 'work'); hide('done-card', k !== 'done');
+    hide('todo', !inTodo); hide('vat-box', !(k === 'vat' || k === 'snr' || k === 'ls')); hide('work-fold', k !== 'work'); hide('done-card', k !== 'done');
     if (k === 'work') $('work-fold').open = true;
     // порог НДС / лицевые счета: из общего блока показываем только свою часть
-    [...$('vat-box').children].forEach((c) => hide(c, (k === 'vat' || k === 'ls') && c.dataset.k !== k));
+    [...$('vat-box').children].forEach((c) => hide(c, (k === 'vat' || k === 'snr' || k === 'ls') && c.dataset.k !== k));
     // строка сводки: только нужная, сразу раскрытая по фирмам
     const tb = $('todo'); let found = false;
     tb.querySelectorAll('.hd-hide').forEach((x) => x.classList.remove('hd-hide')); if (!inTodo) hide('todo', true);
@@ -2757,7 +2856,20 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       all.forEach((f) => { const tr = el('tr'), a = el('a', null, f.name), td = el('td'); a.href = '#f-' + f.id; td.append(a); const has = f.vat_turnover != null && f.vat_turnover_year === homeD.year, v = Number(f.vat_turnover), lv = has ? vatLevel(v) : '';
         tr.append(td, el('td', null, has ? tenge(v) : '—'), el('td', null, has ? (vatLimit - v < 0 ? 'превышен на ' + tenge(v - vatLimit) : tenge(vatLimit - v)) : '—'), el('td', null, !has ? 'ещё не проверено' : lv === 'bad' ? '🔴 превышен' : lv === 'warn' ? '🟠 близко к порогу' : '🟢 в норме'), el('td', null, has ? fmt(f.vat_turnover_at) : '—')); t.append(tr); });
       const sc = el('div', 'scroll'); sc.append(t); hb.append(el('div', 'small muted', 'Порог ' + tenge(vatLimit) + ' (10 000 МРП) · оборот с 1 января по счёту 6010 за вычетом возвратов · фирмы на общеустановленном режиме без НДС'), sc);
-      if (!all.length) hb.replaceChildren(el('div', 'small muted', 'Фирм, для которых считается порог НДС, в этом отборе нет.'));
+      if (!all.length) hb.replaceChildren(el('div', 'small muted', 'Фирм на общеустановленном режиме без НДС, для которых считается порог НДС, в этом отборе нет.'));
+    } else if (k === 'snr' && homeD) {
+      // СНР на основе упрощённой декларации: свой контролёр, свой порог — 600 000 МРП дохода за год (поля snr_income*)
+      const sf = (homeD.sf || []).slice().sort((a, b) => (Number(b.snr_income) || 0) - (Number(a.snr_income) || 0));
+      const okBy = new Map((homeD.so || []).map((x) => [x.company_id, x])), OK_TXT = { banned: '🔴 запрещённый вид деятельности', empty: 'не заполнены', ok: '🟢 в норме' };
+      const t2 = el('table'), h2 = el('tr'); ['Фирма', 'Доход с 1 января', 'Осталось до порога', 'Состояние', 'ОКЭД (ПП РК № 970)', 'Проверено'].forEach((x) => h2.append(el('th', null, x))); t2.append(h2);
+      sf.forEach((f) => { const tr = el('tr'), a = el('a', null, f.name), td = el('td'); a.href = '#f-' + f.id; td.append(a); const has = f.snr_income != null && f.snr_income_year === homeD.year, v = Number(f.snr_income), lv = has ? snrLevel(v) : '', ok = okBy.get(f.id);
+        tr.append(td, el('td', null, has ? tenge(v) : '—'), el('td', null, has ? (snrLimit - v < 0 ? 'превышен на ' + tenge(v - snrLimit) : tenge(snrLimit - v)) : '—'), el('td', null, has ? LV_TXT[lv] : 'ещё не проверено'), el('td', null, ok ? OK_TXT[ok.state] || '' : '—'), el('td', null, has ? fmt(f.snr_income_at) : '—')); t2.append(tr); });
+      const sc2 = el('div', 'scroll'); sc2.append(t2);
+      hb.append(el('div', 'small muted', 'Порог СНР ' + tenge(snrLimit) + ' (' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП, МРП ' + TAX_YEAR.year + ' — ' + tenge(TAX_YEAR.mrp) + ') · доход с 1 января: все доходы 6000-х счетов (возвраты и скидки 6020, 6030 — минус) · считает робот «Контроль порога СНР» каждое утро · фирмы на СНР на основе упрощённой декларации'), sc2);
+      // ОКЭД по фирмам: код в перечне ПП РК № 970 или ОКЭД не заполнены
+      (homeD.so || []).filter((x) => x.state !== 'ok').forEach((x) => { const d = el('div', 'hd-f'), a = el('a', null, x.name); a.href = '#f-' + x.company_id; d.append(a, snrOkedEl(x, x.company_id)); hb.append(d); });
+      hb.append(snrMemoEl());
+      if (!sf.length) hb.replaceChildren(el('div', 'small muted', 'Фирм на СНР на основе упрощённой декларации в этом отборе нет.'));
     } else if (inTodo && !found && k !== 'rep' && !(k === 'ls' && $('vat-box').querySelector('[data-k="ls"]'))) hb.append(el('div', 'small muted', k === 'tax' ? 'Срок сдачи налоговой отчётности сейчас не идёт — просроченного нет. Таблица по фирмам появится, когда откроется срок сдачи.' : 'По фирмам этого отбора замечаний нет.'));
     else if (k === 'ls' && !$('vat-box').querySelector('[data-k="ls"]')) hb.append(el('div', 'small muted', 'Лицевые счета по фирмам этого отбора ещё не проверялись.'));
     hb.hidden = !k || !hb.children.length;
@@ -2768,14 +2880,21 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   try { const v = JSON.parse(sessionStorage.getItem('esep-ls-pay') || 'null'); if (v) { lsPay = v.p || {}; lsPayAt = v.at; } } catch (e) { /* без памяти */ }
   async function renderTodo0() {
     const box = $('todo'); if (!box) return;
-    const [{ data, error }, { data: vf0 }, { data: tw }, { data: gp }, { data: sgs }, { data: lsc0 }] = await Promise.all([sb.rpc('my_todo'),
-      sb.from('companies').select('id,name,tax_regime,vat_payer,vat_turnover,vat_turnover_at,vat_turnover_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'general').eq('vat_payer', false).is('archived_at', null), sb.rpc('my_tax_window'), sb.rpc('my_profile_gaps'), sb.rpc('my_tax_suggestions'), sb.rpc('my_ls_control')]);
+    const [{ data, error }, { data: vf0 }, { data: tw }, { data: gp }, { data: sgs }, { data: lsc0 }, { data: sf0 }, { data: so0 }, { data: th0 }] = await Promise.all([sb.rpc('my_todo'),
+      sb.from('companies').select('id,name,tax_regime,vat_payer,vat_turnover,vat_turnover_at,vat_turnover_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'general').eq('vat_payer', false).is('archived_at', null), sb.rpc('my_tax_window'), sb.rpc('my_profile_gaps'), sb.rpc('my_tax_suggestions'), sb.rpc('my_ls_control'),
+      // СНР на основе упрощённой декларации: доход за год — поля контролёра «Контроль порога СНР» (snr_income*)
+      sb.from('companies').select('id,name,tax_regime,snr_income,snr_income_at,snr_income_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'simplified').is('archived_at', null),
+      // СНР: проверка ОКЭД по перечню ПП РК № 970 (без 1С)
+      sb.rpc('snr_oked_mine'),
+      // какие фирмы под контролем порога: только с подключённым контролёром (подарком или куплен)
+      sb.rpc('threshold_on_mine')]);
     let list = (error ? [] : data || []);
     let taxw = tw || [], gaps = gp || [], sugs = sgs || [];
     // выбрана группа фирм — сводка считается только по ней
     const G = fgIds(), grp = fgCur();
     // отбор по группам действует на все блоки главной, в том числе на порог НДС и лицевые счета (решение Жанны 25.11.2026)
-    const vf = (vf0 || []).filter((f) => !G || G.has(f.id));
+    thOn = { vat: new Set((th0 && th0.vat) || []), snr: new Set((th0 && th0.snr) || []) };
+    const vf = (vf0 || []).filter((f) => (!G || G.has(f.id)) && thOn.vat.has(f.id)), sf = (sf0 || []).filter((f) => (!G || G.has(f.id)) && thOn.snr.has(f.id)), so = (Array.isArray(so0) ? so0 : []).filter((f) => !G || G.has(f.company_id));
     let lsc = lsc0;
     if (G && lsc0 && lsc0.firms) { const gn = new Set(fgFirms.filter((f) => G.has(f.id)).map((f) => f.name)), db = (lsc0.debts || []).filter((d) => G.has(d.id)), ok = (lsc0.ok || []).filter((n) => gn.has(n)); lsc = { ...lsc0, debts: db, ok, firms: db.length + ok.length }; }
     if (G) {
@@ -2882,7 +3001,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     vbox.hidden = !vbox.children.length && !vat.length;
     const open = new Set([...box.querySelectorAll('.todo-r[data-open]')].map((x) => x.dataset.k));
     box.hidden = !list.length && !taxw.length && !gaps.length && !sugs.length && !G; homeTodo = error ? [] : data || [];
-    homeD = { list, taxw, gaps, sugs, vf, lsc, year };
+    homeD = { list, taxw, gaps, sugs, vf, sf, so, lsc, year };
     box.replaceChildren(el('h3', null, 'Что осталось сделать' + (grp ? ' · ' + grp.name : '')));
     if (!list.length && !taxw.length && !gaps.length && !sugs.length) box.append(el('div', 'small muted', G ? 'По фирмам этой группы замечаний нет.' : 'Замечаний нет.'));
     const vatRow = vbox.querySelector('.ctl-row[data-k="vat"]'); let vatAfter = vatRow;
@@ -2892,6 +3011,29 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       a.append(el('span', null, 'Оборот с 1 января ' + mln(t) + ' из ' + mln(vatLimit) + ' (на ' + fmt(f.vat_turnover_at) + ')' + (lv === 'bad' ? ' — встать на учёт по НДС не позднее 5 рабочих дней со дня превышения' : ' — осталось ' + tenge(vatLimit - t))));
       if (vatAfter) { vatAfter.after(a); vatAfter = a; } else vbox.prepend(a);
     });
+    // порог СНР — своя плашка (контролёр «Контроль порога СНР»): в норме / близко к порогу / превышен по фирмам на СНР, ниже — предупреждения
+    { const all = sf.filter((f) => f.snr_income != null && f.snr_income_year === year), zone = { ok: [], warn: [], bad: [] }; all.forEach((f) => { zone[snrLevel(Number(f.snr_income))].push(f.name); });
+      const last = all.map((f) => f.snr_income_at).filter(Boolean).sort().pop(), wait = sf.filter((f) => !all.includes(f)).map((f) => f.name);
+      let after = null;
+      if (sf.length) { const r = el('div', 'ctl-row'), m = el('span', 'small muted');
+        m.append(' · ', zoneEl('🟢 ' + zone.ok.length + ' в норме', zone.ok), ' · ', zoneEl('🟠 ' + zone.warn.length + ' близко к порогу', zone.warn), ' · ', zoneEl('🔴 ' + zone.bad.length + ' превышен', zone.bad));
+        if (wait.length) m.append(' · ', zoneEl(wait.length + ' ещё не проверено', wait));
+        m.append((last ? ' · последняя проверка ' + fmt(last) : '') + ' · проверка каждое утро ');
+        r.append(el('b', null, '🛡 Порог СНР под контролем: ' + all.length + ' ' + plural(all.length, 'фирма', 'фирмы', 'фирм')), m,
+          reBtn('Пересчитать доход по всем фирмам сейчас', async (rb) => { rb.disabled = true; rb.classList.add('spin'); const { error: e } = await sb.rpc('vat_check_mine'); if (e) { rb.disabled = false; rb.classList.remove('spin'); rb.title = e.message; return; } setTimeout(renderTodo, 30000); }));
+        r.dataset.k = 'snr'; vbox.append(r); after = r; }
+      all.filter((f) => snrLevel(Number(f.snr_income)) !== 'ok').sort((p, q) => q.snr_income - p.snr_income).forEach((f) => {
+        const t = Number(f.snr_income), lv = snrLevel(t);
+        const a = el('a', 'vat-alert ' + lv, (lv === 'bad' ? '🔴 ' + f.name + ': порог СНР превышен' : '🟠 ' + f.name + ': близко к порогу СНР')); a.href = '#f-' + f.id; a.dataset.k = 'snr';
+        a.append(el('span', null, 'Доход с 1 января ' + mln(t) + ' из ' + mln(snrLimit) + ' (на ' + fmt(f.snr_income_at) + ')' + (lv === 'bad' ? ' — переход на общеустановленный режим ' + SNR_SWITCH : ' — осталось ' + tenge(snrLimit - t))));
+        if (after) { after.after(a); after = a; } else vbox.append(a);
+      });
+      // любой ОКЭД фирмы в перечне ПП РК № 970 — СНР применять нельзя
+      so.filter((x) => x.state === 'banned').forEach((x) => {
+        const a = el('a', 'vat-alert bad', '🔴 ' + x.name + ': запрещённый вид деятельности'); a.href = '#f-' + x.company_id; a.dataset.k = 'snr';
+        a.append(el('span', null, (x.hits || []).map(snrOkedHit).join(' ') + ' ' + SNR_OKED_UNUSED));
+        if (after) { after.after(a); after = a; } else vbox.append(a); }); }
+    if (vbox.children.length) vbox.hidden = false;
     if (box.hidden) return;
     // мониторинг кабинета налогоплательщика и статистики — одной строкой; внутри: профиль, найденные отчёты, сдача отчётности, КН, ЛС, статистика
     const MON_T = new Set(['kn_check', 'ls_balances', 'stat', 'stat_reports', 'tax_check']);
@@ -3812,7 +3954,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const recentAdd = (id) => { try { localStorage.setItem(recentKey(), JSON.stringify([id, ...recentGet().filter((x) => x !== id)].slice(0, 5))); } catch (e) { /* без памяти — не страшно */ } };
   async function openFirm(id, tab) {
     if (!currentFirm || currentFirm.id !== id || tab !== 'team') robotsEdit = false;
-    const { data: f } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,onec_check,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,tags,archived_at,vat_turnover,vat_turnover_at,vat_turnover_err,vat_turnover_year,memberships(role,user_id)').eq('id', id).maybeSingle();
+    const { data: f } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,onec_check,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,tags,archived_at,vat_turnover,vat_turnover_at,vat_turnover_err,vat_turnover_year,snr_income,snr_income_at,snr_income_err,snr_income_year,memberships(role,user_id)').eq('id', id).maybeSingle();
     if (!f) { location.hash = '#firms'; return; }
     if (f.archived_at) { location.hash = '#firms'; setTimeout(() => { $('firms-arch').open = true; msg($('arch-msg'), 'Фирма «' + f.name + '» в архиве. Чтобы открыть её, нажмите «Восстановить».', 'tip'); }, 400); return; }
     const my = (f.memberships || []).find((m) => m.user_id === user.id);
@@ -6891,7 +7033,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!robotsCatalog) { const { data } = await sb.from('robots').select('*').eq('is_active', true).order('sort_order'); robotsCatalog = data || []; }
     const firmId = currentFirm.id;
     const [{ data: on }, { data: acc }, { data: ov }, { data: marks }, { data: newEv }, { data: lastEv }, { data: trial }] = await Promise.all([
-      sb.from('company_robots').select('robot_id,enabled,status,is_trial,trial_until,settings').eq('company_id', firmId),
+      sb.from('company_robots').select('robot_id,enabled,status,is_trial,trial_until,settings,gift').eq('company_id', firmId),
       sb.from('company_accesses').select('kind').eq('company_id', firmId),
       sb.rpc('firm_robot_overview', { p_company: firmId }),
       sb.from('robot_status').select('robot_id,key,label,at').eq('company_id', firmId).order('at', { ascending: false }),
@@ -7052,8 +7194,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let busy = false;
     let syncBar = () => {};
 
+    // плашка «в подарок к роботам 1С»: коробка SVG, полукруглая; только у контролёров, подключённых подарком
+    const giftTag = () => { const b = el('span', 'tag gift'); b.title = 'Подключён бесплатно: подарок к роботам, которые работают с 1С фирмы';
+      b.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg>';
+      b.append('в подарок к роботам 1С'); return b; };
     const badgeOf = (rb) => {
       const i = info[rb.id] || {};
+      if (i.gift && i.enabled) return giftTag();
       // на вкладке «Роботы» у работающего робота метку не показываем — только «Ждёт настройки» и «Пробный»; в настройках фирмы — всегда
       if (!setup && i.status === 'active' && !(i.is_trial && i.trial_until)) return '';
       const b = el('span', 'tag ' + (i.status === 'active' ? 'ok' : 'wait'));
@@ -7418,7 +7565,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (setup && !canEdit) box.append(el('div', 'small muted', 'Подключать и отключать роботов могут владелец, главный бухгалтер и сопровождение фирмы.'));
 
     // ---- доступные
-    const avail = setup ? robotsCatalog.filter((r) => !enabled.has(r.id)) : [];
+    // контролёры порогов — только подходящий фирме по режиму: НДС — ОУР без НДС, СНР — упрощённая декларация
+    const ctlFits = (r) => r.code === 'vat_threshold' ? currentFirm.tax_regime === 'general' && currentFirm.vat_payer === false : r.code === 'snr_threshold' ? currentFirm.tax_regime === 'simplified' : true;
+    const avail = setup ? robotsCatalog.filter((r) => !enabled.has(r.id) && ctlFits(r)) : [];
     if (avail.length) {
       const h2 = el('div', 'sec-h'); h2.style.marginTop = '14px'; h2.append(el('h3', null, 'Доступные')); box.append(h2);
       const accLine = el('div', 'card small access-line');
@@ -7765,7 +7914,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!fgCustom().length) gb.append(el('span', 'small muted', 'Группы видите только вы — это ваши личные отборы фирм.'));
   }
   // справочник ОКЭД (1112 кодов, Бюро национальной статистики): подсказки при наборе кода или названия; выбрали — код и название заполняются оба
-  let rqOked = null;
+  let rqOked = null, snrBan = null;
+  // перечень ПП РК № 970: код → виды деятельности (один раз за сеанс)
+  async function snrBanLoad() { if (snrBan) return snrBan; const { data } = await sb.from('snr_banned_oked').select('code,group_no,group_name,note').not('code', 'is', null);
+    snrBan = new Map(); (data || []).forEach((x) => { if (!snrBan.has(x.code)) snrBan.set(x.code, []); snrBan.get(x.code).push(x); }); return snrBan; }
   async function rqOkedHook(body) {
     const blk = body.querySelector('[data-list="oked"]'); if (!blk) return;
     if (!rqOked) { const { data } = await sb.from('oked').select('code,name').order('code').limit(2000); rqOked = data || [];
@@ -7773,6 +7925,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const bind = () => blk.querySelectorAll('input[type=text]').forEach((i, n) => { if (i.dataset.ok) return; i.dataset.ok = '1'; i.setAttribute('list', 'oked-list'); i.autocomplete = 'off';
       i.addEventListener('change', () => { const m = i.value.match(/^(\d{5}) — (.+)$/); if (!m) return; const ins = i.closest('.rq-row').querySelectorAll('input[type=text]'); if (ins.length >= 2) { ins[0].value = m[1]; ins[1].value = m[2]; } }); });
     bind(); new MutationObserver(bind).observe(blk, { childList: true, subtree: true });
+    // фирма на СНР: у кода из перечня ПП РК № 970 — метка «запрещён для СНР» с видом деятельности и сноской
+    await snrBanLoad();
+    const mark = () => { blk.querySelectorAll('.snr-ban').forEach((x) => x.remove()); if (!rqFirm || rqFirm.tax_regime !== 'simplified') return;
+      { const h = el('div', 'small muted snr-ban', 'СНР: ОКЭД проверяются по перечню ПП РК № 970. ' + SNR_OKED_SRC); h.style.margin = '0 0 6px'; blk.prepend(h); }
+      [...blk.querySelectorAll('.rq-row')].forEach((r, n) => { const i = r.querySelector('input[type=text]'), code = i ? i.value.replace(/\D/g, '') : '', hs = snrBan.get(code) || []; if (!hs.length) return;
+        const m = el('div', 'small snr-ban', '🔴 Запрещён для СНР (ПП РК № 970): ' + hs.map((h) => 'вид деятельности № ' + h.group_no + ' «' + h.group_name + '»' + (h.note ? ' (' + h.note + ')' : '')).join('; ') + '. СНР на основе упрощённой декларации применять нельзя; переход на общеустановленный режим ' + SNR_SWITCH + '. ' + SNR_OKED_UNUSED);
+        m.style.cssText = 'margin:2px 0 6px;color:var(--bad)'; r.after(m); }); };
+    mark(); blk.addEventListener('change', mark);
+    blk.addEventListener('click', (e) => { if (e.target.closest('.rq-x')) setTimeout(mark); });   // ✕ удалил строку — метки пересчитать
   }
   function rqCollect() {
     const body = $('rq-body'), q = { f: {} };
@@ -7889,6 +8050,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function rqPageLoad() {
     const { data } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,tags,memberships!inner(role,user_id),company_tax_forms(form_code,off),company_robots(status,enabled,robots(name,sort_order))').eq('memberships.user_id', user.id).is('archived_at', null).order('name');
     rqAll = (data || []).map((f) => ({ ...f, role: ((f.memberships || []).find((m) => m.user_id === user.id) || {}).role || null }));
+    if (rqAll.some((f) => f.tax_regime === 'simplified')) await snrBanLoad();
     rqPageDraw();
   }
   // столбцы таблицы: стандартные поля, порталы (каждый портал — свой тег), свои порталы и свои поля всех фирм
@@ -7908,7 +8070,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     add('Налоговые формы', 'Налоговые формы', (f) => (f.company_tax_forms || []).filter((x) => !x.off).map((x) => x.form_code).sort((a, b) => a.localeCompare(b, 'ru', { numeric: true })).join(', '));
     add('Роботы (подключены)', 'Роботы', (f) => (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled && x.robots).sort((a, b) => (a.robots.sort_order || 0) - (b.robots.sort_order || 0)).map((x) => x.robots.name).join('\n'));
     RQ_FIELDS.forEach(([k, label, kind]) => { if (k !== 'sec') add(label, RQ_FTAG[k] || 'Прочее', (f) => kind === 'kbe' ? rqKbe(f) : kind === 'date' ? rqDmy((R(f).f || {})[k]) : (R(f).f || {})[k], ['kgd', 'kgd2', 'addr_legal', 'dir_name', 'dir_phone'].includes(k)); });
-    add('ОКЭД', 'ОКЭД', (f) => lines(R(f).oked, (o) => o.filter(Boolean).join(' — ')), true);
+    // у фирмы на СНР код из перечня ПП РК № 970 — та же метка, что в карточке реквизитов
+    const okBan = (f, o) => { const hs = f.tax_regime === 'simplified' && snrBan ? snrBan.get(String(o[0] || '').replace(/\D/g, '')) || [] : []; return hs.length ? ' — 🔴 запрещён для СНР (ПП РК № 970, вид деятельности № ' + hs.map((h) => h.group_no).join(', ') + ')' : ''; };
+    add('ОКЭД', 'ОКЭД', (f) => lines(R(f).oked, (o) => o.filter(Boolean).join(' — ') + okBan(f, o)), true);
     add('Банковские счета', 'Банк', (f) => lines(R(f).banks, (o) => [o[0], o[1] ? 'БИК ' + o[1] : '', o[2] ? 'ИИК ' + o[2] : '', o[5] || '', o[3] ? '(основной)' : ''].filter(Boolean).join(', ')));
     add('ККМ', 'ККМ', (f) => lines(R(f).kkm, (o) => [o[0], o[1] ? 'рег. № ' + o[1] : '', o[2] ? 'зав. № ' + o[2] : '', o[3] ? 'ОФД ' + o[3] : '', o[4]].filter(Boolean).join(', ')));
     const seen = new Set(), low = (t) => String(t || '').trim().toLowerCase();
@@ -9672,7 +9836,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let list = tkTab === 'mine' ? mine : set;
     if (inFirm && tkFirmOnly) list = list.filter((t) => t.firms.some((f) => f.id === currentFirm.id));
     // отбор задач по группам фирм (свой, отдельно от главной): задачи без фирм видны всегда (решение Жанны 01.12.2026)
-    if (!fgFirms.length && !tkFgLoad) { tkFgLoad = true; sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,reports_suspended,reports_suspended_until,tags,memberships!inner(user_id,role),company_robots(status,enabled,robots(code))').eq('memberships.user_id', me).is('archived_at', null).order('name')
+    if (!fgFirms.length && !tkFgLoad) { tkFgLoad = true; sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,reports_suspended,reports_suspended_until,tags,onec_url,memberships!inner(user_id,role),company_robots(status,enabled,robots(code))').eq('memberships.user_id', me).is('archived_at', null).order('name')
       .then(({ data }) => { if (!fgFirms.length && data && data.length) { fgFirms = data; tasksDraw(); } }); }   // открыли не «Главную» — фирмы для групп загружаем сами
     const tkG = (() => { const gb = $('tk-fg'), groups = fgList(fgFirms), st = (() => { const v = prefGet('tkfg', null); return v && Array.isArray(v.keys) ? { all: false, keys: v.keys.map(String) } : { all: false, keys: [] }; })(), pk = fgCalc(st, groups, fgFirms.map((f) => f.id));
       gb.replaceChildren(); gb.hidden = tkTab === 'rep' || groups.length < 1 || fgFirms.length < 2;
@@ -9839,7 +10003,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // регламент задачи — отдельным блоком: шаги по порядку; постановщик может изменить
       if (t.reg) { const rb = el('div', 'tk-reg'), hd = el('div', 'tk-reg-h'); hd.append(el('b', null, '📋 Регламент'));
         if (t.created_by === user.id) { const ed = el('button', 'linkbtn', 'изменить'); ed.type = 'button'; ed.onclick = () => { taskDialog(t); setTimeout(() => { $('tk-reg').scrollIntoView({ block: 'center' }); $('tk-reg').focus(); }, 60); }; hd.append(ed); }
-        const ol = el('ol'); String(t.reg).split(/\n+/).map((v) => v.trim()).filter(Boolean).forEach((v) => ol.append(el('li', null, v))); rb.append(hd, ol); x.append(rb); }
+        // ссылки [«…»](#…) и https://… в шагах регламента кликабельны — тем же разбором, что текст задачи (tkBody)
+        const ol = el('ol'); String(t.reg).split(/\n+/).map((v) => v.trim()).filter(Boolean).forEach((v) => { const li = el('li'); li.append(...tkBody(v).childNodes); ol.append(li); }); rb.append(hd, ol); x.append(rb); }
       // чек-лист задачи: отмечают исполнитель и постановщик
       if ((t.checklist || []).length) {
         const cb = el('div', 'tk-firms'), dn = t.checklist.filter((u) => u.done).length; cb.append(el('div', 'small muted', 'Чек-лист: ' + dn + ' из ' + t.checklist.length));
@@ -9912,6 +10077,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return r;
   }
   // шаблоны задач — общие для всех: название, повтор и число/день недели срока (m — месяцы для квартальных и полугодовых)
+  // источники чек-листа «Закрытие года» — строка в описании задач (решение Жанны: можно убрать)
+  const YE_BASE = 'Основа: edubuh.kz, pro1c.kz, uchet.kz, 1cbit.kz';
   const TK_TPL = [
     { t: 'Разложить текущие документы по местам', r: 'day:1', p: 30 },
     // раз в месяц за прошлый месяц: начало 1-го, крайний срок 5-го (выходной — следующий рабочий день); {месяц} — прошлый: с 01.12 → «за ноябрь»
@@ -9930,9 +10097,156 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // в названии прошлый месяц и год, в первый месяц квартала — «за декабрь и 4 квартал 2026»
     { t: 'Отправить ЭСФ за {прошлый месяц и квартал}', r: 'month:1', d: 1, dl: 5, dlt: '18:00', o: { mq: '2' } },
     { t: 'ЭАВР за {прошлый месяц и квартал}', r: 'month:1', d: 1, dl: 5, dlt: '18:00', o: { mq: '2' } },
+    // «Закрытие года» (ye): разовые, в списке шаблонов только с 01.11 по 31.01; начало 01.12, крайний срок — последний рабочий день декабря 18:00;
+    // f — какие фирмы попадают (tkFitsF), h — раздел чек-листа на «Главной», s — пункты [ключ, текст, ссылка [«название», #адрес] — если есть робот или раздел кабинета];
+    // регламент задачи (reg) собирается из пунктов. Черновик чек-листа — Жанна правит на тесте
+    ...[
+      { k: 'prim', t: 'Закрытие года: первичные документы и учёт', h: 'Первичные документы и учёт', f: '1c', s: [
+        ['p1', 'Собрать недостающие первичные документы (акты, накладные, счета-фактуры) — робот «Журнал отсутствующих оригиналов»', ['«Запуск и отчёты»', '#runall']],
+        ['p2', 'Сверить ЭСФ портала с 1С — робот «Диагностика поступлений и реализаций»', ['«Диагностика поступлений и реализаций»', '#home/t:diag']],
+        ['p3', 'Закрыть все месяцы года: амортизация ОС и НМА, расходы будущих периодов, переоценка валюты'],
+        ['p4', 'Реформация баланса — после закрытия декабря']] },
+      { k: 'inv', t: 'Закрытие года: инвентаризация и расчёты с контрагентами', h: 'Инвентаризация и расчёты с контрагентами', f: 'all', s: [
+        ['i1', 'Инвентаризация активов, обязательств, запасов и денег'],
+        ['i2', 'Акты сверки с ключевыми поставщиками и покупателями — на «Главной» кнопка «Загрузить акт сверки»', ['«Главная»', '#home']],
+        ['i3', 'Дебиторская и кредиторская задолженность, сомнительные и безнадёжные долги — колонка «Больше 3 лет — к списанию»; списание — при основаниях по Налоговому кодексу', ['«Расчёты с контрагентами»', '#home/t:debts']]] },
+      { k: 'bud', t: 'Закрытие года: сверка с бюджетом', h: 'Сверка с бюджетом', f: 'all', s: [
+        ['b1', 'Проверить лицевые счета и долги по налогам', ['«Налоговая задолженность»', '#home/ls']],
+        ['b2', 'Долги и пени погасить до конца года']] },
+      { k: 'kpn', t: 'Закрытие года: авансы КПН — ФНО 101.02', h: 'Авансы КПН — ФНО 101.02', f: 'too-general', s: [
+        ['k1', 'Сравнить уплаченные за год авансы КПН с ожидаемым КПН'],
+        ['k2', 'При необходимости скорректировать авансовые платежи (ФНО 101.02) до конца декабря']] },
+      { k: 'vat', t: 'Закрытие года: порог НДС', h: 'Порог НДС', f: 'novat-general', s: [
+        ['v1', 'Проверить оборот за год к порогу НДС (10 000 МРП) — робот «Контроль порога НДС»', ['«Порог НДС»', '#home/vat']],
+        ['v2', 'Порог превышен — встать на регистрационный учёт по НДС не позднее 5 рабочих дней со дня превышения']] },
+      { k: 'snr', t: 'Закрытие года: порог СНР', h: 'Порог СНР', f: 'simplified', s: [
+        ['s1', 'Проверить доход за год к порогу СНР на основе упрощённой декларации (600 000 МРП) — робот «Контроль порога СНР»', ['«Порог СНР»', '#home/snr']],
+        ['s2', 'Порог превышен — переход на общеустановленный режим и уведомление в течение 5 рабочих дней (п. 11 ст. 716 НК РК; памятка — в блоке «Порог СНР»)']] },
+      { k: 'hr', t: 'Закрытие года: кадры', h: 'Кадры', f: 'emp', s: [
+        ['h1', 'График отпусков на следующий год — утвердить до конца года'],
+        ['h2', 'Премии по итогам года'],
+        ['h3', 'Зарплата за декабрь, налоги и взносы — в задачах «Начисление заработной платы за декабрь» и «Оплата налогов за декабрь» (их ставит кабинет сам)']] },
+      { k: 'pol', t: 'Закрытие года: учётная политика, договоры, ЭЦП, доверенности', h: 'Учётная политика, договоры, ЭЦП, доверенности', f: 'all', s: [
+        ['a1', 'Учётная политика на следующий год'],
+        ['a2', 'Ревизия и продление договоров'],
+        ['a3', 'Сроки ЭЦП — тема «ЭЦП»', ['«Реквизиты»', '#req']],
+        ['a4', 'Доверенности — робот «Доверенности под контролем»', ['«Доверенности»', '#home/t:poa']]] },
+    ].map((x) => Object.assign(x, { ye: true, dlt: '18:00', b: YE_BASE, reg: x.s.map((p) => p[1] + (p[2] ? ' — [' + p[2][0] + '](' + p[2][1] + ')' : '')).join('\n') })),
   ];
+  const TK_YE = TK_TPL.filter((x) => x.ye);
+  // сезон шаблонов «Закрытие года» — ноябрь, декабрь, январь (по дате Казахстана)
+  const tkKzDate = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Qyzylorda' });
+  const tkYeSeason = () => [1, 11, 12].includes(Number(tkKzDate().slice(5, 7)));
+  // даты «Закрытия года»: в ноябре и декабре — начало 01.12 и крайний срок 31.12 этого года (выходной — последний рабочий день перед ним, prev_workday);
+  // в январе год уже прошёл — даты не подставляются
+  const tkYeWin = () => { const d = tkKzDate(), m = Number(d.slice(5, 7)), y = d.slice(0, 4); return m === 11 || m === 12 ? { due: y + '-12-01', dl: y + '-12-31' } : { due: '', dl: '' }; };
+  // ---------- чек-лист «Закрытие <год> года» на «Главной»: с 01.12 по 31.12, независимо от оформления; разделы и пункты — шаблоны TK_YE ----------
+  // фирмы раздела — выбранной сверху группы (или все мои), по правилу шаблона; задача уже стоит, если у меня есть задача с тем же названием, поставленная в этом году;
+  // галочки — у каждого пользователя свои, на все устройства: ui_prefs.yeMarks = { '<год>': ['раздел:пункт', …] }
+  const yeFirms = (x) => { const G = fgIds(); return fgFirms.filter((f) => (!G || G.has(f.id)) && tkFitsF(f, x.f)); };
+  const yeHave = (x, y) => tasks.some((t) => t.title === x.t && (t.assignee_id === user.id || t.created_by === user.id) && String(t.created_at || '').slice(0, 4) === y);
+  const yeMarks = (y) => { const v = prefGet('yeMarks', {}); return new Set(v && Array.isArray(v[y]) ? v[y] : []); };
+  const yeMarkSet = (y, key, on) => { const v = Object.assign({}, prefGet('yeMarks', {})), s = yeMarks(y); if (on) s.add(key); else s.delete(key); v[y] = [...s]; prefSet('yeMarks', v); };
+  // задача из пункта чек-листа: «Закрытие года: <пункт до « — »>» (короткое начало — пункт целиком), в описании — пункт и ссылка «перейти»
+  const yePointTask = (x, p) => ({ t: 'Закрытие года: ' + (p[1].split(' — ')[0].length >= 30 ? p[1].split(' — ')[0] : p[1]), b: p[1] + (p[2] ? '\nПерейти: [' + p[2][0] + '](' + p[2][1] + ')' : '') + '\n' + YE_BASE, dlt: x.dlt, f: x.f });
+  // отчётность за год: сроки из справочника tax_forms — годовые формы (period 'year') и за последний квартал / полугодие года ('quarter', 'halfyear') со сроком в январе–марте;
+  // due_m / due_d — месяц и день срока после конца периода (год, 4 квартал и 2 полугодие кончаются 31.12 → срок в следующем году); только формы фирм пользователя
+  let yeFno = null;
+  async function yeFnoLoad(y) {
+    yeFno = { y, list: [] };
+    const [{ data: tf, error: e1 }, { data: cf }] = await Promise.all([sb.from('tax_forms').select('code,name,period,due_m,due_d,conditional').eq('is_active', true),
+      sb.from('companies').select('id,company_tax_forms(form_code,off),memberships!inner(user_id)').eq('memberships.user_id', user.id).is('archived_at', null)]);
+    if (e1 || !tf) return;
+    const yearly = new Map(tf.filter((f) => Number(f.due_d) >= 1 && Number(f.due_m) >= 1 && (f.period === 'year' ? Number(f.due_m) <= 12 : (f.period === 'quarter' || f.period === 'halfyear') && Number(f.due_m) <= 3)).map((f) => [f.code, f]));
+    const by = new Map(); (cf || []).forEach((c) => (c.company_tax_forms || []).filter((x) => !x.off && yearly.has(x.form_code)).forEach((x) => { if (!by.has(x.form_code)) by.set(x.form_code, new Set()); by.get(x.form_code).add(c.id); }));
+    yeFno.list = [...by.entries()].map(([code, ids]) => { const f = yearly.get(code); return { code, ids, cond: !!f.conditional, per: f.period === 'quarter' ? 'за 4 квартал' : f.period === 'halfyear' ? 'за 2 полугодие' : '', due: (Number(y) + 1) + '-' + String(f.due_m).padStart(2, '0') + '-' + String(f.due_d).padStart(2, '0') }; })
+      .sort((a, b) => a.due.localeCompare(b.due) || a.code.localeCompare(b.code, 'ru', { numeric: true }));
+    yeDraw();
+  }
+  function yeDraw() {
+    const box = $('home-ye'); if (!box || !user) return;
+    const d = tkKzDate(), y = d.slice(0, 4), items = TK_YE.map((x) => ({ x, n: yeFirms(x).length })).filter((i) => i.n);
+    box.hidden = d.slice(5, 7) !== '12' || String(prefGet('yeHide', '')) === y || !fgFirms.length || !items.length;
+    if (box.hidden) return;
+    // свёрнут по умолчанию; раскрыт или свёрнут — помнит браузер пользователя (localStorage)
+    if (!box.dataset.init) { box.dataset.init = '1'; let o = false; try { o = localStorage.getItem('esep-ye-open-' + user.id) === '1'; } catch (e) { /* без памяти браузера */ } box.open = o;
+      box.addEventListener('toggle', () => { try { localStorage.setItem('esep-ye-open-' + user.id, box.open ? '1' : '0'); } catch (e) { /* без памяти браузера */ } }); }
+    if (!yeFno || yeFno.y !== y) yeFnoLoad(y);
+    $('home-ye-h').textContent = '🎄 Закрытие ' + y + ' года';
+    const mk = yeMarks(y), keys = items.flatMap((i) => i.x.s.map((p) => i.x.k + ':' + p[0])), done = keys.filter((k) => mk.has(k)).length;
+    $('home-ye-sum').textContent = '— выполнено ' + done + ' из ' + keys.length;
+    $('home-ye-bar').style.width = (keys.length ? done / keys.length * 100 : 0).toFixed(1) + '%';
+    const b = $('home-ye-b'); b.replaceChildren();
+    { b.append(el('div', 'small muted', 'Чек-лист конца года по вашим фирмам' + (fgCur() ? ' (группа «' + fgCur().name + '»)' : '') + '. Галочки — ваши, видны на всех ваших устройствах. «→ в мои задачи» ставит пункт задачей вам: подходящие фирмы, крайний срок — последний рабочий день декабря, 18:00.')); }
+    // сроки годовой отчётности — только по формам ваших фирм из справочника
+    if (yeFno && yeFno.y === y) { const G = fgIds(), fl = yeFno.list.map((f) => ({ ...f, n: [...f.ids].filter((id) => !G || G.has(id)).length })).filter((f) => f.n);
+      if (fl.length) b.append(el('div', 'small', '🗓 Отчётность за ' + y + ' по вашим фирмам: ' + fl.map((f) => 'ФНО ' + f.code + (f.per ? ' ' + f.per : '') + ' — до ' + dRu(f.due) + (f.cond ? ' (при условии)' : '') + ' (' + f.n + ' ' + plural(f.n, 'фирма', 'фирмы', 'фирм') + ')').join('; ') + '.')); }
+    items.forEach(({ x, n }) => {
+      const sec = el('div', 'stack'); sec.style.gap = '4px';
+      sec.append(el('b', null, x.h + ' — ' + n + ' ' + plural(n, 'фирма', 'фирмы', 'фирм')));
+      x.s.forEach((p) => {
+        const key = x.k + ':' + p[0], r = el('div'), l = el('label', 'small'), c = el('input'), px = yePointTask(x, p); r.style.cssText = 'display:flex;gap:6px 12px;align-items:flex-start;flex-wrap:wrap';
+        l.style.cssText = 'display:flex;gap:8px;align-items:flex-start;flex:1 1 280px;cursor:pointer'; c.type = 'checkbox'; c.checked = mk.has(key);
+        const tx = el('span', null, p[1]); if (c.checked) { tx.style.textDecoration = 'line-through'; tx.style.opacity = '.65'; }
+        c.onchange = () => { yeMarkSet(y, key, c.checked); yeDraw(); };
+        l.append(c, tx); r.append(l);
+        const acts = el('span', 'small'); acts.style.cssText = 'display:flex;gap:12px;align-items:center;flex-wrap:wrap';
+        // «Порог НДС» / «Порог СНР»: цифры есть только у фирм с подключённым контролёром — без него ссылки на блок нет
+        const thOff = (x.k === 'vat' || x.k === 'snr') && thOn && !yeFirms(x).some((f) => thOn[x.k].has(f.id));
+        if (p[2] && thOff) acts.append(el('span', 'muted', 'контролёр «' + (x.k === 'vat' ? 'Контроль порога НДС' : 'Контроль порога СНР') + '» не подключён'));
+        else if (p[2]) { const a = el('a', null, 'перейти → ' + p[2][0]); a.href = p[2][1]; acts.append(a); }
+        if (yeHave(px, y)) acts.append(el('span', 'muted', 'в задачах ✓'));
+        else { const tb = el('button', 'linkbtn small', '→ в мои задачи'); tb.type = 'button'; tb.title = 'Поставить этот пункт задачей себе, с подходящими фирмами';
+          tb.onclick = async () => { tb.disabled = true; tb.textContent = 'ставлю…'; await tasksLoad(); const { data: dlw } = await sb.rpc('prev_workday', { p_date: y + '-12-31' });
+            const [cls, t] = await yeCreate(px, yeFirms(x).map((f) => f.id), y, dlw || y + '-12-31');
+            if (cls === 'err') { tb.disabled = false; tb.textContent = '→ в мои задачи'; alert(t); return; }
+            await tasksLoad(); yeDraw(); }; acts.append(tb); }
+        r.append(acts); sec.append(r);
+      });
+      b.append(sec);
+    });
+    const row = el('div', 'row'), go = el('button', 'linkbtn small', 'Поставить разделы задачами…'), hide = el('button', 'linkbtn small', 'Скрыть до следующего года'); row.style.cssText = 'gap:16px;flex-wrap:wrap;align-items:center'; go.type = hide.type = 'button';
+    go.onclick = () => yeDialog(items.map((i) => i.x), y);
+    hide.onclick = () => { prefSet('yeHide', Number(y)); box.hidden = true; };
+    row.append(go, hide); b.append(row);
+  }
+  // одна задача мне: task_save + крайний срок + время + регламент (те же вызовы, что форма задачи); вторую такую же за год не ставит
+  async function yeCreate(x, firms, y, dl) {
+    if (yeHave(x, y)) return ['muted', x.t + ' — уже поставлена'];
+    if (!firms.length) return ['muted', x.t + ' — подходящих фирм нет'];
+    const { data: tid, error } = await sb.rpc('task_save', { p_id: null, p_title: x.t, p_body: x.b || '', p_assignee: user.id, p_due: y + '-12-01', p_review: false, p_firms: firms, p_repeat: null, p_every: 1, p_due_time: null, p_plan: null });
+    if (error) return ['err', x.t + ' — не поставлена: ' + (error.message || errText(error))];
+    const errs = [];
+    { const { error: e1 } = await sb.rpc('task_set_deadline', { p_task: tid, p_deadline: dl, p_no_due: false }); if (e1) errs.push('крайний срок: ' + (e1.message || errText(e1)));
+      else { const { error: e2 } = await sb.rpc('task_set_deadline_time', { p_task: tid, p_time: x.dlt }); if (e2) errs.push('время крайнего срока: ' + (e2.message || errText(e2))); } }
+    if (x.reg) { const { error: e3 } = await sb.rpc('task_set_reg', { p_task: tid, p_reg: x.reg }); if (e3) errs.push('регламент: ' + (e3.message || errText(e3))); }
+    return [errs.length ? 'err' : 'ok', x.t + ' — поставлена · ' + firms.length + ' ' + plural(firms.length, 'фирма', 'фирмы', 'фирм') + (errs.length ? '; не записано: ' + errs.join('; ') : '')];
+  }
+  // окно «Поставить разделы задачами»: отмеченные разделы → задачи мне (yeCreate)
+  function yeDialog(list, y) {
+    const d = document.createElement('dialog'); d.style.width = 'min(520px,calc(100vw - 32px))';
+    const cur = fgCur(), boxes = list.map((x) => { const l = el('label', 'small'), c = el('input'), n = yeFirms(x).length; c.type = 'checkbox'; c.checked = true; l.style.cssText = 'display:flex;gap:8px;align-items:flex-start';
+      l.append(c, el('span', null, x.t + ' — ' + n + ' ' + plural(n, 'фирма', 'фирмы', 'фирм'))); return { x, c, l }; });
+    const res = el('div', 'stack small'); res.style.gap = '4px';
+    d.append(el('h2', null, 'Закрытие ' + y + ' года — поставить задачи'),
+      el('p', 'small muted', 'Исполнитель — вы. Фирмы — ' + (cur ? 'группы «' + cur.name + '»' : 'все ваши') + ', в каждую задачу только подходящие (ТОО/ИП, НДС, работники, режим). Пункты раздела — шагами в регламенте задачи. Начало — 01.12, крайний срок — последний рабочий день декабря, 18:00.'));
+    const lb = el('div', 'stack'); lb.style.gap = '6px'; lb.append(...boxes.map((b) => b.l)); d.append(lb, res);
+    const row = el('div', 'row'), go = el('button', 'btn small', 'Поставить'), no = el('button', 'btn ghost small', 'Закрыть'); go.type = no.type = 'button'; row.style.cssText = 'gap:8px;margin-top:12px';
+    row.append(go, no); d.append(row); document.body.append(d);
+    no.onclick = () => { d.close(); d.remove(); };
+    go.onclick = async () => {
+      go.disabled = true; res.replaceChildren(el('span', 'muted', 'Ставлю задачи…')); await tasksLoad();
+      const out = [], { data: dlw } = await sb.rpc('prev_workday', { p_date: y + '-12-31' }), dl = dlw || y + '-12-31';
+      for (const b of boxes.filter((z) => z.c.checked)) out.push(await yeCreate(b.x, yeFirms(b.x).map((f) => f.id), y, dl));
+      await tasksLoad(); yeDraw();
+      res.replaceChildren(...(out.length ? out : [['muted', 'Ничего не отмечено.']]).map(([c, t]) => { const r = el('div', c === 'muted' ? 'muted' : null, (c === 'ok' ? '✓ ' : c === 'err' ? '✕ ' : '· ') + t); if (c === 'err') r.style.color = 'var(--bad)'; return r; }));
+      go.disabled = false; no.textContent = 'Готово';
+    };
+    d.showModal();
+  }
   // ближайший срок по шаблону: не раньше сегодня
   function tkTplDue(x) {
+    if (x.ye) return tkYeWin().due;
     if (x.dl) return tkTplWin(x).due;
     if (!x.r || (!/^day/.test(x.r) && !x.wd && !x.d)) return '';
     const iso = (d) => d.toLocaleDateString('sv-SE'), now = new Date(); now.setHours(12, 0, 0, 0);
@@ -9993,7 +10307,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const tkSusp = (f) => !!f.reports_suspended && (!f.reports_suspended_until || f.reports_suspended_until >= tkToday());
   // кто попадает в список по шаблону: '1c' — фирмы с 1С (начисление ЗП: и ИП без работников — налоги начисляются);
   // '1c-emp' — с 1С и с работниками (выплата ЗП); остальные шаблоны — все фирмы. Приостановленные не попадают никогда.
-  const tkFits = (f) => !tkSusp(f) && (!tkTplF || tkTplF === 'all' || (!!f.onec_url && (tkTplF !== '1c-emp' || f.has_employees !== false)));
+  // «Закрытие года»: too / ip / vat / novat / emp — как готовые группы фирм (fgTest), general — ОУР, too-general — ТОО на ОУР, novat-general — ОУР без НДС (порог НДС), simplified — СНР на основе упрощённой декларации (порог СНР)
+  const TK_F = { '1c': (f) => !!f.onec_url, '1c-emp': (f) => !!f.onec_url && f.has_employees !== false,
+    too: fgTest('too'), ip: fgTest('ip'), vat: fgTest('vat'), novat: fgTest('novat'), emp: fgTest('emp'),
+    general: (f) => f.tax_regime === 'general', 'too-general': (f) => fgTest('too')(f) && f.tax_regime === 'general',
+    'novat-general': (f) => fgTest('novat')(f) && f.tax_regime === 'general', simplified: (f) => f.tax_regime === 'simplified' };
+  const TK_F_LBL = { '1c': ' — с 1С', '1c-emp': ' — с 1С и работниками', too: ' — ТОО', ip: ' — ИП', vat: ' — плательщики НДС', novat: ' — без НДС', emp: ' — с работниками', general: ' — на ОУР', 'too-general': ' — ТОО на ОУР', 'novat-general': ' — ОУР без НДС', simplified: ' — на СНР (упрощённая декларация)' };
+  const tkFitsF = (f, k) => !tkSusp(f) && (!k || k === 'all' || (TK_F[k] ? TK_F[k](f) : true));
+  const tkFits = (f) => tkFitsF(f, tkTplF);
   const tkWhos = () => tkEdit ? [$('tk-who').value] : [...document.querySelectorAll('#tk-whos input:checked')].map((c) => c.value);
   function tkFirmsDraw(keep) {
     const whosAll = tkWhos(), whos = whosAll.filter((w) => w !== user.id); let allow = null;
@@ -10016,7 +10337,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           tkPfSync(); };
         if (!mini) row.append(el('span', 'small muted', 'Отбор:')); row.append(b); }
       $('tk-groups').replaceChildren(...(mini || n1 ? [row] : [])); }
-    $('tk-firms-lbl').textContent = (whos.length ? (whosAll.length > 1 && tkShared() ? 'Фирмы — в общей задаче каждый видит только свои фирмы' : 'Фирмы — каждому исполнителю в задачу попадут только его фирмы') : 'Фирмы') + (tkTplF === '1c' ? ' — с 1С' : tkTplF === '1c-emp' ? ' — с 1С и работниками' : '') + (tkMyFirms.some(tkSusp) ? ' · без приостановленных' : '') + (tkTplF ? '' : ' (необязательно)');
+    $('tk-firms-lbl').textContent = (whos.length ? (whosAll.length > 1 && tkShared() ? 'Фирмы — в общей задаче каждый видит только свои фирмы' : 'Фирмы — каждому исполнителю в задачу попадут только его фирмы') : 'Фирмы') + (TK_F_LBL[tkTplF] || '') + (tkMyFirms.some(tkSusp) ? ' · без приостановленных' : '') + (tkTplF ? '' : ' (необязательно)');
     $('tk-review-wrap').hidden = !whos.length; tkPfSync();
     { const many = !tkEdit && whosAll.length > 1; $('tk-share').hidden = !many; $('tk-whos-lbl').textContent = many ? (tkShared() ? 'Исполнители — одна общая задача на всех' : 'Исполнители — каждый получит свою задачу') : 'Исполнители';
       $('tk-save').textContent = tkEdit ? 'Сохранить' : many ? (tkShared() ? 'Поставить общую задачу · ' + whosAll.length + ' чел.' : 'Поставить задачи · ' + whosAll.length) : 'Поставить задачу'; }
@@ -10025,7 +10346,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('tk-share').querySelectorAll('button').forEach((b) => { b.onclick = () => { $('tk-share').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); tkFirmsDraw(); }; });
   async function taskDialog(t) {
     tkEdit = t || null; msg($('tk-msg'), '', 'ok');
-    const [{ data: pp }, { data: ff }] = await Promise.all([sb.rpc('task_people'), sb.from('companies').select('id,name,full_name,bin,vat_payer,onec_url,has_employees,reports_suspended,reports_suspended_until,tags,memberships!inner(user_id)').eq('memberships.user_id', user.id).is('archived_at', null).order('name')]);
+    const [{ data: pp }, { data: ff }] = await Promise.all([sb.rpc('task_people'), sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,onec_url,has_employees,reports_suspended,reports_suspended_until,tags,memberships!inner(user_id)').eq('memberships.user_id', user.id).is('archived_at', null).order('name')]);
     tkPeople = pp || []; tkMyFirms = ff || [];
     const sel = $('tk-who'); sel.replaceChildren();
     const o0 = el('option', null, 'Я — ' + ((profile && profile.full_name) || 'себе')); o0.value = user.id; sel.append(o0);
@@ -10064,15 +10385,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // шаблон с началом и крайним сроком: пока крайний срок этого месяца не прошёл — этот месяц (начало могло уже наступить), иначе — следующий
   const tkTplWin = (x) => { const n = new Date(); n.setHours(12, 0, 0, 0); for (let i = 0; i < 3; i++) { const y = n.getFullYear() + Math.floor((n.getMonth() + i) / 12), mo = (n.getMonth() + i) % 12, last = new Date(y, mo + 1, 0).getDate();
       const iso = (dd) => y + '-' + String(mo + 1).padStart(2, '0') + '-' + String(Math.min(dd, last)).padStart(2, '0'); if (new Date(iso(x.dl) + 'T12:00:00') >= n) return { due: x.d ? iso(x.d) : '', dl: iso(x.dl) }; } return { due: '', dl: '' }; };
-  const tkTplDl = (x) => x.dl ? tkTplWin(x).dl : '';
-  const tkTplTxt = (x) => { const due = tkTplDue(x) || tkTplDl(x); return tkIcon(x.t) + tkTitleFor(x.t, due) + (x.r && due ? ' · ' + tkRepText(x.r, due).trim() + (x.o && x.o.mq === '1' ? ' — в последний день месяца, до ' + (x.dlt || '18:00') : x.dl && !x.d ? ' (крайний срок)' : x.o && x.o.last ? ', до последнего рабочего дня месяца' : x.dl ? ', крайний срок ' + x.dl + '-го' : '') : ''); };
+  const tkTplDl = (x) => x.ye ? tkYeWin().dl : x.dl ? tkTplWin(x).dl : '';
+  const tkTplTxt = (x) => { const due = tkTplDue(x) || tkTplDl(x); return tkIcon(x.t) + tkTitleFor(x.t, due) + (x.ye ? ' · разово, до последнего рабочего дня декабря' : '') + (x.r && due ? ' · ' + tkRepText(x.r, due).trim() + (x.o && x.o.mq === '1' ? ' — в последний день месяца, до ' + (x.dlt || '18:00') : x.dl && !x.d ? ' (крайний срок)' : x.o && x.o.last ? ', до последнего рабочего дня месяца' : x.dl ? ', крайний срок ' + x.dl + '-го' : '') : ''); };
   const tkTplGet = (v) => { if (/^s:/.test(v)) return TK_TPL[Number(v.slice(2))] || null; const u = /^u:/.test(v) ? tkTpls.find((z) => z.id === v.slice(2)) : null; return u ? tkTplNorm(u) : null; };
   function tkTplFill() {
     const sl = $('tk-tpl'); sl.replaceChildren(); const o = el('option', null, '— без шаблона —'); o.value = ''; sl.append(o);
     const grp = (label, items) => { if (!items.length) return; const g = document.createElement('optgroup'); g.label = label; items.forEach(([v, text]) => { const q = el('option', null, text); q.value = v; g.append(q); }); sl.append(g); };
     grp('Мои шаблоны', tkTpls.filter((u) => u.mine).map((u) => ['u:' + u.id, tkTplTxt(tkTplNorm(u))]));
     grp('Поделились со мной', tkTpls.filter((u) => !u.mine).map((u) => ['u:' + u.id, tkTplTxt(tkTplNorm(u)) + ' — ' + u.owner]));
-    const hid = tkTplHidden(); grp('Стандартные', TK_TPL.map((x, i) => [x, i]).filter(([x]) => !hid.has(x.t)).map(([x, i]) => ['s:' + i, tkTplTxt(x)]));
+    const hid = tkTplHidden(), ys = tkYeSeason(); grp('Стандартные', TK_TPL.map((x, i) => [x, i]).filter(([x]) => !hid.has(x.t) && (!x.ye || ys)).map(([x, i]) => ['s:' + i, tkTplTxt(x)]));
   }
   // поиск шаблона по любому слову из названия (в обычном списке набор «налог» прыгал на «Начисление…»): список сужается, Enter берёт первый найденный
   function tkTplFind() {
@@ -10084,7 +10405,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('tk-tpl-q').oninput = tkTplFind;
   $('tk-tpl-q').onkeydown = (e) => { if (e.key !== 'Enter') return; e.preventDefault(); const o = [...$('tk-tpl').options].find((x) => x.value && !x.disabled); if (o && $('tk-tpl-q').value.trim()) { $('tk-tpl').value = o.value; $('tk-tpl').onchange(); } };
   $('tk-tpl').onchange = () => { if ($('tk-tpl-q').value) { const v = $('tk-tpl').value; $('tk-tpl-q').value = ''; tkTplFind(); $('tk-tpl').value = v; } const x = tkTplGet($('tk-tpl').value); tkOpts = x && x.o ? x.o : null; if (!x) { tkTplF = ''; tkFirmsDraw(); return; } $('tk-reg').value = x.reg || '';
-    $('tk-title').value = tkTitleFor(x.t, tkTplDue(x) || tkTplDl(x)); if (x.user) $('tk-body').value = x.body; $('tk-rep').value = x.r; if ($('tk-rep').selectedIndex < 0) $('tk-rep').value = '';
+    $('tk-title').value = tkTitleFor(x.t, tkTplDue(x) || tkTplDl(x)); if (x.user) $('tk-body').value = x.body; else if (x.b) $('tk-body').value = x.b; $('tk-rep').value = x.r; if ($('tk-rep').selectedIndex < 0) $('tk-rep').value = '';
     $('tk-due').value = tkTplDue(x); $('tk-plan').value = x.p ? String(x.p) : '';
     // ежемесячный срок, выпавший на выходной или праздник, — следующий рабочий день (календарь кабинета)
     $('tk-dl').value = tkTplDl(x); $('tk-dl-time').value = x.dlt || '';
@@ -10093,7 +10414,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!x.p) { $('tk-time').value = ''; $('tk-time-t').value = ''; $('tk-time-t').dataset.manual = ''; }
     tkAutoTime(); tkRepHint();
     // срок с переносом НАЗАД (на предыдущий рабочий день) — показать сразу настоящие даты по календарю кабинета
-    if (x.o && x.o.back) { const v = $('tk-tpl').value, due = $('tk-due').value, dl = $('tk-dl').value;
+    // «Закрытие года» — только крайний срок 31.12 переносится на последний рабочий день перед ним; начало 01.12 остаётся
+    if ((x.o && x.o.back) || x.ye) { const v = $('tk-tpl').value, due = x.ye ? '' : $('tk-due').value, dl = $('tk-dl').value;
       Promise.all([due, dl].map((d) => d ? sb.rpc('prev_workday', { p_date: d }) : { data: '' })).then(([a, b]) => { if ($('tk-tpl').value !== v) return; if (a.data) $('tk-due').value = a.data; if (b.data) $('tk-dl').value = b.data; tkRepHint(); }); }
     // свой шаблон помнит фирмы; по стандартному галочки сразу стоят на всех подходящих фирмах — лишние можно снять
     if (x.user) { tkTplF = ''; const have = new Set(tkMyFirms.map((f) => f.id)); tkFirmsDraw(new Set(x.firms.filter((id) => have.has(id)))); }

@@ -1,6 +1,6 @@
 // ИИ-помощник кабинета ESEP. Отвечает на вопросы о работе с кабинетом и по данным, которые видит сам пользователь (RLS).
 // Секреты: OPENAI_API_KEY (обязательно), OPENAI_MODEL (необязательно; иначе по порядку gpt-4.1 → gpt-4o → gpt-4o-mini, какая доступна ключу).
-// Доступ и дневной лимит — таблица ai_access (ai_take занимает одно обращение). Вызов: { messages: [{role:'user'|'assistant', content}] }.
+// Доступ и дневной лимит — ai_take: всем участникам фирм общий лимит (private.settings ai_daily_limit), исключения — ai_access (null — без лимита, 0 — выключен); ai_take занимает одно обращение. Вызов: { messages: [{role:'user'|'assistant', content}] }.
 // В модель НЕ передаются: логины порталов, телефоны и e-mail, номера счетов (ИИК), адрес 1С, Chat ID. Паролей в кабинете нет вообще.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 

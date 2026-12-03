@@ -97,7 +97,8 @@ revoke all on public.ai_usage from anon, authenticated;
 
 -- ===== ЧАСТЬ 3: помощник всем =====
 -- Доступ — у каждого, кто состоит хоть в одной фирме, и у администратора ESEP. Общий дневной лимит — private.settings, ключ ai_daily_limit (по умолчанию 20).
--- Строка ai_access — исключение: свой лимит (daily_limit; null — без лимита).
+-- Строка ai_access — исключение: свой лимит (daily_limit; null — без лимита, 0 — помощник выключен этому человеку).
+-- Нечисловое ai_daily_limit — считается 20.
 insert into private.settings (k, v) select 'ai_daily_limit', '20' where not exists (select 1 from private.settings where k = 'ai_daily_limit');
 
 create or replace function private.ai_limit_of(p_user uuid)
@@ -109,11 +110,13 @@ set search_path to ''
 as $$
   -- {"access": bool, "limit": int|null}
   select case
+    when exists (select 1 from public.ai_access a where a.user_id = p_user and a.daily_limit = 0)
+      then jsonb_build_object('access', false, 'limit', 0)   -- исключение «выключен»: кнопки помощника нет
     when exists (select 1 from public.ai_access a where a.user_id = p_user)
       then jsonb_build_object('access', true, 'limit', (select a.daily_limit from public.ai_access a where a.user_id = p_user))
     when exists (select 1 from public.memberships m where m.user_id = p_user)
       or exists (select 1 from public.platform_admins pa where pa.user_id = p_user)
-      then jsonb_build_object('access', true, 'limit', coalesce((select nullif(trim(s.v), '')::int from private.settings s where s.k = 'ai_daily_limit'), 20))
+      then jsonb_build_object('access', true, 'limit', coalesce((select case when trim(s.v) ~ '^[0-9]{1,6}$' then trim(s.v)::int end from private.settings s where s.k = 'ai_daily_limit'), 20))
     else jsonb_build_object('access', false, 'limit', null)
   end;
 $$;

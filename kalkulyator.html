@@ -85,9 +85,13 @@ html.embed .res{position:static}
 .svc>summary::-webkit-details-marker{display:none}
 .svc>summary::after{content:"";width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin-left:auto;flex:none}
 .svc[open]>summary::after{transform:rotate(-135deg)}
-.svc .sn{font-weight:700;flex:1 1 200px}.svc>.hint{font-size:15px;line-height:1.5}.svc .ss{color:var(--muted);font-size:14px;white-space:nowrap}
+.svc .sn{font-weight:700;flex:1 1 auto;min-width:0}.svc>.hint{font-size:15px;line-height:1.5}.svc .ss{color:var(--muted);font-size:14px;white-space:nowrap}
 .svc.on .ss{color:var(--green);font-weight:700}
-.tag{display:inline-block;margin-left:8px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);font:600 12px/1.6 var(--font-body);white-space:nowrap;vertical-align:middle}.tag.pk{color:var(--success,var(--green));border-color:currentColor}
+/* ярлычок «в пакете» / «отдельно»: пилюля на верхней кромке карточки услуги — не занимает место в строке с названием */
+.tag{display:inline-block;flex-shrink:0;padding:0 8px;border-radius:999px;border:1px solid var(--line-strong,var(--line));background:var(--bg-2);color:var(--muted);font:700 11px/16px var(--font-body);letter-spacing:.02em;white-space:nowrap;vertical-align:middle}.tag.pk{color:var(--success,var(--green));border-color:currentColor}
+.svc{position:relative}.svc.tg{margin-top:16px}
+.svc>summary>.tag{position:absolute;top:0;left:18px;transform:translateY(-50%);z-index:1}
+.wt td.wn .tag{display:block;width:fit-content;margin:3px 0 1px}
 .svc>.hint,.svc>.row{margin-left:18px;margin-right:18px}.svc>.row:last-child{margin-bottom:10px}
 .svc>summary:focus-visible{outline:3px solid var(--green);outline-offset:-3px;border-radius:20px}
 .rules{margin:12px 0 0;padding-left:20px;font-size:15px;line-height:1.55}.rules li{margin:0 0 8px}
@@ -127,6 +131,7 @@ table.wt{border-collapse:collapse;width:100%;font-size:15px}
  .wt td[data-l]::before{content:attr(data-l);color:var(--muted);font-size:13px;flex:0 0 140px}
  .wt td:empty{display:none}
  .wt tr.st td.wn{padding-left:0}
+ .wt td.wn{flex-wrap:wrap;gap:2px 8px}.wt td.wn .tag{display:inline-block;margin:0}.wt td.wn .dsc{flex-basis:100%}
 }
 </style>
 </head>
@@ -282,7 +287,7 @@ const stepper=k=>`<div class="step" data-k="${k}"><button type="button" aria-lab
 const CTL=ALL.filter(x=>x.m!=null);
 const tag=x=>x.k==='pack'?'':x.m!=null?'<span class="tag pk">в пакете</span>':'<span class="tag">отдельно</span>';
 const packList=()=>`<p class="hint"><b>Входят в пакет:</b> ${CTL.map(x=>esc(x.n)).join(', ')}.</p>`;
-const svc=(x,body)=>`<details class="card svc" id="s_${x.k}"><summary><span class="sn">${x.n}${tag(x)}</span><span class="ss" id="ss_${x.k}"></span></summary><p class="hint">${x.d}</p>${x.k==='pack'?packList():''}${body}</details>`;
+const svc=(x,body)=>`<details class="card svc${tag(x)?' tg':''}" id="s_${x.k}"><summary>${tag(x)}<span class="sn">${x.n}</span><span class="ss" id="ss_${x.k}"></span></summary><p class="hint">${x.d}</p>${x.k==='pack'?packList():''}${body}</details>`;
 const grp=g=>`<h2 class="gh">${g.t}</h2>`+g.items.map(x=>x.r?
  svc(x,x.r.map((r,i)=>`<div class="row"><div class="lbl"><b>${r[0]}</b><span id="p_${x.k+i}"></span></div>${stepper(x.k+i)}</div>`).join('')):
  svc(x,`<div class="row"><div class="lbl"><b>Фирм</b><span id="p_${x.k}"></span></div>${stepper(x.k)}</div>`)).join('');

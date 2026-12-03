@@ -1,4 +1,4 @@
-/* ESEP: новогоднее оформление — гирлянда, ёлка у логотипа сайта, шапка и шарф помощника, снегопад.
+/* ESEP: новогоднее оформление — гирлянда, ёлка у логотипа сайта, шапка и шарф помощника, снегопад (снежинки-кристаллы под карточками).
    Подключает theme.js только в сезон; включено, пока на <html> стоит data-season="newyear". Стили — season-newyear.css. */
 (function () {
   var root = document.documentElement, CAB = /^\/cabinet/.test(location.pathname), NS = 'http://www.w3.org/2000/svg';
@@ -48,11 +48,38 @@
   }
   function unrobot() { document.querySelectorAll('#ai-fab-btn .rb-ny').forEach(function (g) { g.remove(); }); }
 
-  // ---------- снегопад: один canvas, до 60 снежинок (на телефоне до 30); в кабинете только на главной ----------
-  var cv = null, ctx = null, fl = [], raf = 0, W = 0, H = 0, DPR = 1, last = 0;
+  // ---------- снегопад: один canvas ПОД карточками (z-index:-1), до 26 шестилучевых снежинок (на телефоне до 14); в кабинете только на главной ----------
+  // Снежинки — SVG-кристаллы с веточками (4 формы), растрируются один раз в маленькие спрайты; непрозрачность 0.25–0.45, медленно вращаются.
+  var ARMS = [
+    'M0 0V-44M0-17L-10-27M0-17L10-27M0-30L-7-37M0-30L7-37',
+    'M0-12L10.4-6M0-12V-44M0-27L-8-34M0-27L8-34M-4-40L0-44L4-40',
+    'M0 0V-46M0-12L-6-17M0-12L6-17M0-22L-10-30M0-22L10-30M0-33L-7-39M0-33L7-39',
+    'M0 0V-46M0-31L-9-42M0-31L9-42M0-15L-8-21M0-15L8-21'
+  ];
+  var SPR = { dark: [], light: [] }, SPX = 64;
+  function flakeSvg(arm, col) {
+    var g = '';
+    for (var k = 0; k < 6; k++) g += '<path transform="rotate(' + k * 60 + ')" d="' + arm + '"/>';
+    return '<svg xmlns="' + NS + '" viewBox="-50 -50 100 100" width="' + SPX + '" height="' + SPX + '"><g fill="none" stroke="' + col + '" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">' + g + '</g></svg>';
+  }
+  function sprites() {
+    if (SPR.dark.length) return;
+    [['dark', '#eaf3ff'], ['light', '#7f9bd0']].forEach(function (t) {
+      ARMS.forEach(function (arm, i) {
+        var img = new Image();
+        img.onload = function () {
+          var c = document.createElement('canvas'); c.width = c.height = SPX;
+          var x = c.getContext('2d'); if (!x) return; x.drawImage(img, 0, 0, SPX, SPX); SPR[t[0]][i] = c;
+        };
+        img.src = 'data:image/svg+xml,' + encodeURIComponent(flakeSvg(arm, t[1]));
+        SPR[t[0]][i] = null;
+      });
+    });
+  }
+  var cv = null, ctx = null, fl = [], raf = 0, W = 0, H = 0, DPR = 1, last = 0, light = false, tick = 0;
+  var RM = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   function weak() {
-    var rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    return rm || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 2) || (navigator.deviceMemory && navigator.deviceMemory <= 2);
+    return (RM && RM.matches) || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 2) || (navigator.deviceMemory && navigator.deviceMemory <= 2);
   }
   function allowed() {
     if (!on() || document.hidden || weak()) return false;
@@ -64,25 +91,31 @@
     if (!cv) return;
     DPR = Math.min(window.devicePixelRatio || 1, 2); W = window.innerWidth; H = window.innerHeight;
     cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    var n = W <= 600 ? 30 : 60;
+    var n = W <= 600 ? 14 : 26;
     while (fl.length < n) fl.push(flake(true)); fl.length = n;
   }
   function flake(any) {
-    var r = 1 + Math.random() * 2.4;
-    return { x: Math.random() * W, y: any ? Math.random() * H : -6, r: r, vy: .25 + r * .28 + Math.random() * .25, ph: Math.random() * 6.28, sw: .3 + Math.random() * .6, a: .55 + Math.random() * .4 };
+    var s = 8 + Math.random() * 10;
+    return {
+      x: Math.random() * W, y: any ? Math.random() * H : -s, s: s, k: Math.floor(Math.random() * ARMS.length),
+      vy: .22 + s * .018 + Math.random() * .18, ph: Math.random() * 6.28, sw: .25 + Math.random() * .45,
+      rot: Math.random() * 6.28, vr: (Math.random() < .5 ? -1 : 1) * (.003 + Math.random() * .007), a: .25 + Math.random() * .2
+    };
   }
+  function themeNow() { light = !!(window.esepTheme && window.esepTheme.eff && window.esepTheme.eff() === 'light'); }
   function frame(t) {
     raf = requestAnimationFrame(frame);
     var dt = last ? Math.min((t - last) / 16.7, 3) : 1; last = t;
-    var light = window.esepTheme && window.esepTheme.eff ? window.esepTheme.eff() === 'light' : false;
+    if (++tick % 60 === 0) themeNow();
+    var spr = SPR[light ? 'light' : 'dark'];
     ctx.clearRect(0, 0, W, H);
     for (var i = 0; i < fl.length; i++) {
       var f = fl[i];
-      f.ph += .012 * dt; f.y += f.vy * dt; f.x += Math.sin(f.ph) * f.sw * .5 * dt;
-      if (f.y > H + 6 || f.x < -10 || f.x > W + 10) { fl[i] = flake(false); continue; }
-      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.2832);
-      ctx.fillStyle = light ? 'rgba(126,150,205,' + (f.a * .75).toFixed(2) + ')' : 'rgba(255,255,255,' + f.a.toFixed(2) + ')';
-      ctx.fill();
+      f.ph += .01 * dt; f.y += f.vy * dt; f.x += Math.sin(f.ph) * f.sw * .5 * dt; f.rot += f.vr * dt;
+      if (f.y > H + f.s || f.x < -20 || f.x > W + 20) { fl[i] = flake(false); continue; }
+      var img = spr[f.k]; if (!img) continue;
+      ctx.save(); ctx.globalAlpha = f.a; ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+      ctx.drawImage(img, -f.s / 2, -f.s / 2, f.s, f.s); ctx.restore();
     }
   }
   function start() {
@@ -92,7 +125,7 @@
       ctx = cv.getContext('2d'); if (!ctx) { cv = null; return; }
       document.body.appendChild(cv); window.addEventListener('resize', size, { passive: true });
     }
-    cv.hidden = false; size(); last = 0; raf = requestAnimationFrame(frame);
+    sprites(); themeNow(); cv.hidden = false; size(); last = 0; raf = requestAnimationFrame(frame);
   }
   function stop() {
     if (raf) { cancelAnimationFrame(raf); raf = 0; }
@@ -109,6 +142,7 @@
     apply();
     document.addEventListener('esep-season', apply);
     document.addEventListener('visibilitychange', check);
+    if (RM && RM.addEventListener) RM.addEventListener('change', check);
     window.addEventListener('hashchange', function () { setTimeout(check, 50); });
     if (CAB) setInterval(check, 1000); // кабинет переключает страницы и без смены адреса (вход, выход)
   });

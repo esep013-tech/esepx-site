@@ -87,7 +87,7 @@ html.embed .res{position:static}
 .svc[open]>summary::after{transform:rotate(-135deg)}
 .svc .sn{font-weight:700;flex:1 1 200px}.svc>.hint{font-size:15px;line-height:1.5}.svc .ss{color:var(--muted);font-size:14px;white-space:nowrap}
 .svc.on .ss{color:var(--green);font-weight:700}
-.tag{display:inline-block;margin-left:8px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);font:600 12px/1.6 var(--font-body);white-space:nowrap;vertical-align:middle}.tag.in{color:var(--success,var(--green));border-color:currentColor}
+.tag{display:inline-block;margin-left:8px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);font:600 12px/1.6 var(--font-body);white-space:nowrap;vertical-align:middle}.tag.pk{color:var(--success,var(--green));border-color:currentColor}
 .svc>.hint,.svc>.row{margin-left:18px;margin-right:18px}.svc>.row:last-child{margin-bottom:10px}
 .svc>summary:focus-visible{outline:3px solid var(--green);outline-offset:-3px;border-radius:20px}
 .rules{margin:12px 0 0;padding-left:20px;font-size:15px;line-height:1.55}.rules li{margin:0 0 8px}
@@ -223,7 +223,7 @@ table.wt{border-collapse:collapse;width:100%;font-size:15px}
 // Группа sep — отдельная услуга вне пакета: своя сумма справа, скидки на неё не действуют.
 const GROUPS=[
  {t:'Пакет «Все контролёры»',items:[
-  {k:'pack',n:'Пакет «Все контролёры»',d:'Контролёр следит и предупреждает: сроки, состояние, долги, документы — ничего не составляет и не вводит в 1С. Новые контролёры добавляются в пакет сами; в оплаченный срок — без доплаты. Цена пакета может расти с пополнением, не чаще раза в год, с продления, с предупреждением за 30 дней. Роботы, которые выполняют работу (ввод в 1С, разноска, сверка, создание документов, составление отчётов) — отдельные услуги. Фирмы в пакете отдельно ниже не отмечайте.',p:9000}]},
+  {k:'pack',n:'Пакет «Все контролёры»',d:'Контролёр следит и предупреждает: сроки, состояние, долги, документы — ничего не составляет и не вводит в 1С. Новые контролёры добавляются в пакет сами; в оплаченный срок — без доплаты. Цена пакета может расти с пополнением, не чаще раза в год, с продления, с предупреждением за 30 дней. Роботы, которые выполняют работу (ввод в 1С, разноска, сверка, создание документов, составление отчётов) — отдельные услуги. Фирмы с пакетом не отмечайте ещё раз в контролёрах ниже — выписки, счета, акты и Kaspi для них отмечаются отдельно.',p:9000}]},
  {t:'Контролёры — входят в пакет «Все контролёры»',items:[
   {k:'kn',n:'Мониторинг кабинета налогоплательщика',d:'Проверяет кабинет налогоплательщика: раз в неделю (по понедельникам и в день уплаты налогов) — отрицательное сальдо на лицевых счетах, новые сообщения и уведомления налоговой, необработанные уведомления за последние 2 месяца; в период сдачи отчётности — сдана ли налоговая отчётность, пока отчёт не будет принят.',p:2400,m:12,fq:4.3},
   {k:'stat',n:'Статистика',d:'Раз в неделю проверяет кабинет респондента статистики: какие отчёты нужно сдать и в какие сроки, и срок действия ключа ЭЦП.',p:1200,m:5,fq:4.3},
@@ -280,7 +280,7 @@ const setP=(k,v)=>{P[k]=num(v);if(k==='pctGoal'&&!(P[k]>0))P[k]=DEF.pctGoal;if(s
 const stepper=k=>`<div class="step" data-k="${k}"><button type="button" aria-label="Меньше" data-d="-1">−</button><input id="q_${k}" inputmode="numeric" aria-label="Количество фирм" value="${Q[k]}"><button type="button" aria-label="Больше" data-d="1">+</button></div>`;
 // контролёр (есть m) — в пакете; ввод в 1С по объёму и Kaspi — отдельно
 const CTL=ALL.filter(x=>x.m!=null);
-const tag=x=>x.k==='pack'?'':x.m!=null?'<span class="tag in">в пакете</span>':'<span class="tag">отдельно</span>';
+const tag=x=>x.k==='pack'?'':x.m!=null?'<span class="tag pk">в пакете</span>':'<span class="tag">отдельно</span>';
 const packList=()=>`<p class="hint"><b>Входят в пакет:</b> ${CTL.map(x=>esc(x.n)).join(', ')}.</p>`;
 const svc=(x,body)=>`<details class="card svc" id="s_${x.k}"><summary><span class="sn">${x.n}${tag(x)}</span><span class="ss" id="ss_${x.k}"></span></summary><p class="hint">${x.d}</p>${x.k==='pack'?packList():''}${body}</details>`;
 const grp=g=>`<h2 class="gh">${g.t}</h2>`+g.items.map(x=>x.r?

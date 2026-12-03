@@ -426,6 +426,8 @@ body .numInputWrapper span.arrowUp:after{border-bottom-color:var(--fg)}.numInput
 .tag.wait{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)}
 .tag.ok{color:var(--green);border-color:color-mix(in srgb,var(--green) 50%,transparent)}
 .tag{display:inline-block;font-size:12px;font-weight:700;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 8px;margin-left:6px}
+/* «в подарок к роботам 1С» — контролёры порога НДС и СНР, подключённые подарком (company_robots.gift) */
+.tag.gift{display:inline-flex;align-items:center;gap:5px;color:var(--accent-text);border-color:color-mix(in srgb,var(--accent-text) 45%,transparent);background:color-mix(in srgb,var(--accent-text) 10%,transparent)}.tag.gift svg{flex:none}
 
 /* лента */
 .feed{display:grid;gap:10px}
@@ -2520,20 +2522,22 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 
   // ---------- порог НДС (общеустановленный режим, не плательщик НДС): оборот с 1 января по 6010 ----------
   // налоговые пределы года — обновлять раз в год (МРП — закон о бюджете; доли МРП — Налоговый кодекс). Порог НДС с сервера (vat_threshold), если есть, важнее.
-  // 2026: МРП 4 325 ₸; порог НДС — 10 000 МРП (только ОУР); предел упрощённой декларации — 600 000 МРП дохода за календарный год
+  // 2026: МРП 4 325 ₸; порог НДС — 10 000 МРП (только ОУР без НДС); порог СНР на основе упрощённой декларации — 600 000 МРП дохода за календарный год
   const TAX_YEAR = { year: 2026, mrp: 4325, vatMrp: 10000, snrMrp: 600000 };
   let vatLimit = TAX_YEAR.mrp * TAX_YEAR.vatMrp;
   const snrLimit = TAX_YEAR.mrp * TAX_YEAR.snrMrp;
-  // с какого момента переход на ОУР при превышении предела упрощёнки — формулировку уточнит Жанна по ст. 716 НК РК: меняется только здесь
-  const SNR_SWITCH = 'с даты возникновения несоответствия (п. ст. 716 НК РК)';
-  // памятка «Что делать при превышении предела упрощёнки» (блок «Порог НДС» на «Главной»)
+  // с какого момента переход на ОУР при превышении порога СНР — номер пункта уточнит Жанна по ст. 716 НК РК: меняется только здесь
+  const SNR_SWITCH = 'с даты возникновения несоответствия (ст. 716 НК РК)';
+  // памятка «Что делать при превышении порога СНР» (фирма и блок «Порог СНР» на «Главной»); режим — полным названием
   const SNR_MEMO = [
-    'Предел упрощённой декларации в ' + TAX_YEAR.year + ' году — доход ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП за календарный год (' + (TAX_YEAR.mrp * TAX_YEAR.snrMrp).toLocaleString('ru-RU') + ' ₸).',
+    'Порог СНР на основе упрощённой декларации в ' + TAX_YEAR.year + ' году — доход ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП за календарный год (' + (TAX_YEAR.mrp * TAX_YEAR.snrMrp).toLocaleString('ru-RU') + ' ₸).',
     'Превысили — переход на общеустановленный режим ' + SNR_SWITCH + '.',
     'Уведомление о переходе — в течение 5 рабочих дней через Кабинет налогоплательщика или eGov.',
-    'Упрощёнка — не плательщик НДС: постановка на учёт по НДС означает утрату права на упрощёнку. На общеустановленном режиме порог НДС — ' + TAX_YEAR.vatMrp.toLocaleString('ru-RU') + ' МРП (' + (TAX_YEAR.mrp * TAX_YEAR.vatMrp).toLocaleString('ru-RU') + ' ₸).',
-    'Вернуться на упрощёнку можно только после полного календарного года на общеустановленном режиме с доходом не больше ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП.',
+    'Специальный налоговый режим на основе упрощённой декларации не допускает НДС: постановка на учёт по НДС означает утрату права на этот режим. На общеустановленном режиме порог НДС — ' + TAX_YEAR.vatMrp.toLocaleString('ru-RU') + ' МРП (' + (TAX_YEAR.mrp * TAX_YEAR.vatMrp).toLocaleString('ru-RU') + ' ₸).',
+    'Вернуться на СНР на основе упрощённой декларации можно только после полного календарного года на общеустановленном режиме с доходом не больше ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП.',
   ];
+  // статус порога одной строкой — одинаково для НДС и СНР
+  const LV_TXT = { ok: '🟢 в норме', warn: '🟠 близко к порогу', bad: '🔴 превышен' };
   const VAT_WARN = 0.8; // «приближается» — от 80% порога
   const mln = (v) => (Math.round(Number(v) / 10000) / 100).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' млн ₸';
   // коротко: до миллиона — в тысячах («480 тыс. ₸»), от миллиона — в миллионах (02.12.2026)
@@ -2546,38 +2550,39 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const box = $('firm-vat'); box.replaceChildren(); box.className = 'vat-note';
     // общеустановленный режим, но НДС не указан — подсказываем, почему порог не считается
     if (f && f.tax_regime === 'general' && f.vat_payer == null) { box.hidden = false; box.classList.add('warn'); box.append(el('div', null, 'Порог НДС не считается: в профиле фирмы не указано, плательщик ли она НДС. Владелец фирмы может указать это в «Профиль и люди».')); return; }
-    const snr = !!f && f.tax_regime === 'simplified';   // упрощёнка: тот же робот, свой предел (решение Жанны 03.12.2026)
+    // СНР на основе упрощённой декларации — свой контролёр «Контроль порога СНР» и свои поля snr_income* (решение Жанны 03.12.2026)
+    const snr = !!f && f.tax_regime === 'simplified', P = snr ? 'snr_income' : 'vat_turnover';
     if (!vatApplies(f) && !snr) { box.hidden = true; return; }
     // ↻ — пересчитать сейчас (рядом с цифрой)
     const re = () => {
       const b = el('button', 'vat-re'); b.append(el('span', 'vat-re-i', '↻'), ' Обновить'); b.type = 'button'; b.title = 'Пересчитать оборот сейчас'; b.setAttribute('aria-label', 'Пересчитать оборот сейчас');
       b.onclick = async () => { b.disabled = true; b.classList.add('spin'); await sb.rpc('vat_check_now', { p_company: f.id });
         const t0 = Date.now(); const poll = async () => {
-          const { data } = await sb.from('companies').select('vat_turnover,vat_turnover_at,vat_turnover_err,vat_turnover_year').eq('id', f.id).maybeSingle();
-          if (data && data.vat_turnover_at !== f.vat_turnover_at) { if (currentFirm && currentFirm.id === f.id) { Object.assign(currentFirm, data); vatNote(currentFirm); } return; }
+          const { data } = await sb.from('companies').select(P + ',' + P + '_at,' + P + '_err,' + P + '_year').eq('id', f.id).maybeSingle();
+          if (data && data[P + '_at'] !== f[P + '_at']) { if (currentFirm && currentFirm.id === f.id) { Object.assign(currentFirm, data); vatNote(currentFirm); } return; }
           if (Date.now() - t0 < 60000) setTimeout(poll, 3000); else { b.disabled = false; b.classList.remove('spin'); }
         }; setTimeout(poll, 3000); };
       return b;
     };
     box.hidden = false;
     const year = new Date().getFullYear();
-    if (f.vat_turnover == null || f.vat_turnover_year !== year) {
-      const d = el('div', null, f.onec_url ? (snr ? 'Предел упрощёнки: доход' : 'Порог НДС: оборот') + ' с 1 января ещё не посчитан' + (f.vat_turnover_err ? ' — ' + f.vat_turnover_err : '') + '. ' : (snr ? 'Предел упрощёнки' : 'Порог НДС') + ': чтобы считать оборот, укажите в профиле фирмы облачную 1С.');
+    if (f[P] == null || f[P + '_year'] !== year) {
+      const d = el('div', null, f.onec_url ? (snr ? 'Порог СНР: доход' : 'Порог НДС: оборот') + ' с 1 января ещё не посчитан' + (f[P + '_err'] ? ' — ' + f[P + '_err'] : '') + '. ' : (snr ? 'Порог СНР' : 'Порог НДС') + ': чтобы считать оборот, укажите в профиле фирмы облачную 1С.');
       box.append(d); if (f.onec_url) box.append(re());
     } else if (snr) {
-      // упрощёнка: доход с 1 января (тот же расчёт робота) к пределу 600 000 МРП; превышение — переход на ОУР (SNR_SWITCH)
-      const t = Number(f.vat_turnover), lv = snrLevel(t), left = snrLimit - t;
+      // СНР: доход с 1 января (все доходы 6000-х счетов) к порогу 600 000 МРП; превышение — переход на ОУР (SNR_SWITCH)
+      const t = Number(f.snr_income), lv = snrLevel(t), left = snrLimit - t;
       box.classList.add(lv === 'ok' ? 'ok' : lv);
-      box.append(el('div', null, lv === 'bad' ? '🔴 Предел упрощёнки превышен на ' + tenge(-left) + ' — переход на общеустановленный режим ' + SNR_SWITCH + ', уведомление в течение 5 рабочих дней. '
-        : (lv === 'warn' ? '🟠 Приближается предел упрощёнки. ' : '') + 'До предела упрощённой декларации осталось ' + tenge(left) + ' '));
+      box.append(el('div', null, 'Порог СНР: ' + LV_TXT[lv] + '. ' + (lv === 'bad' ? 'Превышен на ' + tenge(-left) + ' — переход на общеустановленный режим ' + SNR_SWITCH + ', уведомление в течение 5 рабочих дней. ' : 'До порога СНР на основе упрощённой декларации осталось ' + tenge(left) + ' ')));
       if (f.onec_url) box.append(re());
-      box.append(el('div', 'small muted', 'Предел упрощёнки: ' + tenge(t) + ' из ' + tenge(snrLimit) + ' (' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП) · доход с 1 января ' + year + ': все доходы 6000-х счетов (возвраты и скидки 6020, 6030 — минус) · отчёт получен ' + fmt(f.vat_turnover_at) + ' · обновляется каждый день утром' + (f.vat_turnover_err ? ' · последняя проверка не удалась: ' + f.vat_turnover_err : '')));
+      box.append(el('div', 'small muted', 'Порог СНР: ' + tenge(t) + ' из ' + tenge(snrLimit) + ' (' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП) · доход с 1 января ' + year + ': все доходы 6000-х счетов (возвраты и скидки 6020, 6030 — минус) · отчёт получен ' + fmt(f.snr_income_at) + ' · обновляется каждый день утром' + (f.snr_income_err ? ' · последняя проверка не удалась: ' + f.snr_income_err : '')));
       const bar = el('div', 'vat-bar'); const i = el('i'); i.style.width = Math.min(100, t / snrLimit * 100).toFixed(1) + '%'; bar.append(i); box.append(bar);
+      if (lv !== 'ok') { const ol = el('ol', 'small'); ol.style.margin = '6px 0 0'; SNR_MEMO.forEach((x) => ol.append(el('li', null, x))); box.append(el('b', 'small', 'Что делать при превышении порога СНР'), ol, el('div', 'small muted', 'Это памятка, а не налоговая консультация.')); }
     } else {
       const t = Number(f.vat_turnover), lv = vatLevel(t), left = vatLimit - t;
       box.classList.add(lv === 'ok' ? 'ok' : lv);
-      const main = el('div', null, lv === 'bad' ? '🔴 Порог НДС превышен на ' + tenge(-left) + ' — встать на регистрационный учёт по НДС не позднее 5 рабочих дней со дня превышения. '
-        : (lv === 'warn' ? '🟠 Приближается порог НДС. ' : '') + 'До постановки на регистрационный учёт по НДС осталось ' + tenge(left) + ' ');
+      const main = el('div', null, 'Порог НДС: ' + LV_TXT[lv] + '. ' + (lv === 'bad' ? 'Превышен на ' + tenge(-left) + ' — встать на регистрационный учёт по НДС не позднее 5 рабочих дней со дня превышения. '
+        : 'До постановки на регистрационный учёт по НДС осталось ' + tenge(left) + ' '));
       box.append(main); if (f.onec_url) box.append(re());
       box.append(el('div', 'small muted', 'Отчёт получен ' + fmt(f.vat_turnover_at) + ' · оборот с 1 января ' + year + ' по счёту 6010 (за вычетом возвратов 6020): ' + tenge(t) + ' из ' + tenge(vatLimit) + ' (10 000 МРП) · обновляется каждый день утром' + (f.vat_turnover_err ? ' · последняя проверка не удалась: ' + f.vat_turnover_err : '')));
       const bar = el('div', 'vat-bar'); const i = el('i'); i.style.width = Math.min(100, t / vatLimit * 100).toFixed(1) + '%'; bar.append(i); box.append(bar);
@@ -2653,9 +2658,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     { const all = D.vf.filter((f) => f.vat_turnover != null && f.vat_turnover_year === D.year);
       if (all.length) { const hot = all.filter((f) => vatLevel(Number(f.vat_turnover)) !== 'ok'), bad = hot.some((f) => vatLevel(Number(f.vat_turnover)) === 'bad'), top = all.slice().sort((a, b) => b.vat_turnover - a.vat_turnover)[0], left = vatLimit - Number(top.vat_turnover);
         add('vat', bad ? 'bad' : hot.length ? 'warn' : 'ok', 'Порог НДС', hot.length || '✓', top.name + ': ' + (left < 0 ? 'превышен на ' + tenge(-left) : 'осталось ' + tenge(left)), null, !hot.length); }
-      // только фирмы на упрощёнке — тот же блок «Порог НДС»: предел упрощённой декларации и памятка на странице блока
-      else if ((D.sf || []).length) { const sh = D.sf.filter((f) => f.vat_turnover != null && f.vat_turnover_year === D.year && snrLevel(Number(f.vat_turnover)) !== 'ok');
-        add('vat', sh.some((f) => snrLevel(Number(f.vat_turnover)) === 'bad') ? 'bad' : sh.length ? 'warn' : 'ok', 'Порог НДС', sh.length || '✓', 'упрощёнка: предел ' + mln(snrLimit) + ' · фирм ' + D.sf.length, null, !sh.length); } }
+    }
+    // порог СНР — отдельный блок (контролёр «Контроль порога СНР»): фирмы на СНР на основе упрощённой декларации
+    { const all = (D.sf || []).filter((f) => f.snr_income != null && f.snr_income_year === D.year);
+      if (all.length) { const hot = all.filter((f) => snrLevel(Number(f.snr_income)) !== 'ok'), bad = hot.some((f) => snrLevel(Number(f.snr_income)) === 'bad'), top = all.slice().sort((a, b) => b.snr_income - a.snr_income)[0], left = snrLimit - Number(top.snr_income);
+        add('snr', bad ? 'bad' : hot.length ? 'warn' : 'ok', 'Порог СНР', hot.length || '✓', top.name + ': ' + (left < 0 ? 'превышен на ' + tenge(-left) : 'осталось ' + tenge(left)), null, !hot.length); } }
     if (D.gaps.length) add('gaps', 'warn', 'Профиль фирм не заполнен', D.gaps.length, 'без этого список отчётов неполный');
     if (D.sugs.length) add('tsug', '', 'Новые формы отчётов', D.sugs.length, 'найдены в КН, нет в профиле');
     // по отчётам роботов: счета, расчёты, доверенности, уведомления КГД, диагностика, Kaspi
@@ -2672,7 +2679,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       dragOrder(b, 'kpi', t.k, (from, to) => { const keys = T.map((x) => x.k), i = keys.indexOf(from), j = keys.indexOf(to); if (i < 0 || j < 0) return; keys.splice(j, 0, keys.splice(i, 1)[0]); prefSet('homeOrder', keys); homeDraw(); });
       return b; };
     // три блока: «Информация» — порог НДС, сделано, работа роботов; «Что нужно сделать» — замечания и мои задачи; «Готово» — без замечаний
-    const INFO = new Set(['vat', 'done', 'work']), isInfo = (t) => INFO.has(t.k), isTodo = (t) => !isInfo(t) && (!t.ok || t.k === 'tasks');
+    const INFO = new Set(['vat', 'snr', 'done', 'work']), isInfo = (t) => INFO.has(t.k), isTodo = (t) => !isInfo(t) && (!t.ok || t.k === 'tasks');
     const sec = (box, title, list) => { box.replaceChildren(); if (list.length) { const g = el('div', 'home-kpi'); g.append(...list.map(tile)); box.append(el('h2', 'home-sec', title), g); } box.hidden = !fgFirms.length || !list.length; };
     { const hf = $('home-firms'), cur = fgCur(); hf.replaceChildren();
       if (cur && cur.ids && cur.ids.size) { const list = fgFirms.filter((f) => cur.ids.has(f.id)).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
@@ -2708,7 +2715,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     yeDraw();
   }
   // ---------- страница блока главной (#home/<блок>): на ней только этот блок, с фирмами; «← Главная» — назад ----------
-  const HD_TITLE = { rep: 'Налоговые отчёты к сдаче', crit: 'Отчёты роботов — не разобрано', work: 'Работа роботов', done: 'Сделано', tax: 'Налоговая отчётность', stat: 'Статистика', ls: 'Налоговая задолженность (лицевые счета)', vat: 'Порог НДС', gaps: 'Профиль фирм не заполнен', tsug: 'Новые формы отчётов',
+  const HD_TITLE = { snr: 'Порог СНР', rep: 'Налоговые отчёты к сдаче', crit: 'Отчёты роботов — не разобрано', work: 'Работа роботов', done: 'Сделано', tax: 'Налоговая отчётность', stat: 'Статистика', ls: 'Налоговая задолженность (лицевые счета)', vat: 'Порог НДС', gaps: 'Профиль фирм не заполнен', tsug: 'Новые формы отчётов',
     't:invoices': 'Выданные счета на оплату', 't:debts': 'Расчёты с контрагентами', 't:poa': 'Доверенности', 't:kn_check': 'Уведомления и сообщения от КГД', 't:diag': 'Диагностика поступлений и реализаций', 't:kaspi': 'Продажи Kaspi → 1С' };
   function homeView() {
     if (!$('hd-head')) return;
@@ -2717,10 +2724,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('hd-head').hidden = !k; $('hd-title').textContent = HD_TITLE[k] || 'Блок';
     const task = k.indexOf('t:') === 0 ? k.slice(2) : k === 'ls' ? 'ls_balances' : '';
     const inTodo = !!task || k === 'tax' || k === 'rep' || k === 'gaps' || k === 'tsug';
-    hide('todo', !inTodo); hide('vat-box', !(k === 'vat' || k === 'ls')); hide('work-fold', k !== 'work'); hide('done-card', k !== 'done');
+    hide('todo', !inTodo); hide('vat-box', !(k === 'vat' || k === 'snr' || k === 'ls')); hide('work-fold', k !== 'work'); hide('done-card', k !== 'done');
     if (k === 'work') $('work-fold').open = true;
     // порог НДС / лицевые счета: из общего блока показываем только свою часть
-    [...$('vat-box').children].forEach((c) => hide(c, (k === 'vat' || k === 'ls') && c.dataset.k !== k));
+    [...$('vat-box').children].forEach((c) => hide(c, (k === 'vat' || k === 'snr' || k === 'ls') && c.dataset.k !== k));
     // строка сводки: только нужная, сразу раскрытая по фирмам
     const tb = $('todo'); let found = false;
     tb.querySelectorAll('.hd-hide').forEach((x) => x.classList.remove('hd-hide')); if (!inTodo) hide('todo', true);
@@ -2784,16 +2791,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         tr.append(td, el('td', null, has ? tenge(v) : '—'), el('td', null, has ? (vatLimit - v < 0 ? 'превышен на ' + tenge(v - vatLimit) : tenge(vatLimit - v)) : '—'), el('td', null, !has ? 'ещё не проверено' : lv === 'bad' ? '🔴 превышен' : lv === 'warn' ? '🟠 близко к порогу' : '🟢 в норме'), el('td', null, has ? fmt(f.vat_turnover_at) : '—')); t.append(tr); });
       const sc = el('div', 'scroll'); sc.append(t); hb.append(el('div', 'small muted', 'Порог ' + tenge(vatLimit) + ' (10 000 МРП) · оборот с 1 января по счёту 6010 за вычетом возвратов · фирмы на общеустановленном режиме без НДС'), sc);
       if (!all.length) hb.replaceChildren(el('div', 'small muted', 'Фирм на общеустановленном режиме без НДС, для которых считается порог НДС, в этом отборе нет.'));
-      // упрощённая декларация: не плательщик НДС, свой предел — 600 000 МРП дохода за год; оборот — если робот порога НДС уже считал фирму
-      const sf = (homeD.sf || []).slice().sort((a, b) => (Number(b.vat_turnover) || 0) - (Number(a.vat_turnover) || 0));
-      if (sf.length) { const h = el('h3', null, 'Упрощённая декларация — предел дохода за год: ' + sf.length + ' ' + plural(sf.length, 'фирма', 'фирмы', 'фирм')); h.style.marginTop = '18px'; hb.append(h);
-        const t2 = el('table'), h2 = el('tr'); ['Фирма', 'Доход с 1 января', 'Осталось до предела', 'Состояние'].forEach((x) => h2.append(el('th', null, x))); t2.append(h2);
-        sf.forEach((f) => { const tr = el('tr'), a = el('a', null, f.name), td = el('td'); a.href = '#f-' + f.id; td.append(a); const has = f.vat_turnover != null && f.vat_turnover_year === homeD.year, v = Number(f.vat_turnover), lv = has ? snrLevel(v) : '';
-          tr.append(td, el('td', null, has ? tenge(v) + ' (на ' + fmt(f.vat_turnover_at) + ')' : '—'), el('td', null, has ? (snrLimit - v < 0 ? 'превышен на ' + tenge(v - snrLimit) : tenge(snrLimit - v)) : '—'), el('td', null, !has ? 'ещё не посчитано' : lv === 'bad' ? '🔴 предел превышен' : lv === 'warn' ? '🟠 близко к пределу' : '🟢 в норме')); t2.append(tr); });
-        const sc2 = el('div', 'scroll'); sc2.append(t2);
-        hb.append(el('div', 'small muted', 'Предел ' + tenge(snrLimit) + ' (' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП, МРП ' + TAX_YEAR.year + ' — ' + tenge(TAX_YEAR.mrp) + ') · доход с 1 января: все доходы 6000-х счетов (возвраты и скидки 6020, 6030 — минус), если его уже посчитал робот «Контроль порога НДС и упрощёнки» (каждое утро); нет цифры — сверьте доход сами'), sc2);
-        const memo = el('div', 'stack small'); memo.style.cssText = 'gap:4px;margin-top:10px'; memo.append(el('b', null, 'Что делать при превышении предела упрощёнки'));
-        const ol = el('ol'); ol.style.margin = '0'; SNR_MEMO.forEach((x) => ol.append(el('li', null, x))); memo.append(ol, el('div', 'muted', 'Это памятка, а не налоговая консультация.')); hb.append(memo); }
+    } else if (k === 'snr' && homeD) {
+      // СНР на основе упрощённой декларации: свой контролёр, свой порог — 600 000 МРП дохода за год (поля snr_income*)
+      const sf = (homeD.sf || []).slice().sort((a, b) => (Number(b.snr_income) || 0) - (Number(a.snr_income) || 0));
+      const t2 = el('table'), h2 = el('tr'); ['Фирма', 'Доход с 1 января', 'Осталось до порога', 'Состояние', 'Проверено'].forEach((x) => h2.append(el('th', null, x))); t2.append(h2);
+      sf.forEach((f) => { const tr = el('tr'), a = el('a', null, f.name), td = el('td'); a.href = '#f-' + f.id; td.append(a); const has = f.snr_income != null && f.snr_income_year === homeD.year, v = Number(f.snr_income), lv = has ? snrLevel(v) : '';
+        tr.append(td, el('td', null, has ? tenge(v) : '—'), el('td', null, has ? (snrLimit - v < 0 ? 'превышен на ' + tenge(v - snrLimit) : tenge(snrLimit - v)) : '—'), el('td', null, has ? LV_TXT[lv] : 'ещё не проверено'), el('td', null, has ? fmt(f.snr_income_at) : '—')); t2.append(tr); });
+      const sc2 = el('div', 'scroll'); sc2.append(t2);
+      hb.append(el('div', 'small muted', 'Порог СНР ' + tenge(snrLimit) + ' (' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП, МРП ' + TAX_YEAR.year + ' — ' + tenge(TAX_YEAR.mrp) + ') · доход с 1 января: все доходы 6000-х счетов (возвраты и скидки 6020, 6030 — минус) · считает робот «Контроль порога СНР» каждое утро · фирмы на СНР на основе упрощённой декларации'), sc2);
+      const memo = el('div', 'stack small'); memo.style.cssText = 'gap:4px;margin-top:10px'; memo.append(el('b', null, 'Что делать при превышении порога СНР'));
+      const ol = el('ol'); ol.style.margin = '0'; SNR_MEMO.forEach((x) => ol.append(el('li', null, x))); memo.append(ol, el('div', 'muted', 'Это памятка, а не налоговая консультация.')); hb.append(memo);
+      if (!sf.length) hb.replaceChildren(el('div', 'small muted', 'Фирм на СНР на основе упрощённой декларации в этом отборе нет.'));
     } else if (inTodo && !found && k !== 'rep' && !(k === 'ls' && $('vat-box').querySelector('[data-k="ls"]'))) hb.append(el('div', 'small muted', k === 'tax' ? 'Срок сдачи налоговой отчётности сейчас не идёт — просроченного нет. Таблица по фирмам появится, когда откроется срок сдачи.' : 'По фирмам этого отбора замечаний нет.'));
     else if (k === 'ls' && !$('vat-box').querySelector('[data-k="ls"]')) hb.append(el('div', 'small muted', 'Лицевые счета по фирмам этого отбора ещё не проверялись.'));
     hb.hidden = !k || !hb.children.length;
@@ -2806,8 +2814,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const box = $('todo'); if (!box) return;
     const [{ data, error }, { data: vf0 }, { data: tw }, { data: gp }, { data: sgs }, { data: lsc0 }, { data: sf0 }] = await Promise.all([sb.rpc('my_todo'),
       sb.from('companies').select('id,name,tax_regime,vat_payer,vat_turnover,vat_turnover_at,vat_turnover_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'general').eq('vat_payer', false).is('archived_at', null), sb.rpc('my_tax_window'), sb.rpc('my_profile_gaps'), sb.rpc('my_tax_suggestions'), sb.rpc('my_ls_control'),
-      // упрощёнка: предел дохода за год (оборот — из тех же полей робота порога НДС, если он считал фирму)
-      sb.from('companies').select('id,name,tax_regime,vat_turnover,vat_turnover_at,vat_turnover_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'simplified').is('archived_at', null)]);
+      // СНР на основе упрощённой декларации: доход за год — поля контролёра «Контроль порога СНР» (snr_income*)
+      sb.from('companies').select('id,name,tax_regime,snr_income,snr_income_at,snr_income_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'simplified').is('archived_at', null)]);
     let list = (error ? [] : data || []);
     let taxw = tw || [], gaps = gp || [], sugs = sgs || [];
     // выбрана группа фирм — сводка считается только по ней
@@ -2930,13 +2938,23 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       a.append(el('span', null, 'Оборот с 1 января ' + mln(t) + ' из ' + mln(vatLimit) + ' (на ' + fmt(f.vat_turnover_at) + ')' + (lv === 'bad' ? ' — встать на учёт по НДС не позднее 5 рабочих дней со дня превышения' : ' — осталось ' + tenge(vatLimit - t))));
       if (vatAfter) { vatAfter.after(a); vatAfter = a; } else vbox.prepend(a);
     });
-    // упрощёнка: близко к пределу или превышен — такое же предупреждение со своим пределом
-    sf.filter((f) => f.vat_turnover != null && f.vat_turnover_year === year && snrLevel(Number(f.vat_turnover)) !== 'ok').sort((p, q) => q.vat_turnover - p.vat_turnover).forEach((f) => {
-      const t = Number(f.vat_turnover), lv = snrLevel(t);
-      const a = el('a', 'vat-alert ' + lv, (lv === 'bad' ? '🔴 ' + f.name + ': предел упрощёнки превышен' : '🟠 ' + f.name + ': приближается предел упрощёнки')); a.href = '#f-' + f.id; a.dataset.k = 'vat';
-      a.append(el('span', null, 'Предел упрощёнки: ' + mln(t) + ' из ' + mln(snrLimit) + ' (на ' + fmt(f.vat_turnover_at) + ')' + (lv === 'bad' ? ' — переход на общеустановленный режим ' + SNR_SWITCH : ' — осталось ' + tenge(snrLimit - t))));
-      if (vatAfter) { vatAfter.after(a); vatAfter = a; } else vbox.prepend(a);
-    });
+    // порог СНР — своя плашка (контролёр «Контроль порога СНР»): в норме / близко к порогу / превышен по фирмам на СНР, ниже — предупреждения
+    { const all = sf.filter((f) => f.snr_income != null && f.snr_income_year === year), zone = { ok: [], warn: [], bad: [] }; all.forEach((f) => { zone[snrLevel(Number(f.snr_income))].push(f.name); });
+      const last = all.map((f) => f.snr_income_at).filter(Boolean).sort().pop(), wait = sf.filter((f) => !all.includes(f)).map((f) => f.name);
+      let after = null;
+      if (sf.length) { const r = el('div', 'ctl-row'), m = el('span', 'small muted');
+        m.append(' · ', zoneEl('🟢 ' + zone.ok.length + ' в норме', zone.ok), ' · ', zoneEl('🟠 ' + zone.warn.length + ' близко к порогу', zone.warn), ' · ', zoneEl('🔴 ' + zone.bad.length + ' превышен', zone.bad));
+        if (wait.length) m.append(' · ', zoneEl(wait.length + ' ещё не проверено', wait));
+        m.append((last ? ' · последняя проверка ' + fmt(last) : '') + ' · проверка каждое утро ');
+        r.append(el('b', null, '🛡 Порог СНР под контролем: ' + all.length + ' ' + plural(all.length, 'фирма', 'фирмы', 'фирм')), m,
+          reBtn('Пересчитать доход по всем фирмам сейчас', async (rb) => { rb.disabled = true; rb.classList.add('spin'); const { error: e } = await sb.rpc('vat_check_mine'); if (e) { rb.disabled = false; rb.classList.remove('spin'); rb.title = e.message; return; } setTimeout(renderTodo, 30000); }));
+        r.dataset.k = 'snr'; vbox.append(r); after = r; }
+      all.filter((f) => snrLevel(Number(f.snr_income)) !== 'ok').sort((p, q) => q.snr_income - p.snr_income).forEach((f) => {
+        const t = Number(f.snr_income), lv = snrLevel(t);
+        const a = el('a', 'vat-alert ' + lv, (lv === 'bad' ? '🔴 ' + f.name + ': порог СНР превышен' : '🟠 ' + f.name + ': близко к порогу СНР')); a.href = '#f-' + f.id; a.dataset.k = 'snr';
+        a.append(el('span', null, 'Доход с 1 января ' + mln(t) + ' из ' + mln(snrLimit) + ' (на ' + fmt(f.snr_income_at) + ')' + (lv === 'bad' ? ' — переход на общеустановленный режим ' + SNR_SWITCH : ' — осталось ' + tenge(snrLimit - t))));
+        if (after) { after.after(a); after = a; } else vbox.append(a);
+      }); }
     if (vbox.children.length) vbox.hidden = false;
     if (box.hidden) return;
     // мониторинг кабинета налогоплательщика и статистики — одной строкой; внутри: профиль, найденные отчёты, сдача отчётности, КН, ЛС, статистика
@@ -3858,7 +3876,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const recentAdd = (id) => { try { localStorage.setItem(recentKey(), JSON.stringify([id, ...recentGet().filter((x) => x !== id)].slice(0, 5))); } catch (e) { /* без памяти — не страшно */ } };
   async function openFirm(id, tab) {
     if (!currentFirm || currentFirm.id !== id || tab !== 'team') robotsEdit = false;
-    const { data: f } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,onec_check,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,tags,archived_at,vat_turnover,vat_turnover_at,vat_turnover_err,vat_turnover_year,memberships(role,user_id)').eq('id', id).maybeSingle();
+    const { data: f } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,onec_check,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,tags,archived_at,vat_turnover,vat_turnover_at,vat_turnover_err,vat_turnover_year,snr_income,snr_income_at,snr_income_err,snr_income_year,memberships(role,user_id)').eq('id', id).maybeSingle();
     if (!f) { location.hash = '#firms'; return; }
     if (f.archived_at) { location.hash = '#firms'; setTimeout(() => { $('firms-arch').open = true; msg($('arch-msg'), 'Фирма «' + f.name + '» в архиве. Чтобы открыть её, нажмите «Восстановить».', 'tip'); }, 400); return; }
     const my = (f.memberships || []).find((m) => m.user_id === user.id);
@@ -6826,7 +6844,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!robotsCatalog) { const { data } = await sb.from('robots').select('*').eq('is_active', true).order('sort_order'); robotsCatalog = data || []; }
     const firmId = currentFirm.id;
     const [{ data: on }, { data: acc }, { data: ov }, { data: marks }, { data: newEv }, { data: lastEv }, { data: trial }] = await Promise.all([
-      sb.from('company_robots').select('robot_id,enabled,status,is_trial,trial_until,settings').eq('company_id', firmId),
+      sb.from('company_robots').select('robot_id,enabled,status,is_trial,trial_until,settings,gift').eq('company_id', firmId),
       sb.from('company_accesses').select('kind').eq('company_id', firmId),
       sb.rpc('firm_robot_overview', { p_company: firmId }),
       sb.from('robot_status').select('robot_id,key,label,at').eq('company_id', firmId).order('at', { ascending: false }),
@@ -6987,8 +7005,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let busy = false;
     let syncBar = () => {};
 
+    // плашка «в подарок к роботам 1С»: коробка SVG, полукруглая; только у контролёров, подключённых подарком
+    const giftTag = () => { const b = el('span', 'tag gift'); b.title = 'Подключён бесплатно: подарок к роботам, которые работают с 1С фирмы';
+      b.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg>';
+      b.append('в подарок к роботам 1С'); return b; };
     const badgeOf = (rb) => {
       const i = info[rb.id] || {};
+      if (i.gift && i.enabled) return giftTag();
       // на вкладке «Роботы» у работающего робота метку не показываем — только «Ждёт настройки» и «Пробный»; в настройках фирмы — всегда
       if (!setup && i.status === 'active' && !(i.is_trial && i.trial_until)) return '';
       const b = el('span', 'tag ' + (i.status === 'active' ? 'ok' : 'wait'));
@@ -8089,7 +8112,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-03.12';
+  const APP_VER = '2026-12-03.14';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9893,11 +9916,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         ['k1', 'Сравнить уплаченные за год авансы КПН с ожидаемым КПН'],
         ['k2', 'При необходимости скорректировать авансовые платежи (ФНО 101.02) до конца декабря']] },
       { k: 'vat', t: 'Закрытие года: порог НДС', h: 'Порог НДС', f: 'novat-general', s: [
-        ['v1', 'Проверить оборот за год к порогу НДС (10 000 МРП) — робот «Контроль порога НДС и упрощёнки»', ['«Порог НДС»', '#home/vat']],
+        ['v1', 'Проверить оборот за год к порогу НДС (10 000 МРП) — робот «Контроль порога НДС»', ['«Порог НДС»', '#home/vat']],
         ['v2', 'Порог превышен — встать на регистрационный учёт по НДС не позднее 5 рабочих дней со дня превышения']] },
-      { k: 'snr', t: 'Закрытие года: предел упрощёнки', h: 'Предел упрощёнки', f: 'simplified', s: [
-        ['s1', 'Проверить доход за год к пределу упрощённой декларации (600 000 МРП) — робот «Контроль порога НДС и упрощёнки»', ['«Порог НДС»', '#home/vat']],
-        ['s2', 'Предел превышен — переход на общеустановленный режим и уведомление в течение 5 рабочих дней (памятка — в блоке «Порог НДС»)']] },
+      { k: 'snr', t: 'Закрытие года: порог СНР', h: 'Порог СНР', f: 'simplified', s: [
+        ['s1', 'Проверить доход за год к порогу СНР на основе упрощённой декларации (600 000 МРП) — робот «Контроль порога СНР»', ['«Порог СНР»', '#home/snr']],
+        ['s2', 'Порог превышен — переход на общеустановленный режим и уведомление в течение 5 рабочих дней (памятка — в блоке «Порог СНР»)']] },
       { k: 'hr', t: 'Закрытие года: кадры', h: 'Кадры', f: 'emp', s: [
         ['h1', 'График отпусков на следующий год — утвердить до конца года'],
         ['h2', 'Премии по итогам года'],
@@ -10078,12 +10101,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const tkSusp = (f) => !!f.reports_suspended && (!f.reports_suspended_until || f.reports_suspended_until >= tkToday());
   // кто попадает в список по шаблону: '1c' — фирмы с 1С (начисление ЗП: и ИП без работников — налоги начисляются);
   // '1c-emp' — с 1С и с работниками (выплата ЗП); остальные шаблоны — все фирмы. Приостановленные не попадают никогда.
-  // «Закрытие года»: too / ip / vat / novat / emp — как готовые группы фирм (fgTest), general — ОУР, too-general — ТОО на ОУР, novat-general — ОУР без НДС (порог НДС), simplified — упрощённая декларация
+  // «Закрытие года»: too / ip / vat / novat / emp — как готовые группы фирм (fgTest), general — ОУР, too-general — ТОО на ОУР, novat-general — ОУР без НДС (порог НДС), simplified — СНР на основе упрощённой декларации (порог СНР)
   const TK_F = { '1c': (f) => !!f.onec_url, '1c-emp': (f) => !!f.onec_url && f.has_employees !== false,
     too: fgTest('too'), ip: fgTest('ip'), vat: fgTest('vat'), novat: fgTest('novat'), emp: fgTest('emp'),
     general: (f) => f.tax_regime === 'general', 'too-general': (f) => fgTest('too')(f) && f.tax_regime === 'general',
     'novat-general': (f) => fgTest('novat')(f) && f.tax_regime === 'general', simplified: (f) => f.tax_regime === 'simplified' };
-  const TK_F_LBL = { '1c': ' — с 1С', '1c-emp': ' — с 1С и работниками', too: ' — ТОО', ip: ' — ИП', vat: ' — плательщики НДС', novat: ' — без НДС', emp: ' — с работниками', general: ' — на ОУР', 'too-general': ' — ТОО на ОУР', 'novat-general': ' — ОУР без НДС', simplified: ' — на упрощёнке' };
+  const TK_F_LBL = { '1c': ' — с 1С', '1c-emp': ' — с 1С и работниками', too: ' — ТОО', ip: ' — ИП', vat: ' — плательщики НДС', novat: ' — без НДС', emp: ' — с работниками', general: ' — на ОУР', 'too-general': ' — ТОО на ОУР', 'novat-general': ' — ОУР без НДС', simplified: ' — на СНР (упрощённая декларация)' };
   const tkFitsF = (f, k) => !tkSusp(f) && (!k || k === 'all' || (TK_F[k] ? TK_F[k](f) : true));
   const tkFits = (f) => tkFitsF(f, tkTplF);
   const tkWhos = () => tkEdit ? [$('tk-who').value] : [...document.querySelectorAll('#tk-whos input:checked')].map((c) => c.value);

@@ -6102,17 +6102,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     return { done };
   }
-  // «Отметить все» в заголовке столбца галочек: отмечает или снимает строки, которые сейчас видны по отбору (keysOf);
+  // «Отметить все» в заголовке столбца галочек: отмечает или снимает строки, которые сейчас видны на экране — по отбору (keysOf),
+  // а при «Скрыть отмеченные» без скрытых отмеченных строк (их не трогаем — решение Жанны 03.12.2026);
   // права — как у одиночной галочки (кто не может отмечать, не видит её); частично отмечено — «минус» (indeterminate).
-  // Общая для отчётов роботов; пока подключена к «Журналу отсутствующих оригиналов» (S.markAll в listReport).
+  // Общая для отчётов роботов: подключается флагом S.markAll в listReport (оригиналы, счета на оплату, доверенности).
   function markAllBox(ev, keysOf, onChange) {
     if (ev.superseded_at || !canMarkNow()) return null;
     const set = evMarks[ev.id] || (evMarks[ev.id] = new Set());
+    const shown = () => { const ks = [...new Set(keysOf())]; return document.body.classList.contains('hide-mkd') ? ks.filter((k) => !set.has(k)) : ks; };
     const b = el('input', 'mk mk-all'); b.type = 'checkbox';
     b.title = 'Отметить все строки по отбору как отработанные (или снять отметки)'; b.setAttribute('aria-label', 'Отметить все');
-    const sync = () => { const ks = keysOf(), n = ks.filter((k) => set.has(k)).length; b.checked = !!ks.length && n === ks.length; b.indeterminate = n > 0 && n < ks.length; b.disabled = !ks.length; };
+    const sync = () => { const ks = shown(), n = ks.filter((k) => set.has(k)).length; b.checked = !!ks.length && n === ks.length; b.indeterminate = n > 0 && n < ks.length; b.disabled = !ks.length; };
     b.onchange = async () => {
-      const v = b.checked, todo = [...new Set(keysOf())].filter((k) => set.has(k) !== v);
+      const v = b.checked, todo = shown().filter((k) => set.has(k) !== v);
       if (!todo.length) { sync(); return; }
       if (v && todo.length > 20 && !confirm('Отметить ' + todo.length + ' ' + plural(todo.length, 'строку', 'строки', 'строк') + ' как отработанные?')) { sync(); return; }
       b.disabled = true;
@@ -6134,6 +6136,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function mkHideSync() {
     const on = !!prefGet('hideMkd', false); document.body.classList.toggle('hide-mkd', on);
     document.querySelectorAll('.mk-hide').forEach((b) => { b.textContent = on ? 'Показать отмеченные' : 'Скрыть отмеченные'; });
+    document.querySelectorAll('input.mk-all').forEach((b) => { if (b._sync) b._sync(); });   // «отметить все» считает только видимые строки
   }
   function mkHideBtn() {
     const b = el('button', 'linkbtn mk-hide', prefGet('hideMkd', false) ? 'Показать отмеченные' : 'Скрыть отмеченные'); b.type = 'button';
@@ -6271,14 +6274,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // spec: { abbr, empty, title, fileWord, dateLabel, foot, hasSum, cols:[{h,k,fmt,cls}], filters:[{k,all,values}], tone(k,v) -> 'ok'|'part'|'no'|'' }
   const toneOk = (okv) => (v) => v === okv ? 'ok' : /частично/i.test(v) ? 'part' : 'no';
   const INV_SPEC = {
-    onec: 'Документ.СчетНаОплатуПокупателю', abbr: 'сч.', empty: 'Все счета на оплату оплачены и отгружены.', title: 'Необработанные счета на оплату', fileWord: 'счета на оплату', dateLabel: 'Дата счёта',
+    onec: 'Документ.СчетНаОплатуПокупателю', abbr: 'сч.', markAll: true, empty: 'Все счета на оплату оплачены и отгружены.', title: 'Необработанные счета на оплату', fileWord: 'счета на оплату', dateLabel: 'Дата счёта',
     foot: 'Данные актуальны, если в 1С разнесены выписки банка.', hasSum: true,
     cols: [{ h: '№', k: 'number', cls: 'no' }, { h: 'Дата', k: 'date', fmt: 'date', cls: 'dt' }, { h: 'Сумма', k: 'sum', fmt: 'money', cls: 'sum' },
       { h: 'Отгрузка', k: 'ship', cls: 'stw', tone: toneOk('Отгружен') }, { h: 'Оплата', k: 'pay', cls: 'stw', tone: toneOk('Оплачен') }],
     filters: [{ k: 'pay', all: 'Оплата: любая', values: ['Не оплачен', 'Оплачен частично', 'Оплачен'] }, { k: 'ship', all: 'Отгрузка: любая', values: ['Не отгружен', 'Отгружен частично', 'Отгружен'] }],
   };
   const POA_SPEC = {
-    onec: 'Документ.Доверенность', abbr: 'дов.', empty: 'Незакрытых доверенностей нет.', title: 'Незакрытые доверенности', fileWord: 'доверенности', dateLabel: 'Дата доверенности',
+    onec: 'Документ.Доверенность', abbr: 'дов.', markAll: true, empty: 'Незакрытых доверенностей нет.', title: 'Незакрытые доверенности', fileWord: 'доверенности', dateLabel: 'Дата доверенности',
     foot: 'Данные актуальны, если в 1С отражены все поступления от поставщиков.', hasSum: false,
     cols: [{ h: '№', k: 'number', cls: 'no' }, { h: 'Дата', k: 'date', fmt: 'date', cls: 'dt' }, { h: 'Действует до', k: 'until', fmt: 'date', cls: 'dt' },
       { h: 'По документу', k: 'basis' }, { h: 'Статус', k: 'status', cls: 'stw', tone: (v) => v === 'Просрочена' ? 'no' : 'part' }],
@@ -6467,7 +6470,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const sumOf = (a) => a.reduce((s, y) => s + (y.sum || 0), 0);
     function table() {
       const t = el('table', 't'); const th = el('tr'); const flat = F.sort !== 'ctr';
-      // «отметить все» — только в отчётах с S.markAll (пока «Журнал отсутствующих оригиналов»): строки по отбору, только этого блока
+      // «отметить все» — в отчётах с S.markAll (оригиналы, счета на оплату, доверенности): видимые строки, только этого блока
       const rowOf = {};
       const all = S.markAll ? markAllBox(ev, () => vis.map((x) => x.key), (keys, v) => { keys.forEach((k) => { const r = rowOf[k]; if (r) { r.b.checked = v; r.tr.classList.toggle('mkd', v); } }); prog._upd(); }) : null;
       { const hc = el('th', 'ck'); if (all) hc.append(all); th.append(hc); } if (flat) th.append(el('th', null, 'Контрагент'));

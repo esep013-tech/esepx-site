@@ -1,4 +1,6 @@
 /* ESEP: оформление сайта и кабинета — как на устройстве | светлая | тёмная (меню как у Google). Подключать в <head>. */
+/* Тестовый сайт test.esepx.kz закрыт от поисковиков. */
+if (/^test\./.test(location.hostname)) { try { var nr = document.createElement('meta'); nr.name = 'robots'; nr.content = 'noindex, nofollow'; document.head.appendChild(nr); } catch (e) {} }
 (function () {
   var KEY = 'esep-theme', root = document.documentElement;
   var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;

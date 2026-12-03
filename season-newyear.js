@@ -42,6 +42,28 @@
     '<svg class="back" viewBox="0 0 1200 30" preserveAspectRatio="none"><path d="M0 30V20C100 4 200 4 300 16S500 28 600 14 800 2 900 14 1100 26 1200 12V30Z"/></svg>' +
     FIRS +
     '<svg class="front" viewBox="0 0 1200 30" preserveAspectRatio="none"><path d="M0 30V18C120 6 220 8 330 18S540 30 660 20 860 8 980 18 1150 24 1200 16V30Z"/></svg></div>';
+  // ---------- главная сайта: сияние со звёздочками на первом экране, сугробы внизу первого экрана и над подвалом (без ёлочек) ----------
+  function heroSky() {
+    var pos = [[62, 18], [70, 44], [76, 12], [82, 36], [88, 20], [93, 52], [66, 70], [86, 76]], s = '';
+    pos.forEach(function (p, i) { s += '<i class="ny-star' + (i % 3 === 0 ? ' lg' : '') + '" style="left:' + p[0] + '%;top:' + p[1] + '%;--dl:-' + (i * 0.9).toFixed(1) + 's"></i>'; });
+    return '<div class="ny-sky ny-hsky" aria-hidden="true"><div class="ny-aurora"></div>' + s + '</div>';
+  }
+  var SDRIFT = '<div class="ny-drift ny-sdrift" aria-hidden="true">' +
+    '<svg class="back" viewBox="0 0 1200 30" preserveAspectRatio="none"><path d="M0 30V20C100 4 200 4 300 16S500 28 600 14 800 2 900 14 1100 26 1200 12V30Z"/></svg>' +
+    '<svg class="front" viewBox="0 0 1200 30" preserveAspectRatio="none"><path d="M0 30V18C120 6 220 8 330 18S540 30 660 20 860 8 980 18 1150 24 1200 16V30Z"/></svg></div>';
+  function greet() { // в декабре — «С наступающим», в январе — «С Новым … годом»
+    var d = new Date(), y = d.getFullYear(), dec = d.getMonth() === 11;
+    return '<div class="ny-greet">' + TREE + '<span>' + (dec ? 'С наступающим ' + (y + 1) + ' годом' : 'С Новым ' + y + ' годом') + '</span></div>';
+  }
+  function site() {
+    var h = document.querySelector('main .hero'), f = document.querySelector('body > footer');
+    if (h && !h.querySelector('.ny-hsky')) {
+      h.insertBefore(html(heroSky()), h.firstChild);
+      h.appendChild(html(SDRIFT));
+      var col = h.querySelector('.in > div'); if (col) col.insertBefore(html(greet()), col.firstChild);
+    }
+    if (f && !f.querySelector('.ny-sdrift')) f.appendChild(html(SDRIFT));
+  }
   // ---------- линейная ёлочка (сайт — рядом с логотипом) ----------
   var TREE = '<svg class="ny-tree" viewBox="0 0 40 50" aria-hidden="true">' +
     '<path d="M20 12L12.5 22.5H16L9 32.5H13L5.5 43H34.5L27 32.5H31L24 22.5H27.5Z" fill="none" stroke="url(#ny-tg)" stroke-width="1.6" stroke-linejoin="round"/>' +
@@ -106,12 +128,13 @@
     else {
       var img = t.querySelector('img.brand-logo');
       if (img && !t.querySelector('.ny-tree')) img.insertAdjacentElement('afterend', html(TREE));
+      site();
     }
     relayout();
   }
   function undeco() {
     var had = !!document.querySelector('.ny-sky');
-    document.querySelectorAll('.ny-sky,.ny-drift,.ny-balls,.ny-tree,#ny-defs').forEach(function (x) { x.remove(); });
+    document.querySelectorAll('.ny-sky,.ny-drift,.ny-balls,.ny-greet,.ny-tree,#ny-defs').forEach(function (x) { x.remove(); });
     bst = []; ballsGo();
     if (had) relayout();
   }

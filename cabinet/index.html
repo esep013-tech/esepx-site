@@ -6729,7 +6729,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       b.disabled = isOpen() || left > 0;
       let s = '', cls = 'small muted';
       if (st && st.status === 'queued') {
-        if (st.not_before && new Date(st.not_before) > new Date()) s = '⏳ За компьютером ESEP сейчас работают — робот попробует снова в ' + new Date(st.not_before).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        if (st.not_before && new Date(st.not_before) > new Date()) s = '⏳ В очереди: ' + String(st.note || 'за компьютером ESEP сейчас работают').replace(/\s*—\s*повтор через.*$/, '') + ' — робот попробует снова в ' + new Date(st.not_before).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
         else s = st.busy || st.position > 1 ? '⏳ В очереди №' + (st.position || 1) + ' — начнётся после текущей работы робота' : '⏳ В очереди: робот начнёт в течение минуты';
       } else if (st && st.status === 'started') s = '▶ Робот обновляет данные фирмы…';
       else if (st && (st.status === 'error' || st.status === 'cancelled')) { s = '⚠ Обновление не получилось: ' + (st.note || 'робот на компьютере ESEP не ответил'); cls = 'small err-text'; }
@@ -9408,7 +9408,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let list = tkTab === 'mine' ? mine : set;
     if (inFirm && tkFirmOnly) list = list.filter((t) => t.firms.some((f) => f.id === currentFirm.id));
     // отбор задач по группам фирм (свой, отдельно от главной): задачи без фирм видны всегда (решение Жанны 01.12.2026)
-    if (!fgFirms.length && !tkFgLoad) { tkFgLoad = true; sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,reports_suspended,reports_suspended_until,tags,memberships!inner(user_id)').eq('memberships.user_id', me).is('archived_at', null).order('name')
+    if (!fgFirms.length && !tkFgLoad) { tkFgLoad = true; sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,reports_suspended,reports_suspended_until,tags,memberships!inner(user_id,role),company_robots(status,enabled,robots(code))').eq('memberships.user_id', me).is('archived_at', null).order('name')
       .then(({ data }) => { if (!fgFirms.length && data && data.length) { fgFirms = data; tasksDraw(); } }); }   // открыли не «Главную» — фирмы для групп загружаем сами
     const tkG = (() => { const gb = $('tk-fg'), groups = fgList(fgFirms), st = (() => { const v = prefGet('tkfg', null); return v && Array.isArray(v.keys) ? { all: false, keys: v.keys.map(String) } : { all: false, keys: [] }; })(), pk = fgCalc(st, groups, fgFirms.map((f) => f.id));
       gb.replaceChildren(); gb.hidden = tkTab === 'rep' || groups.length < 1 || fgFirms.length < 2;

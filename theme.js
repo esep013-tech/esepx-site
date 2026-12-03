@@ -13,7 +13,7 @@ if (/^test\./.test(location.hostname)) { try { var nr = document.createElement('
   // ---------- праздничное оформление по сезонам ----------
   // Точка расширения: строка сезона + файлы season-<id>.css/.js в корне сайта. Даты ММ-ДД по часам устройства, переход через год учитывается.
   var SEASONS = [
-    { id: 'newyear', name: 'Новогоднее', from: '12-03', to: '01-10', v: '20261203mz' }
+    { id: 'newyear', name: 'Новогоднее', from: '12-03', to: '01-10', v: '20261203mz2' }
   ];
   var SKEY = 'esep-season';
   ICON.season = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l4 6h-2.5l4 5.5H15l4 5.5H5l4-5.5H6.5l4-5.5H8z"/><path d="M12 19v3"/></svg>';

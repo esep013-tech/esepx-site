@@ -5,6 +5,7 @@
 // missing_docs — журнал отсутствующих оригиналов (принцип ЕСЕП: доп. сведения; принцип 1С: учёт оригиналов первичных документов).
 // Логин/пароль 1С — секреты ONEC_USER, ONEC_PASSWORD (как у onec-check).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { robotOn } from '../_shared/robot_on.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const USER = Deno.env.get('ONEC_USER') || '';
@@ -173,8 +174,8 @@ async function shipHints(base: string, items: any[]) {
 
 async function runInvoices(robot: any, run: any) {
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
-  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
-  const okLink = new Set((links || []).filter((l: any) => l.status === 'active' && l.enabled).map((l: any) => l.company_id));
+  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
+  const okLink = new Set((links || []).filter((l: any) => robotOn(l)).map((l: any) => l.company_id));
   const setOf: Record<string, any> = {}; (links || []).forEach((l: any) => { setOf[l.company_id] = l.settings || {}; });
   const errs: string[] = []; let done = 0;
   const list = (firms || []).filter((f: any) => okLink.has(f.id));
@@ -313,8 +314,8 @@ async function poaReceiptHints(base: string, items: any[], docs: any[]) {
 
 async function runPowers(robot: any, run: any) {
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
-  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
-  const okLink = new Set((links || []).filter((l: any) => l.status === 'active' && l.enabled).map((l: any) => l.company_id));
+  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
+  const okLink = new Set((links || []).filter((l: any) => robotOn(l)).map((l: any) => l.company_id));
   const setOf: Record<string, any> = {}; (links || []).forEach((l: any) => { setOf[l.company_id] = l.settings || {}; });
   const errs: string[] = []; let done = 0;
   const list = (firms || []).filter((f: any) => okLink.has(f.id));
@@ -683,8 +684,8 @@ const FIRM_LIMIT = 100000;
 async function runDebts(robot: any, run: any, ctx: { key?: string; t0?: number; tok?: string } = {}) {
   const tok = ctx.tok || crypto.randomUUID();
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
-  const { data: links } = await db.from('company_robots').select('company_id,status,enabled').eq('robot_id', robot.id).in('company_id', run.company_ids);
-  const okLink = new Set((links || []).filter((l: any) => l.status === 'active' && l.enabled).map((l: any) => l.company_id));
+  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until').eq('robot_id', robot.id).in('company_id', run.company_ids);
+  const okLink = new Set((links || []).filter((l: any) => robotOn(l)).map((l: any) => l.company_id));
   const list = (firms || []).filter((f: any) => okLink.has(f.id));
   const cd = /^\d{4}-\d{2}-\d{2}$/.test(String(run.check_date || '')) ? String(run.check_date) : kzToday();
   const errs: string[] = String(run.note || '').split('; ').filter((x) => x && list.some((f: any) => x.startsWith(f.name + ': ')));
@@ -753,32 +754,61 @@ async function runDebts(robot: any, run: any, ctx: { key?: string; t0?: number; 
   }
 }
 
-// ---------- Порог НДС: оборот с 1 января по 6010 (минус возвраты 6020), только чтение 1С ----------
-async function vatTurnover(base: string) {
+// ---------- Два контролёра (решение Жанны 03.12.2026), один расчёт, только чтение 1С ----------
+// «Контроль порога НДС» (vat_threshold): ОУР без НДС — оборот с 1 января по 6010 минус возвраты 6020 → companies.vat_turnover*.
+// «Контроль порога СНР» (snr_threshold): СНР на основе упрощённой декларации — доход: все доходы группы 6000 (кредитовые обороты конечных
+// счетов 6xxx — 6010, 6210, 6280 и прочие — плюс; возвраты и скидки 6020, 6030 — дебетовые обороты минус) → companies.snr_income*.
+// Конечные счета — по иерархии плана счетов (Parent_Key от группы 6000); нет группы 6000 — по началу кода. Пороги сравнивает кабинет.
+const SNR_MINUS = new Set(['6020', '6030']);
+async function vatTurnover(base: string, snr = false) {
   const year = kzToday().slice(0, 4);
+  const per = "Turnovers(StartPeriod=datetime'" + year + "-01-01T00:00:00',EndPeriod=datetime'" + kzToday() + "T23:59:59')";
+  const sum = async (key: string, f: string) => (await odata(base, 'AccountingRegister_Типовой/' + per + "?$format=json&$select=" + f + "&$filter=Account_Key eq guid'" + key + "'"))
+    .reduce((t: number, r: any) => t + Number(r[f] || 0), 0);
+  if (snr) {
+    // план счетов небольшой — берём целиком и строим дерево по Parent_Key
+    const all = (await odata(base, 'ChartOfAccounts_Типовой?$format=json&$select=Ref_Key,Code,Parent_Key')).map((a: any) => ({ key: String(a.Ref_Key), code: String(a.Code).trim(), parent: String(a.Parent_Key || '') }));
+    const kids = new Map<string, any[]>(); all.forEach((a: any) => { if (!kids.has(a.parent)) kids.set(a.parent, []); kids.get(a.parent)!.push(a); });
+    const g6 = all.find((a: any) => a.code === '6000');
+    let leaf: any[];
+    if (g6) { const acc: any[] = []; const walk = (k: string) => (kids.get(k) || []).forEach((a: any) => { acc.push(a); walk(a.key); }); walk(g6.key); leaf = acc.filter((a: any) => !(kids.get(a.key) || []).length); }
+    else { const acc = all.filter((a: any) => /^6/.test(a.code)); leaf = acc.filter((a: any) => !acc.some((b: any) => b.code !== a.code && b.code.startsWith(a.code))); }
+    if (!leaf.some((a: any) => a.code === '6010')) throw new Error('в плане счетов 1С нет счёта 6010');
+    let total = 0;
+    for (const a of leaf) total += SNR_MINUS.has(a.code) ? -(await sum(a.key, 'СуммаTurnoverDr')) : await sum(a.key, 'СуммаTurnoverCr');
+    return { turnover: r2(total), year: Number(year) };
+  }
   const acc = await odata(base, "ChartOfAccounts_Типовой?$format=json&$select=Ref_Key,Code&$filter=Code eq '6010' or Code eq '6020'");
   const k6010 = acc.find((a: any) => String(a.Code).trim() === '6010')?.Ref_Key;
   const k6020 = acc.find((a: any) => String(a.Code).trim() === '6020')?.Ref_Key;
   if (!k6010) throw new Error('в плане счетов 1С нет счёта 6010');
-  const per = "Turnovers(StartPeriod=datetime'" + year + "-01-01T00:00:00',EndPeriod=datetime'" + kzToday() + "T23:59:59')";
-  const sum = async (key: string, f: string) => (await odata(base, 'AccountingRegister_Типовой/' + per + "?$format=json&$select=" + f + "&$filter=Account_Key eq guid'" + key + "'"))
-    .reduce((t: number, r: any) => t + Number(r[f] || 0), 0);
   const rev = await sum(k6010, 'СуммаTurnoverCr');
   const ret = k6020 ? await sum(k6020, 'СуммаTurnoverDr') : 0;
   return { turnover: r2(rev - ret), year: Number(year) };
 }
 async function vatCheck(companyId?: string) {
-  let q = db.from('companies').select('id,name,onec_url').eq('tax_regime', 'general').eq('vat_payer', false).is('archived_at', null).not('onec_url', 'is', null);
+  let q = db.from('companies').select('id,name,onec_url,tax_regime').or('tax_regime.eq.simplified,and(tax_regime.eq.general,vat_payer.eq.false)').is('archived_at', null).not('onec_url', 'is', null);
   if (companyId) q = q.eq('id', companyId);
   const { data: firms } = await q;
-  const list = firms || [];
+  // считаем только там, где контролёр подключён (подарком или куплен) — правило private.robot_on: включён, «Готов к работе», пробный не истёк (решение Жанны 03.12.2026)
+  const { data: rbs } = await db.from('robots').select('id,code').in('code', ['vat_threshold', 'snr_threshold']);
+  const rid: Record<string, string> = {}; (rbs || []).forEach((r: any) => { rid[r.code] = r.id; });
+  const ids = (firms || []).map((f: any) => f.id), on = new Set<string>();
+  if (ids.length) {
+    const { data: crs } = await db.from('company_robots').select('company_id,robot_id,enabled,status,is_trial,trial_until').in('company_id', ids).in('robot_id', Object.values(rid));
+    (crs || []).forEach((c: any) => { if (c.enabled && c.status === 'active' && (!c.is_trial || !c.trial_until || Date.parse(c.trial_until) > Date.now())) on.add(c.company_id + ':' + c.robot_id); });
+  }
+  const list = (firms || []).filter((f: any) => on.has(f.id + ':' + rid[f.tax_regime === 'simplified' ? 'snr_threshold' : 'vat_threshold']));
   for (let i = 0; i < list.length; i += 3) {
     await Promise.all(list.slice(i, i + 3).map(async (f: any) => {
+      const snr = f.tax_regime === 'simplified';   // результат — в поля своего контролёра, не смешивать
       try {
-        const v = await vatTurnover(f.onec_url);
-        await db.from('companies').update({ vat_turnover: v.turnover, vat_turnover_year: v.year, vat_turnover_at: new Date().toISOString(), vat_turnover_err: null }).eq('id', f.id);
+        const v = await vatTurnover(f.onec_url, snr);
+        await db.from('companies').update(snr ? { snr_income: v.turnover, snr_income_year: v.year, snr_income_at: new Date().toISOString(), snr_income_err: null }
+          : { vat_turnover: v.turnover, vat_turnover_year: v.year, vat_turnover_at: new Date().toISOString(), vat_turnover_err: null }).eq('id', f.id);
       } catch (e) {
-        await db.from('companies').update({ vat_turnover_err: String((e as Error).message).slice(0, 300), vat_turnover_at: new Date().toISOString() }).eq('id', f.id);
+        const err = String((e as Error).message).slice(0, 300), at = new Date().toISOString();
+        await db.from('companies').update(snr ? { snr_income_err: err, snr_income_at: at } : { vat_turnover_err: err, vat_turnover_at: at }).eq('id', f.id);
       }
     }));
   }
@@ -950,8 +980,8 @@ async function diagnostics(base: string, fromDate?: string) {
 
 async function runDiagnostics(robot: any, run: any) {
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
-  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
-  const okLink = new Set((links || []).filter((l: any) => l.status === 'active' && l.enabled).map((l: any) => l.company_id));
+  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
+  const okLink = new Set((links || []).filter((l: any) => robotOn(l)).map((l: any) => l.company_id));
   const setOf: Record<string, any> = {}; (links || []).forEach((l: any) => { setOf[l.company_id] = l.settings || {}; });
   const errs: string[] = []; let done = 0;
   const list = (firms || []).filter((f: any) => okLink.has(f.id));
@@ -1102,8 +1132,8 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
 const docsWord = (n: number) => n % 10 === 1 && n % 100 !== 11 ? 'документ' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'документа' : 'документов';
 async function runMissingDocs(robot: any, run: any) {
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
-  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
-  const okLink = new Set((links || []).filter((l: any) => l.status === 'active' && l.enabled).map((l: any) => l.company_id));
+  const { data: links } = await db.from('company_robots').select('company_id,status,enabled,is_trial,trial_until,settings').eq('robot_id', robot.id).in('company_id', run.company_ids);
+  const okLink = new Set((links || []).filter((l: any) => robotOn(l)).map((l: any) => l.company_id));
   const setOf: Record<string, any> = {}; (links || []).forEach((l: any) => { setOf[l.company_id] = l.settings || {}; });
   const errs: string[] = []; let done = 0;
   const list = (firms || []).filter((f: any) => okLink.has(f.id));
@@ -1202,7 +1232,7 @@ Deno.serve(async (req) => {
           miss: r.items.reduce((a: any, x: any) => (a[x.miss] = (a[x.miss] || 0) + 1, a), {}), unfilled: r.unfilled, sample: r.items.slice(0, Number(p.n) || 8) });
       } catch (e) { return json({ ok: false, ms: Date.now() - t0, error: (e as Error).message }); }
     }
-    // порог НДС: оборот по 6010 (все подходящие фирмы или одна)
+    // порог НДС и порог СНР: оборот / доход (все подходящие фирмы или одна)
     if (p.vat_check) {
       if (!USER || !PASS) return json({ ok: false, error: 'Логин и пароль 1С не заданы' }, 500);
       // @ts-ignore EdgeRuntime есть в Supabase

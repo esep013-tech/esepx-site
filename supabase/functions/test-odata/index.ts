@@ -13,8 +13,15 @@ Deno.serve(async (req) => {
   const { ops = [], trim = 1500 } = await req.json().catch(() => ({}));
   const res: Record<string, any> = {}; const out: any[] = [];
   const sub = (s: string) => s.replace(/\$\{(\w+)\.([^}]+)\}/g, (_m, n, f) => String(res[n]?.[f] ?? ''));
+  let meta = '';
   for (const [i, o] of ops.entries()) {
     const name = o.name || 'op' + i;
+    if (o.meta) {   // {meta:'Document_X'} -> список свойств типа из $metadata (без табличных частей — они отдельными типами Document_X_Товары)
+      if (!meta) meta = await (await fetch(BASE + '$metadata', { headers: { Authorization: AUTH } })).text();
+      const m = meta.match(new RegExp('<EntityType Name="' + o.meta + '"[\\s\\S]*?</EntityType>'));
+      const props = m ? [...m[0].matchAll(/<Property Name="([^"]+)" Type="([^"]+)"/g)].map((x) => x[1] + ':' + x[2].replace('Edm.', '').replace('StandardODATA.', '')).join(', ') : 'нет типа';
+      out.push({ name, meta: props.slice(0, o.trim ?? 6000) }); continue;
+    }
     const url = BASE + sub(o.path);
     const body = o.body ? JSON.parse(sub(JSON.stringify(o.body))) : undefined;
     try {

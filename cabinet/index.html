@@ -4,12 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#271d3b">
-<link rel="stylesheet" href="/theme.css?v=20261124c">
-<script src="/theme.js?v=20261203"></script>
+<link rel="stylesheet" href="/theme.css?v=20261203ny">
+<script src="/theme.js?v=20261203ny"></script>
 <meta name="robots" content="noindex">
 <title>Кабинет ESEP</title>
-<link rel="icon" type="image/png" href="/favicon.png">
-<link rel="apple-touch-icon" href="/img/esep-icon-192.png">
+<link rel="icon" type="image/svg+xml" href="/img/fav/esep.svg?v=20261203" data-fav><link rel="icon" type="image/png" sizes="48x48" href="/img/fav/esep-48.png?v=20261203" data-fav><link rel="icon" type="image/png" sizes="32x32" href="/img/fav/esep-32.png?v=20261203" data-fav><link rel="apple-touch-icon" href="/img/fav/esep-180.png?v=20261203">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap">
@@ -1753,6 +1752,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     try { localStorage.setItem('esep-prefs-' + user.id, JSON.stringify(PREFS)); } catch (e) { /* без памяти браузера */ }
     clearTimeout(prefT); prefT = setTimeout(() => { sb.from('profiles').update({ ui_prefs: PREFS }).eq('id', user.id).then(() => {}); }, 1200);
   }
+  document.addEventListener('esep-season', (e) => { if (e.detail && e.detail.user) prefSet('season', e.detail.on ? 'on' : 'off'); });
   // ---------- звук нового сообщения (настройка «Звук новых сообщений» в профиле, хранится в ui_prefs: snd) ----------
   let sndCtx = null, sndLast = 0;
   const sndUnlock = () => { try { sndCtx = sndCtx || new (window.AudioContext || window.webkitAudioContext)(); if (sndCtx.state === 'suspended') sndCtx.resume(); } catch (e) { /* без звука */ } };
@@ -2118,6 +2118,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let loc = {}; try { loc = JSON.parse(localStorage.getItem('esep-prefs-' + user.id) || '{}') || {}; } catch (e) { loc = {}; }
     PREFS = { ...loc, ...((data && data.ui_prefs) || {}) };
     applyPrefs(); profSum();
+    // праздничное оформление: выбор «Стандартный вид» едет на все устройства пользователя (ui_prefs.season)
+    const ssn = prefGet('season'); if ((ssn === 'on' || ssn === 'off') && window.esepTheme && esepTheme.setSeason) esepTheme.setSeason(ssn);
     // вошёл раньше, а потом попал в архив или чёрный список — выводим из кабинета с объяснением
     if (data && (data.archived_at || data.blocked_at)) { const st = data.archived_at ? 'archived' : 'blocked'; await sb.auth.signOut(); showStopped(st); }
   }
@@ -7909,7 +7911,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-03.5';
+  const APP_VER = '2026-12-03.6';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

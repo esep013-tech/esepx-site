@@ -114,9 +114,9 @@ begin
   if found then
     return jsonb_build_object('ok', true, 'again', true, 'id', r.id, 'status', r.status, 'position', private.uipath_queue_pos(r.id));
   end if;
-  -- лимит: раз в час на фирму+робота, отсчёт от прошлого нажатия (заявки, убранные администратором, не считаются)
+  -- лимит: раз в час на фирму+робота, отсчёт от прошлого нажатия (убранные администратором и сбои робота не считаются)
   select max(q.created_at) into last_at from public.uipath_queue q
-   where q.company_id = p_company and q.robot_code = p_robot and q.kind = 'manual' and q.status <> 'cancelled';
+   where q.company_id = p_company and q.robot_code = p_robot and q.kind = 'manual' and q.status in ('queued', 'started', 'done');
   if last_at is not null and last_at > now() - interval '1 hour' then
     return jsonb_build_object('ok', false, 'limit', true, 'wait_until', last_at + interval '1 hour',
       'error', 'Обновлять можно раз в час — следующее обновление через ' || ceil(extract(epoch from (last_at + interval '1 hour' - now())) / 60)::int || ' мин.');
@@ -156,7 +156,7 @@ create or replace function public.uipath_queue_state(p_company uuid default null
     'busy', l.status = 'queued' and (exists (select 1 from public.uipath_queue s where s.status = 'started')
                                      or coalesce(private.uipath_setting('uipath_queue_pause'), '') = 'true'),
     'wait_until', (select max(x.created_at) + interval '1 hour' from public.uipath_queue x
-                    where x.company_id = l.company_id and x.robot_code = l.robot_code and x.kind = 'manual' and x.status <> 'cancelled'
+                    where x.company_id = l.company_id and x.robot_code = l.robot_code and x.kind = 'manual' and x.status in ('queued', 'started', 'done')
                       and x.created_at > now() - interval '1 hour')
   )), '[]'::jsonb) from last l
 $function$;
@@ -229,6 +229,8 @@ create or replace function public.uipath_queue_take(p_fake boolean default false
  returns jsonb language plpgsql security definer set search_path to '' as $function$
 declare r public.uipath_queue;
 begin
+  -- та же блокировка, что в uipath_ask: два queue_kick одновременно не возьмут две заявки
+  perform pg_advisory_xact_lock(hashtext('public.uipath_queue'));
   if exists (select 1 from public.uipath_queue where status = 'started') then return null; end if;
   select * into r from public.uipath_queue q
    where q.status = 'queued' and (q.not_before is null or q.not_before <= now())
@@ -243,19 +245,32 @@ revoke all on function public.uipath_queue_take(boolean) from public, anon, auth
 grant execute on function public.uipath_queue_take(boolean) to service_role;
 
 -- ---------- что робот возьмёт из кабинета по заявке ----------
--- «Мониторинг КН» по одной фирме: ЛС и «Мои документы» сегодня заново (по образцу ls_refresh_request, без проверки can_run_uipath —
--- права уже проверил uipath_ask). Сами «Мои документы» заново даёт kn_plan_cycle, пока заявка фирмы на компьютере (ниже).
+-- «Мониторинг КН» по одной фирме: КН и «Мои документы» заново; ЛС — только если сегодня ещё не запрашивался (раз в день, решение 25.11.2026).
+-- По образцу ls_refresh_request, без проверки can_run_uipath — права уже проверил uipath_ask.
+-- Сами «Мои документы» заново даёт kn_plan_cycle, пока заявка фирмы на компьютере (ниже).
 create or replace function private.kn_refresh_request(p_company uuid)
  returns int language plpgsql security definer set search_path to '' as $function$
-declare today date := (now() at time zone 'Asia/Almaty')::date; r jsonb;
+declare today date := (now() at time zone 'Asia/Almaty')::date; r jsonb; cd date;
 begin
   if not exists (select 1 from public.companies c where c.id = p_company and c.archived_at is null)
      or not exists (select 1 from public.kn_cycle k where k.company_id = p_company) then return 0; end if;
+  -- КН (уведомления) текущего цикла — заново
+  cd := private.kn_cycle_day(p_company, today);
+  if cd is not null then
+    update public.kn_cycle set kn_done_at = null, tries = 0, last_error = null, updated_at = now()
+     where company_id = p_company and week = cd and not ls_only and kn_done_at is not null;
+  end if;
+  -- ЛС запрашивается один раз в день (решение Жанны 25.11.2026): сегодня уже запрошен или получен — не трогаем
+  if exists (select 1 from public.kn_cycle k where k.company_id = p_company
+              and ((k.ls_requested_at at time zone 'Asia/Almaty')::date = today
+                   or (k.ls_requested_at is not null and (k.ls_done_at at time zone 'Asia/Almaty')::date = today))) then
+    return 1;
+  end if;
   r := private.kn_plan_cycle(p_company, false);
   -- ЛС и так ещё в работе (недельный цикл идёт) — не трогаем; «Мои документы» kn_plan_cycle даст сам, пока заявка на компьютере.
   -- (в отличие от ls_refresh_request смотрим не на done: пока заявка started, план фирмы не done из-за «Моих документов»)
   if coalesce((r->>'ls_process')::boolean, false) then return 1; end if;
-  if private.kn_cycle_day(p_company, today) = today then
+  if cd = today then
     update public.kn_cycle set ls_requested_at = null, ls_done_at = null, tries = 0, last_error = null, updated_at = now()
       where company_id = p_company and week = (select max(week) from public.kn_cycle where company_id = p_company and not ls_only);
   else
@@ -366,6 +381,14 @@ begin
   if not found then return; end if;
   select id into rid from public.robots where code = q.robot_code;
   update public.uipath_queue set status = 'done', finished_at = now(), note = 'Обновлено (тест)' where id = p_id;
+  -- то, что подготовил uipath_queue_prepare, закрываем как после настоящего робота
+  -- синхронизация «прошла» по всем фирмам запроса — второй круг (sync_finish_alert) не нужен
+  update public.sync_requests set done_ids = company_ids where id = q.ref_id and q.robot_code = 'esf_diagnostics' and finished_at is null;
+  perform private.uipath_queue_sync_close(p_id, null);
+  if q.robot_code = 'statistics' and q.ref_id is not null then
+    update public.robot_runs set status = 'done', started_at = coalesce(started_at, now()), finished_at = now(), note = 'Обновлено (тест)'
+     where id = q.ref_id and status::text in ('queued', 'running');
+  end if;
   if q.company_id is null then return; end if;
   insert into public.robot_status(company_id, robot_id, key, label, at)
     values (q.company_id, rid, 'queue_test', 'Обновлено (тест)', now())
@@ -478,13 +501,22 @@ declare v_key text; v_url text; v_txt text := ''; r record;
 begin
   v_key := private.uipath_setting('server_robot_key');
   v_url := nullif(private.uipath_setting('functions_url'), '');
-  -- сторож: идёт дольше 2 ч — робот не ответил; ждёт дольше 6 ч — робот был недоступен
-  for r in update public.uipath_queue q set status = 'error', finished_at = now(), note = 'робот на компьютере ESEP не ответил за 2 часа'
-            where q.status = 'started' and q.started_at < now() - interval '2 hours' returning q.id, q.company_id, q.robot_code loop
-    perform private.uipath_queue_sync_close(r.id, 'робот не ответил за 2 часа');
+  -- сторож: запуск не дошёл до робота (нет номера задания) дольше 2 ч — ошибка; задание с номером закрывает queue_kick по его
+  -- состоянию, сторож — только страховка через 8 ч (как у синхронизации с ИС ЭСФ в боевом: taken_at + 8 ч);
+  -- ждёт в очереди дольше 6 ч — робот был недоступен
+  for r in update public.uipath_queue q set status = 'error', finished_at = now(),
+                   note = case when q.job_id is null then 'робот на компьютере ESEP не принял запуск за 2 часа' else 'робот на компьютере ESEP не закончил за 8 часов' end
+            where q.status = 'started' and not q.fake
+              and ((q.job_id is null and q.started_at < now() - interval '2 hours') or q.started_at < now() - interval '8 hours')
+            returning q.id, q.company_id, q.robot_code, q.job_id loop
+    perform private.uipath_queue_sync_close(r.id, case when r.job_id is null then 'робот не принял запуск за 2 часа' else 'робот не закончил за 8 часов' end);
     v_txt := v_txt || E'\n• ' || coalesce((select name from public.companies where id = r.company_id), 'все фирмы') || ' — '
-                  || coalesce((select name from public.robots where code = r.robot_code), r.robot_code) || ': не ответил за 2 часа';
+                  || coalesce((select name from public.robots where code = r.robot_code), r.robot_code)
+                  || case when r.job_id is null then ': не принял запуск за 2 часа' else ': не закончил за 8 часов' end;
   end loop;
+  -- заглушка теста, которую никто не закрыл (функция не вызывалась) — снять
+  update public.uipath_queue set status = 'error', finished_at = now(), note = 'заглушка теста не закрыла заявку'
+   where status = 'started' and fake and started_at < now() - interval '2 hours';
   for r in update public.uipath_queue q set status = 'cancelled', finished_at = now(), note = 'робот на компьютере ESEP был недоступен 6 часов — заявка снята, нажмите «Обновить сейчас» ещё раз'
             where q.status = 'queued' and q.created_at < now() - interval '6 hours' returning q.company_id, q.robot_code loop
     v_txt := v_txt || E'\n• ' || coalesce((select name from public.companies where id = r.company_id), 'все фирмы') || ' — '

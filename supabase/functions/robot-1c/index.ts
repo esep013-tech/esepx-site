@@ -753,7 +753,8 @@ async function runDebts(robot: any, run: any, ctx: { key?: string; t0?: number; 
   }
 }
 
-// ---------- Порог НДС: оборот с 1 января по 6010 (минус возвраты 6020), только чтение 1С ----------
+// ---------- Контроль порога НДС и упрощёнки: оборот с 1 января по 6010 (минус возвраты 6020), только чтение 1С ----------
+// ОУР без НДС — к порогу НДС (10 000 МРП), упрощённая декларация — к пределу упрощёнки (600 000 МРП); сравнивает кабинет (решение Жанны 03.12.2026)
 async function vatTurnover(base: string) {
   const year = kzToday().slice(0, 4);
   const acc = await odata(base, "ChartOfAccounts_Типовой?$format=json&$select=Ref_Key,Code&$filter=Code eq '6010' or Code eq '6020'");
@@ -768,7 +769,7 @@ async function vatTurnover(base: string) {
   return { turnover: r2(rev - ret), year: Number(year) };
 }
 async function vatCheck(companyId?: string) {
-  let q = db.from('companies').select('id,name,onec_url').eq('tax_regime', 'general').eq('vat_payer', false).is('archived_at', null).not('onec_url', 'is', null);
+  let q = db.from('companies').select('id,name,onec_url').or('tax_regime.eq.simplified,and(tax_regime.eq.general,vat_payer.eq.false)').is('archived_at', null).not('onec_url', 'is', null);
   if (companyId) q = q.eq('id', companyId);
   const { data: firms } = await q;
   const list = firms || [];
@@ -1202,7 +1203,7 @@ Deno.serve(async (req) => {
           miss: r.items.reduce((a: any, x: any) => (a[x.miss] = (a[x.miss] || 0) + 1, a), {}), unfilled: r.unfilled, sample: r.items.slice(0, Number(p.n) || 8) });
       } catch (e) { return json({ ok: false, ms: Date.now() - t0, error: (e as Error).message }); }
     }
-    // порог НДС: оборот по 6010 (все подходящие фирмы или одна)
+    // порог НДС и упрощёнки: оборот по 6010 (все подходящие фирмы или одна)
     if (p.vat_check) {
       if (!USER || !PASS) return json({ ok: false, error: 'Логин и пароль 1С не заданы' }, 500);
       // @ts-ignore EdgeRuntime есть в Supabase

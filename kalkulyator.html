@@ -85,8 +85,8 @@ html.embed .res{position:static}
 .svc>summary::-webkit-details-marker{display:none}
 .svc>summary::after{content:"";width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin-left:auto;flex:none}
 .svc[open]>summary::after{transform:rotate(-135deg)}
-.svc .sn{font-weight:700;flex:1 1 auto;min-width:0}.svc>.hint{font-size:15px;line-height:1.5}.svc .ss{color:var(--muted);font-size:14px;white-space:nowrap}
-.svc.on .ss{color:var(--green);font-weight:700}
+.svc .sn{font-weight:700;flex:1 1 auto;min-width:0}.svc>.hint{font-size:15px;line-height:1.5}.svc .ss{color:var(--muted);font-size:14px;display:inline-flex;flex-wrap:wrap;align-items:baseline;column-gap:8px}.svc .ss>span{white-space:nowrap}
+.svc.on .ss .sf{color:var(--fg);font-weight:500}.svc.on .ss .sm{color:var(--green);font-weight:700}
 /* ярлычок «в пакете» / «отдельно»: пилюля на верхней кромке карточки услуги — не занимает место в строке с названием */
 .tag{display:inline-block;flex-shrink:0;padding:0 8px;border-radius:999px;border:1px solid var(--line-strong,var(--line));background:var(--bg-2);color:var(--muted);font:700 11px/16px var(--font-body);letter-spacing:.02em;white-space:nowrap;vertical-align:middle}.tag.pk{color:var(--success,var(--green));border-color:currentColor}
 .svc{position:relative}.svc.tg{margin-top:16px}
@@ -275,6 +275,7 @@ if(!EMB){P=draft||oldP()||{...DEF}}
 const saveLocal=()=>{const d=st==='load'||st==='loaderr'?draft:(!same(P,base)?norm(P):pend);try{localStorage.setItem(KEY,JSON.stringify({Q,pre,draft:d||null,draftBase:baseAt}))}catch(e){}};
 const f=n=>Math.round(n).toLocaleString('ru-RU').replace(/,/g,' ')+' ₸';
 const fp=n=>n>0?f(n):'в подарок';
+const firmsW=n=>{const a=n%10,b=n%100;return n+' '+(a===1&&b!==11?'фирма':a>=2&&a<=4&&(b<12||b>14)?'фирмы':'фирм')};
 const fh=h=>(Math.round(h*10)/10).toLocaleString('ru-RU')+' ч';
 const fdt=t=>{const d=new Date(t);return isNaN(d)?'':d.toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).replace(',','')};
 const $=id=>document.getElementById(id);
@@ -355,7 +356,8 @@ function calc(){
  ALL.forEach(x=>{const isK=KAS.includes(x);let nx=0,sx=0;
   keysOf(x).forEach(([k,t])=>{const n=Q[k]||0;nx+=n;sx+=n*P[k];$('p_'+k).textContent=P[k]>0?f(P[k])+' за фирму в месяц':'в подарок';if(n){(isK?LK:L).push([t+' × '+n,n*P[k]]);if(isK)kas+=n*P[k];else sub+=n*P[k];H+=n*hOf(k)}});
   if(isK)kasN+=nx;else firms=Math.max(firms,nx);
-  $('ss_'+x.k).textContent=nx?`фирм: ${nx} · ${fp(sx)}`:(x.r?'не выбрано':P[x.k]>0?f(P[x.k])+' за фирму':'в подарок');$('s_'+x.k).classList.toggle('on',nx>0)});
+  // сводка в заголовке: число фирм и сумма — разными элементами, чтобы «1 фирма — 7 000 ₸» не читалось как «17 000»
+  $('ss_'+x.k).innerHTML=nx?`<span class="sf">${firmsW(nx)}</span><span class="sm">— ${fp(sx)}${sx>0?' в месяц':''}</span>`:esc(x.r?'не выбрано':P[x.k]>0?f(P[x.k])+' за фирму':'в подарок');$('s_'+x.k).classList.toggle('on',nx>0)});
  // скидки на роботов — предоплата + объём с потолком; Kaspi → 1С отдельной суммой, только скидка за предоплату и не больше своего потолка; подключение без скидки
  const dPre=pre===6?P.d6:pre===12?P.d12:0,dVol=firms>=P.dvN?P.dv:0,dTot=Math.min(P.cap,dPre+dVol),month=sub*(1-dTot/100),dKas=Math.min(dPre,P.kasCap),kasM=kas*(1-dKas/100),once=kasN*P.kc,all=month+kasM;
  $('t_month').textContent=f(month);$('bar_t').textContent=f(month);

@@ -167,7 +167,7 @@ a.btn{display:inline-block;text-decoration:none}
 #firm-nav.stuck{border-bottom:1px solid var(--line);box-shadow:0 8px 14px -12px rgba(0,0,0,.45)}#firm-nav.stuck .fn-name{display:inline-block}
 @media(max-width:560px){#firm-nav .fn-name{max-width:100%;flex-basis:100%}}
 #firm-jump{margin-top:-4px}
-.empty-firm{gap:8px;padding:22px;text-align:left}.empty-firm .t{font-weight:700;font-size:17px}.tax-more summary{cursor:pointer;color:var(--fg);width:max-content}
+.empty-firm{gap:8px;padding:22px;text-align:left}.trial-bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;border-left:4px solid var(--violet)}.trial-bar.over{border-left-color:#e08a00}#trial-dialog ol{margin:0;padding-left:20px;display:grid;gap:8px}.empty-firm .t{font-weight:700;font-size:17px}.tax-more summary{cursor:pointer;color:var(--fg);width:max-content}
 .save-bar{position:sticky;bottom:0;z-index:5;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;padding:10px 12px;border-radius:14px;background:var(--bg-2);border:1px solid var(--line)}.save-bar.dirty{border-color:var(--green);box-shadow:0 -6px 18px rgba(0,0,0,.18)}
 .card.robot.pick:hover{border-color:var(--green)}
 .tax-add-box{gap:8px;margin-top:10px;padding-top:14px;border-top:1px solid var(--line,rgba(127,127,127,.25))}.tax-add-box select{width:100%}
@@ -1392,6 +1392,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div class="sub" id="admin-filter">
       <button type="button" data-f="setup" aria-pressed="true">Ждут настройки</button>
       <button type="button" data-f="active" aria-pressed="false">Готовы к работе</button>
+      <button type="button" data-f="trials" aria-pressed="false">Пробные</button>
     </div>
     <div id="admin-list" class="feed"></div>
     <div id="admin-msg" class="msg" hidden></div>
@@ -2287,6 +2288,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // ---------- фирмы ----------
   const RB_SHORT = { kn_monitoring: 'Мониторинг КН', statistics: 'Статистика', counterparty_debts: 'Контрагенты', unpaid_invoices: 'Счета на оплату', powers_of_attorney: 'Доверенности', missing_docs: 'Оригиналы', esf_diagnostics: 'Диагностика ЭСФ', kaspi_1c: 'Kaspi → 1С', tax_debts: 'Долги по налогам' };
   const firmFlt = { q: '', robot: '', msg: '' };
+  // ---- пробный период роботов (03.12.2026): 14 дней с первого «Готов к работе», один на БИН и на пользователя
+  const PRICES_URL = 'https://esepx.kz/#prices';   // страница с ценами — заглушка, адрес решит Жанна
+  // одна проверка «робот работает у фирмы» — то же правило, что SQL private.robot_on и _shared/robot_on.ts
+  const robotOn = (l) => !!l && !!l.enabled && l.status === 'active' && (!l.is_trial || !l.trial_until || Date.parse(l.trial_until) > Date.now());
+  const trialLeft = (ends) => Math.max(0, Math.ceil((Date.parse(ends) - Date.now()) / 864e5));
+  const trialDM = (d) => new Date(d).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda', day: '2-digit', month: '2-digit' });
+  const trialLive = (t) => !!(t && t.started_at && t.ends_at && !t.ended_at && !t.paid_at && Date.parse(t.ends_at) > Date.now());
+  const trialOver = (t) => !!(t && t.started_at && !t.paid_at && (t.ended_at || (t.ends_at && Date.parse(t.ends_at) <= Date.now())));
+  const trialText = (t) => 'Пробный: осталось ' + trialLeft(t.ends_at) + ' дн. (до ' + trialDM(t.ends_at) + ')';
+  const pricesBtn = (cls) => { const a = el('a', cls || 'btn small', 'Посмотреть цены'); a.href = PRICES_URL; a.target = '_blank'; a.rel = 'noopener'; a.style.textDecoration = 'none'; return a; };
   function applyPrefs() {
     Object.assign(firmFlt, prefGet('firms', {}));
     feedFilter = prefGet('feedFilter', 'new');
@@ -2300,12 +2311,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function renderFirms() {
     backupTip();
     const tk = ($('firms-list')._q = ($('firms-list')._q || 0) + 1);
-    const [{ data: firms }, { data: news }, { data: lastEv }] = await Promise.all([
+    const [{ data: firms }, { data: news }, { data: lastEv }, { data: trials }] = await Promise.all([
       sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,reports_suspended,reports_suspended_until,tags,onec_url,memberships!inner(role,user_id),company_robots(status,enabled,robots(code,name,sort_order))').eq('memberships.user_id', user.id).is('archived_at', null).order('name'),
       sb.from('events').select('company_id').eq('status', 'new').is('superseded_at', null).is('seen_at', null),
       // время последнего сообщения роботов по каждой фирме — для порядка в списке «Фирмы»
       sb.from('events').select('company_id,created_at').gte('created_at', new Date(Date.now() - 90 * 864e5).toISOString()).order('created_at', { ascending: false }).limit(3000),
+      // пробные периоды моих фирм — метка «пробный до ДД.ММ»
+      sb.from('robot_trials').select('company_id,started_at,ends_at,ended_at,paid_at').not('company_id', 'is', null),
     ]);
+    const trialOf = {}; (trials || []).forEach((t) => { trialOf[t.company_id] = t; });
     const lastAt = {};
     (lastEv || []).forEach((e) => { lastAt[e.company_id] = lastAt[e.company_id] || e.created_at; });
     fgFirms = firms || []; fgBar(); if (user && typeof tasksDraw === 'function' && $('tk-list')) { try { tasksDraw(); } catch (e) { /* панель задач ещё не готова */ } } /* группы фирм в панели задач появляются, как только загрузились фирмы */ $('bkh-card').hidden = !bankOn() || !fgFirms.length; $('ivh-card').hidden = !invOn() || !fgFirms.length; $('akh-card').hidden = $('bkh-card').hidden;
@@ -2382,6 +2396,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (meta) c1.append(el('div', 'small muted', meta));
       if (ea) c1.append(el('div', 'eds-alert', ea));
       const sn = suspNote(f); if (sn) c1.append(el('div', 'susp-note', sn));
+      { const tr0 = trialOf[f.id]; if (trialLive(tr0)) c1.append(el('span', 'tag wait', 'пробный до ' + trialDM(tr0.ends_at))); else if (tr0 && !tr0.started_at && !tr0.paid_at) c1.append(el('span', 'tag wait', 'пробный · ждёт запуска')); else if (trialOver(tr0)) c1.append(el('span', 'tag', 'пробный закончился')); }
       ((ws && ws.progress) || []).filter((p) => p.company_id === f.id).forEach((p) => {
         const s2 = el('div', 'fprog'); const w = p.task === 'stat' ? 'Отчёты к сдаче — сдано ' : p.task === 'debts' ? 'Контрагенты — отработано ' : p.robot + ' — выполнено ';
         s2.append(w, el('b', null, Math.min(p.done, p.total) + ' из ' + p.total)); c1.append(s2);
@@ -2536,7 +2551,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const sm = new Map(); (se || []).forEach((e) => { if (!sm.has(e.company_id)) sm.set(e.company_id, e); });
     // галочки «отработано» по строкам отчётов статистики: блок считается готовым, только когда отмечены все формы — и обязательные, и «при условии»
     { const ids = [...sm.values()].map((e) => e.id); if (ids.length) { const { data: mk } = await sb.from('event_marks').select('event_id,item_key').in('event_id', ids); sm.forEach((e) => { e._mk = new Set(); }); (mk || []).forEach((m) => { const e = [...sm.values()].find((x) => x.id === m.event_id); if (e) e._mk.add(m.item_key); }); } }
-    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()] }; homeDraw(); homeView();
+    // пробный период роботов: за 3 дня до конца и неделю после — строка в «Требует решения»
+    const { data: trs } = await sb.from('robot_trials').select('company_id,started_at,ends_at,ended_at,paid_at,companies(name,archived_at)').not('started_at', 'is', null).is('paid_at', null).gte('ends_at', new Date(Date.now() - 7 * 864e5).toISOString()).lte('ends_at', new Date(Date.now() + 3 * 864e5).toISOString());
+    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at) }; homeDraw(); homeView();
   }
   function homeDraw() {
     const kb = $('home-kpi'), nb = $('home-need'); if (!kb || !user) return;
@@ -2612,6 +2629,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     au.filter((x) => x.late.length).sort((p, q) => String(p.late.map((i) => i.due).sort()[0]).localeCompare(String(q.late.map((i) => i.due).sort()[0])))
       .forEach((x) => row('Просрочено', 'bad', x.a.title, (names(x.late) || 'пунктов: ' + x.late.length) + ' · срок был ' + dRu(x.late.map((i) => i.due).sort()[0]), 'Открыть', openTask(x.a), true));
     crit.slice(0, 8).forEach((e) => row('Важно', 'warn', (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), 'отчёт робота от ' + fmt(e.created_at), 'Разобрать', () => { location.hash = '#f-' + e.company_id + '/feed'; }, true));
+    ((homeEv && homeEv.trials) || []).filter((t) => !G || G.has(t.company_id)).forEach((t) => {
+      const go = () => { location.hash = '#f-' + t.company_id; };
+      if (trialLive(t)) row('Пробный', 'soon', t.companies.name + ': пробный период роботов закончится ' + trialDM(t.ends_at), trialText(t), 'Открыть', go, false);
+      else if (trialOver(t)) row('Пробный', 'warn', t.companies.name + ': пробный период роботов закончился', 'роботы на паузе, отчёты сохранены', 'Открыть', go, false);
+    });
     const d3 = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE');
     au.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
       .forEach((x) => { const d = x.soon.map((i) => i.due).sort()[0]; row(d === today ? 'Сегодня' : 'Скоро', 'soon', x.a.title, (names(x.soon) || 'пунктов: ' + x.soon.length) + ' · срок ' + dRu(d), 'Открыть', openTask(x.a), false); });
@@ -6709,13 +6731,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!setup) robotsEdit = false;
     if (!robotsCatalog) { const { data } = await sb.from('robots').select('*').eq('is_active', true).order('sort_order'); robotsCatalog = data || []; }
     const firmId = currentFirm.id;
-    const [{ data: on }, { data: acc }, { data: ov }, { data: marks }, { data: newEv }, { data: lastEv }] = await Promise.all([
+    const [{ data: on }, { data: acc }, { data: ov }, { data: marks }, { data: newEv }, { data: lastEv }, { data: trial }] = await Promise.all([
       sb.from('company_robots').select('robot_id,enabled,status,is_trial,trial_until,settings').eq('company_id', firmId),
       sb.from('company_accesses').select('kind').eq('company_id', firmId),
       sb.rpc('firm_robot_overview', { p_company: firmId }),
       sb.from('robot_status').select('robot_id,key,label,at').eq('company_id', firmId).order('at', { ascending: false }),
       sb.from('events').select('robot_id').eq('company_id', firmId).eq('status', 'new').is('superseded_at', null).is('seen_at', null),
       sb.from('events').select('id,robot_id,task,title,details,items_total,created_at').eq('company_id', firmId).is('superseded_at', null).in('task', ['kn_check', 'ls_balances', 'stat', 'invoices', 'poa', 'debts', 'diag', 'missing_docs']).order('created_at', { ascending: false }).limit(40),
+      setup ? Promise.resolve({ data: null }) : sb.rpc('firm_trial_info', { p_company: firmId }),   // пробный период фирмы: отсчёт и кнопка «Попробовать 14 дней»
     ]);
     // галочки «отработано» по свежим отчётам — плашка зеленеет, когда всё отмечено
     const doneBy = {};
@@ -6888,6 +6911,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // ---- подключённые
     const head = el('div', 'sec-h'); head.append(el(setup ? 'h3' : 'h2', null, setup ? 'Подключённые' : 'Роботы фирмы')); box.append(head);
     if (canEdit) { const mb = el('button', 'linkbtn small', 'Подключить робота к нескольким фирмам…'); mb.type = 'button'; mb.onclick = () => rbmOpen(null, [firmId]); head.append(mb); }
+    // пробный период фирмы: обратный отсчёт; после конца — «Посмотреть цены» (кнопки — только тем, кто подключает роботов)
+    if (!setup && !rbPage && trial && trial.state === 'here' && !trial.paid_at) {
+      const tOver = trialOver(trial), bar = el('div', 'card trial-bar' + (tOver ? ' over' : ''));
+      const tx = el('div');
+      if (trialLive(trial)) tx.append(el('b', null, trialText(trial)), el('div', 'small muted', 'Все роботы, кроме «Продажи Kaspi Магазина в 1С», работают бесплатно до ' + dDate(trial.ends_at) + '.'));
+      else if (tOver) tx.append(el('b', null, 'Пробный период закончился ' + trialDM(trial.ends_at)), el('div', 'small muted', 'Роботы на паузе, их отчёты сохранены в «Сообщениях». Чтобы роботы снова работали — подключите их.'));
+      else tx.append(el('b', null, 'Пробный период: роботы настраиваются'), el('div', 'small muted', '14 дней начнутся, когда администратор ESEP включит первого робота, — здесь появится отсчёт.'));
+      bar.append(tx);
+      if (trial.can && trial.started_at) bar.append(pricesBtn(tOver ? 'btn small' : 'btn ghost small'));
+      box.append(bar);
+    }
     const hb = el('div', 'row save-bar');
     if (robotsEdit) {
       const hint = el('span', 'small muted save-hint');
@@ -6938,11 +6972,42 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!conn.length) {
       if (setup) box.append(el('div', 'card empty small', 'Пока ни одного робота. Отметьте нужных ниже, в «Доступных», и нажмите «Сохранить».'));
       else {
+        // не пусто: что найдёт каждый робот и кнопка «Попробовать 14 дней» (решение Жанны 03.12.2026)
         const e = el('div', 'card stack empty-firm');
-        e.append(el('div', 't', 'У фирмы пока нет роботов'), el('div', 'muted small', 'Выберите, что роботы будут проверять для этой фирмы: кабинет налогоплательщика, 1С, Kaspi и другое.'));
-        if (canEdit) { const a = el('a', 'btn', 'Выбрать роботов →'); a.href = '#f-' + firmId + '/team/robots'; const r = el('div'); r.append(a); e.append(r); }
-        else e.append(el('div', 'small muted', 'Подключить роботов могут владелец, главный бухгалтер или сопровождение фирмы.'));
+        e.append(el('div', 't', 'Что роботы найдут в этой фирме'), el('div', 'muted small', 'Роботы сами проверяют кабинет налогоплательщика, 1С и другое и присылают отчёты сюда, на вкладку «Роботы и отчёты».'));
         box.append(e);
+        const waTo = (t) => 'https://wa.me/77767010550?text=' + encodeURIComponent(t);
+        robotsCatalog.forEach((rb) => {
+          const c = el('div', 'card robot solo'), b = el('div'), t = el('div', 't', rb.name);
+          if (rb.needs_cloud_1c) t.append(el('span', 'tag', 'облачная 1С'));
+          b.append(t, el('div', 'small', rb.finds || rb.description || ''));
+          const need = (rb.needs_access || []).map((k) => ACCESS[k] || k);
+          if (need.length) b.append(el('div', 'small muted', 'Для работы нужно: ' + need.join(', ')));
+          if (rb.trial_ok === false) {
+            const h = el('div', 'small hint1c'); h.append('Не входит в пробный: настраивается под каждую фирму — ');
+            const a = el('a', null, 'написать'); a.href = waTo('Здравствуйте! Хочу подключить «' + rb.name + '» в кабинете ESEP. Фирма: ' + currentFirm.name + (currentFirm.bin ? ' (БИН ' + currentFirm.bin + ')' : '') + '.'); a.target = '_blank'; a.rel = 'noopener';
+            h.append(a); b.append(h);
+          }
+          c.append(b); box.append(c);
+        });
+        const act = el('div', 'card stack'), st = trial ? trial.state : '';
+        const btns = el('div', 'row'); btns.style.gap = '8px'; btns.style.flexWrap = 'wrap';
+        if (!canEdit) act.append(el('div', 'small muted', 'Подключить роботов могут владелец, главный бухгалтер или сопровождение фирмы.'));
+        else {
+          if (st === 'bin_used') { act.append(el('div', null, 'Пробный период уже был у этой фирмы' + (trial.ends_at ? ' (до ' + trialDM(trial.ends_at) + ')' : '') + '.')); btns.append(pricesBtn()); }
+          else if (st === 'mine_other') {
+            const d = el('div', null, 'Ваш пробный период — у фирмы ');
+            if (trial.company_id) { const a = el('a', null, '«' + trial.firm + '»'); a.href = '#f-' + trial.company_id; d.append(a); } else d.append('«другой фирмы»');
+            d.append(trial.ends_at ? ' до ' + trialDM(trial.ends_at) + '.' : '.'); act.append(d); btns.append(pricesBtn());
+          } else if (st === 'here') btns.append(pricesBtn());
+          else if (st !== 'paid') {
+            act.append(el('div', 'small', 'Все роботы, кроме «Продажи Kaspi Магазина в 1С», — бесплатно 14 дней на одной фирме.'));
+            const tb = el('button', 'btn', 'Попробовать 14 дней'); tb.type = 'button'; tb.onclick = () => trialOpen(firmId); btns.append(tb);
+          }
+          const a = el('a', 'btn ghost', 'Выбрать роботов →'); a.href = '#f-' + firmId + '/team/robots'; btns.append(a);
+          act.append(btns);
+        }
+        box.append(act);
       }
     }
     if (!setup) {
@@ -7078,7 +7143,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           notes.push(pn);
         }
         if (rb.run_mode === 'schedule' && !robotsEdit && !ml) notes.push(el('div', 'tiny muted', 'Работает по расписанию — запуск по кнопке для этого робота не предусмотрен.'));
-        if (canRun && !robotsEdit && rb.run_mode !== 'schedule') {
+        if (!robotOn(i)) notes.push(el('div', 'small muted', 'Пробный период закончился — робот на паузе, отчёты сохранены.'));
+        else if (canRun && !robotsEdit && rb.run_mode !== 'schedule') {
           const rr = el('div', 'runrow');
           const srv = rb.executor === 'server';
           const dt = el('input'); dt.type = 'date'; dt.value = srv ? new Date().toLocaleDateString('sv-SE') : lastDayPrevMonth(); dt.max = new Date().toLocaleDateString('sv-SE'); dt.title = 'На какую дату проверить';
@@ -7199,7 +7265,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const accLine = el('div', 'card small access-line');
       accLine.append(el('span', 'muted', 'Настроенные доступы: '));
       Object.entries(ACCESS).forEach(([k, n]) => accLine.append(el('span', 'tag ' + (have.has(k) ? 'ok' : ''), (have.has(k) ? '✓ ' : '') + n)));
-      accLine.append(el('div', 'muted', 'Когда доступ уже настроен для одного робота, другие роботы с этим доступом можно попробовать 14 дней бесплатно.'));
       box.append(accLine);
     }
     // 1С фирмы не указана — спрашиваем прямо здесь: без ответа роботы для 1С недоступны
@@ -7236,17 +7301,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       } else if (need.length) {
         body.append(el('div', 'small ' + (ready ? 'ok-text' : 'muted'), (ready ? 'Доступы уже настроены: ' : 'Нужен доступ: ') + need.map((k) => ACCESS[k]).join(', ')));
       }
-      if (canEdit && ready && !blocked && !info[rb.id]) {
-        const tryBtn = el('button', 'btn small try', 'Попробовать 14 дней'); tryBtn.type = 'button'; tryBtn.style.marginTop = '8px';
-        tryBtn.onclick = async () => {
-          tryBtn.disabled = true;
-          const { error } = await sb.rpc('start_robot_trial', { p_company: firmId, p_robot: rb.id });
-          if (error) { tryBtn.disabled = false; msg($(MSG), errText(error).replace('Не получилось. Попробуйте ещё раз. ', ''), 'err'); return; }
-          await renderRobots();
-          msg($(MSG), 'Пробный период «' + rb.name + '» включён. 14 дней считаются с первого запуска.', 'ok');
-        };
-        body.append(tryBtn);
-      }
       c.append(body); box.append(c);
     });
     if (!setup && !rbPage) {   // на странице одного робота чужие отметки не показываем
@@ -7268,6 +7322,67 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('robots-wa').href = 'https://wa.me/77767010550?text=' + encodeURIComponent(text);
   }
   $('robots-feed').onclick = () => { location.hash = '#f-' + currentFirm.id + '/feed'; };
+
+  // ---- окно «Пробный период роботов»: выбор фирмы → start_firm_trial → шаги подключения (03.12.2026)
+  let trialDlg = null;
+  function trialOpen(firmId) {
+    if (!trialDlg) { trialDlg = el('dialog'); trialDlg.id = 'trial-dialog'; trialDlg.style.width = 'min(560px,calc(100vw - 24px))'; document.body.append(trialDlg); }
+    const d = trialDlg, box = el('div', 'stack'); box.style.gap = '12px'; d.replaceChildren(box);
+    const roleOf = (f) => ((f.memberships || []).find((x) => x.user_id === user.id) || {}).role;
+    const mine = (fgFirms || []).filter((f) => ['owner', 'chief_accountant', 'service'].includes(roleOf(f)));
+    if (!mine.some((f) => f.id === firmId) && currentFirm && currentFirm.id === firmId) mine.unshift(currentFirm);
+    box.append(el('h3', null, 'Пробный период роботов — 14 дней'));
+    const tip = el('div'); tip.append(el('b', null, 'Выберите фирму, в которой больше всего операций, — иначе роботам нечего будет показать.')); box.append(tip);
+    const sel = el('select'); sel.setAttribute('aria-label', 'Фирма');
+    mine.forEach((f) => { const o = el('option', null, f.name + (f.bin ? ' · ' + f.bin : ' · БИН не указан')); o.value = f.id; sel.append(o); });
+    sel.value = firmId;
+    const lb = el('label', 'f', 'Фирма'); lb.append(sel); box.append(lb);
+    box.append(el('div', 'small muted', 'Пробный — один: на 14 дней, на одну фирму. Входят все роботы, кроме «Продажи Kaspi Магазина в 1С». 14 дней начнутся, когда администратор ESEP настроит и включит первого робота.'));
+    const m = el('div', 'msg'); m.hidden = true; box.append(m);
+    const row = el('div', 'row'); row.style.gap = '8px';
+    const go = el('button', 'btn small', 'Включить пробный период'); go.type = 'button';
+    const cancel = el('button', 'btn ghost small', 'Отмена'); cancel.type = 'button'; cancel.onclick = () => d.close();
+    row.append(go, cancel); box.append(row);
+    go.onclick = async () => {
+      const fid = sel.value; go.disabled = true; msg(m, 'Включаю…', 'tip');
+      const { data, error } = await sb.rpc('start_firm_trial', { p_company: fid });
+      if (error) { go.disabled = false; msg(m, error.message || errText(error), 'err'); return; }
+      trialSteps(fid, data || {});
+    };
+    d.showModal();
+  }
+  async function trialSteps(fid, data) {
+    const d = trialDlg, f = (fgFirms || []).find((x) => x.id === fid) || (currentFirm && currentFirm.id === fid ? currentFirm : {});
+    const box = el('div', 'stack'); box.style.gap = '10px'; d.replaceChildren(box);
+    box.append(el('h3', null, 'Пробный период включён'), el('div', 'small', 'Фирма «' + (f.name || '') + '». Роботы появились на вкладке «Роботы и отчёты» с меткой «Пробный · ждёт запуска». Что дальше:'));
+    const ol = el('ol'); box.append(ol);
+    // 1) адрес облачной 1С
+    const s1 = el('li');
+    if (data.need_1c) {
+      s1.append(el('b', null, 'Адрес облачной 1С. '), 'Укажите его в настройках фирмы — без него роботы для 1С не начнут работу. ');
+      const a = el('button', 'linkbtn small', 'Указать адрес 1С'); a.type = 'button';
+      a.onclick = () => { d.close(); location.hash = '#f-' + fid + '/team'; setTimeout(() => { const t = $('fp-1curl'); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); t.focus(); } }, 700); };
+      s1.append(a);
+    } else s1.append(el('b', null, 'Адрес облачной 1С'), ' — указан ✓');
+    // 2) доступ к 1С: не хватает — администратор получает заявку и задачу (подробности пользователю не показываем)
+    const s2 = el('li'), s2t = el('span', 'small muted', 'проверяю…'); s2.append(el('b', null, 'Доступ к 1С: '), s2t);
+    // 3) доступы ЭЦП и кабинетов
+    const s3 = el('li'), s3t = el('span', null, ''); s3.append(el('b', null, 'Доступы для роботов: '), s3t);
+    const s4 = el('li'); s4.append(el('b', null, 'Отсчёт 14 дней'), ' начнётся, когда администратор ESEP включит первого робота. На вкладке «Роботы и отчёты» появится «Пробный: осталось N дн.».');
+    ol.append(s1, s2, s3, s4);
+    const row = el('div', 'row'); const ok = el('button', 'btn small', 'Готово'); ok.type = 'button';
+    ok.onclick = () => { d.close(); if (location.hash === '#f-' + fid) renderRobots(); else location.hash = '#f-' + fid; };
+    row.append(ok); box.append(row);
+    const codes = data.codes || [];
+    if (data.need_1c) s2t.textContent = 'проверим, когда вы укажете адрес 1С.';
+    else sb.functions.invoke('onec-need', { body: { action: 'robots', company_id: fid, codes } })
+      .then(({ data: nd }) => { s2t.textContent = nd && nd.robots && nd.robots.length ? 'нужна настройка — администратор ESEP получил задачу и откроет доступ.' : 'всё нужное открыто ✓'; })
+      .catch(() => { s2t.textContent = 'проверит администратор ESEP.'; });
+    const need = new Set(); (robotsCatalog || []).filter((r) => codes.includes(r.code)).forEach((r) => (r.needs_access || []).forEach((k) => { if (k !== '1c') need.add(k); }));
+    const { data: acc } = await sb.from('company_accesses').select('kind').eq('company_id', fid);
+    const have = new Set((acc || []).map((a) => a.kind)), miss = [...need].filter((k) => !have.has(k));
+    s3t.textContent = miss.length ? 'администратор ESEP свяжется с вами, чтобы настроить: ' + miss.map((k) => ACCESS[k] || k).join(', ') + ' (вход по ЭЦП фирмы).' : 'уже настроены ✓';
+  }
 
   // ---------- профиль фирмы и люди ----------
   const isOwner = () => currentFirm.role === 'owner';
@@ -7861,7 +7976,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-03.2';
+  const APP_VER = '2026-12-03.7';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -8872,8 +8987,36 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('key-name').value = '';
     renderKeys();
   };
+  // Управление → «Пробные»: фирма, БИН, клиент, даты, сколько дней осталось; продлить на 7 дней, сделать платным
+  async function renderTrials(box) {
+    const { data, error } = await sb.rpc('admin_trials');
+    if (error) { msg($('admin-msg'), errText(error), 'err'); return; }
+    if (!data || !data.length) { box.append(el('div', 'card empty', 'Пробных периодов пока нет.')); return; }
+    data.forEach((t) => {
+      const live = trialLive(t), over = trialOver(t);
+      const c = el('article', 'card ev' + (live ? ' warning' : ' done'));
+      const h = el('div', 'h');
+      h.append(el('span', 't', (t.firm || 'Фирма удалена') + ' · ' + (t.paid_at ? 'стал платным ' + dDate(t.paid_at) : live ? 'осталось ' + trialLeft(t.ends_at) + ' дн. (до ' + dDate(t.ends_at) + ')' : over ? 'закончился ' + dDate(t.ends_at) : 'ждёт первого «Готов к работе»')));
+      h.append(el('span', 'muted small', 'включён ' + fmt(t.created_at)));
+      c.append(h);
+      c.append(el('div', 'b', 'БИН ' + t.bin + (t.client ? '\nКлиент: ' + t.client : '') + '\nНачало: ' + (t.started_at ? dDate(t.started_at) : '—') + ' · конец: ' + (t.ends_at ? dDate(t.ends_at) : '—') + (t.extended_by ? ' (продлён на ' + t.extended_by + ' дн.)' : '') + '\nРоботов: ' + t.robots + ', готовы к работе: ' + t.active));
+      if (t.company_id && !t.paid_at) {
+        const row = el('div', 'row');
+        if (t.started_at) {
+          const ext = el('button', 'btn ghost small', 'Продлить на 7 дней'); ext.type = 'button';
+          ext.onclick = async () => { ext.disabled = true; const { error } = await sb.rpc('admin_trial_extend', { p_company: t.company_id, p_days: 7 }); if (error) { ext.disabled = false; msg($('admin-msg'), error.message || errText(error), 'err'); } else renderAdmin(); };
+          row.append(ext);
+        }
+        const pay = el('button', 'btn small', 'Сделать платным'); pay.type = 'button';
+        pay.onclick = async () => { if (!confirm('«' + (t.firm || '') + '»: роботы пробного периода становятся платными и работают без срока. Продолжить?')) return; pay.disabled = true; const { error } = await sb.rpc('admin_trial_make_paid', { p_company: t.company_id }); if (error) { pay.disabled = false; msg($('admin-msg'), error.message || errText(error), 'err'); } else renderAdmin(); };
+        row.append(pay); c.append(row);
+      }
+      box.append(c);
+    });
+  }
   async function renderAdmin() {
     const box = fresh('admin-list'); msg($('admin-msg'), '', 'ok');
+    if (adminFilter === 'trials') return renderTrials(box);
     const { data: rows, error } = await sb.from('company_robots')
       .select('company_id,robot_id,status,is_trial,trial_until,created_at,activated_at,requested_by,companies(name,full_name,bin,owner_id),robots(name,needs_cloud_1c)')
       .eq('enabled', true).eq('status', adminFilter).order(adminFilter === 'setup' ? 'created_at' : 'activated_at', { ascending: adminFilter === 'setup' });

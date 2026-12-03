@@ -245,37 +245,24 @@ revoke all on function public.uipath_queue_take(boolean) from public, anon, auth
 grant execute on function public.uipath_queue_take(boolean) to service_role;
 
 -- ---------- что робот возьмёт из кабинета по заявке ----------
--- «Мониторинг КН» по одной фирме: КН и «Мои документы» заново; ЛС — только если сегодня ещё не запрашивался (раз в день, решение 25.11.2026).
--- По образцу ls_refresh_request, без проверки can_run_uipath — права уже проверил uipath_ask.
--- Сами «Мои документы» заново даёт kn_plan_cycle, пока заявка фирмы на компьютере (ниже).
+-- «Мониторинг КН» по одной фирме: КН и «Мои документы» заново; лицевой счёт кнопка НЕ запрашивает никогда —
+-- ЛС только по расписанию цикла (решение Жанны 03.12.2026). Права уже проверил uipath_ask.
+-- Сами «Мои документы» заново даёт kn_plan_cycle, пока заявка фирмы на компьютере (ниже); там же на это время снят запрос ЛС.
 create or replace function private.kn_refresh_request(p_company uuid)
  returns int language plpgsql security definer set search_path to '' as $function$
-declare today date := (now() at time zone 'Asia/Almaty')::date; r jsonb; cd date;
+declare today date := (now() at time zone 'Asia/Almaty')::date; cd date;
 begin
   if not exists (select 1 from public.companies c where c.id = p_company and c.archived_at is null)
      or not exists (select 1 from public.kn_cycle k where k.company_id = p_company) then return 0; end if;
-  -- КН (уведомления) текущего цикла — заново
   cd := private.kn_cycle_day(p_company, today);
   if cd is not null then
+    -- КН (уведомления) текущего цикла — заново; ЛС не трогаем
     update public.kn_cycle set kn_done_at = null, tries = 0, last_error = null, updated_at = now()
      where company_id = p_company and week = cd and not ls_only and kn_done_at is not null;
-  end if;
-  -- ЛС запрашивается один раз в день (решение Жанны 25.11.2026): сегодня уже запрошен или получен — не трогаем
-  if exists (select 1 from public.kn_cycle k where k.company_id = p_company
-              and ((k.ls_requested_at at time zone 'Asia/Almaty')::date = today
-                   or (k.ls_requested_at is not null and (k.ls_done_at at time zone 'Asia/Almaty')::date = today))) then
-    return 1;
-  end if;
-  r := private.kn_plan_cycle(p_company, false);
-  -- ЛС и так ещё в работе (недельный цикл идёт) — не трогаем; «Мои документы» kn_plan_cycle даст сам, пока заявка на компьютере.
-  -- (в отличие от ls_refresh_request смотрим не на done: пока заявка started, план фирмы не done из-за «Моих документов»)
-  if coalesce((r->>'ls_process')::boolean, false) then return 1; end if;
-  if cd = today then
-    update public.kn_cycle set ls_requested_at = null, ls_done_at = null, tries = 0, last_error = null, updated_at = now()
-      where company_id = p_company and week = (select max(week) from public.kn_cycle where company_id = p_company and not ls_only);
   else
-    insert into public.kn_cycle(company_id, week, ls_only) values (p_company, today, true)
-      on conflict (company_id, week) do update set ls_requested_at = null, ls_done_at = null, tries = 0, last_error = null, updated_at = now()
+    -- день без проверки: строка на сегодня только для «Моих документов», ЛС отмечен — чтобы робот его не запросил
+    insert into public.kn_cycle(company_id, week, ls_only, ls_done_at, kn_done_at) values (p_company, today, true, now(), now())
+      on conflict (company_id, week) do update set ls_done_at = coalesce(public.kn_cycle.ls_done_at, now()), updated_at = now()
       where public.kn_cycle.ls_only;
   end if;
   return 1;
@@ -404,6 +391,7 @@ grant execute on function public.uipath_queue_fake_done(uuid) to service_role;
 -- ---------- «Мониторинг КН»: ручное обновление в плане робота ----------
 -- Пока заявка фирмы «на компьютере» (started), «Мои документы» проверяются заново в любое время дня, в т. ч. в дни без проверки.
 -- Фирма уже обновлена вручную сегодня (заявка done) — вечерний проход после 19:00 её пропускает (ответ Жанны №1, 03.12.2026).
+-- Пока заявка на компьютере, ЛС не запрашивается (ls_request = false): кнопка ЛС не запрашивает, только расписание цикла.
 -- Остальное — как в боевой private.kn_plan_cycle на 03.12.2026 (снимок supabase/sql-snapshots/2026-12-03-uipath-prod.sql).
 create or replace function private.kn_plan_cycle(p_company uuid, p_force boolean default false)
  returns jsonb language plpgsql security definer set search_path to '' as $function$
@@ -459,7 +447,7 @@ begin
   need_ls := c.ls_done_at is null;
   return jsonb_build_object(
     'week', wk, 'run_day', cd, 'pay_day', cd <> wk,
-    'ls_request', need_ls and (c.ls_requested_at is null
+    'ls_request', need_ls and man_at is null and (c.ls_requested_at is null
                                or (loc::time >= time '22:00' and (c.ls_requested_at at time zone 'Asia/Almaty') < today + time '21:00')),
     'ls_process', need_ls,
     'kn', c.kn_done_at is null,

@@ -6886,6 +6886,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // кнопка ставит заявку в очередь (uipath_ask), робот начинает сам, когда компьютер свободен; раз в час на фирму и робота, кто бы ни нажал
   const UQ_CODES = ['kn_monitoring', 'statistics', 'esf_diagnostics'];
   const UQ_ROLES = ['owner', 'chief_accountant', 'operator_1c', 'service'];
+  // что обновляет кнопка (подсказка на кнопке и под ней); лицевой счёт кнопка не запрашивает — только расписание цикла (решение Жанны 03.12.2026)
+  const UQ_HINT = { kn_monitoring: 'Обновляет проверку КН и «Мои документы»; лицевой счёт — по расписанию.',
+    statistics: 'Обновляет проверку статистической отчётности фирмы.', esf_diagnostics: 'Синхронизация с ИС ЭСФ по фирме и новый отчёт.' };
   const uqCache = {};
   function uqLoad(firmId, force) {
     const c = uqCache[firmId];
@@ -6904,7 +6907,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   function uqBox(firmId, code, opt = {}) {
     const w = el('div', 'row uq'), b = el('button', 'btn small' + (opt.compact ? ' ghost' : ''), '↻ Обновить сейчас'), t = el('span', 'small muted');
-    b.type = 'button'; w.append(b, t);
+    b.type = 'button'; b.title = (UQ_HINT[code] || '') + ' Не чаще раза в час.'; w.append(b, t);
     let st = null, polling = false, tick = null;
     const isOpen = () => !!(st && (st.status === 'queued' || st.status === 'started'));
     const draw = () => {
@@ -7469,7 +7472,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (UQ_CODES.includes(rb.code) && !robotsEdit && uqCan(currentFirm, rb.code)) {
           const uw = el('div', 'stack'); uw.style.gap = '4px';
           uw.append(uqBox(firmId, rb.code, { onDone: () => { if (currentFirm && currentFirm.id === firmId) renderRobots(); } }),
-            el('div', 'tiny muted', 'Робот на компьютере ESEP обновит данные этой фирмы, когда освободится. Не чаще раза в час.'));
+            el('div', 'tiny muted', (rb.code === 'kn_monitoring' ? UQ_HINT.kn_monitoring + ' ' : '') + 'Робот на компьютере ESEP обновит данные этой фирмы, когда освободится. Не чаще раза в час.'));
           runTop.append(uw);
         }
         if (!runTop.childNodes.length) runTop.remove();

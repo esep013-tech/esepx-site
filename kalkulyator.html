@@ -87,6 +87,7 @@ html.embed .res{position:static}
 .svc[open]>summary::after{transform:rotate(-135deg)}
 .svc .sn{font-weight:700;flex:1 1 200px}.svc>.hint{font-size:15px;line-height:1.5}.svc .ss{color:var(--muted);font-size:14px;white-space:nowrap}
 .svc.on .ss{color:var(--green);font-weight:700}
+.tag{display:inline-block;margin-left:8px;padding:1px 9px;border-radius:999px;border:1px solid var(--line);color:var(--muted);font:600 12px/1.6 var(--font-body);white-space:nowrap;vertical-align:middle}.tag.in{color:var(--success,var(--green));border-color:currentColor}
 .svc>.hint,.svc>.row{margin-left:18px;margin-right:18px}.svc>.row:last-child{margin-bottom:10px}
 .svc>summary:focus-visible{outline:3px solid var(--green);outline-offset:-3px;border-radius:20px}
 .rules{margin:12px 0 0;padding-left:20px;font-size:15px;line-height:1.55}.rules li{margin:0 0 8px}
@@ -210,7 +211,6 @@ table.wt{border-collapse:collapse;width:100%;font-size:15px}
   <li><b>Расчёты с контрагентами</b> — кабинет сам делит долги по срокам, отчёт можно красиво распечатать и к каждой строке написать заметку: кто и за что должен. Вместо распечатанных актов сверки с пометками от руки и кучи бумажек, в которых сложно что-то найти.</li>
   <li><b>Мониторинг кабинета налогоплательщика, Доверенности под контролем, Журнал отсутствующих оригиналов, Контроль выданных счетов на оплату</b> — всё по всем фирмам в одном месте, с историей и задачами. Чем больше фирм, тем заметнее разница.</li>
   <li><b>Пакет «Все контролёры»</b> будет пополняться новыми роботами.</li>
-  <li><b>Контроль порога НДС</b> — в подарок.</li>
  </ul>
 </details>
 </main>
@@ -222,23 +222,22 @@ table.wt{border-collapse:collapse;width:100%;font-size:15px}
 // Время вручную: m — минут на одну проверку, fq — проверок в месяц; u — минут на единицу (строку, счёт, акт, заказ). Правила — в блоке «Как считаем время».
 // Группа sep — отдельная услуга вне пакета: своя сумма справа, скидки на неё не действуют.
 const GROUPS=[
- {t:'Пакет',items:[
-  {k:'pack',n:'Пакет «Все контролёры»',d:'Все контролёры на одну фирму по одной цене — дешевле, чем по отдельности: кабинет налогоплательщика, статистика, порог НДС, поступления и реализации, расчёты с контрагентами, доверенности, неоплаченные счета, отсутствующие оригиналы. Фирмы в пакете отдельно ниже не отмечайте.',p:9000}]},
- {t:'Налоги и отчётность',items:[
+ {t:'Пакет «Все контролёры»',items:[
+  {k:'pack',n:'Пакет «Все контролёры»',d:'Контролёр следит и предупреждает: сроки, состояние, долги, документы — ничего не составляет и не вводит в 1С. Новые контролёры добавляются в пакет сами; в оплаченный срок — без доплаты. Цена пакета может расти с пополнением, не чаще раза в год, с продления, с предупреждением за 30 дней. Роботы, которые выполняют работу (ввод в 1С, разноска, сверка, создание документов, составление отчётов) — отдельные услуги. Фирмы в пакете отдельно ниже не отмечайте.',p:9000}]},
+ {t:'Контролёры — входят в пакет «Все контролёры»',items:[
   {k:'kn',n:'Мониторинг кабинета налогоплательщика',d:'Проверяет кабинет налогоплательщика: раз в неделю (по понедельникам и в день уплаты налогов) — отрицательное сальдо на лицевых счетах, новые сообщения и уведомления налоговой, необработанные уведомления за последние 2 месяца; в период сдачи отчётности — сдана ли налоговая отчётность, пока отчёт не будет принят.',p:2400,m:12,fq:4.3},
   {k:'stat',n:'Статистика',d:'Раз в неделю проверяет кабинет респондента статистики: какие отчёты нужно сдать и в какие сроки, и срок действия ключа ЭЦП.',p:1200,m:5,fq:4.3},
-  {k:'vat',n:'Контроль порога НДС',d:'Каждый день считает оборот с 1 января по счёту 6010 (минус возвраты 6020) и сколько осталось до порога постановки на учёт по НДС. Для фирм на общеустановленном режиме, не плательщиков НДС.',p:0,m:3,fq:21}]},
- {t:'1С: контроль документов и расчётов',items:[
+  {k:'vat',n:'Контроль порога НДС',d:'Каждый день считает оборот с 1 января по счёту 6010 (минус возвраты 6020) и сколько осталось до порога постановки на учёт по НДС. Для фирм на общеустановленном режиме, не плательщиков НДС.',p:500,m:3,fq:21},
   {k:'diag',n:'Диагностика поступлений и реализаций',d:'Синхронизирует 1С с порталом ЭСФ: выданные и полученные ЭСФ, СНТ и ЭАВР. Показывает, что нужно сделать: сколько документов не подтверждено или без документа-основания, неподтверждённые выданные ЭАВР по каждому контрагенту, непроведённые реализации со способом выписки и сроки выписки ЭСФ.',p:3000,m:10,fq:21},
   {k:'debts',n:'Расчёты с контрагентами (дебет / кредит)',d:'Отчёт о взаиморасчётах с контрагентами по срокам долга: кто должен вам и кому должны вы, банки отдельно. Отчёт из 1С на выбранную дату.',p:1000,m:20,fq:1},
   {k:'poa',n:'Доверенности под контролем',d:'Контролирует незакрытые доверенности — просроченные и действующие. Показывает, по каким доверенностям нужно запросить закрывающие документы.',p:500,m:8,fq:4.3},
   {k:'unpaid',n:'Контроль выданных счетов на оплату',d:'Контролирует неотгруженные и неоплаченные счета на оплату: кому выписать закрывающие документы и у кого запросить оплату.',p:500,m:15,fq:1},
   {k:'orig',n:'Журнал отсутствующих оригиналов',d:'Показывает, каких оригиналов не хватает: по реализациям — документы и доверенности к ним, по поступлениям — оригиналы входящих документов. Требует индивидуальной настройки.',p:1000,m:30,fq:4.3}]},
- {t:'Ввод в 1С по объёму',items:[
+ {t:'Работа в 1С по объёму — не входит в пакет',items:[
   {k:'vyp',u:2.5,un:'строку',n:'Разноска выписок',d:'Разносит выписку банка в 1С построчно: вид операции, контрагент по БИН, договор и документ расчётов. Сколько фирм в каждом диапазоне строк в месяц.',r:[['до 30 строк',1500,20],['31–100 строк',3000,65],['101–400 строк',6000,250],['больше 400 строк',12000,500]]},
   {k:'inv',u:12,un:'счёт',n:'Счета от поставщиков',d:'Из счёта поставщика создаёт в 1С счёт на оплату, платёжное поручение и доверенность. Счетов в месяц.',r:[['до 20 счетов',3000,12],['21–50 счетов',6000,35],['больше 50 счетов',12000,70]]},
   {k:'akt',u:18,un:'акт',n:'Акты сверки',d:'Сверяет акт контрагента (PDF, скан, фото, Excel) с 1С, обводит расхождения, а если всё сошлось — создаёт акт сверки в 1С. Актов в месяц; пик — январь–февраль, когда сверяются за год.',r:[['до 5 актов',1000,3],['6–20 актов',2500,13],['21–50 актов',6000,35],['51–100 актов',10000,75],['больше 100 актов',15000,150]]}]},
- {t:'Отдельная услуга — не входит в пакет «Все контролёры»',sep:1,items:[
+ {t:'Kaspi → 1С — отдельная услуга, не входит в пакет «Все контролёры»',sep:1,items:[
   {k:'kas',u:8,un:'заказ',n:'Kaspi → 1С',d:'Продажи, оплаты картами и возвраты Kaspi Магазина попадают в 1С без ручного ввода. Заказов в месяц; подключение разово.',r:[['до 100 заказов',7000,50],['101–300 заказов',12000,200],['301–500 заказов',16000,400],['501–1 000 заказов',22000,750],['больше 1 000 заказов',30000,1500]]}]}
 ];
 const ALL=GROUPS.flatMap(g=>g.items);
@@ -261,8 +260,8 @@ const KAS_OLD=['kas1','kas2','q_kas0','q_kas1','q_kas2'];
 const norm=o=>{if(o&&o.kas3==null){o={...o};KAS_OLD.forEach(k=>delete o[k])}const r={};Object.keys(DEF).forEach(k=>{const v=o&&o[k]!=null&&o[k]!==''?Number(o[k]):NaN;r[k]=isFinite(v)?v:DEF[k]});if(!(r.pctGoal>0))r.pctGoal=DEF.pctGoal;return r};
 const same=(a,b)=>JSON.stringify(norm(a))===JSON.stringify(norm(b));
 const s7=rd(KEY),s6=rd(OLD);
-// старые цены (до 03.12.2026): НДС теперь в подарок, ступени актов от 21 и Kaspi → 1С новые — берём новые по умолчанию
-const oldP=()=>{if(!s6||!s6.P)return null;const o={...s6.P};['vat','akt2','akt3','akt4','q_akt2','q_akt3','q_akt4','kas1','kas2','kas3','kas4','q_kas0','q_kas1','q_kas2','q_kas3','q_kas4'].forEach(k=>delete o[k]);return norm(o)};
+// старые цены (до 03.12.2026): ступени актов от 21 и Kaspi → 1С новые — берём новые по умолчанию
+const oldP=()=>{if(!s6||!s6.P)return null;const o={...s6.P};['akt2','akt3','akt4','q_akt2','q_akt3','q_akt4','kas1','kas2','kas3','kas4','q_kas0','q_kas1','q_kas2','q_kas3','q_kas4'].forEach(k=>delete o[k]);return norm(o)};
 let P={...DEF},Q={...Q0},pre=0;
 let base={...DEF},baseAt=null,pend=null,fromOld=false,st=EMB?'load':'local',stErr='',saving=null,tmo=0;
 let draft=s7&&s7.draft?norm(s7.draft):null;
@@ -279,7 +278,11 @@ const num=v=>parseFloat(String(v).replace(',','.').replace(/[^\d.]/g,''))||0;
 const sv=v=>String(v).replace('.',',');
 const setP=(k,v)=>{P[k]=num(v);if(k==='pctGoal'&&!(P[k]>0))P[k]=DEF.pctGoal;if(st==='err')st='ok';calc()};
 const stepper=k=>`<div class="step" data-k="${k}"><button type="button" aria-label="Меньше" data-d="-1">−</button><input id="q_${k}" inputmode="numeric" aria-label="Количество фирм" value="${Q[k]}"><button type="button" aria-label="Больше" data-d="1">+</button></div>`;
-const svc=(x,body)=>`<details class="card svc" id="s_${x.k}"><summary><span class="sn">${x.n}</span><span class="ss" id="ss_${x.k}"></span></summary><p class="hint">${x.d}</p>${body}</details>`;
+// контролёр (есть m) — в пакете; ввод в 1С по объёму и Kaspi — отдельно
+const CTL=ALL.filter(x=>x.m!=null);
+const tag=x=>x.k==='pack'?'':x.m!=null?'<span class="tag in">в пакете</span>':'<span class="tag">отдельно</span>';
+const packList=()=>`<p class="hint"><b>Входят в пакет:</b> ${CTL.map(x=>esc(x.n)).join(', ')}.</p>`;
+const svc=(x,body)=>`<details class="card svc" id="s_${x.k}"><summary><span class="sn">${x.n}${tag(x)}</span><span class="ss" id="ss_${x.k}"></span></summary><p class="hint">${x.d}</p>${x.k==='pack'?packList():''}${body}</details>`;
 const grp=g=>`<h2 class="gh">${g.t}</h2>`+g.items.map(x=>x.r?
  svc(x,x.r.map((r,i)=>`<div class="row"><div class="lbl"><b>${r[0]}</b><span id="p_${x.k+i}"></span></div>${stepper(x.k+i)}</div>`).join('')):
  svc(x,`<div class="row"><div class="lbl"><b>Фирм</b><span id="p_${x.k}"></span></div>${stepper(x.k)}</div>`)).join('');
@@ -308,10 +311,10 @@ const wIn=(k,lbl)=>`<input id="w_${k}" inputmode="decimal" value="${sv(P[k])}" a
 const wRes=k=>`<td data-l="Часов в месяц" id="wh_${k}"></td><td data-l="Экономия ₸" id="we_${k}"></td><td data-l="Цена от экономии" id="wp_${k}"></td>`;
 const buildWorth=()=>{
  $('w_goal').value=sv(P.pctGoal);
- $('wt_body').innerHTML=GROUPS.map(g=>`<tr class="gr"><td colspan="7">${esc(g.sep?'Kaspi → 1С — отдельная услуга, не входит в пакет':g.t)}</td></tr>`+g.items.map(x=>{
+ $('wt_body').innerHTML=GROUPS.map(g=>`<tr class="gr"><td colspan="7">${esc(g.t)}</td></tr>`+g.items.map(x=>{
   if(x.k==='pack')return `<tr><td class="wn">${esc(x.n)}<span class="dsc">часы — сумма всех проверок ниже, с переключением и заметками</span></td><td data-l="Цена ₸">${wIn(x.k,'Цена ₸, '+x.n)}</td><td data-l="Минут">—</td><td data-l="Раз в месяц">—</td>${wRes(x.k)}</tr>`;
-  if(!x.r)return `<tr><td class="wn">${esc(x.n)}<span class="dsc" id="wx_${x.k}"></span></td><td data-l="Цена ₸">${wIn(x.k,'Цена ₸, '+x.n)}</td><td data-l="Минут на проверку">${wIn('m_'+x.k,'Минут на проверку, '+x.n)}</td><td data-l="Раз в месяц">${wIn('f_'+x.k,'Раз в месяц, '+x.n)}</td>${wRes(x.k)}</tr>`;
-  return `<tr class="rb"><td class="wn">${esc(x.n)}</td><td></td><td data-l="Минут на ${x.un}">${wIn('u_'+x.k,'Минут на '+x.un+', '+x.n)}</td><td></td><td></td><td></td><td></td></tr>`+
+  if(!x.r)return `<tr><td class="wn">${esc(x.n)}${tag(x)}<span class="dsc" id="wx_${x.k}"></span></td><td data-l="Цена ₸">${wIn(x.k,'Цена ₸, '+x.n)}</td><td data-l="Минут на проверку">${wIn('m_'+x.k,'Минут на проверку, '+x.n)}</td><td data-l="Раз в месяц">${wIn('f_'+x.k,'Раз в месяц, '+x.n)}</td>${wRes(x.k)}</tr>`;
+  return `<tr class="rb"><td class="wn">${esc(x.n)}${tag(x)}</td><td></td><td data-l="Минут на ${x.un}">${wIn('u_'+x.k,'Минут на '+x.un+', '+x.n)}</td><td></td><td></td><td></td><td></td></tr>`+
    x.r.map((r,i)=>`<tr class="st"><td class="wn">${esc(r[0])}</td><td data-l="Цена ₸">${wIn(x.k+i,'Цена ₸, '+x.n+', '+r[0])}</td><td></td><td data-l="Штук в месяц">${wIn('q_'+x.k+i,'Штук в месяц, '+x.n+', '+r[0])}</td>${wRes(x.k+i)}</tr>`).join('')}).join('')).join('');
  document.querySelectorAll('#wt_body input').forEach(i=>i.addEventListener('input',()=>setP(i.id.slice(2),i.value)))};
 $('w_goal').addEventListener('input',e=>setP('pctGoal',e.target.value));

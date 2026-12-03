@@ -9027,6 +9027,42 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   document.querySelectorAll('.roles-help').forEach((x) => x.append(rolesHelp()));
 
+  // ---------- только тестовый сайт: «Вы: роль — имя» и «Войти как ▾» (docs/tasks/2026-12-03-test-perekluchatel-roley.md) ----------
+  // На боевом сайте ничего не создаётся и не вызывается: первая строка — проверка IS_TEST.
+  async function testRoleBar() {
+    if (!IS_TEST) return;
+    const row = document.querySelector('.top .in .row'); if (!row || !user) return;
+    if (!$('t-role-css')) { const st = document.createElement('style'); st.id = 't-role-css'; st.textContent = '.t-role{display:inline-flex;align-items:center;gap:6px;margin-left:10px;padding:6px 12px;border-radius:999px;background:#c98a1e;color:#fff;font:700 12.5px Montserrat,sans-serif;white-space:nowrap;max-width:46vw;overflow:hidden;text-overflow:ellipsis}.t-as{position:relative;margin-left:6px}.t-as>summary{list-style:none;cursor:pointer;padding:6px 12px;border-radius:999px;border:1px solid #c98a1e;color:var(--fg);font:600 12.5px Montserrat,sans-serif;white-space:nowrap}.t-as>summary::-webkit-details-marker{display:none}.t-as-m{position:absolute;left:0;top:calc(100% + 6px);z-index:60;display:flex;flex-direction:column;min-width:230px;padding:6px;border-radius:16px;border:1px solid var(--line);background:var(--bg);box-shadow:0 8px 24px rgba(0,0,0,.18)}.t-as-m button{text-align:left;padding:8px 12px;border:0;border-radius:999px;background:none;color:var(--fg);font:500 13.5px Montserrat,sans-serif;cursor:pointer}.t-as-m button:hover:not(:disabled){background:var(--bg-2)}.t-as-m button:disabled{opacity:.55;cursor:default}'; document.head.append(st); }
+    let badge = $('t-role'), dd = $('t-as');
+    if (!badge) { badge = el('span', 't-role'); badge.id = 't-role'; row.append(badge); }
+    const { data: ms } = await sb.from('memberships').select('role').eq('user_id', user.id);
+    const cnt = {}; (ms || []).forEach((m) => { cnt[m.role] = (cnt[m.role] || 0) + 1; });
+    const keys = Object.keys(cnt), nf = (n) => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'фирма' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'фирмы' : 'фирм');
+    const roles = (isAdmin ? ['Администратор ESEP'] : []).concat(keys.map((k) => (ROLE[k] || k) + (keys.length > 1 || isAdmin ? ' (' + nf(cnt[k]) + ')' : '')));
+    const who = (profile && profile.full_name) || user.email || '';
+    badge.textContent = 'Вы: ' + (roles.length ? roles.join(', ') : 'без роли') + ' — ' + who; badge.title = badge.textContent + ' · ' + (user.email || '');
+    if (!dd) {
+      dd = el('details', 't-as'); dd.id = 't-as'; dd.append(el('summary', null, 'Войти как ▾'));
+      const menu = el('div', 't-as-m');
+      [['Администратор ESEP', 'esep013@gmail.com'], ['Владелец без админа', 'esep013+vladelec@gmail.com'], ['Руководитель', 'esep013+rukovoditel@gmail.com'], ['Главный бухгалтер', 'esep013+glavbuh@gmail.com'], ['Оператор 1С', 'esep013+operator@gmail.com'], ['Сопровождение', 'esep013+soprovozhdenie@gmail.com']].forEach(([t, em]) => {
+        const b = el('button', null, t); b.type = 'button'; b.dataset.em = em;
+        b.addEventListener('click', async () => {
+          menu.querySelectorAll('button').forEach((x) => { x.disabled = true; }); b.textContent = t + ' — вход…';
+          const { data, error } = await sb.functions.invoke('test-login-as', { body: { email: em } });
+          const th = data && data.token_hash;
+          const r = th ? await sb.auth.verifyOtp({ type: 'magiclink', token_hash: th }) : null;
+          if (!th || (r && r.error)) { alert('Не получилось войти как «' + t + '»: ' + ((data && data.error) || (r && r.error && r.error.message) || (error && error.message) || 'ошибка')); b.textContent = t; testRoleMenuSync(); return; }
+          location.hash = '#home'; location.reload();
+        });
+        menu.append(b);
+      });
+      dd.append(menu); row.append(dd);
+      document.addEventListener('click', (e) => { if (dd.open && !dd.contains(e.target)) dd.open = false; });
+    }
+    testRoleMenuSync();
+  }
+  function testRoleMenuSync() { if (!IS_TEST) return; const dd = $('t-as'); if (!dd) return; const me = String((user && user.email) || '').toLowerCase(); dd.querySelectorAll('button').forEach((x) => { x.disabled = x.dataset.em === me; }); }
+
   // ---------- маршруты ----------
   async function route() {
     if (!user) { show('auth'); return; }
@@ -9034,6 +9070,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       await sb.rpc('accept_my_invites'); await loadProfile();
       if (profile && (profile.archived_at || profile.blocked_at)) { profile = null; show('auth'); return; }
       const { data: adm } = await sb.rpc('am_i_admin'); isAdmin = !!adm; { const { data: ft } = await sb.rpc('my_features'); myFeat = Array.isArray(ft) ? ft : []; } { const { data: cu } = await sb.rpc('can_run_uipath'); canUipath = !!cu; } aiInit(); $('nav-admin').hidden = !isAdmin; $('nav-bill').hidden = !isAdmin; $('nav-calc').hidden = !isAdmin;
+      if (IS_TEST) testRoleBar();
       updateBadges();
     }
     if ((!profile || !profile.full_name) && !(user.invited_at && !(user.user_metadata && user.user_metadata.has_password))) { show('name'); return; }
@@ -9992,6 +10029,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (session) setTimeout(liveStart, 0); else liveStop();
     if (_ev === 'SIGNED_IN' && session) rememberLogin(session.user);
     if (_ev === 'SIGNED_OUT') setTimeout(renderRecent, 0);
+    if (IS_TEST && !session) ['t-role', 't-as'].forEach((x) => { const n = $(x); if (n) n.remove(); });
     const prev = user && user.id;
     user = session ? session.user : null;
     if (!user) profile = null;

@@ -755,28 +755,39 @@ async function runDebts(robot: any, run: any, ctx: { key?: string; t0?: number; 
 
 // ---------- Контроль порога НДС и упрощёнки: оборот с 1 января по 6010 (минус возвраты 6020), только чтение 1С ----------
 // ОУР без НДС — к порогу НДС (10 000 МРП), упрощённая декларация — к пределу упрощёнки (600 000 МРП); сравнивает кабинет (решение Жанны 03.12.2026)
-async function vatTurnover(base: string) {
+// snr = упрощёнка (решение Жанны 03.12.2026): доход — все доходы группы 6000: кредитовые обороты счетов 6xxx (6010, 6210, 6280 и прочие) плюс,
+// возвраты и скидки (6020, 6030) — дебетовые обороты минус; групповые счета (у которых есть подсчета) не считаются. ОУР — как было: 6010 − 6020
+const SNR_MINUS = new Set(['6020', '6030']);
+async function vatTurnover(base: string, snr = false) {
   const year = kzToday().slice(0, 4);
+  const per = "Turnovers(StartPeriod=datetime'" + year + "-01-01T00:00:00',EndPeriod=datetime'" + kzToday() + "T23:59:59')";
+  const sum = async (key: string, f: string) => (await odata(base, 'AccountingRegister_Типовой/' + per + "?$format=json&$select=" + f + "&$filter=Account_Key eq guid'" + key + "'"))
+    .reduce((t: number, r: any) => t + Number(r[f] || 0), 0);
+  if (snr) {
+    const acc = (await odata(base, 'ChartOfAccounts_Типовой?$format=json&$select=Ref_Key,Code')).map((a: any) => ({ key: a.Ref_Key, code: String(a.Code).trim() })).filter((a: any) => /^6/.test(a.code));   // план счетов небольшой — отбор здесь, без startswith в OData
+    const leaf = acc.filter((a: any) => /^6/.test(a.code) && !acc.some((b: any) => b.code !== a.code && b.code.startsWith(a.code)));
+    if (!leaf.some((a: any) => a.code === '6010')) throw new Error('в плане счетов 1С нет счёта 6010');
+    let total = 0;
+    for (const a of leaf) total += SNR_MINUS.has(a.code) ? -(await sum(a.key, 'СуммаTurnoverDr')) : await sum(a.key, 'СуммаTurnoverCr');
+    return { turnover: r2(total), year: Number(year) };
+  }
   const acc = await odata(base, "ChartOfAccounts_Типовой?$format=json&$select=Ref_Key,Code&$filter=Code eq '6010' or Code eq '6020'");
   const k6010 = acc.find((a: any) => String(a.Code).trim() === '6010')?.Ref_Key;
   const k6020 = acc.find((a: any) => String(a.Code).trim() === '6020')?.Ref_Key;
   if (!k6010) throw new Error('в плане счетов 1С нет счёта 6010');
-  const per = "Turnovers(StartPeriod=datetime'" + year + "-01-01T00:00:00',EndPeriod=datetime'" + kzToday() + "T23:59:59')";
-  const sum = async (key: string, f: string) => (await odata(base, 'AccountingRegister_Типовой/' + per + "?$format=json&$select=" + f + "&$filter=Account_Key eq guid'" + key + "'"))
-    .reduce((t: number, r: any) => t + Number(r[f] || 0), 0);
   const rev = await sum(k6010, 'СуммаTurnoverCr');
   const ret = k6020 ? await sum(k6020, 'СуммаTurnoverDr') : 0;
   return { turnover: r2(rev - ret), year: Number(year) };
 }
 async function vatCheck(companyId?: string) {
-  let q = db.from('companies').select('id,name,onec_url').or('tax_regime.eq.simplified,and(tax_regime.eq.general,vat_payer.eq.false)').is('archived_at', null).not('onec_url', 'is', null);
+  let q = db.from('companies').select('id,name,onec_url,tax_regime').or('tax_regime.eq.simplified,and(tax_regime.eq.general,vat_payer.eq.false)').is('archived_at', null).not('onec_url', 'is', null);
   if (companyId) q = q.eq('id', companyId);
   const { data: firms } = await q;
   const list = firms || [];
   for (let i = 0; i < list.length; i += 3) {
     await Promise.all(list.slice(i, i + 3).map(async (f: any) => {
       try {
-        const v = await vatTurnover(f.onec_url);
+        const v = await vatTurnover(f.onec_url, f.tax_regime === 'simplified');
         await db.from('companies').update({ vat_turnover: v.turnover, vat_turnover_year: v.year, vat_turnover_at: new Date().toISOString(), vat_turnover_err: null }).eq('id', f.id);
       } catch (e) {
         await db.from('companies').update({ vat_turnover_err: String((e as Error).message).slice(0, 300), vat_turnover_at: new Date().toISOString() }).eq('id', f.id);

@@ -1,3 +1,4 @@
+-- НЕ ВЫПОЛНЯТЬ: снимок боевой базы, URL боевой
 -- Снимок функций порога НДС с боевого esep-cabinet на 03.12.2026 (только для чтения; URL в vat_check_kick — боевой, в тесте свой).
 CREATE OR REPLACE FUNCTION private.guard_vat_turnover() RETURNS trigger LANGUAGE plpgsql SET search_path TO '' AS $function$
 begin

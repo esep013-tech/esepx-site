@@ -753,10 +753,11 @@ async function runDebts(robot: any, run: any, ctx: { key?: string; t0?: number; 
   }
 }
 
-// ---------- Контроль порога НДС и упрощёнки: оборот с 1 января по 6010 (минус возвраты 6020), только чтение 1С ----------
-// ОУР без НДС — к порогу НДС (10 000 МРП), упрощённая декларация — к пределу упрощёнки (600 000 МРП); сравнивает кабинет (решение Жанны 03.12.2026)
-// snr = упрощёнка (решение Жанны 03.12.2026): доход — все доходы группы 6000: кредитовые обороты счетов 6xxx (6010, 6210, 6280 и прочие) плюс,
-// возвраты и скидки (6020, 6030) — дебетовые обороты минус; групповые счета (у которых есть подсчета) не считаются. ОУР — как было: 6010 − 6020
+// ---------- Два контролёра (решение Жанны 03.12.2026), один расчёт, только чтение 1С ----------
+// «Контроль порога НДС» (vat_threshold): ОУР без НДС — оборот с 1 января по 6010 минус возвраты 6020 → companies.vat_turnover*.
+// «Контроль порога СНР» (snr_threshold): СНР на основе упрощённой декларации — доход: все доходы группы 6000 (кредитовые обороты конечных
+// счетов 6xxx — 6010, 6210, 6280 и прочие — плюс; возвраты и скидки 6020, 6030 — дебетовые обороты минус) → companies.snr_income*.
+// Конечные счета — по иерархии плана счетов (Parent_Key от группы 6000); нет группы 6000 — по началу кода. Пороги сравнивает кабинет.
 const SNR_MINUS = new Set(['6020', '6030']);
 async function vatTurnover(base: string, snr = false) {
   const year = kzToday().slice(0, 4);
@@ -764,8 +765,13 @@ async function vatTurnover(base: string, snr = false) {
   const sum = async (key: string, f: string) => (await odata(base, 'AccountingRegister_Типовой/' + per + "?$format=json&$select=" + f + "&$filter=Account_Key eq guid'" + key + "'"))
     .reduce((t: number, r: any) => t + Number(r[f] || 0), 0);
   if (snr) {
-    const acc = (await odata(base, 'ChartOfAccounts_Типовой?$format=json&$select=Ref_Key,Code')).map((a: any) => ({ key: a.Ref_Key, code: String(a.Code).trim() })).filter((a: any) => /^6/.test(a.code));   // план счетов небольшой — отбор здесь, без startswith в OData
-    const leaf = acc.filter((a: any) => /^6/.test(a.code) && !acc.some((b: any) => b.code !== a.code && b.code.startsWith(a.code)));
+    // план счетов небольшой — берём целиком и строим дерево по Parent_Key
+    const all = (await odata(base, 'ChartOfAccounts_Типовой?$format=json&$select=Ref_Key,Code,Parent_Key')).map((a: any) => ({ key: String(a.Ref_Key), code: String(a.Code).trim(), parent: String(a.Parent_Key || '') }));
+    const kids = new Map<string, any[]>(); all.forEach((a: any) => { if (!kids.has(a.parent)) kids.set(a.parent, []); kids.get(a.parent)!.push(a); });
+    const g6 = all.find((a: any) => a.code === '6000');
+    let leaf: any[];
+    if (g6) { const acc: any[] = []; const walk = (k: string) => (kids.get(k) || []).forEach((a: any) => { acc.push(a); walk(a.key); }); walk(g6.key); leaf = acc.filter((a: any) => !(kids.get(a.key) || []).length); }
+    else { const acc = all.filter((a: any) => /^6/.test(a.code)); leaf = acc.filter((a: any) => !acc.some((b: any) => b.code !== a.code && b.code.startsWith(a.code))); }
     if (!leaf.some((a: any) => a.code === '6010')) throw new Error('в плане счетов 1С нет счёта 6010');
     let total = 0;
     for (const a of leaf) total += SNR_MINUS.has(a.code) ? -(await sum(a.key, 'СуммаTurnoverDr')) : await sum(a.key, 'СуммаTurnoverCr');
@@ -786,11 +792,14 @@ async function vatCheck(companyId?: string) {
   const list = firms || [];
   for (let i = 0; i < list.length; i += 3) {
     await Promise.all(list.slice(i, i + 3).map(async (f: any) => {
+      const snr = f.tax_regime === 'simplified';   // результат — в поля своего контролёра, не смешивать
       try {
-        const v = await vatTurnover(f.onec_url, f.tax_regime === 'simplified');
-        await db.from('companies').update({ vat_turnover: v.turnover, vat_turnover_year: v.year, vat_turnover_at: new Date().toISOString(), vat_turnover_err: null }).eq('id', f.id);
+        const v = await vatTurnover(f.onec_url, snr);
+        await db.from('companies').update(snr ? { snr_income: v.turnover, snr_income_year: v.year, snr_income_at: new Date().toISOString(), snr_income_err: null }
+          : { vat_turnover: v.turnover, vat_turnover_year: v.year, vat_turnover_at: new Date().toISOString(), vat_turnover_err: null }).eq('id', f.id);
       } catch (e) {
-        await db.from('companies').update({ vat_turnover_err: String((e as Error).message).slice(0, 300), vat_turnover_at: new Date().toISOString() }).eq('id', f.id);
+        const err = String((e as Error).message).slice(0, 300), at = new Date().toISOString();
+        await db.from('companies').update(snr ? { snr_income_err: err, snr_income_at: at } : { vat_turnover_err: err, vat_turnover_at: at }).eq('id', f.id);
       }
     }));
   }
@@ -1214,7 +1223,7 @@ Deno.serve(async (req) => {
           miss: r.items.reduce((a: any, x: any) => (a[x.miss] = (a[x.miss] || 0) + 1, a), {}), unfilled: r.unfilled, sample: r.items.slice(0, Number(p.n) || 8) });
       } catch (e) { return json({ ok: false, ms: Date.now() - t0, error: (e as Error).message }); }
     }
-    // порог НДС и упрощёнки: оборот по 6010 (все подходящие фирмы или одна)
+    // порог НДС и порог СНР: оборот / доход (все подходящие фирмы или одна)
     if (p.vat_check) {
       if (!USER || !PASS) return json({ ok: false, error: 'Логин и пароль 1С не заданы' }, 500);
       // @ts-ignore EdgeRuntime есть в Supabase

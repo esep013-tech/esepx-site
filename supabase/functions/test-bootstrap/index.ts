@@ -7,7 +7,7 @@ const TEST_REF = 'ovupvwfxkueisrdputys';
 const PROD = 'https://tmmzufjavpczqgyxbgeh.supabase.co/functions/v1/schema-export';
 
 Deno.serve(async (req) => {
-  const key = Deno.env.get('EXPORT_KEY');
+  const key = Deno.env.get('EXPORT_KEY') || (globalThis as any).EXPORT_KEY;
   if (!key || req.headers.get('x-export-key') !== key) return new Response('forbidden', { status: 403 });
   if (!(Deno.env.get('SUPABASE_URL') || '').includes(TEST_REF)) return new Response('not a test project', { status: 400 });
   const r = await fetch(PROD, { headers: { 'x-export-key': key } });

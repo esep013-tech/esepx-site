@@ -7,7 +7,7 @@ import postgres from 'npm:postgres@3.4.4';
 const REF_TABLES = ['public.robots', 'public.tax_forms', 'public.kbk', 'public.oked', 'private.days_off', 'private.work_weekends', 'public.app_version', 'public.billing_settings'];
 
 Deno.serve(async (req) => {
-  const key = Deno.env.get('EXPORT_KEY');
+  const key = Deno.env.get('EXPORT_KEY') || (globalThis as any).EXPORT_KEY;
   if (!key || req.headers.get('x-export-key') !== key) return new Response('forbidden', { status: 403 });
   const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false });
   try {

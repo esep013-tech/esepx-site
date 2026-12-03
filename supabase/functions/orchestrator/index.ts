@@ -71,10 +71,16 @@ async function queueKick(db: any) {
   const { data: t, error: te } = await db.rpc('uipath_queue_take', { p_fake: fake });
   if (te) return { ok: false, error: te.message };
   if (!t) return { ok: true, idle: 'нечего брать' };
-  if (fake) return { ok: true, started: t.id, fake: true };
   try {
+    // данные для робота готовим и в заглушке (пишется только база): так в esep-test проверяется всё, кроме самого UiPath
     const { data: prep, error: pe } = await db.rpc('uipath_queue_prepare', { p_id: t.id });
+    if (pe && /уже идёт/.test(pe.message)) {
+      // синхронизация с ИС ЭСФ уже открыта (запуск из «Управления» или по расписанию) — не ошибка: подождать и повторить
+      await db.rpc('uipath_queue_mark', { p_id: t.id, p_status: 'queued', p_note: 'синхронизация с ИС ЭСФ уже идёт — повтор через ' + RETRY_MIN + ' мин.', p_retry_min: RETRY_MIN });
+      return { ok: true, retry: t.id };
+    }
     if (pe) throw new Error(/does not exist/.test(pe.message) ? 'обновление этого робота по кнопке ещё не готово' : pe.message);
+    if (fake) return { ok: true, started: t.id, fake: true };
     const job = await uipathStart(t.robot, (prep && prep.args) || {}, tk);
     if (!job.id) throw new Error('робот не принял запуск');
     await db.rpc('uipath_queue_mark', { p_id: t.id, p_status: 'started', p_job: job.id });

@@ -7756,6 +7756,25 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('rq-close').onclick = () => $('rq-dialog').close();
   // «Полезное»: страница сообщает свою высоту — вставка растягивается, второй прокрутки нет
   window.addEventListener('message', (e) => { if (e.origin === location.origin && e.data && e.data.esepUsefulH) $('useful-frame').style.height = Math.ceil(e.data.esepUsefulH) + 'px'; if (e.origin === location.origin && e.data && e.data.esepCalcH) $('calc-frame').style.height = Math.ceil(e.data.esepCalcH) + 'px'; });
+  // Калькулятор: цены и время хранятся в billing_settings.calc (строка id=1, только администратор ESEP). Фрейм не ходит в базу сам — просит кабинет.
+  window.addEventListener('message', async (e) => {
+    const fr = $('calc-frame');
+    if (e.origin !== location.origin || !e.data || !fr || e.source !== fr.contentWindow || !isAdmin) return;
+    const reply = (m) => { try { fr.contentWindow.postMessage(m, location.origin); } catch (_) {} };
+    if (e.data.esepCalcLoad) {
+      const { data, error } = await sb.from('billing_settings').select('calc,calc_at').eq('id', 1).maybeSingle();
+      if (error) { reply({ esepCalcData: null, error: errText(error) }); return; }
+      reply({ esepCalcData: data && data.calc ? { P: data.calc, at: data.calc_at } : null });
+    } else if (e.data.esepCalcSave) {
+      const P = e.data.esepCalcSave, j = JSON.stringify(P);
+      if (typeof P !== 'object' || Array.isArray(P) || j.length > 20000 || Object.values(P).some(v => typeof v !== 'number' || !isFinite(v))) { reply({ esepCalcSaved: { ok: false, error: 'Неверные данные калькулятора.' } }); return; }
+      const at = new Date().toISOString();
+      const { data, error } = await sb.from('billing_settings').update({ calc: P, calc_at: at }).eq('id', 1).select('calc_at');
+      if (error) { reply({ esepCalcSaved: { ok: false, error: errText(error) } }); return; }
+      if (!data || !data.length) { reply({ esepCalcSaved: { ok: false, error: 'Нет доступа к настройкам или нет строки настроек.' } }); return; }
+      reply({ esepCalcSaved: { ok: true, at: data[0].calc_at || at } });
+    }
+  });
   // щелчок по затемнению вокруг карточки тоже закрывает её
   $('rq-dialog').addEventListener('mousedown', (e) => { if (e.target !== $('rq-dialog')) return; const r = $('rq-dialog').getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) $('rq-dialog').close(); });
   $('rq-q').oninput = rqPageDraw;
@@ -7861,7 +7880,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-03.2';
+  const APP_VER = '2026-12-03.3';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

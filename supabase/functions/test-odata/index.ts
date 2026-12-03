@@ -10,7 +10,10 @@ Deno.serve(async (req) => {
   const key = Deno.env.get('EXPORT_KEY') || (globalThis as any).EXPORT_KEY;
   if (!key || req.headers.get('x-export-key') !== key) return new Response('forbidden', { status: 403 });
   if (!(Deno.env.get('SUPABASE_URL') || '').includes(TEST_REF)) return new Response('not a test project', { status: 400 });
-  const { ops = [], trim = 1500 } = await req.json().catch(() => ({}));
+  const inp = await req.json().catch(() => ({}));
+  const trim = inp.trim ?? 1500;
+  // ops_url — шаги из файла в репозитории (только raw.githubusercontent.com/esep013-tech/esepx-site)
+  const ops: any[] = inp.ops_url && /^https:\/\/raw\.githubusercontent\.com\/esep013-tech\/esepx-site\//.test(inp.ops_url) ? await (await fetch(inp.ops_url)).json() : (inp.ops || []);
   const res: Record<string, any> = {}; const out: any[] = [];
   const sub = (s: string) => s.replace(/\$\{(\w+)\.([^}]+)\}/g, (_m, n, f) => String(res[n]?.[f] ?? ''));
   let meta = '';

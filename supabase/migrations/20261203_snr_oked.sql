@@ -218,7 +218,8 @@ insert into public.snr_banned_oked (code, group_no, group_name, note) values
   ('66122', 44, 'Деятельность на рынке ценных бумаг', null)
 on conflict (group_no, (coalesce(code, ''))) do update set group_name = excluded.group_name, note = excluded.note;
 
--- 2. Проверка одной фирмы: state — empty (ОКЭД не заполнены) | main (основной ОКЭД в перечне) | extra (в перечне только дополнительный) | ok
+-- 2. Проверка одной фирмы: state — empty (ОКЭД не заполнены) | banned (любой код фирмы — основной или дополнительный — в перечне: СНР применять нельзя) | ok
+--    (решение Жанны 03.12.2026: основной и дополнительный — одинаково); hits[].main — для подписи «основной»
 create or replace function private.snr_oked_check(p_company uuid) returns jsonb language sql stable security definer set search_path to '' as $function$
   with c as (select requisites, registry from public.companies where id = p_company),
   ok as (
@@ -235,8 +236,7 @@ create or replace function private.snr_oked_check(p_company uuid) returns jsonb 
   )
   select jsonb_build_object(
     'state', case when not exists (select 1 from codes) then 'empty'
-                  when exists (select 1 from hits where main) then 'main'
-                  when exists (select 1 from hits) then 'extra' else 'ok' end,
+                  when exists (select 1 from hits) then 'banned' else 'ok' end,
     'codes', (select count(*) from codes),
     'hits', coalesce((select jsonb_agg(jsonb_build_object('code', code, 'main', main, 'group_no', group_no, 'group_name', group_name, 'note', note) order by not main, code, group_no) from hits), '[]'::jsonb));
 $function$;

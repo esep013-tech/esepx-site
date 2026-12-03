@@ -2488,6 +2488,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     'Порог СНР на основе упрощённой декларации в ' + TAX_YEAR.year + ' году — доход ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП за календарный год (' + (TAX_YEAR.mrp * TAX_YEAR.snrMrp).toLocaleString('ru-RU') + ' ₸).',
     'Превысили — переход на общеустановленный режим ' + SNR_SWITCH + '.',
     'Уведомление о переходе — в течение 5 рабочих дней через Кабинет налогоплательщика или eGov.',
+    'Нарушение по запрещённому виду деятельности (договор или акт по коду ОКЭД из перечня ПП РК № 970) тоже переводит на общеустановленный режим ' + SNR_SWITCH + '.',
+    'ОКЭД из перечня, по которому фирма не работает: если код не используется — исключите его из регистрационных данных.',
     'Специальный налоговый режим на основе упрощённой декларации не допускает НДС: постановка на учёт по НДС означает утрату права на этот режим. На общеустановленном режиме порог НДС — ' + TAX_YEAR.vatMrp.toLocaleString('ru-RU') + ' МРП (' + (TAX_YEAR.mrp * TAX_YEAR.vatMrp).toLocaleString('ru-RU') + ' ₸).',
     'Вернуться на СНР на основе упрощённой декларации можно только после полного календарного года на общеустановленном режиме с доходом не больше ' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП.',
   ];
@@ -2507,14 +2509,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const ul = el('ul'); ul.style.margin = '0'; SNR_OTHER.forEach((x) => ul.append(el('li', null, x)));
     d.append(el('b', null, 'Что делать при превышении порога СНР'), ol, el('b', null, 'СНР на основе упрощённой декларации также не применяется (ст. 718 и 723 НК РК)'), ul, el('div', 'muted', 'Это памятка, а не налоговая консультация.')); return d; };
   // проверка ОКЭД фирмы на СНР по перечню ПП РК № 970 (SQL private.snr_oked_check): строки для плашки и блока «Порог СНР»
-  const snrOkedHit = (h) => 'ОКЭД ' + h.code + ' — вид ' + h.group_no + ' «' + h.group_name + '» (ПП РК № 970)' + (h.note ? ', ' + h.note : '');
+  // любой код фирмы (основной или дополнительный) в перечне — СНР применять нельзя (решение Жанны 03.12.2026)
+  const snrOkedHit = (h) => 'ОКЭД ' + h.code + ' (вид деятельности № ' + h.group_no + ' перечня, ПП РК № 970' + (h.note ? '; ' + h.note : '') + ') — СНР на основе упрощённой декларации применять нельзя.';
+  const SNR_OKED_UNUSED = 'Если код не используется — исключите его из регистрационных данных.';
   function snrOkedEl(chk, firmId) {
     const d = el('div', 'small'); if (!chk) return d;
     const hits = chk.hits || [];
     if (chk.state === 'empty') { d.append('ОКЭД: не заполнены — заполните ОКЭД в '); const a = el('a', null, '«Реквизитах»'); a.href = '#req'; d.append(a, ', иначе проверить вид деятельности для СНР нельзя.'); return d; }
     if (chk.state === 'ok') { d.textContent = 'ОКЭД: 🟢 запрещённых для СНР видов деятельности нет (ПП РК № 970).'; return d; }
-    hits.filter((h) => h.main).forEach((h) => { const r = el('div', null, '🔴 Запрещённый вид деятельности: основной ' + snrOkedHit(h) + ' — СНР на основе упрощённой декларации не применяется.'); r.style.color = 'var(--bad)'; d.append(r); });
-    hits.filter((h) => !h.main).forEach((h) => d.append(el('div', null, '🟠 Внимание: дополнительный ' + snrOkedHit(h) + ' — если фирма фактически ведёт эту деятельность, СНР применять нельзя.')));
+    hits.forEach((h) => { const r = el('div', null, '🔴 Запрещённый вид деятельности: ' + snrOkedHit(h)); r.style.color = 'var(--bad)'; d.append(r); });
+    if (hits.length) d.append(el('div', 'muted', SNR_OKED_UNUSED));
     return d;
   }
   // статус порога одной строкой — одинаково для НДС и СНР
@@ -2571,7 +2575,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // СНР: отдельным пунктом — ОКЭД по перечню ПП РК № 970 (без 1С, по «Реквизитам»; считается при каждом открытии)
     if (snr) { const ph = el('div'); box.append(ph);
       sb.rpc('firm_snr_oked', { p_company: f.id }).then(({ data }) => { if (!data || !ph.isConnected) return; ph.replaceWith(snrOkedEl(data, f.id));
-        if (data.state === 'main') { box.classList.remove('ok', 'warn'); box.classList.add('bad'); } else if (data.state === 'extra' && box.classList.contains('ok')) { box.classList.remove('ok'); box.classList.add('warn'); } }); }
+        if (data.state === 'banned') { box.classList.remove('ok', 'warn'); box.classList.add('bad'); } }); }
   }
 
   // ---------- что осталось сделать: короткая сводка по каждому роботу во всех фирмах ----------
@@ -2643,9 +2647,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         add('vat', bad ? 'bad' : hot.length ? 'warn' : 'ok', 'Порог НДС', hot.length || '✓', top.name + ': ' + (left < 0 ? 'превышен на ' + tenge(-left) : 'осталось ' + tenge(left)), null, !hot.length); }
     }
     // порог СНР — отдельный блок (контролёр «Контроль порога СНР»): фирмы на СНР на основе упрощённой декларации
-    // + ОКЭД по перечню ПП РК № 970: основной в перечне — как «превышен», дополнительный или ОКЭД не заполнены — «внимание»
+    // + ОКЭД по перечню ПП РК № 970: любой код в перечне — как «превышен», ОКЭД не заполнены — «внимание»
     { const all = (D.sf || []).filter((f) => f.snr_income != null && f.snr_income_year === D.year), so = D.so || [];
-      const okBad = so.filter((x) => x.state === 'main'), okWarn = so.filter((x) => x.state === 'extra' || x.state === 'empty');
+      const okBad = so.filter((x) => x.state === 'banned'), okWarn = so.filter((x) => x.state === 'empty');
       if (all.length || so.length) { const hot = all.filter((f) => snrLevel(Number(f.snr_income)) !== 'ok'), bad = hot.some((f) => snrLevel(Number(f.snr_income)) === 'bad') || okBad.length, top = all.slice().sort((a, b) => b.snr_income - a.snr_income)[0], left = top ? snrLimit - Number(top.snr_income) : 0;
         const n = new Set([...hot.map((f) => f.id), ...okBad.map((x) => x.company_id), ...okWarn.map((x) => x.company_id)]).size;
         add('snr', bad ? 'bad' : n ? 'warn' : 'ok', 'Порог СНР', n || '✓', okBad.length ? 'запрещённый ОКЭД: ' + okBad.length + ' ' + plural(okBad.length, 'фирма', 'фирмы', 'фирм') : top ? top.name + ': ' + (left < 0 ? 'превышен на ' + tenge(-left) : 'осталось ' + tenge(left)) : 'доход ещё не посчитан', null, !n); } }
@@ -2775,13 +2779,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     } else if (k === 'snr' && homeD) {
       // СНР на основе упрощённой декларации: свой контролёр, свой порог — 600 000 МРП дохода за год (поля snr_income*)
       const sf = (homeD.sf || []).slice().sort((a, b) => (Number(b.snr_income) || 0) - (Number(a.snr_income) || 0));
-      const okBy = new Map((homeD.so || []).map((x) => [x.company_id, x])), OK_TXT = { main: '🔴 запрещённый вид деятельности', extra: '🟠 внимание: дополнительный ОКЭД в перечне', empty: 'не заполнены', ok: '🟢 в норме' };
+      const okBy = new Map((homeD.so || []).map((x) => [x.company_id, x])), OK_TXT = { banned: '🔴 запрещённый вид деятельности', empty: 'не заполнены', ok: '🟢 в норме' };
       const t2 = el('table'), h2 = el('tr'); ['Фирма', 'Доход с 1 января', 'Осталось до порога', 'Состояние', 'ОКЭД (ПП РК № 970)', 'Проверено'].forEach((x) => h2.append(el('th', null, x))); t2.append(h2);
       sf.forEach((f) => { const tr = el('tr'), a = el('a', null, f.name), td = el('td'); a.href = '#f-' + f.id; td.append(a); const has = f.snr_income != null && f.snr_income_year === homeD.year, v = Number(f.snr_income), lv = has ? snrLevel(v) : '', ok = okBy.get(f.id);
         tr.append(td, el('td', null, has ? tenge(v) : '—'), el('td', null, has ? (snrLimit - v < 0 ? 'превышен на ' + tenge(v - snrLimit) : tenge(snrLimit - v)) : '—'), el('td', null, has ? LV_TXT[lv] : 'ещё не проверено'), el('td', null, ok ? OK_TXT[ok.state] || '' : '—'), el('td', null, has ? fmt(f.snr_income_at) : '—')); t2.append(tr); });
       const sc2 = el('div', 'scroll'); sc2.append(t2);
       hb.append(el('div', 'small muted', 'Порог СНР ' + tenge(snrLimit) + ' (' + TAX_YEAR.snrMrp.toLocaleString('ru-RU') + ' МРП, МРП ' + TAX_YEAR.year + ' — ' + tenge(TAX_YEAR.mrp) + ') · доход с 1 января: все доходы 6000-х счетов (возвраты и скидки 6020, 6030 — минус) · считает робот «Контроль порога СНР» каждое утро · фирмы на СНР на основе упрощённой декларации'), sc2);
-      // ОКЭД по фирмам: запрещённый основной, дополнительный в перечне, не заполнены
+      // ОКЭД по фирмам: код в перечне ПП РК № 970 или ОКЭД не заполнены
       (homeD.so || []).filter((x) => x.state !== 'ok').forEach((x) => { const d = el('div', 'hd-f'), a = el('a', null, x.name); a.href = '#f-' + x.company_id; d.append(a, snrOkedEl(x, x.company_id)); hb.append(d); });
       hb.append(snrMemoEl());
       if (!sf.length) hb.replaceChildren(el('div', 'small muted', 'Фирм на СНР на основе упрощённой декларации в этом отборе нет.'));
@@ -2940,10 +2944,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         a.append(el('span', null, 'Доход с 1 января ' + mln(t) + ' из ' + mln(snrLimit) + ' (на ' + fmt(f.snr_income_at) + ')' + (lv === 'bad' ? ' — переход на общеустановленный режим ' + SNR_SWITCH : ' — осталось ' + tenge(snrLimit - t))));
         if (after) { after.after(a); after = a; } else vbox.append(a);
       });
-      // основной ОКЭД в перечне ПП РК № 970 — СНР не применяется
-      so.filter((x) => x.state === 'main').forEach((x) => { const h = (x.hits || []).find((z) => z.main) || {};
-        const a = el('a', 'vat-alert bad', '🔴 ' + x.name + ': запрещённый для СНР вид деятельности'); a.href = '#f-' + x.company_id; a.dataset.k = 'snr';
-        a.append(el('span', null, 'Основной ' + snrOkedHit(h)));
+      // любой ОКЭД фирмы в перечне ПП РК № 970 — СНР применять нельзя
+      so.filter((x) => x.state === 'banned').forEach((x) => {
+        const a = el('a', 'vat-alert bad', '🔴 ' + x.name + ': запрещённый вид деятельности'); a.href = '#f-' + x.company_id; a.dataset.k = 'snr';
+        a.append(el('span', null, (x.hits || []).map(snrOkedHit).join(' ') + ' ' + SNR_OKED_UNUSED));
         if (after) { after.after(a); after = a; } else vbox.append(a); }); }
     if (vbox.children.length) vbox.hidden = false;
     if (box.hidden) return;
@@ -7624,8 +7628,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!snrBan) { const { data } = await sb.from('snr_banned_oked').select('code,group_no,group_name,note').not('code', 'is', null); snrBan = new Map(); (data || []).forEach((x) => { if (!snrBan.has(x.code)) snrBan.set(x.code, []); snrBan.get(x.code).push(x); }); }
     const mark = () => { blk.querySelectorAll('.snr-ban').forEach((x) => x.remove()); if (!rqFirm || rqFirm.tax_regime !== 'simplified') return;
       [...blk.querySelectorAll('.rq-row')].forEach((r, n) => { const i = r.querySelector('input[type=text]'), code = i ? i.value.replace(/\D/g, '') : '', hs = snrBan.get(code) || []; if (!hs.length) return;
-        const m = el('div', 'small snr-ban', (n ? '🟠 ' : '🔴 ') + 'ОКЭД ' + code + ' запрещён для СНР (ПП РК № 970): ' + hs.map((h) => 'вид ' + h.group_no + ' «' + h.group_name + '»' + (h.note ? ' — ' + h.note : '')).join('; ') + (n ? '. Дополнительный: если фирма фактически ведёт эту деятельность, СНР применять нельзя.' : '. Основной вид деятельности — СНР на основе упрощённой декларации не применяется.'));
-        m.style.cssText = 'margin:2px 0 6px;color:' + (n ? 'var(--warn)' : 'var(--bad)'); r.after(m); }); };
+        const m = el('div', 'small snr-ban', '🔴 Запрещён для СНР (ПП РК № 970): ' + hs.map((h) => 'вид деятельности № ' + h.group_no + ' «' + h.group_name + '»' + (h.note ? ' (' + h.note + ')' : '')).join('; ') + '. СНР на основе упрощённой декларации применять нельзя. ' + SNR_OKED_UNUSED);
+        m.style.cssText = 'margin:2px 0 6px;color:var(--bad)'; r.after(m); }); };
     mark(); blk.addEventListener('change', mark);
   }
   function rqCollect() {

@@ -153,8 +153,9 @@ begin
   if v_code is null then return new; end if;
   if new.is_trial and new.enabled then
     select tax_regime, vat_payer into c from public.companies where id = new.company_id;
-    if not case v_code when 'vat_threshold' then c.tax_regime = 'general' and c.vat_payer = false
-                       when 'snr_threshold' then c.tax_regime = 'simplified' else true end then
+    -- case в скобках: без них PL/pgSQL обрезает условие if на первом then внутри case
+    if not (case v_code when 'vat_threshold' then c.tax_regime = 'general' and c.vat_payer = false
+                        when 'snr_threshold' then c.tax_regime = 'simplified' else true end) then
       return null;
     end if;
   end if;

@@ -945,7 +945,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div id="home-need" class="card stack" hidden style="gap:0"></div>
     <div id="home-kpi" class="home-kpi" hidden></div>
     <!-- новогодняя акция пробного периода (03.12.2026): пока действует и пробный у пользователя не использован; ниже «Требует решения» и блоков -->
-    <div id="home-promo" class="card trial-bar" hidden></div>
+    <div id="home-promo" class="stack" hidden></div>
     <div id="home-ok" class="home-okw" hidden></div>
     <div id="home-hint" class="small muted" hidden>Нажмите на блок — откроется страница с фирмами. Блоки и свои группы фирм можно перетаскивать мышью: порядок запомнится.</div>
     <!-- страница блока -->
@@ -1262,6 +1262,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <button type="button" role="tab" id="at-err" aria-selected="false">Ошибки <span id="err-count"></span></button>
       <button type="button" role="tab" id="at-onec" aria-selected="false">Доступ к 1С <span id="onec-count"></span></button>
       <button type="button" role="tab" id="at-users" aria-selected="false">Пользователи</button>
+      <button type="button" role="tab" id="at-promo" aria-selected="false">Акции</button>
     </div>
 
     <div id="admin-dash" class="stack">
@@ -1379,6 +1380,13 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div id="u-list" class="stack" style="gap:0"></div>
         <div id="u-msg" class="msg" hidden></div>
       </div>
+    </div>
+
+    <div id="admin-promo" class="stack" hidden>
+      <p class="muted" style="margin:0">Акции без правки сайта: что даёт (скидка или продление пробного), кому, срок и текст плашки. Одновременно действует одна акция каждого вида. Скидка записывается фирме и видна в кабинете; к деньгам применится, когда появится оплата роботов в кабинете.</p>
+      <div class="row"><button type="button" class="btn small" id="promo-new">Запустить акцию</button></div>
+      <div id="promo-msg" class="msg" hidden></div>
+      <div id="promo-list" class="stack"></div>
     </div>
 
     <div id="admin-onec" class="stack" hidden>
@@ -2354,13 +2362,23 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const trialLive = (t) => !!(t && t.started_at && t.ends_at && !t.ended_at && !t.paid_at && Date.parse(t.ends_at) > Date.now());
   const trialOver = (t) => !!(t && t.started_at && !t.paid_at && (t.ended_at || (t.ends_at && Date.parse(t.ends_at) <= Date.now())));
   const trialText = (t) => 'Пробный: осталось ' + trialLeft(t.ends_at) + ' дн. (до ' + trialDM(t.ends_at) + ')';
-  // длительность пробного и новогодняя акция (03.12.2026): RPC trial_offer — дни из private.trial_days(), даты акции из private.settings
-  let trialOffer = null, trialOfferP = null, trialOfferU = null;
-  const trialOfferLoad = () => { const u = user ? user.id : null; if (trialOfferP && trialOfferU === u) return trialOfferP; trialOfferU = u; trialOffer = null;
-    return (trialOfferP = sb.rpc('trial_offer').then(({ data }) => { trialOffer = data || null; return trialOffer; }, () => null)); };
-  const trialPromoOn = () => !!(trialOffer && trialOffer.promo_days > 0 && trialOffer.promo_until && new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' }) <= trialOffer.promo_until);
-  const trialDays = () => trialPromoOn() ? trialOffer.days : 14;
-  const trialPromoText = () => '🎁 До ' + new Date(trialOffer.promo_until + 'T00:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) + ' — пробный период ' + trialOffer.days + ' дней вместо ' + trialOffer.base + ' на одну фирму, все роботы, кроме Kaspi.';
+  // длительность пробного (RPC trial_offer — дни из private.trial_days()) и акции из «Управление → Акции» (04.12.2026):
+  // RPC promo_active — действующие акции для «Главной» и окна пробного + скидки фирм пользователя (владелец, главный бухгалтер, сопровождение)
+  let trialOffer = null, trialOfferP = null, trialOfferU = null, promoAct = null;
+  const trialOfferLoad = () => { const u = user ? user.id : null; if (trialOfferP && trialOfferU === u) return trialOfferP; trialOfferU = u; trialOffer = null; promoAct = null;
+    return (trialOfferP = Promise.all([sb.rpc('trial_offer'), sb.rpc('promo_active')]).then(([a, b]) => { trialOffer = a.data || null; promoAct = b.data || null; return trialOffer; }, () => null)); };
+  const trialDays = () => trialOffer && trialOffer.days > 0 ? trialOffer.days : 14;
+  // акции для тех, кто ещё не брал пробный: продление пробного и скидка «после пробного»; where — home | trial
+  const promoFor = (where) => ((promoAct && promoAct.promos) || []).filter((p) => p['show_' + where] && (p.trial_days > 0 || p.audience === 'after_trial'));
+  const promoTips = (box) => promoFor('trial').forEach((p) => box.append(el('div', 'msg tip promo', '🎁 ' + p.text)));
+  const promoGrants = (firmId) => ((promoAct && promoAct.grants) || []).filter((g) => !firmId || g.company_id === firmId);
+  const grantBar = (g, withFirm) => {
+    const bar = el('div', 'card trial-bar'), tx = el('div');
+    tx.append(el('b', null, '🎁 Скидка ' + g.pct + '% на первый оплаченный месяц роботов' + (withFirm ? ' — «' + g.firm + '»' : '')),
+      el('div', 'small muted', 'По акции «' + g.title + '»: ' + g.robots + '.' + (g.use_until ? ' Воспользоваться — до ' + new Date(g.use_until + 'T00:00:00').toLocaleDateString('ru-RU') + ' включительно.' : '')));
+    bar.append(tx, pricesBtn('btn ghost small'));
+    return bar;
+  };
   const pricesBtn = (cls) => { const a = el('a', cls || 'btn small', 'Посмотреть цены'); a.href = PRICES_URL; a.target = '_blank'; a.rel = 'noopener'; a.style.textDecoration = 'none'; return a; };
   function applyPrefs() {
     Object.assign(firmFlt, prefGet('firms', {}));
@@ -2788,15 +2806,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     promoDraw();
     yeDraw();
   }
-  // новогодняя акция пробного периода на «Главной»: пока действует (дата Казахстана) и пробный у пользователя не использован;
-  // кнопка — тем, кто может включить пробный (владелец, главный бухгалтер, сопровождение фирмы)
+  // плашки акций на «Главной» («Управление → Акции»): акция пробного — пока пробный у пользователя не использован,
+  // кнопка — тем, кто может включить пробный (владелец, главный бухгалтер, сопровождение фирмы); скидки, записанные фирмам пользователя, — всегда
   function promoDraw() {
     const pb = $('home-promo'); if (!pb) return; pb.replaceChildren();
     const can = (fgFirms || []).filter((f) => ['owner', 'chief_accountant', 'service'].includes(((f.memberships || []).find((x) => x.user_id === user.id) || {}).role));
-    pb.hidden = !(trialPromoOn() && !trialOffer.used && can.length);
-    if (pb.hidden) return;
-    const b = el('button', 'btn small', 'Попробовать'); b.type = 'button'; b.onclick = () => trialOpen(can[0].id);
-    pb.append(el('b', null, trialPromoText()), b);
+    if (trialOffer && !trialOffer.used && can.length) promoFor('home').forEach((p) => {
+      const bar = el('div', 'card trial-bar'); bar.append(el('b', null, '🎁 ' + p.text));
+      if (p.btn) { const b = el('button', 'btn small', p.btn); b.type = 'button'; b.onclick = () => trialOpen(can[0].id); bar.append(b); }
+      pb.append(bar);
+    });
+    const gs = promoGrants(), many = new Set(gs.map((g) => g.company_id)).size > 1 || (fgFirms || []).length > 1;
+    gs.forEach((g) => pb.append(grantBar(g, many)));
+    pb.hidden = !pb.children.length;
   }
   // ---------- страница блока главной (#home/<блок>): на ней только этот блок, с фирмами; «← Главная» — назад ----------
   const HD_TITLE = { snr: 'Порог СНР', rep: 'Налоговые отчёты к сдаче', crit: 'Отчёты роботов — не разобрано', work: 'Работа роботов', done: 'Сделано', tax: 'Налоговая отчётность', stat: 'Статистика', ls: 'Налоговая задолженность (лицевые счета)', vat: 'Порог НДС', gaps: 'Профиль фирм не заполнен', tsug: 'Новые формы отчётов',
@@ -7252,6 +7274,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (trial.can && trial.started_at) bar.append(pricesBtn(tOver ? 'btn small' : 'btn ghost small'));
       box.append(bar);
     }
+    // скидка по акции, записанная фирме (видят владелец, главный бухгалтер, сопровождение — так отдаёт promo_active)
+    if (!setup && !rbPage) promoGrants(firmId).forEach((g) => box.append(grantBar(g, false)));
     const hb = el('div', 'row save-bar');
     if (robotsEdit) {
       const hint = el('span', 'small muted save-hint');
@@ -7332,7 +7356,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           } else if (st === 'here') btns.append(pricesBtn());
           else if (st !== 'paid') {
             act.append(el('div', 'small', 'Все роботы, кроме «Продажи Kaspi Магазина в 1С», — бесплатно ' + trialDays() + ' дней на одной фирме.'));
-            if (trialPromoOn()) act.append(el('div', 'msg tip promo', trialPromoText()));
+            promoTips(act);
             const tb = el('button', 'btn', 'Попробовать ' + trialDays() + ' дней'); tb.type = 'button'; tb.onclick = () => trialOpen(firmId); btns.append(tb);
           }
           const a = el('a', 'btn ghost', 'Выбрать роботов →'); a.href = '#f-' + firmId + '/team/robots'; btns.append(a);
@@ -7666,7 +7690,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!mine.some((f) => f.id === firmId) && currentFirm && currentFirm.id === firmId) mine.unshift(currentFirm);
     const nd = trialDays();
     box.append(el('h3', null, 'Пробный период роботов — ' + nd + ' дней'));
-    if (trialPromoOn() && !trialOffer.used) box.append(el('div', 'msg tip promo', trialPromoText()));
+    if (trialOffer && !trialOffer.used) promoTips(box);
     const tip = el('div'); tip.append(el('b', null, 'Выберите фирму, в которой больше всего операций, — иначе роботам нечего будет показать.')); box.append(tip);
     const sel = el('select'); sel.setAttribute('aria-label', 'Фирма');
     mine.forEach((f) => { const o = el('option', null, f.name + (f.bin ? ' · ' + f.bin : ' · БИН не указан')); o.value = f.id; sel.append(o); });
@@ -8346,7 +8370,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-04.2';
+  const APP_VER = '2026-12-04.3';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -8784,6 +8808,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('at-users').setAttribute('aria-selected', t === 'users');
     $('admin-users').hidden = t !== 'users';
     $('at-onec').setAttribute('aria-selected', t === 'onec'); $('admin-onec').hidden = t !== 'onec';
+    $('at-promo').setAttribute('aria-selected', t === 'promo'); $('admin-promo').hidden = t !== 'promo';
+    if (t === 'promo') { renderPromos(); return; }
     if (t === 'onec') { renderOnec(); return; }
     if (t === 'users') { renderUsers(); return; }
     if (t === 'dash') renderDash(); else if (t === 'fb') renderFb(); else if (t === 'run') renderRuns(); else if (t === 'err') renderErrors(); else renderAdmin();
@@ -8792,6 +8818,187 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('at-err').onclick = () => { location.hash = '#admin/errors'; };
   $('at-users').onclick = () => { location.hash = '#admin/users'; };
   $('at-onec').onclick = () => { location.hash = '#admin/onec'; };
+  $('at-promo').onclick = () => { location.hash = '#admin/promo'; };
+  // ---------- Управление → «Акции» (04.12.2026): акции без правки кода — что даёт, кому, срок, плашка; журнал изменений ----------
+  const PROMO_AUD = { after_trial: 'фирмам, у которых пробный закончится в срок акции', all: 'всем фирмам с подключёнными роботами', firms: 'выбранным фирмам', new_trial: 'всем, кто начнёт пробный в срок акции' };
+  const PROMO_ACT = { create: 'создана', edit: 'изменена', start: 'запущена', pause: 'на паузе', resume: 'продолжена', stop: 'остановлена', grant: 'скидка записана фирме', cancel_grant: 'скидка у фирмы отменена' };
+  const PROMO_F = { title: 'Название', banner_text: 'Текст плашки', banner_btn: 'Кнопка', discount_pct: 'Скидка, %', robot_ids: 'Роботы скидки', trial_extra_days: 'Дней к пробному', audience: 'Кому', company_ids: 'Фирмы', starts_on: 'С', ends_on: 'По', use_until: 'Воспользоваться до', show_site: 'На сайте', show_home: 'На «Главной»', show_trial: 'В окне пробного', status: 'Состояние' };
+  const promoD = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('ru-RU') : '';
+  const promoToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' });
+  function promoState(p) {
+    if (p.status === 'draft') return 'Черновик';
+    if (p.status === 'stopped') return 'Остановлена' + (p.stopped_at ? ' ' + dDate(p.stopped_at) : '');
+    if (p.status === 'paused') return 'Пауза';
+    if (p.live) return 'Действует до ' + promoD(p.ends_on);
+    return p.starts_on > promoToday() ? 'Запланирована с ' + promoD(p.starts_on) : 'Закончилась ' + promoD(p.ends_on);
+  }
+  const promoGives = (p) => [p.discount_pct ? '−' + p.discount_pct + '% на первый оплаченный месяц после пробного (' + (p.robots_text || 'все роботы, кроме «Продажи Kaspi Магазина в 1С»') + ')' : '', p.trial_extra_days ? '+' + p.trial_extra_days + ' дн. к пробному периоду (' + (14 + p.trial_extra_days) + ' вместо 14)' : ''].filter(Boolean).join('; ');
+  const promoWhere = (p) => [p.show_site && 'сайт', p.show_home && '«Главная»', p.show_trial && 'окно пробного'].filter(Boolean).join(', ') || 'нигде (без плашки)';
+  async function promoSetStatus(p, st, out) {
+    out = out || $('promo-msg');
+    let { data, error } = await sb.rpc('admin_promo_status', { p_id: p.id, p_status: st, p_stop_other: false });
+    if (!error && data && data.conflict && data.conflict.length) {
+      if (!confirm('Уже действует акция того же вида: ' + data.conflict.map((x) => '«' + x.title + '»').join(', ') + '. Остановить её и запустить «' + p.title + '»?')) { msg(out, 'Акция «' + p.title + '» не запущена: уже действует «' + data.conflict[0].title + '».', 'err'); return false; }
+      ({ data, error } = await sb.rpc('admin_promo_status', { p_id: p.id, p_status: st, p_stop_other: true }));
+    }
+    if (error) { msg(out, error.message || errText(error), 'err'); return false; }
+    msg($('promo-msg'), st === 'active' ? '«' + p.title + '» действует' + (data && data.granted ? ' — скидка записана фирмам: ' + data.granted : '') + '.' : st === 'paused' ? '«' + p.title + '» на паузе — плашки скрыты, новые скидки не записываются.' : '«' + p.title + '» остановлена. Уже записанные скидки остались у фирм.', 'ok');
+    return true;
+  }
+  async function renderPromos() {
+    const box = fresh('promo-list');
+    const { data, error } = await sb.rpc('admin_promos');
+    if (error) { msg($('promo-msg'), errText(error), 'err'); return; }
+    if (!data || !data.length) { box.append(el('div', 'card empty', 'Акций пока нет. Нажмите «Запустить акцию».')); return; }
+    data.forEach((p) => {
+      const c = el('article', 'card ev' + (p.live && p.status === 'active' ? ' warning' : p.status === 'stopped' ? ' done' : ''));
+      const h = el('div', 'h'); h.append(el('span', 't', p.title + ' · ' + promoState(p)), el('span', 'muted small', 'создана ' + fmt(p.created_at) + (p.author ? ' · ' + p.author : ''))); c.append(h);
+      c.append(el('div', 'b', [
+        'Что даёт: ' + (promoGives(p) || '—'),
+        p.discount_pct ? 'Кому скидка: ' + (PROMO_AUD[p.audience] || p.audience) + (p.audience === 'firms' ? ' — ' + (p.firms || []).map((f) => f.name).join(', ') : '') : 'Кому: ' + PROMO_AUD.new_trial,
+        'Срок: ' + (p.starts_on ? promoD(p.starts_on) + ' — ' + promoD(p.ends_on) : 'не указан') + (p.discount_pct ? ' · воспользоваться до ' + promoD(p.use_until || p.ends_on) : ''),
+        'Плашка: ' + (p.banner_text ? '«' + p.banner_text + '»' + (p.banner_btn ? ' + кнопка «' + p.banner_btn + '»' : '') : '—') + ' · где: ' + promoWhere(p),
+        p.discount_pct ? 'Скидку получили фирм: ' + (p.grants || 0) : '',
+      ].filter(Boolean).join('\n')));
+      const row = el('div', 'row'); row.style.gap = '8px'; row.style.flexWrap = 'wrap';
+      const btn = (t, cls, fn) => { const b = el('button', cls, t); b.type = 'button'; b.onclick = async () => { b.disabled = true; try { await fn(); } finally { b.disabled = false; } }; row.append(b); return b; };
+      if (p.status === 'draft') btn('Запустить', 'btn small', async () => { if (await promoSetStatus(p, 'active')) renderPromos(); });
+      if (p.status === 'active') btn('Пауза', 'btn ghost small', async () => { if (await promoSetStatus(p, 'paused')) renderPromos(); });
+      if (p.status === 'paused') btn('Продолжить', 'btn small', async () => { if (await promoSetStatus(p, 'active')) renderPromos(); });
+      if (p.status !== 'stopped') btn('Изменить', 'btn ghost small', () => promoForm(p, false));
+      if (p.status !== 'stopped') btn('Остановить', 'btn ghost small del', async () => {
+        if (!confirm('Остановить «' + p.title + '»? Плашки пропадут, новые скидки записываться не будут. Уже записанные скидки останутся у фирм. Продолжить остановленную акцию нельзя — только «Копировать».')) return;
+        if (await promoSetStatus(p, 'stopped')) renderPromos();
+      });
+      btn('Копировать', 'btn ghost small', () => promoForm(p, true));
+      const hist = el('div', 'stack'); hist.hidden = true; hist.style.gap = '4px';
+      btn('История', 'btn ghost small', async () => {
+        if (!hist.hidden) { hist.hidden = true; return; }
+        hist.replaceChildren(el('div', 'small muted', 'Загружаю…')); hist.hidden = false;
+        const [{ data: lg, error: le }, { data: gr }] = await Promise.all([sb.rpc('admin_promo_log', { p_id: p.id }), sb.rpc('admin_promo_grants', { p_id: p.id })]);
+        hist.replaceChildren();
+        if (le) { hist.append(el('div', 'msg err', errText(le))); return; }
+        hist.append(el('b', 'small', 'История'));
+        (lg || []).forEach((l) => {
+          let t = fmt(l.at) + ' · ' + (l.who || 'кабинет (ежедневная проверка)') + ' · ' + (PROMO_ACT[l.action] || l.action) + (l.firm ? ' — «' + l.firm + '»' : '');
+          if (l.action === 'grant' && l.after) t += ': ' + l.after.pct + '%' + (l.after.reason === 'trial_ended' ? ', пробный закончился' : '');
+          if (l.action === 'stop' && l.after && l.after.reason) t += ' (' + l.after.reason + ')';
+          if (l.action === 'edit' && l.after) t += ': ' + Object.keys(l.after).map((k) => (PROMO_F[k] || k) + ' «' + promoVal(l.before && l.before[k]) + '» → «' + promoVal(l.after[k]) + '»').join('; ');
+          hist.append(el('div', 'small', t));
+        });
+        if (gr && gr.length) {
+          hist.append(el('b', 'small', 'Скидка записана фирмам'));
+          gr.forEach((g) => {
+            const r = el('div', 'row small'); r.style.gap = '8px';
+            r.append(el('span', g.cancelled_at ? 'muted' : null, '«' + (g.firm || 'фирма удалена') + '» — ' + g.pct + '%, ' + dDate(g.granted_at) + (g.use_until ? ', до ' + promoD(g.use_until) : '') + (g.cancelled_at ? ' · отменена ' + dDate(g.cancelled_at) : '')));
+            if (!g.cancelled_at) { const x = el('button', 'linkbtn small', 'Отменить'); x.type = 'button'; x.onclick = async () => { if (!confirm('Отменить скидку фирме «' + (g.firm || '') + '»? Плашка скидки у фирмы пропадёт.')) return; const { error } = await sb.rpc('admin_grant_cancel', { p_grant: g.id }); if (error) msg($('promo-msg'), error.message || errText(error), 'err'); else renderPromos(); }; r.append(x); }
+            hist.append(r);
+          });
+        }
+      });
+      c.append(row, hist); box.append(c);
+    });
+  }
+  const promoVal = (v) => v == null || v === '' ? '—' : v === true ? 'да' : v === false ? 'нет' : Array.isArray(v) ? (v.length ? v.length + ' шт.' : '—') : String(v);
+  // форма акции: p — правка, copy — «Копировать» (новый черновик с теми же настройками)
+  let promoDlg = null, promoCat = null, promoFirms = null;
+  async function promoForm(src, copy) {
+    if (!promoDlg) { promoDlg = el('dialog'); promoDlg.id = 'promo-dialog'; promoDlg.style.cssText = 'width:min(720px,calc(100vw - 24px));max-height:92vh;overflow:auto'; document.body.append(promoDlg); }
+    if (!promoCat) { const { data } = await sb.from('robots').select('id,code,name,sort_order').eq('is_active', true).order('sort_order'); promoCat = (data || []).filter((r) => r.code !== 'kaspi_1c'); }
+    if (!promoFirms) { const { data } = await sb.from('companies').select('id,name').is('archived_at', null).order('name'); promoFirms = data || []; }
+    const p = Object.assign({ title: '', banner_text: '', banner_btn: 'Попробовать', discount_pct: null, robot_ids: null, trial_extra_days: null, audience: 'after_trial', company_ids: [], starts_on: promoToday(), ends_on: '', use_until: '', show_site: true, show_home: true, show_trial: true, status: 'draft' }, src || {});
+    if (copy) { delete p.id; p.status = 'draft'; p.title = p.title + ' (копия)'; if (p.starts_on < promoToday()) p.starts_on = promoToday(); if (p.ends_on && p.ends_on < p.starts_on) p.ends_on = ''; }
+    const d = promoDlg, f = el('form', 'stack'); f.style.gap = '14px'; d.replaceChildren(f);
+    f.append(el('h2', null, !p.id ? (copy ? 'Копия акции' : 'Запустить акцию') : 'Изменить акцию'));
+    if (p.id && p.status === 'active') f.append(el('div', 'msg tip', 'Акция действует — изменения сразу увидят все: на сайте и в кабинете. Всё записывается в «Историю».'));
+    const inp = (type, v, attrs) => { const i = el('input'); i.type = type; i.value = v == null ? '' : v; Object.assign(i, attrs || {}); return i; };
+    const lab = (t, ctl, hint) => { const l = el('label', 'f', t); l.append(ctl); if (hint) l.append(el('span', 'tiny muted', hint)); return l; };
+    const chk = (t, on) => { const l = el('label', 'row small'); l.style.cssText = 'gap:8px;align-items:center'; const c = el('input', 'sw'); c.type = 'checkbox'; c.checked = !!on; l.append(c, el('span', null, t)); return [l, c]; };
+    const title = inp('text', p.title, { maxLength: 120, placeholder: 'Например: Скидка 50% после пробного' });
+    f.append(lab('Название (видите только вы)', title));
+    // что даёт
+    const gives = el('fieldset', 'stack'); gives.style.cssText = 'gap:10px;border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:0'; gives.append(el('legend', 'small', 'Что даёт акция'));
+    const [dl, dOn] = chk('Скидка', !!p.discount_pct);
+    const pct = inp('number', p.discount_pct || 50, { min: 1, max: 100, step: 1 }); pct.style.maxWidth = '120px';
+    const dBox = el('div', 'stack'); dBox.style.cssText = 'gap:10px;padding-left:12px;border-left:3px solid var(--line)';
+    dBox.append(lab('Скидка, %', pct, 'На первый оплаченный месяц после пробного периода. Скидка записывается фирме и видна в кабинете; применится, когда появится оплата в кабинете.'));
+    const rbAll = el('select'); [['all', 'Все роботы, кроме «Продажи Kaspi Магазина в 1С»'], ['pick', 'Выбрать роботов']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; rbAll.append(o); });
+    rbAll.value = p.robot_ids && p.robot_ids.length ? 'pick' : 'all';
+    const rbList = el('div', 'gridc'); const rbSel = new Set(p.robot_ids || []);
+    promoCat.forEach((r) => { const [l, c] = chk(r.name, rbSel.has(r.id)); c.onchange = () => { if (c.checked) rbSel.add(r.id); else rbSel.delete(r.id); }; rbList.append(l); });
+    dBox.append(lab('На какие роботы', rbAll, 'Kaspi — без скидок.'), rbList);
+    const aud = el('select'); ['after_trial', 'all', 'firms'].forEach((v) => { const o = el('option', null, PROMO_AUD[v][0].toUpperCase() + PROMO_AUD[v].slice(1)); o.value = v; aud.append(o); });
+    aud.value = ['after_trial', 'all', 'firms'].includes(p.audience) ? p.audience : 'after_trial';
+    const fmSel = new Set(p.company_ids || []), fmBox = el('div', 'stack'); fmBox.style.gap = '6px';
+    const fmQ = inp('search', '', { placeholder: 'Найти фирму' }); const fmList = el('div', 'gridc');
+    const fmDraw = () => { fmList.replaceChildren(); const q = fmQ.value.trim().toLowerCase(); promoFirms.filter((x) => !q || x.name.toLowerCase().includes(q) || fmSel.has(x.id)).forEach((x) => { const [l, c] = chk(x.name, fmSel.has(x.id)); c.onchange = () => { if (c.checked) fmSel.add(x.id); else fmSel.delete(x.id); }; fmList.append(l); }); };
+    fmQ.oninput = fmDraw; fmDraw(); fmBox.append(fmQ, fmList);
+    dBox.append(lab('Кому скидка', aud, 'После пробного — скидка записывается фирме, когда у неё закончится пробный период (или администратор нажмёт «Сделать платным») в срок акции. Всем фирмам с роботами — сразу при запуске и потом раз в день тем, кто подключит роботов в срок акции.'), fmBox);
+    const useU = inp('date', p.use_until || '');
+    dBox.append(lab('Воспользоваться скидкой до', useU, 'Пусто — до конца акции.'));
+    const [tl, tOn] = chk('Продлить пробный период', !!p.trial_extra_days);
+    const tdays = inp('number', p.trial_extra_days || 7, { min: 1, max: 60, step: 1 }); tdays.style.maxWidth = '120px';
+    const tBox = el('div', 'stack'); tBox.style.cssText = 'gap:10px;padding-left:12px;border-left:3px solid var(--line)';
+    const tHint = el('span', 'tiny muted');
+    const tLab = lab('Сколько дней добавить к 14', tdays); tLab.append(tHint); tBox.append(tLab, el('div', 'tiny muted', 'Кому: ' + PROMO_AUD.new_trial + '. Уже идущие пробные не меняются.'));
+    gives.append(dl, dBox, tl, tBox); f.append(gives);
+    // срок
+    const g2 = el('div', 'grid2'); const st = inp('date', p.starts_on || ''), en = inp('date', p.ends_on || '');
+    g2.append(lab('Срок акции: с', st), lab('по (включительно)', en)); f.append(g2);
+    // плашка
+    const bt = el('textarea'); bt.rows = 2; bt.maxLength = 200; bt.value = p.banner_text || ''; bt.placeholder = 'Например: Пробный период 14 дней + скидка 50% на первый месяц роботов';
+    const bb = inp('text', p.banner_btn || '', { maxLength: 30, placeholder: 'Попробовать' });
+    f.append(lab('Текст плашки', bt, 'До 200 знаков, простым текстом. Так клиенты увидят акцию.'), lab('Надпись на кнопке плашки', bb, 'Пусто — без кнопки. Кнопка ведёт в кабинет (на сайте) или открывает пробный период (в кабинете).'));
+    const where = el('div', 'stack'); where.style.gap = '6px'; where.append(el('b', 'small', 'Где показывать'));
+    const [sl, sOn] = chk('На сайте esepx.kz — полоса под шапкой', p.show_site), [hl, hOn] = chk('В кабинете на «Главной»', p.show_home), [wl, wOn] = chk('В окне пробного периода и на вкладке «Роботы и отчёты»', p.show_trial);
+    where.append(sl, hl, wl, el('span', 'tiny muted', 'Акцию «всем фирмам» или «выбранным фирмам» на сайте не показываем — фирмы увидят свою скидку в кабинете.')); f.append(where);
+    // предпросмотр
+    const pv = el('div', 'stack'); pv.style.gap = '8px'; pv.append(el('b', 'small', 'Предпросмотр плашки'));
+    const pvSite = el('div'); pvSite.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg-3);font-weight:700';
+    const pvHome = el('div', 'card trial-bar');
+    pv.append(el('span', 'tiny muted', 'Сайт:'), pvSite, el('span', 'tiny muted', 'Кабинет — «Главная» и окно пробного:'), pvHome); f.append(pv);
+    const m = el('div', 'msg'); m.hidden = true;
+    const row = el('div', 'row'); row.style.cssText = 'gap:8px;flex-wrap:wrap';
+    const live = p.id && (p.status === 'active' || p.status === 'paused');
+    const save = el('button', live ? 'btn small' : 'btn ghost small', live ? 'Сохранить' : 'Сохранить черновик'); save.type = 'button';
+    const go = el('button', 'btn small', 'Запустить'); go.type = 'button'; go.hidden = !!live;
+    const cancel = el('button', 'btn ghost small', 'Отмена'); cancel.type = 'button'; cancel.onclick = () => d.close();
+    row.append(go, save, cancel); f.append(m, row);
+    const sync = () => {
+      dBox.hidden = !dOn.checked; tBox.hidden = !tOn.checked; rbList.hidden = rbAll.value !== 'pick'; fmBox.hidden = aud.value !== 'firms';
+      tHint.textContent = 'Пробный будет ' + (14 + (Number(tdays.value) || 0)) + ' дней вместо 14.';
+      const t = bt.value.trim() || 'Текст плашки', b = bb.value.trim();
+      pvSite.replaceChildren(el('span', null, t)); if (b) { const a = el('a', null, b); a.href = '#'; a.onclick = (e) => e.preventDefault(); a.style.color = 'var(--accent-text)'; pvSite.append(a); }
+      pvHome.replaceChildren(el('b', null, '🎁 ' + t)); if (b) { const x = el('button', 'btn small', b); x.type = 'button'; pvHome.append(x); }
+    };
+    [dOn, tOn, rbAll, aud, tdays].forEach((x) => { x.onchange = sync; }); [bt, bb, tdays].forEach((x) => { x.oninput = sync; }); sync();
+    const body = () => ({
+      id: p.id || null, title: title.value, banner_text: bt.value, banner_btn: bb.value,
+      discount_pct: dOn.checked ? Number(pct.value) || null : null,
+      robot_ids: dOn.checked && rbAll.value === 'pick' ? [...rbSel] : [],
+      audience: dOn.checked ? aud.value : 'new_trial', company_ids: dOn.checked && aud.value === 'firms' ? [...fmSel] : [],
+      trial_extra_days: tOn.checked ? Number(tdays.value) || null : null,
+      starts_on: st.value, ends_on: en.value, use_until: dOn.checked ? useU.value : '',
+      show_site: sOn.checked, show_home: hOn.checked, show_trial: wOn.checked,
+    });
+    const submit = async (start) => {
+      if (!dOn.checked && !tOn.checked) { msg(m, 'Отметьте, что даёт акция: скидку или продление пробного.', 'err'); return; }
+      if (dOn.checked && rbAll.value === 'pick' && !rbSel.size) { msg(m, 'Выберите роботов для скидки или поставьте «Все роботы».', 'err'); return; }
+      if (start && (sOn.checked || hOn.checked || wOn.checked) && !bt.value.trim()) { msg(m, 'Напишите текст плашки или снимите галочки «Где показывать».', 'err'); return; }
+      save.disabled = go.disabled = true; msg(m, 'Сохраняю…', 'tip');
+      try {
+        const { data: id, error } = await sb.rpc('admin_promo_save', { p: body() });
+        if (error) { msg(m, error.message || errText(error), 'err'); return; }
+        p.id = id;
+        if (start) { const ok = await promoSetStatus({ id, title: title.value.trim() }, 'active', m); if (!ok) { go.textContent = 'Запустить'; renderPromos(); return; } }
+        else msg($('promo-msg'), 'Сохранено: «' + title.value.trim() + '».', 'ok');
+        d.close(); renderPromos();
+      } finally { save.disabled = go.disabled = false; }
+    };
+    save.onclick = () => submit(false); go.onclick = () => submit(true);
+    d.showModal(); title.focus();
+  }
+  $('promo-new').onclick = () => promoForm(null, false);
   // ---------- «Доступ к 1С»: заявки от автоматизаций (onec_issues) ----------
   let onecFilter = 'open';
   document.querySelectorAll('#onec-filter button').forEach((b) => { b.onclick = () => { onecFilter = b.dataset.f; document.querySelectorAll('#onec-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderOnec(); }; });
@@ -9671,7 +9878,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (h === 'billing' && isAdmin) { show('billing'); renderBilling(); return; }
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }
     if (h === 'useful') { show('useful'); if (!$('useful-frame').src) $('useful-frame').src = '/polezno.html?embed=1&v=' + APP_VER; return; }
-    if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
+    if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/promo') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/promo' ? 'promo' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
     const m = h.match(/^f-([0-9a-f-]{36})(?:\/(robots|feed|team|tax|bank|inv|akt|rb)(?:\/([a-z0-9_]+))?)?$/);
     rbPage = m && m[2] === 'rb' ? (m[3] || '') : '';
     if (m && m[2] === 'tax') {

@@ -8520,7 +8520,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('rq-sync').onclick = () => { if (rqFirm) rgRun([rqFirm]); };
   $('rq-sync-all').onclick = () => { if (rqShownList.length && (rqShownList.length < 6 || confirm('Сверить фирм: ' + rqShownList.length + '? Это займёт около ' + Math.ceil(rqShownList.length * 4 / 60) + ' мин.'))) rgRun(rqShownList); };
 
-  // ---------- ИИ-помощник: вопросы о кабинете и по данным пользователя; доступ и дневной лимит — на сервере (ai_status/ai_take: всем участникам фирм общий лимит, исключения — ai_access) ----------
+  // ---------- ИИ-помощник: вопросы о кабинете и по данным пользователя (данные собирает сервер, в ИИ — только вопрос с метками; ответ сервера: answer — показать, model_text — в историю); доступ и дневной лимит — на сервере (ai_status/ai_take: всем участникам фирм общий лимит, исключения — ai_access) ----------
   let aiMsgs = [], aiBusy = false;
   function aiCount(st) { $('ai-count').textContent = st && st.limit != null ? 'Сегодня: ' + (st.used || 0) + ' из ' + st.limit : ''; }
   let aiAccess = false;
@@ -8642,7 +8642,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const d = el('div', 'ai-m ' + kind); if (kind === 'a') d.innerHTML = aiHtml(text); else d.textContent = text;
     $('ai-log').append(d); $('ai-log').scrollTop = $('ai-log').scrollHeight; return d;
   }
-  function aiToggle() { $('ai-clip').hidden = !(bankOn() || invOn() || aktOn()); if (!$('ai-log').children.length) aiAdd('a', 'Спросите, как что-то сделать в кабинете или что есть по вашим фирмам: сроки ЭЦП, задачи, отчёты роботов, реквизиты. Я дам ответ и ссылку на нужную страницу.'); if ($('ai-dialog').open) { $('ai-dialog').close(); return; } $('ai-dialog').show(); $('ai-q').focus(); }
+  function aiToggle() { $('ai-clip').hidden = !(bankOn() || invOn() || aktOn()); if (!$('ai-log').children.length) aiAdd('a', 'Спросите, как что-то сделать в кабинете или что есть по вашим фирмам: сроки ЭЦП, задачи, отчёты роботов, долги, реквизиты. Я дам ответ и ссылку на нужную страницу. Данные ваших фирм в ИИ не передаются: названия, БИН, телефоны, счета и суммы остаются в кабинете.'); if ($('ai-dialog').open) { $('ai-dialog').close(); return; } $('ai-dialog').show(); $('ai-q').focus(); }
   $('ai-x').onclick = () => $('ai-dialog').close();
   $('ai-q').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('ai-form').requestSubmit(); } };
   $('ai-form').onsubmit = async (e) => {
@@ -8653,7 +8653,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let res = null, err = '';
     try { const { data, error } = await sb.functions.invoke('assistant', { body: { messages: aiMsgs.slice(-10) } }); res = data; if (error) err = error.message || 'нет связи с сервером'; } catch (x) { err = x.message; }
     wait.remove();
-    if (res && res.ok) { aiAdd('a', res.answer); aiMsgs.push({ role: 'assistant', content: res.answer }); }
+    if (res && res.ok) { aiAdd('a', res.answer); aiMsgs.push({ role: 'assistant', content: res.model_text != null ? res.model_text : res.answer }); }   // в историю — текст модели без данных (model_text), показанный ответ остаётся только на экране
     else { aiAdd('a e', (res && res.error) || ('Не получилось: ' + err)); aiMsgs.pop(); }
     if (res && res.used != null) aiCount(res);
     aiBusy = false; $('ai-send').disabled = false; $('ai-q').focus();

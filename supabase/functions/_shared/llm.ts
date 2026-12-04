@@ -92,7 +92,7 @@ export async function llmChat(o: LlmOpts): Promise<LlmRes> {
     if (o.json) body.response_format = { type: 'json_object' };
     let r: Response, d: any;
     try {
-      r = await fetch(base + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) }, body: JSON.stringify(body) });
+      r = await fetch(base + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000) });   // 30 с
       d = await r.json().catch(() => ({}));
     } catch (e) { last = String((e as Error).message || e); break; }
     if (r.ok) {

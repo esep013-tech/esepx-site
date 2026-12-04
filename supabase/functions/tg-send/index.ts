@@ -11,14 +11,13 @@
 //   и при включённом private.settings tg_clients; служебное администратору — при tg_admin. Получателей по согласию отбирает база (notify_target_firms).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { serverSetting } from '../_shared/llm.ts';
-import { tgAdminSend } from '../_shared/tg_admin.ts';
+import { SITE, tgAdminSend } from '../_shared/tg_admin.ts';   // SITE — по окружению (тест → test.esepx.kz)
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
 const TOKEN = Deno.env.get('TELEGRAM_BOT_TOKEN') || '';
 const adm = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const esc = (t: string) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const SITE = 'https://esepx.kz/cabinet/';
 const NEED_CONSENT = 'Отправка в Telegram — только с вашего согласия: «Профиль» → «Уведомления в Telegram» → отметьте согласие и сохраните.';
 // можно ли слать пользователю (по фирме или вообще): Telegram клиентам включён и есть согласие
 const userOk = async (uid: string, company: string | null) => { const { data } = await adm.rpc('tg_user_ok', { p_user: uid, p_company: company }); return data === true; };

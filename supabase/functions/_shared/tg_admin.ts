@@ -4,7 +4,8 @@
 import { serverSetting } from './llm.ts';
 
 const TOKEN = () => Deno.env.get('TELEGRAM_BOT_TOKEN') || '';
-export const SITE = 'https://esepx.kz/cabinet/';
+// ссылка по окружению: esep-test (ovupvwfxkueisrdputys) → тестовый сайт
+export const SITE = /ovupvwfxkueisrdputys/.test(Deno.env.get('SUPABASE_URL') || '') ? 'https://test.esepx.kz/cabinet/' : 'https://esepx.kz/cabinet/';
 const esc = (t: string) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

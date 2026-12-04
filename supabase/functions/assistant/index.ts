@@ -175,7 +175,7 @@ const RUN: Record<string, (c: Ctx, a: any) => Promise<string>> = {
     let E: any[] = (await q).data || [];
     if (a?.robot) { const r = norm(a.robot); E = E.filter((e) => norm(e.title).includes(r)); }
     if (!E.length) return 'Новых отчётов роботов нет.';
-    return '**Новые отчёты роботов: ' + E.length + '**\n' + E.map((e) => '- ' + dmy(String(e.created_at).slice(0, 10)) + ' — [' + (c.byId[e.company_id]?.name || 'фирма') + '](#f-' + e.company_id + '/feed): ' + e.title).join('\n');
+    return '**Новые отчёты роботов: ' + E.length + '**\n' + E.map((e) => '- ' + dmy(new Date(Date.parse(e.created_at) + 5 * 3600e3).toISOString().slice(0, 10)) + ' — [' + (c.byId[e.company_id]?.name || 'фирма') + '](#f-' + e.company_id + '/feed): ' + e.title).join('\n');
   },
   async ls_debts(c, a) {
     const { all, f } = pickFirm(c, a); if (!all && !f) return NO_FIRM;
@@ -267,10 +267,10 @@ Deno.serve(async (req) => {
     const { data: me } = await sb.auth.getUser();
     if (!me?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
     const p = await req.json().catch(() => ({} as any));
-    // история: ответы с данными (старая вкладка кабинета клала в историю показанный ответ) в модель не отдаём — только текст модели (model_text)
-    const msgs = (Array.isArray(p.messages) ? p.messages : []).filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
-      .filter((m: any) => !(m.role === 'assistant' && /\]\(#f-|₸/.test(m.content)))
-      .slice(-10).map((m: any) => ({ role: m.role, content: m.content.slice(0, 2000) }));
+    // история: в модель — только вопросы пользователя. Ответы помощника не отдаём совсем: старая вкладка кабинета клала в историю
+    // показанный ответ с данными (списки отчётности, задач, долгов), а отличить его от текста модели надёжно нельзя
+    const msgs = (Array.isArray(p.messages) ? p.messages : []).filter((m: any) => m && m.role === 'user' && typeof m.content === 'string' && m.content.trim())
+      .slice(-6).map((m: any) => ({ role: m.role, content: m.content.slice(0, 2000) }));
     if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return j({ ok: false, error: 'Напишите вопрос' }, 400);
     if (!llmProvider()) return j({ ok: false, need_setup: true, error: 'Помощник ещё не подключён: в секретах сервера нет LLM_PROVIDER или OPENAI_API_KEY.' });
     const { data: take, error: te } = await adm.rpc('ai_take', { p_user: me.user.id });
@@ -287,10 +287,19 @@ Deno.serve(async (req) => {
     const people: Person[] = [];
     {
       const ids = F.map((f) => f.id);
-      if (ids.length) {
-        const { data: ms } = await sb.from('memberships').select('user_id').in('company_id', ids);
-        const uids = [...new Set((ms || []).map((m: any) => m.user_id).filter((x: string) => x && x !== me.user.id))];
-        if (uids.length) { const { data: ps } = await sb.from('profiles').select('id,full_name').in('id', uids); (ps || []).forEach((x: any) => { if (x.full_name) people.push({ id: x.id, name: x.full_name }); }); }
+      // частями по 100 id: у администратора ESEP фирм сотни, длинный адрес запроса не пройдёт. Ошибка — вопрос в модель не отправляем
+      // (без словаря людей предохранитель не узнает их имена)
+      const chunks = (a: string[]) => { const r: string[][] = []; for (let i = 0; i < a.length; i += 100) r.push(a.slice(i, i + 100)); return r; };
+      const uidSet = new Set<string>();
+      for (const part of chunks(ids)) {
+        const { data: ms, error: me1 } = await sb.from('memberships').select('user_id').in('company_id', part);
+        if (me1) return j({ ok: false, error: 'Не удалось подготовить вопрос (люди фирм): ' + me1.message });
+        (ms || []).forEach((m: any) => { if (m.user_id && m.user_id !== me.user.id) uidSet.add(m.user_id); });
+      }
+      for (const part of chunks([...uidSet])) {
+        const { data: ps, error: pe } = await sb.from('profiles').select('id,full_name').in('id', part);
+        if (pe) return j({ ok: false, error: 'Не удалось подготовить вопрос (люди фирм): ' + pe.message });
+        (ps || []).forEach((x: any) => { if (x.full_name) people.push({ id: x.id, name: x.full_name }); });
       }
       (tasks || []).forEach((t: any) => [t.assignee, t.creator].forEach((n: any, i: number) => { if (n && n !== prof?.full_name) people.push({ id: 'task:' + (t.id || '') + ':' + i, name: String(n) }); }));
       // ФИО из реквизитов (руководитель, контактное лицо)

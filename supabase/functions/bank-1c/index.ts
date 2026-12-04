@@ -75,8 +75,8 @@ async function count(req: Request, sbUser: any, id: string, p: any) {
   if (skey) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); }
   else {
     const { data: u } = await sbUser.auth.getUser(); if (!u || !u.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
-    const { data: f } = await sbUser.from('companies').select('id').eq('id', id).maybeSingle();
-    if (!f) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403);
+    const { data: can } = await sbUser.rpc('firm_can', { p_company: id, p_action: 'bank_view' });
+    if (!can) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403);
   }
   if (!keys.length) return j({ ok: true, new: 0, total });
   const { data, error } = await sbSrv.rpc('pay_volume_take_keys', { p_company: id, p_fn: 'vyp', p_keys: keys, p_total: total, p_force: !!skey });

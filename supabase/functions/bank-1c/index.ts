@@ -70,7 +70,6 @@ Deno.serve(async (req) => {
   try {
     const sbUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
     const p = await req.json().catch(() => ({} as any));
-    if (await featureOff(createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } }), 'bank_upload', req)) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });
     const id = String(p.company_id || ''), account = String(p.account || '').toUpperCase().trim(), from = String(p.from || ''), to = String(p.to || '');
     if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
     const osv = p.action === 'osv';   // ОСВ по счёту 1030 за месяц — для печати из кабинета
@@ -89,6 +88,8 @@ Deno.serve(async (req) => {
     } else {
       const { data: u } = await sbUser.auth.getUser();
       if (!u || !u.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
+      // «Управление → Роботы и функции»: «Загрузить выписку» выключена — сверка выписки закрыта; ОСВ для печати и счета фирмы (osv, accounts) — нет
+      if (!osv && !accsOnly && await featureOff(createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } }), 'bank_upload')) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });
     }
     const { data: f } = await reader.from('companies').select('id,name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403);

@@ -46,9 +46,9 @@ Deno.serve(async (req) => {
     const url = Deno.env.get('SUPABASE_URL')!, sbSrv = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
     const sbUser = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
     const p = await req.json().catch(() => ({} as any)), act = String(p.action || '');
-    if (await featureOff(sbSrv, 'akt_upload', req)) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });   // «Управление → Роботы и функции»
     const skey = req.headers.get('x-server-key') || ''; let srv = false;
     if (skey) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); srv = true; }
+    if (!srv && await featureOff(sbSrv, 'akt_upload')) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });   // srv — только после проверки ключа; «Управление → Роботы и функции»
     if (!srv) { const { data: u } = await sbUser.auth.getUser(); if (!u || !u.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
     }
     const id = String(p.company_id || '');

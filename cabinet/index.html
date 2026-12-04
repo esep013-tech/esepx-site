@@ -698,6 +698,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 #task-dialog .cl-row input[type=text]{flex:1 1 auto;border:0;background:none;padding:9px 0;border-radius:0;font-size:15px;min-width:0;width:auto}#task-dialog .cl-row input[type=text]:focus-visible{outline:none;box-shadow:inset 0 -2px 0 var(--violet)}
 .cl-x{flex:none;border:0;background:none;color:var(--muted);font-size:20px;line-height:1;cursor:pointer;width:32px;height:32px;border-radius:8px}.cl-x:hover{color:var(--bad);background:var(--bg-2)}
 .cl-add{align-self:flex-start;border:0;background:none;color:var(--muted);font:600 14px var(--body);padding:10px 0 4px;cursor:pointer}.cl-add:hover{color:var(--fg)}
+.tk.tk-flash{outline:2px solid var(--accent,#7c5cff);outline-offset:2px;transition:outline-color .3s}
 /* главная: счётчики и «Требует решения» */
 .home-kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .kpi{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:14px 16px;border-radius:14px;border:1px solid var(--line);background:var(--bg-2);color:var(--fg);font:inherit;cursor:pointer;min-height:44px}
@@ -2902,7 +2903,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const row = (tag, cls, title, sub, btn, go, main) => { const r = el('div', 'need-r'), m = el('div', 'need-m'); m.append(el('b', null, title), el('span', 'small muted', sub));
       const b = el('button', 'btn small' + (main ? '' : ' ghost'), btn); b.type = 'button'; b.onclick = go; r.append(el('span', 'need-tag ' + cls, tag), m, b); nb.append(r); };
     const names = (items) => { const n = [...new Set(items.map((i) => i.name).filter(Boolean))]; return n.length > 5 ? n.slice(0, 5).join(', ') + ' и ещё ' + (n.length - 5) : n.join(', '); };
-    const openTask = (a) => () => { tkTab = 'mine'; tkOpen.add('auto:' + a.id); tasksDraw(); if (!document.body.classList.contains('tk-dock')) tkToggle(true); };
+    const openTask = (a) => () => { tkReveal('auto:' + a.id); };
     au.filter((x) => x.late.length).sort((p, q) => String(p.late.map((i) => i.due).sort()[0]).localeCompare(String(q.late.map((i) => i.due).sort()[0])))
       .forEach((x) => row('Просрочено', 'bad', x.a.title, (names(x.late) || 'пунктов: ' + x.late.length) + ' · срок был ' + dRu(x.late.map((i) => i.due).sort()[0]), 'Открыть', openTask(x.a), true));
     crit.slice(0, 8).forEach((e) => row('Важно', 'warn', (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), 'отчёт робота от ' + fmt(e.created_at), 'Разобрать', () => { location.hash = '#f-' + e.company_id + '/feed'; }, true));
@@ -2942,7 +2943,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function dgItems() {
     const today = tkToday(), me = user.id, out = [];
     const names = (items) => { const n = [...new Set(items.map((i) => i.name).filter(Boolean))]; return n.length > 3 ? n.slice(0, 3).join(', ') + ' и ещё ' + (n.length - 3) : n.join(', '); };
-    const openAuto = (a) => () => { tkTab = 'mine'; tkOpen.add('auto:' + a.id); tasksDraw(); if (!document.body.classList.contains('tk-dock')) tkToggle(true); };
+    const openAuto = (a) => () => { tkReveal('auto:' + a.id); };
     const openTasks = () => { tkTab = 'mine'; tasksDraw(); if (!document.body.classList.contains('tk-dock')) tkToggle(true); };
     (autoTasks || []).forEach((a) => { const left = (a.items || []).filter((x) => !x.done && x.due);
       const late = left.filter((x) => x.due < today), now = left.filter((x) => x.due === today);
@@ -3046,7 +3047,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const today = tkToday(); let n = 0; const uqSeen = new Set();
       homeAu.forEach((x) => { const its = [...x.late, ...x.soon]; if (!its.length) return; n++;
         const d = el('div', 'hd-f'), h = el('b', null, x.a.title), b = el('button', 'btn small ghost', 'Открыть задачу'); b.type = 'button'; b.style.alignSelf = 'flex-start';
-        b.onclick = () => { tkTab = 'mine'; tkOpen.add('auto:' + x.a.id); tasksDraw(); if (!document.body.classList.contains('tk-dock')) tkToggle(true); };
+        b.onclick = () => { tkReveal('auto:' + x.a.id); };
         d.append(h); its.sort((p, q) => String(p.due).localeCompare(String(q.due))).forEach((i) => {
           const sp = el('span', 'hd-i', (i.due < today ? '🔴 ' : '• ') + (i.name || 'пункт') + ' — срок ' + dRu(i.due) + (i.due < today ? ' (прошёл)' : '')); d.append(sp);
           // просрочен, а отчёт уже сдан — «↻ Обновить сейчас»: «Мониторинг кабинета налогоплательщика» перепроверит фирму (одна кнопка на фирму)
@@ -10712,6 +10713,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function tkAutoRow(a) {
     const today = tkToday(), id = 'auto:' + a.id, late = !!a.due && a.due < today;
     const r = el('div', 'tk auto' + (a.left ? '' : ' done'));
+    r.dataset.tk = id;
     const ic = el('span', 'tk-ic', a.kind === 'eds' ? '🔑' : a.kind === 'ls' ? '🤖' : a.kind === 'fno' ? '📄' : '📊');
     const main = el('div', 'tk-main'); main.append(tkHead(a.title, id));
     const m = el('div', 'tk-m');
@@ -11470,6 +11472,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const end = () => { if (!drag) return; drag = false; g.classList.remove('drag'); const o = PREFS.tk; delete PREFS.tk; prefSet('tk', o); };
     g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end); }
   const tkToggle = (on) => document.body.classList.toggle('tasks-open', on);
+  // «Открыть» с главной и из сводки: открыть панель задач, развернуть «От кабинета», прокрутить к задаче и подсветить её (05.12.2026)
+  function tkReveal(key) {
+    tkTab = 'mine'; { const f = tkFold(); if (f.delete('auto')) prefSet('tkFold', [...f]); }
+    tkOpen.add(key); tasksDraw(); if (!document.body.classList.contains('tk-dock')) tkToggle(true);
+    const find = () => document.querySelector('#tasks [data-tk="' + key + '"]');
+    if (!find() && prefGet('tkfg', null)) { prefSet('tkfg', null); tasksDraw(); }   // задачу скрыл отбор по группе фирм — показать все
+    setTimeout(() => { const r = find(); if (!r) return; r.scrollIntoView({ block: 'center', behavior: 'smooth' }); r.classList.add('tk-flash'); setTimeout(() => r.classList.remove('tk-flash'), 1800); }, 60);
+  }
   $('nav-tasks').onclick = () => tkToggle(!document.body.classList.contains('tasks-open'));
   $('tk-close').onclick = $('tasks-back').onclick = () => tkToggle(false);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('task-dialog').open) tkToggle(false); });

@@ -1,7 +1,8 @@
 // Оплата роботов (карточка docs/tasks/2026-12-04-oplata.md, этап 2). Цена — из «Калькулятора» (billing_settings.calc) тем же расчётом,
 // что в kalkulyator.html: общий модуль /calc-core.js (решение Жанны 04.12.2026 21:57). Счёт пишет SQL public.pay_invoice_write.
 // Пользователь кабинета (право «Оплата» в каждой фирме строк):
-//   { quote: true, lines: [{company_id, robot_id}], months }                     → расчёт без записи
+//   { quote: true, lines: [{company_id, robot_id} | {company_id, fn: 'vyp'|'inv'|'akt'}], months }   → расчёт без записи
+//   (fn — «Разноска выписок», «Счета от поставщиков», «Акты сверки»: подписка фирмы со ступенью объёма, ответ Жанны 21)
 //   { create: true, lines, months, payer_company_id } | { …, payer: {bin, name, address, registry?} } → счёт
 // Сервер (x-server-key, cron pay-renew через private.pay_renew_kick): { renew: true, today? } — автосчёта на продление.
 // Ни выписки, ни счета, ни платёжки в ИИ не уходят: функция не вызывает моделей и Telegram.
@@ -16,12 +17,13 @@ const almaty = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Al
 const isUuid = (v: unknown) => /^[0-9a-f-]{36}$/i.test(String(v || ''));
 const binOf = (v: unknown) => String(v || '').replace(/\D/g, '');
 
-type Sel = { company_id: string; robot_id: string; start?: string };
+type Sel = { company_id: string; robot_id?: string; fn?: string; start?: string };
+const FN: Record<string, string> = { vyp: 'Разноска выписок', inv: 'Счета от поставщиков', akt: 'Акты сверки' };
 
 // Собрать счёт: данные из базы → /calc-core.js → строки для pay_invoice_write и для экрана
 async function build(sel: Sel[], months: number, today: string) {
   const ids = [...new Set(sel.map((s) => s.company_id))];
-  const [cfg, rb, cr, co, gr, kp, ps] = await Promise.all([
+  const [cfg, rb, cr, co, gr, kp, ps, vs] = await Promise.all([
     adm.from('billing_settings').select('calc').eq('id', 1).maybeSingle(),
     adm.from('robots').select('id,name,code,calc_key,needs_cloud_1c,gift_1c,sort_order'),
     adm.from('company_robots').select('company_id,robot_id,status,enabled,is_trial,gift,paid_until,calc_tier,autorenew,setup_paid').in('company_id', ids),
@@ -30,8 +32,10 @@ async function build(sel: Sel[], months: number, today: string) {
     // подключение Kaspi уже оплачено или выставлено: строка «подключение» в оплаченном или открытом счёте
     adm.from('invoice_lines').select('company_id,invoices!inner(status)').in('company_id', ids).eq('kind', 'setup').in('invoices.status', ['paid', 'issued', 'partly']),
     adm.from('pay_settings').select('short_days').eq('id', 1).maybeSingle(),
+    adm.from('pay_volume_subs').select('company_id,fn,tier,paid_until').in('company_id', ids),
   ]);
-  for (const r of [cfg, rb, cr, co, gr, kp, ps]) if (r.error) throw new Error(r.error.message);
+  for (const r of [cfg, rb, cr, co, gr, kp, ps, vs]) if (r.error) throw new Error(r.error.message);
+  const VS = new Map((vs.data || []).map((x: any) => [x.company_id + ':' + x.fn, x]));
   const R = new Map((rb.data || []).map((x: any) => [x.id, x]));
   const CR = new Map((cr.data || []).map((x: any) => [x.company_id + ':' + x.robot_id, x]));
   const name = new Map((co.data || []).map((x: any) => [x.id, x.name]));
@@ -46,7 +50,13 @@ async function build(sel: Sel[], months: number, today: string) {
     const has1c = (cr.data || []).some((x: any) => x.company_id === cid && R.get(x.robot_id)?.needs_cloud_1c && !R.get(x.robot_id)?.gift_1c
       && (x.enabled || mine.some((s) => s.robot_id === x.robot_id)));
     const lines = mine.map((s) => {
-      const c = CR.get(cid + ':' + s.robot_id), r = R.get(s.robot_id);
+      // объём фирмы (выписки, счета, акты): ступень — выбранная на «Оплате» (pay_volume_subs.tier), продолжение — со дня после «Оплачено до»
+      if (s.fn) {
+        const v = VS.get(cid + ':' + s.fn);
+        return { key: s.fn, tier: v?.tier || 0, gift: false, start: s.start || C.dates.lineStart(v?.paid_until || null, today), promo: null,
+          ref: { company_id: cid, fn: s.fn, robot: FN[s.fn], sort: 1000 } };
+      }
+      const c = CR.get(cid + ':' + s.robot_id), r = R.get(s.robot_id!);
       if (!c || !r) { errors.push('Робот не подключён к фирме «' + (name.get(cid) || '') + '»'); return null; }
       if (!r.calc_key) { errors.push('«' + r.name + '»: нет цены в «Калькуляторе» — сообщите ESEP'); return null; }
       // скидка по акции: живой грант фирмы на этого робота (не Kaspi), самая большая
@@ -60,11 +70,15 @@ async function build(sel: Sel[], months: number, today: string) {
   // мало дней до конца месяца (≤ short_days, по умолчанию 10) — в счёт сразу и следующий месяц (решение Жанны 04.12.2026 22:17)
   const q = C.invoice(P, firms, { months, shortDays: ps.data?.short_days ?? 10 });
   q.bad.forEach((b: any) => errors.push('«' + (b.ref?.robot || '') + '»: ' + b.why));
-  const lines = q.lines.map((l: any) => ({
-    company_id: l.firm, firm: name.get(l.firm) || '', robot_id: l.ref ? l.ref.robot_id : null, robot: l.ref ? l.ref.robot : '', kind: l.kind,
+  const lines = q.lines.map((l: any) => {
+    // строка объёма: ступени с ценами «Калькулятора» замораживаются в счёте — по ним потом доплата до ступени выше и возврат разницы
+    const fn = l.ref?.fn || null, tiers = fn ? C.tiersOf(P, fn) : null;
+    return {
+    company_id: l.firm, firm: name.get(l.firm) || '', robot_id: l.ref && !fn ? l.ref.robot_id : null, fn, robot: l.ref ? l.ref.robot : '', kind: fn ? 'vol' : l.kind,
+    vol_tier: fn ? l.tier : null, vol_limit: fn && tiers ? tiers[l.tier].lim : null, vol_tiers: tiers,
     title: l.title, calc_key: l.key, period_from: l.period_from, period_to: l.period_to, days: l.days, days_in_month: l.days_in_month,
     price: l.price, calc_pct: l.calc_pct, promo_pct: l.promo_pct, promo_sum: l.promo_sum, grant_id: l.grant_id, gift: l.gift, full: l.full, sum: l.sum,
-  }));
+  }; });
   return { months: q.months, lines, subtotal: q.subtotal, discount: q.discount, total: q.total, calc: q.calc, errors };
 }
 
@@ -130,9 +144,9 @@ Deno.serve(async (req) => {
       if (!can.has(cid)) { const { data } = await sb.rpc('firm_can', { p_company: cid, p_action: 'pay' }); can.set(cid, !!data); }
       return can.get(cid)!;
     };
-    const sel: Sel[] = (Array.isArray(p.lines) ? p.lines : []).filter((l: any) => isUuid(l?.company_id) && isUuid(l?.robot_id))
-      .map((l: any) => ({ company_id: String(l.company_id), robot_id: String(l.robot_id) }));
-    const uniq = new Map(sel.map((s) => [s.company_id + ':' + s.robot_id, s]));
+    const sel: Sel[] = (Array.isArray(p.lines) ? p.lines : []).filter((l: any) => isUuid(l?.company_id) && (isUuid(l?.robot_id) || FN[String(l?.fn || '')]))
+      .map((l: any) => FN[String(l.fn || '')] && !isUuid(l.robot_id) ? { company_id: String(l.company_id), fn: String(l.fn) } : { company_id: String(l.company_id), robot_id: String(l.robot_id) });
+    const uniq = new Map(sel.map((s) => [s.company_id + ':' + (s.robot_id || 'fn:' + s.fn), s]));
     if (!uniq.size) return j({ ok: false, error: 'Отметьте роботов для оплаты' });
     if (uniq.size > 300) return j({ ok: false, error: 'Слишком много строк в одном счёте' });
     for (const s of uniq.values()) if (!(await allowed(s.company_id))) return j({ ok: false, error: 'Нет права оплачивать роботов этой фирмы' }, 403);

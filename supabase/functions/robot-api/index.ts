@@ -138,13 +138,14 @@ Deno.serve(async (req) => {
       return json({ ok: true, run_id: null, check_date: lastDayPrevMonth(), source: 'schedule', count: 0, companies: [], jobs: [], note: 'Робот работает на сервере кабинета — UiPath для него больше не нужен' });
     }
 
-    // 02.12.2026: firms {robot} -> [{bin,name,onec_url,chat_id}] — фирмы, где робот подключён и готов. Из файла паролей на компьютере
-    // робот берёт только ЭЦП и пароль ЭЦП (по БИН), наименование, адрес 1С и Chat ID клиента — отсюда (решение Жанны 02.12.2026)
+    // 02.12.2026: firms {robot} -> [{bin,name,onec_url}] — фирмы, где робот подключён и готов. Из файла паролей на компьютере
+    // робот берёт только ЭЦП и пароль ЭЦП (по БИН), наименование и адрес 1С — отсюда (решение Жанны 02.12.2026).
+    // Chat ID клиента роботу больше не отдаётся: UiPath в Telegram не пишет, уведомления отправляет только сайт — по согласию клиента (решение Жанны 04.12.2026)
     if (p.action === 'firms') {
       const act = await activeCompanies(robot.id);
       const ids = act.map((c: any) => c.company_id);
-      const { data: cs } = ids.length ? await db.from('companies').select('id,name,bin,onec_url,telegram_chat_id').in('id', ids) : { data: [] as any[] };
-      const firms = (cs ?? []).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()), onec_url: c.onec_url ?? '', chat_id: c.telegram_chat_id ? String(c.telegram_chat_id) : '' }))
+      const { data: cs } = ids.length ? await db.from('companies').select('id,name,bin,onec_url').in('id', ids) : { data: [] as any[] };
+      const firms = (cs ?? []).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()), onec_url: c.onec_url ?? '' }))
         .filter((f: any) => f.bin.length === 12);
       return json({ ok: true, robot: robotCode, count: firms.length, firms });
     }

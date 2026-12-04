@@ -6,8 +6,12 @@
 // Сервер (x-server-key, триггер на новое сообщение робота): {event_id} — получателям из notify_targets («Профиль → Получатели уведомлений»):
 //   у кого эта фирма входит в получателя, робот доступен и выбрано «сразу» (или «важное сразу», а сообщение критичное) — notify_event_targets.
 // Сервер (расписание раз в 10 минут): {digest: <id получателя>, kind: 'morning'|'evening'} — сводка: утром что требует внимания, вечером что сделано за день.
-// Сервер: {admin_text} — служебное сообщение администраторам ESEP (у кого в профиле указан Chat ID).
+// Сервер: {admin_text, link?} — служебное сообщение администраторам ESEP (у кого в профиле указан Chat ID): без названий фирм и людей (_shared/tg_admin.ts).
+// Согласие (решение Жанны 04.12.2026): клиенту в Telegram — только при согласии на трансграничную передачу (public.tg_consents) по фирме сообщения
+//   и при включённом private.settings tg_clients; служебное администратору — при tg_admin. Получателей по согласию отбирает база (notify_target_firms).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { serverSetting } from '../_shared/llm.ts';
+import { tgAdminSend } from '../_shared/tg_admin.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -15,6 +19,9 @@ const TOKEN = Deno.env.get('TELEGRAM_BOT_TOKEN') || '';
 const adm = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const esc = (t: string) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const SITE = 'https://esepx.kz/cabinet/';
+const NEED_CONSENT = 'Отправка в Telegram — только с вашего согласия: «Профиль» → «Уведомления в Telegram» → отметьте согласие и сохраните.';
+// можно ли слать пользователю (по фирме или вообще): Telegram клиентам включён и есть согласие
+const userOk = async (uid: string, company: string | null) => { const { data } = await adm.rpc('tg_user_ok', { p_user: uid, p_company: company }); return data === true; };
 
 function tgError(d: any) {
   const m = String(d?.description || '');
@@ -185,21 +192,15 @@ Deno.serve(async (req) => {
       if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401);
       // служебное сообщение администраторам ESEP
       if (p.admin_text) {
-        const { data: ads } = await adm.from('platform_admins').select('user_id');
-        const aids = (ads || []).map((a: any) => a.user_id);
-        const achats = new Set<string>();
-        if (aids.length) {
-          const { data: ps } = await adm.from('profiles').select('telegram_chat_id').in('id', aids).not('telegram_chat_id', 'is', null);
-          (ps || []).forEach((pr: any) => { const c = String(pr.telegram_chat_id || '').trim(); if (c) achats.add(c); });
-        }
-        let text = esc(String(p.admin_text));
-        if (text.length > 3900) text = text.slice(0, 3890) + '…';
-        let sent = 0; const errs: string[] = [];
-        for (const c of achats) { try { await sendText(c, text + '\n\n<a href="' + SITE + '">Кабинет ESEP</a>'); sent++; } catch (e) { errs.push((e as Error).message); } }
-        return j({ ok: true, sent, errors: errs });
+        const r = await tgAdminSend(adm, String(p.admin_text), String(p.link || 'admin'));
+        return j({ ok: true, sent: r.sent, errors: r.errors, off: r.off || undefined });
       }
+      // клиентам Telegram выключен — ничего не шлём
+      if ((await serverSetting(adm, 'tg_clients', 'true')).toLowerCase() === 'false') return j({ ok: true, sent: 0, off: true });
       // сводка получателю
       if (p.digest) {
+        const { data: tt } = await adm.from('notify_targets').select('owner_id').eq('id', String(p.digest)).maybeSingle();
+        if (!tt || !(await userOk(tt.owner_id, null))) return j({ ok: true, sent: 0, no_consent: true });
         const { data: d, error: de } = await adm.rpc('notify_digest_data', { p_target: String(p.digest), p_kind: p.kind === 'evening' ? 'evening' : 'morning' });
         if (de) return j({ ok: false, error: de.message });
         const text = d ? digestText(d) : '';
@@ -222,6 +223,7 @@ Deno.serve(async (req) => {
     const { data: me } = await sbUser.auth.getUser();
     if (!me?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
     // свой получатель (проверяется правами пользователя): тестовое сообщение или сводка прямо сейчас
+    if (!(await userOk(me.user.id, null))) return j({ ok: false, need_consent: true, error: NEED_CONSENT });   // 200: кабинет показывает текст ошибки только из ответа
     if (p.target) {
       const { data: t } = await sbUser.from('notify_targets').select('id,address,enabled').eq('id', String(p.target)).maybeSingle();
       if (!t) return j({ ok: false, error: 'Получатель не найден' }, 404);
@@ -249,6 +251,7 @@ Deno.serve(async (req) => {
       // доступ к отчёту проверяем правами самого пользователя (RLS)
       const { data: ev } = await sbUser.from('events').select('id,company_id,title,body').eq('id', String(p.event_id || '')).maybeSingle();
       if (!ev) return j({ ok: false, error: 'Отчёт не найден или нет доступа' }, 404);
+      if (!(await userOk(me.user.id, ev.company_id))) return j({ ok: false, need_consent: true, error: NEED_CONSENT });   // 200: кабинет показывает текст ошибки только из ответа
       const { data: firm } = await adm.from('companies').select('name').eq('id', ev.company_id).maybeSingle();
       const text = shortText(firm, ev);
       if (p.pdf) {

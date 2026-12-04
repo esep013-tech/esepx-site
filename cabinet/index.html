@@ -819,8 +819,9 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div class="stack" style="gap:8px">
         <span class="small muted">Куда прислать код</span>
         <div class="channels">
-          <label class="off"><input type="radio" name="ch" value="telegram" disabled> Telegram</label>
+          <label class="off"><input type="radio" name="ch" value="sms" disabled> SMS</label>
           <label class="off"><input type="radio" name="ch" value="whatsapp" disabled> WhatsApp</label>
+          <label class="off"><input type="radio" name="ch" value="telegram" disabled> Telegram</label>
         </div>
       </div>
       <div class="msg tip">Вход по номеру телефона скоро заработает. Пока войдите через почту.</div>
@@ -1273,6 +1274,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <button type="button" role="tab" id="at-onec" aria-selected="false">Доступ к 1С <span id="onec-count"></span></button>
       <button type="button" role="tab" id="at-users" aria-selected="false">Пользователи</button>
       <button type="button" role="tab" id="at-promo" aria-selected="false">Акции</button>
+      <button type="button" role="tab" id="at-ai" aria-selected="false">Журнал ИИ</button>
     </div>
 
     <div id="admin-dash" class="stack">
@@ -1399,6 +1401,19 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div id="promo-list" class="stack"></div>
     </div>
 
+    <div id="admin-ai" class="stack" hidden>
+      <p class="muted" style="margin:0">Что и когда ушло в модель ИИ: вопрос помощнику (с метками вместо названий, без реквизитов и сумм) или текст счёта поставщика. Данных фирм здесь нет — только то, что видела модель. Хранится 3 года.</p>
+      <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap">
+        <label class="small">С <input type="date" id="ai-log-from" style="width:auto"></label>
+        <label class="small">по <input type="date" id="ai-log-to" style="width:auto"></label>
+        <label class="small">Кто <select id="ai-log-who" style="width:auto"><option value="">все</option></select></label>
+        <button type="button" class="btn small" id="ai-log-go">Показать</button>
+        <button type="button" class="btn ghost small" id="ai-log-xls">⬇ Excel</button>
+      </div>
+      <div id="ai-log-msg" class="msg" hidden></div>
+      <div id="ai-log-list" class="stack"></div>
+    </div>
+
     <div id="admin-onec" class="stack" hidden>
       <p class="muted" style="margin:0">Автоматизации не нашли в OData базы фирмы нужные объекты 1С — пользователь ждёт. Откройте их в 1С: Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав», отметьте и сохраните. Потом нажмите «✓ Отработано»: кабинет ещё раз проверит базу, и фирме придёт сообщение «Доступ к 1С открыт».</p>
       <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><div class="sub" id="onec-filter"><button type="button" data-f="open" aria-pressed="true">Ждут</button><button type="button" data-f="done" aria-pressed="false">Отработаны</button></div>
@@ -1514,7 +1529,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       </form>
     </details>
     <details class="card pset"><summary><span class="ps-t">Телефон</span><span class="ps-v" id="p-phone">—</span></summary>
-      <p class="small muted" style="margin:0">Смена номера появится позже: номер будет подтверждаться кодом в Telegram или WhatsApp. Чем больше подтверждённых контактов, тем проще вернуть доступ, если один из них потеряется.</p>
+      <p class="small muted" style="margin:0">Смена номера появится позже: номер будет подтверждаться кодом по SMS (а по вашему выбору и с вашего согласия — в WhatsApp или Telegram). Чем больше подтверждённых контактов, тем проще вернуть доступ, если один из них потеряется.</p>
     </details>
 
     <h2 class="pgroup">Вход и безопасность</h2>
@@ -1547,8 +1562,12 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <p class="small muted" style="margin:0">Звучит, пока кабинет открыт во вкладке браузера (её можно свернуть). Браузер разрешает звук после первого нажатия на странице — как в WhatsApp Web и Telegram Web. Когда кабинет закрыт, сообщения приходят в Telegram.</p>
       </div>
     </details>
-    <details class="card pset"><summary><span class="ps-t">Уведомления в Telegram</span><span class="ps-v" id="ps-tg"></span></summary>
+    <details class="card pset" id="tg-card"><summary><span class="ps-t">Уведомления в Telegram</span><span class="ps-v" id="ps-tg"></span></summary>
       <div class="stack">
+        <div class="msg tip stack" id="tg-consent" style="gap:6px">
+          <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="tg-consent-ck" style="margin-top:3px"> <span id="tg-consent-text">Согласен, что тексты отчётов будут проходить через серверы Telegram за пределами РК (ст. 16 Закона РК «О персональных данных и их защите»).</span></label>
+          <div class="small" id="tg-consent-st"></div>
+        </div>
         <form id="f-tg" class="stack">
           <label class="f">Мой Chat ID в Telegram<input type="text" id="tg-chat" inputmode="numeric" placeholder="например, 123456789" autocomplete="off"></label>
           <details class="small"><summary style="cursor:pointer;color:var(--accent,#6c4fd6)">Как узнать Chat ID ▾</summary>
@@ -1659,6 +1678,16 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   <div class="small muted" style="margin-top:10px">Источники: Комитет государственных доходов (kgd.gov.kz) и портал «Открытые данные» (data.egov.kz). По ИП из реестров приходят только наименование, дата регистрации и НДС.</div>
   <div class="actbar"><div id="rg-msg" class="msg" hidden></div>
     <div class="row"><button class="btn small" type="button" id="rg-apply">Принять отмеченное</button><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rg-task" checked>в задачу «внести или сверить в 1С» (открытая задача дополняется)</label><span style="flex:1"></span><button class="btn ghost small" type="button" id="rg-close">Закрыть</button></div></div>
+</dialog>
+<dialog id="tg-consent-dlg" style="width:min(480px,calc(100vw - 24px))">
+  <div class="stack">
+    <b>Уведомления в Telegram — нужно ваше согласие</b>
+    <p class="small" style="margin:0">У вас подключены уведомления в Telegram. Тексты отчётов роботов проходят через серверы Telegram за пределами Казахстана, поэтому по закону нужно ваше согласие. Пока его нет, в Telegram ничего не отправляется — все сообщения есть в кабинете.</p>
+    <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="tg-dlg-ck" style="margin-top:3px"> <span id="tg-dlg-text"></span></label>
+    <div id="tg-dlg-msg" class="msg" hidden></div>
+    <div class="row"><button class="btn small" type="button" id="tg-dlg-ok" disabled>Сохранить согласие</button><button class="btn ghost small" type="button" id="tg-dlg-no">Не сейчас</button></div>
+    <p class="tiny muted" style="margin:0">Изменить решение можно в любой момент: <a href="#profile">«Профиль»</a> → «Уведомления в Telegram».</p>
+  </div>
 </dialog>
 <dialog id="nom-dlg" style="width:min(560px,calc(100vw - 24px));max-height:92vh;overflow:auto">
   <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:6px"><b>Новая номенклатура в 1С</b><button class="btn ghost small" type="button" id="nom-x">Отмена</button></div>
@@ -2168,7 +2197,41 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const ssn = prefGet('season'); if ((ssn === 'on' || ssn === 'off') && window.esepTheme && esepTheme.setSeason) esepTheme.setSeason(ssn);
     // вошёл раньше, а потом попал в архив или чёрный список — выводим из кабинета с объяснением
     if (data && (data.archived_at || data.blocked_at)) { const st = data.archived_at ? 'archived' : 'blocked'; await sb.auth.signOut(); showStopped(st); }
+    tgConsentLoad(true);
   }
+  // ---------- согласие на Telegram (решение Жанны 04.12.2026): без согласия по фирме в Telegram ничего не уходит; хранится в базе (tg_consents) ----------
+  let tgState = null;
+  async function tgConsentLoad(ask) {
+    const { data } = await sb.rpc('tg_consent_status'); if (!data) return; tgState = data;
+    if ($('tg-card')) $('tg-card').hidden = data.tg_on === false;
+    const miss = data.missing || [], ck = $('tg-consent-ck'), stEl = $('tg-consent-st');
+    if (data.text) { $('tg-consent-text').textContent = data.text; $('tg-dlg-text').textContent = data.text; }
+    ck.checked = data.given > 0 && !miss.length;
+    stEl.textContent = data.given > 0
+      ? (miss.length ? 'Согласие дано не по всем фирмам — нет по: ' + miss.map((x) => x.name).join(', ') + '. По ним в Telegram ничего не отправляется; отметьте галочку, чтобы дать согласие и по ним.' : 'Согласие дано' + (data.given_at ? ' ' + fmt(data.given_at) : '') + '. Снимите галочку, чтобы отозвать: отправка в Telegram сразу прекратится.')
+      : 'Согласия нет — в Telegram ничего не отправляется. Все сообщения есть в кабинете.';
+    // при входе: Telegram подключён, а согласия нет — спросить один раз за сеанс
+    if (ask && data.tg_on !== false && data.has_tg && miss.length && !sessionStorage.getItem('esep-tg-asked')) {
+      sessionStorage.setItem('esep-tg-asked', '1'); $('tg-dlg-ck').checked = false; $('tg-dlg-ok').disabled = true; $('tg-dlg-msg').hidden = true;
+      try { $('tg-consent-dlg').showModal(); } catch (e) { /* окно уже открыто */ }
+    }
+  }
+  $('tg-dlg-ck').onchange = () => { $('tg-dlg-ok').disabled = !$('tg-dlg-ck').checked; };
+  $('tg-dlg-no').onclick = () => $('tg-consent-dlg').close();
+  $('tg-dlg-ok').onclick = async () => {
+    const { error } = await sb.rpc('tg_consent_give', { p_companies: null });
+    if (error) { msg($('tg-dlg-msg'), errText(error), 'err'); return; }
+    $('tg-consent-dlg').close(); tgConsentLoad(false);
+  };
+  $('tg-consent-ck').onchange = async () => {
+    const ck = $('tg-consent-ck');
+    if (ck.checked) { const { error } = await sb.rpc('tg_consent_give', { p_companies: null }); if (error) { ck.checked = false; msg($('tg-msg'), errText(error), 'err'); return; } }
+    else {
+      if (!confirm('Отозвать согласие? Отправка в Telegram прекратится по всем фирмам, сообщения останутся в кабинете.')) { ck.checked = true; return; }
+      const { error } = await sb.rpc('tg_consent_revoke'); if (error) { ck.checked = true; msg($('tg-msg'), errText(error), 'err'); return; }
+    }
+    tgConsentLoad(false);
+  };
   function backupTip() {
     // подсказку «добавьте телефон» включим, когда заработает вход по номеру
     const t = (user.phone && !user.email) ? 'Добавьте почту в профиле — она поможет вернуть доступ, если вы смените номер.' : '';
@@ -6081,6 +6144,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     menu.append(o1, o2); wrap.append(b, menu);
     // пока отключено: кнопка серая, не нажимается (включить — TG_SEND_ON = true)
     if (!TG_SEND_ON) { b.disabled = true; b.textContent = '✈️ В Telegram'; b.title = 'Отправка в Telegram пока отключена'; return wrap; }
+    if (tgState && tgState.tg_on === false) { wrap.hidden = true; return wrap; }   // Telegram клиентам выключен (private.settings tg_clients)
     b.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
     document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) menu.hidden = true; });
     const send = async (withPdf) => {
@@ -6091,7 +6155,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const { data, error } = await sb.functions.invoke('tg-send', { body: { action: 'event', event_id: ev.id, ...(pdf ? { pdf, name: nameFn() + '.pdf' } : {}) } });
         const ok = !error && data && data.ok;
         const text = ok ? '✓ Отправлено в Telegram' : (data && data.error) || 'Не получилось отправить в Telegram';
-        if (note) { note.hidden = false; note.className = 'small ' + (ok ? 'ok-text' : 'err-text'); note.replaceChildren(text); if (data && data.need_chat) { note.append(' '); const a = el('a', null, 'Открыть профиль'); a.href = '#profile'; note.append(a); } }
+        if (note) { note.hidden = false; note.className = 'small ' + (ok ? 'ok-text' : 'err-text'); note.replaceChildren(text); if (data && (data.need_chat || data.need_consent)) { note.append(' '); const a = el('a', null, 'Открыть профиль'); a.href = '#profile'; note.append(a); } }
         b.textContent = ok ? '✓ Отправлено' : t0;
         setTimeout(() => { b.textContent = t0; }, 4000);
       } catch (e) { b.textContent = t0; if (note) { note.hidden = false; note.className = 'small err-text'; note.textContent = 'Не получилось собрать PDF'; } }
@@ -8520,7 +8584,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('rq-sync').onclick = () => { if (rqFirm) rgRun([rqFirm]); };
   $('rq-sync-all').onclick = () => { if (rqShownList.length && (rqShownList.length < 6 || confirm('Сверить фирм: ' + rqShownList.length + '? Это займёт около ' + Math.ceil(rqShownList.length * 4 / 60) + ' мин.'))) rgRun(rqShownList); };
 
-  // ---------- ИИ-помощник: вопросы о кабинете и по данным пользователя; доступ и дневной лимит — на сервере (ai_status/ai_take: всем участникам фирм общий лимит, исключения — ai_access) ----------
+  // ---------- ИИ-помощник: вопросы о кабинете и по данным пользователя (данные собирает сервер, в ИИ — только вопрос с метками; ответ сервера: answer — показать, model_text — в историю); доступ и дневной лимит — на сервере (ai_status/ai_take: всем участникам фирм общий лимит, исключения — ai_access) ----------
   let aiMsgs = [], aiBusy = false;
   function aiCount(st) { $('ai-count').textContent = st && st.limit != null ? 'Сегодня: ' + (st.used || 0) + ' из ' + st.limit : ''; }
   let aiAccess = false;
@@ -8530,7 +8594,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-04.7';
+  const APP_VER = '2026-12-04.9';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -8642,7 +8706,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const d = el('div', 'ai-m ' + kind); if (kind === 'a') d.innerHTML = aiHtml(text); else d.textContent = text;
     $('ai-log').append(d); $('ai-log').scrollTop = $('ai-log').scrollHeight; return d;
   }
-  function aiToggle() { $('ai-clip').hidden = !(bankOn() || invOn() || aktOn()); if (!$('ai-log').children.length) aiAdd('a', 'Спросите, как что-то сделать в кабинете или что есть по вашим фирмам: сроки ЭЦП, задачи, отчёты роботов, реквизиты. Я дам ответ и ссылку на нужную страницу.'); if ($('ai-dialog').open) { $('ai-dialog').close(); return; } $('ai-dialog').show(); $('ai-q').focus(); }
+  function aiToggle() { $('ai-clip').hidden = !(bankOn() || invOn() || aktOn()); if (!$('ai-log').children.length) aiAdd('a', 'Спросите, как что-то сделать в кабинете или что есть по вашим фирмам: сроки ЭЦП, задачи, отчёты роботов, долги, реквизиты. Я дам ответ и ссылку на нужную страницу. Данные ваших фирм в ИИ не передаются: названия, БИН, телефоны, счета и суммы остаются в кабинете.'); if ($('ai-dialog').open) { $('ai-dialog').close(); return; } $('ai-dialog').show(); $('ai-q').focus(); }
   $('ai-x').onclick = () => $('ai-dialog').close();
   $('ai-q').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('ai-form').requestSubmit(); } };
   $('ai-form').onsubmit = async (e) => {
@@ -8653,7 +8717,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let res = null, err = '';
     try { const { data, error } = await sb.functions.invoke('assistant', { body: { messages: aiMsgs.slice(-10) } }); res = data; if (error) err = error.message || 'нет связи с сервером'; } catch (x) { err = x.message; }
     wait.remove();
-    if (res && res.ok) { aiAdd('a', res.answer); aiMsgs.push({ role: 'assistant', content: res.answer }); }
+    if (res && res.ok) { aiAdd('a', res.answer); aiMsgs.push({ role: 'assistant', content: res.model_text != null ? res.model_text : res.answer }); }   // в историю — текст модели без данных (model_text), показанный ответ остаётся только на экране
     else { aiAdd('a e', (res && res.error) || ('Не получилось: ' + err)); aiMsgs.pop(); }
     if (res && res.used != null) aiCount(res);
     aiBusy = false; $('ai-send').disabled = false; $('ai-q').focus();
@@ -8969,7 +9033,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('admin-users').hidden = t !== 'users';
     $('at-onec').setAttribute('aria-selected', t === 'onec'); $('admin-onec').hidden = t !== 'onec';
     $('at-promo').setAttribute('aria-selected', t === 'promo'); $('admin-promo').hidden = t !== 'promo';
+    $('at-ai').setAttribute('aria-selected', t === 'ai'); $('admin-ai').hidden = t !== 'ai';
     if (t === 'promo') { renderPromos(); return; }
+    if (t === 'ai') { renderAiLog(); return; }
     if (t === 'onec') { renderOnec(); return; }
     if (t === 'users') { renderUsers(); return; }
     if (t === 'dash') renderDash(); else if (t === 'fb') renderFb(); else if (t === 'run') renderRuns(); else if (t === 'err') renderErrors(); else renderAdmin();
@@ -8979,6 +9045,43 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('at-users').onclick = () => { location.hash = '#admin/users'; };
   $('at-onec').onclick = () => { location.hash = '#admin/onec'; };
   $('at-promo').onclick = () => { location.hash = '#admin/promo'; };
+  $('at-ai').onclick = () => { location.hash = '#admin/ai'; };
+  // ---------- Управление → «Журнал ИИ» (04.12.2026): что ушло в модель и что пришло; только администратор ESEP (admin_ai_log) ----------
+  let aiLogRows = [];
+  const AI_FN = { assistant: 'Помощник', 'inv-1c': 'Счета от поставщиков' };
+  const aiSent = (x) => (Array.isArray(x.sent) ? x.sent : []).map((m) => (m.role === 'user' ? 'Вопрос: ' : 'Ответ: ') + m.content).join('\n');
+  const aiMasked = (m) => Object.entries(m || {}).map(([k, n]) => ({ firm: 'фирм', person: 'людей', iik: 'ИИК', bik: 'БИК', email: 'почта', card: 'карт', phone: 'тел.', bin: 'БИН/ИИН', cp: 'контрагентов', sum: 'сумм' }[k] || k) + ' ' + n).join(', ');
+  async function renderAiLog() {
+    const box = fresh('ai-log-list'); msg($('ai-log-msg'), '', 'ok');
+    if (!$('ai-log-from').value) { const d = new Date(Date.now() - 7 * 864e5 + 5 * 3600e3); $('ai-log-from').value = d.toISOString().slice(0, 10); }
+    const { data, error } = await sb.rpc('admin_ai_log', { p_from: $('ai-log-from').value || null, p_to: $('ai-log-to').value || null, p_user: $('ai-log-who').value || null });
+    if (error) { msg($('ai-log-msg'), errText(error), 'err'); return; }
+    aiLogRows = data || [];
+    { const sel = $('ai-log-who'), cur = sel.value, seen = new Set([...sel.options].map((o) => o.value)); aiLogRows.forEach((x) => { if (x.user_id && !seen.has(x.user_id)) { seen.add(x.user_id); sel.append(new Option(x.who, x.user_id)); } }); sel.value = cur; }
+    if (!aiLogRows.length) { box.append(el('div', 'card empty', 'За эти дни обращений к ИИ нет.')); return; }
+    const w = el('div', 'bk-wrap'), t = el('table', 'bk-tbl'), hr = el('tr');
+    ['Дата', 'Кто', 'Где', 'Модель', 'Куда ушло', 'Что ушло', 'Что пришло', 'Скрыто', 'Итог'].forEach((h) => hr.append(el('th', null, h)));
+    t.append(el('thead')); t.tHead.append(hr); const tb = el('tbody'); t.append(tb);
+    aiLogRows.forEach((x) => { const r = el('tr');
+      r.append(el('td', 'd', fmt(x.at)), el('td', null, x.who || '—'), el('td', null, AI_FN[x.fn] || x.fn), el('td', null, x.model || '—'), el('td', null, x.host || '—'));
+      const s1 = el('td'); s1.style.whiteSpace = 'pre-wrap'; s1.textContent = aiSent(x); r.append(s1);
+      const s2 = el('td'); s2.style.whiteSpace = 'pre-wrap'; s2.textContent = (x.received || '') + ((x.calls || []).length ? '\nИнструменты: ' + x.calls.map((c) => c.tool).join(', ') : ''); r.append(s2);
+      r.append(el('td', null, aiMasked(x.masked)), el('td', null, x.blocked ? '⛔ не отправлено: ' + (x.error || '') : x.ok ? '✓' : 'ошибка: ' + (x.error || '')));
+      tb.append(r); });
+    w.append(t); box.append(w);
+  }
+  $('ai-log-go').onclick = () => renderAiLog();
+  $('ai-log-xls').onclick = async () => {
+    try {
+      const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP';
+      const ws = wb.addWorksheet('Журнал ИИ', { views: [{ state: 'frozen', ySplit: 1 }] });
+      ws.columns = [['at', 'Дата', 18], ['who', 'Кто', 24], ['fn', 'Где', 18], ['model', 'Модель', 14], ['host', 'Куда ушло', 20], ['sent', 'Что ушло', 60], ['received', 'Что пришло', 60], ['calls', 'Инструменты', 24], ['masked', 'Скрыто', 24], ['res', 'Итог', 24]].map(([key, header, width]) => ({ key, header, width }));
+      ws.getRow(1).font = { bold: true };
+      aiLogRows.forEach((x) => ws.addRow({ at: fmt(x.at), who: x.who || '', fn: AI_FN[x.fn] || x.fn, model: x.model || '', host: x.host || '', sent: aiSent(x), received: x.received || '', calls: (x.calls || []).map((c) => c.tool).join(', '), masked: aiMasked(x.masked), res: x.blocked ? 'не отправлено: ' + (x.error || '') : x.ok ? 'ок' : 'ошибка: ' + (x.error || '') }));
+      ws.eachRow((row) => { row.alignment = { vertical: 'top', horizontal: 'left', wrapText: true }; });
+      bulkSave(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'ESEP — журнал ИИ.xlsx');
+    } catch (e) { msg($('ai-log-msg'), e.message, 'err'); }
+  };
   // ---------- Управление → «Акции» (04.12.2026): акции без правки кода — что даёт, кому, срок, плашка; журнал изменений ----------
   const PROMO_AUD = { after_trial: 'фирмам, у которых пробный закончится в срок акции', all: 'всем фирмам с подключёнными роботами', firms: 'выбранным фирмам', new_trial: 'всем, кто начнёт пробный в срок акции' };
   const PROMO_ACT = { create: 'создана', edit: 'изменена', start: 'запущена', pause: 'на паузе', resume: 'продолжена', stop: 'остановлена', grant: 'скидка записана фирме', cancel_grant: 'скидка у фирмы отменена' };
@@ -9667,7 +9770,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       tr.append(a, s2); b.append(tr); br.append(b);
     });
     const af = fresh('all-firms');
-    const { data: fl } = await sb.from('companies').select('id,name,bin,owner_id,created_at,reports_suspended,reports_suspended_until,company_robots(status,robot_id,robots(name,sort_order)),company_accesses(kind)').is('archived_at', null).order('created_at', { ascending: false }).limit(500);
+    const { data: fl } = await sb.from('companies').select('id,name,bin,owner_id,created_at,short_no,notify_label,reports_suspended,reports_suspended_until,company_robots(status,robot_id,robots(name,sort_order)),company_accesses(kind)').is('archived_at', null).order('created_at', { ascending: false }).limit(500);
     const firms = fl || [];
     // все пользователи фирм (владелец и сотрудники) — чтобы искать по имени и почте любого из них
     const { data: mem } = firms.length ? await sb.from('memberships').select('company_id,user_id').in('company_id', firms.map((f) => f.id)) : { data: [] };
@@ -9686,7 +9789,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const list = firms.filter((f) => {
         const us = [...(usersOf[f.id] || [])].map((id) => people[id] || {});
         if (q) {
-          const hay = [f.name, ...us.flatMap((p) => [p.full_name, p.email])].map(low).join(' | ');
+          const hay = [f.name, f.short_no ? '№' + f.short_no : '', f.notify_label, ...us.flatMap((p) => [p.full_name, p.email])].map(low).join(' | ');
           if (!hay.includes(q) && !(qd.length >= 3 && String(f.bin || '').includes(qd))) return false;
         }
         const crs = (f.company_robots || []).filter((x) => !rb || x.robot_id === rb);
@@ -9710,7 +9813,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const act = (f.company_robots || []).filter((x) => x.status === 'active').length, wait = (f.company_robots || []).length - act;
       const o = people[f.owner_id] || {};
       const op = (d.open_by_firm || {})[f.id] || 0;
-      const nm = el('span', null, f.name); if (op) { const bg = el('span', 'nbadge', String(op)); bg.title = 'Непрочитанных сообщений'; nm.append(bg); }
+      const nm = el('span', null, (f.short_no ? '№' + f.short_no + ' · ' : '') + f.name); if (op) { const bg = el('span', 'nbadge', String(op)); bg.title = 'Непрочитанных сообщений'; nm.append(bg); }
       r.append(nm, el('span', 'small muted', 'роботов: ' + act + ' работают' + (wait ? ' · ' + wait + ' ждут' : '')));
       const others = [...(usersOf[f.id] || [])].filter((id) => id !== f.owner_id).length;
       const flags = [f.reports_suspended ? 'сдача НО приостановлена' + (f.reports_suspended_until ? ' до ' + dDate(f.reports_suspended_until) : '') : null, o.archived_at ? 'владелец в архиве' : o.blocked_at ? 'владелец в чёрном списке' : null].filter(Boolean);
@@ -9734,6 +9837,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         ac.append(b);
       });
       r.append(ac);
+      // короткая метка для уведомлений администратору в Telegram (вместо названия; ФИО, БИН/ИИН и название фирмы нельзя — проверяет база)
+      const lb = el('div', 'row small'); lb.style.gridColumn = '1/-1'; lb.style.gap = '6px'; lb.style.alignItems = 'center';
+      const li = el('input'); li.type = 'text'; li.maxLength = 40; li.value = f.notify_label || ''; li.placeholder = 'например: Стройка, Магазин 2'; li.style.width = '220px'; li.style.fontSize = '13px'; li.style.padding = '4px 8px';
+      const lsv = el('button', 'btn ghost small', 'Сохранить'); lsv.type = 'button'; const lm = el('span', 'small muted', '');
+      lsv.onclick = async () => {
+        lsv.disabled = true; const { data: v, error } = await sb.rpc('admin_set_notify_label', { p_company: f.id, p_label: li.value }); lsv.disabled = false;
+        if (error) { lm.className = 'small err-text'; lm.textContent = errText(error); return; }
+        f.notify_label = v || null; li.value = v || ''; lm.className = 'small ok-text'; lm.textContent = '✓ В Telegram: Фирма №' + f.short_no + (v ? ' «' + v + '»' : '');
+      };
+      lb.append(el('span', 'muted', 'Короткая метка для уведомлений:'), li, lsv, lm); lb.title = 'Так фирма называется в служебных сообщениях администратору в Telegram: «Фирма №' + (f.short_no || '?') + ' «метка»». Без ФИО, БИН/ИИН и названия фирмы.';
+      r.append(lb);
       return r;
     };
     $('af-q').oninput = drawFirms; rbSel.onchange = () => { prefSet('in:af-rb', rbSel.value); drawFirms(); }; $('af-st').onchange = drawFirms;
@@ -10039,7 +10153,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (h === 'billing' && isAdmin) { show('billing'); renderBilling(); return; }
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }
     if (h === 'useful') { show('useful'); if (!$('useful-frame').src) $('useful-frame').src = '/polezno.html?embed=1&v=' + APP_VER; return; }
-    if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/promo') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/promo' ? 'promo' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
+    if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/promo' || h === 'admin/ai') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/promo' ? 'promo' : h === 'admin/ai' ? 'ai' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
     const m = h.match(/^f-([0-9a-f-]{36})(?:\/(robots|feed|team|tax|bank|inv|akt|rb)(?:\/([a-z0-9_]+))?)?$/);
     rbPage = m && m[2] === 'rb' ? (m[3] || '') : '';
     if (m && m[2] === 'tax') {

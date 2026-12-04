@@ -75,6 +75,11 @@
   const addDays = (s, n) => { const x = new Date(String(s).slice(0, 10) + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   // последний день месяца, через (months − 1) месяцев после месяца даты s
   const monthEnd = (s, months) => { const a = pd(s); let m = a.m + (months || 1) - 1, y = a.y + Math.floor((m - 1) / 12); m = ((m - 1) % 12) + 1; return iso(y, m, dim(y, m)); };
+  const MN = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+  const monthName = (s) => { const a = pd(s); return MN[a.m - 1] + ' ' + a.y; };
+  const ddmm = (s) => { const a = pd(s); return String(a.d).padStart(2, '0') + '.' + String(a.m).padStart(2, '0'); };
+  // «за январь 2027» / «за январь – июнь 2027» / «за декабрь 2026 – ноябрь 2027»
+  const monthsLabel = (s, n) => { if (n <= 1) return 'за ' + monthName(s); const e = monthEnd(s, n), a = pd(s), b = pd(e); return 'за ' + (a.y === b.y ? MN[a.m - 1] : monthName(s)) + ' – ' + monthName(e); };
   // с какого дня считать строку: продолжение оплаченного (день после «Оплачено до»), иначе — с сегодня.
   // Если подписка кончилась в этом месяце — с первого неоплаченного дня (как в карточке: продление без разрыва);
   // если раньше начала текущего месяца — с сегодня (за месяцы, когда робот стоял, не берём).
@@ -86,14 +91,16 @@
 
   // Счёт: та же арифметика, что в «Калькуляторе» (money), только Q собирается из выбранных строк «фирма × робот».
   // firms: [{ id, has1c, kasNew, lines: [{ key: 'kn' | 'vyp' …, tier: 0…, gift: bool, start: 'ГГГГ-ММ-ДД', promo: { pct, id } | null, ref: любое }] }]
-  // opt: { months: 1 | 6 | 12 }
+  // opt: { months: 1 | 6 | 12, shortDays: N — если в неполном первом месяце дней ≤ N, в счёт сразу добавляется следующий месяц (решение Жанны 04.12.2026 22:17) }
   // Правила, которых в «Калькуляторе» нет, потому что он считает количество фирм, а не фирмы поимённо:
   //  • подарок (НДС, СНР) — фирме, у которой есть робот 1С (в счёте или уже работает) или строка уже подарочная;
   //  • пакет «Все контролёры» — фирме, у которой контролёры по отдельности дороже пакета; цена пакета делится между её контролёрами;
-  //  • первый месяц — с дня начала до конца месяца, пропорционально дням; скидка по акции — на первый месяц строки;
+  //  • первый месяц — с дня начала до конца месяца, пропорционально дням, отдельной строкой; при коротком остатке месяца — и следующий месяц;
+  //    скидка по акции — на первый оплачиваемый месяц;
   //  • подключение Kaspi — разово, фирме, у которой Kaspi → 1С ещё не оплачивался (kasNew).
   function invoice(Pin, firms, opt) {
     const P = norm(Pin), months = [1, 6, 12].includes(Number(opt && opt.months)) ? Number(opt.months) : 1, pre = months >= 6 ? months : 0;
+    const shortDays = Math.max(0, Number(opt && opt.shortDays) || 0);
     const Q = {}; ALL.forEach((x) => keysOf(x).forEach(([k]) => { Q[k] = 0; }));
     const out = [], bad = [];
     let kasNew = 0;
@@ -123,18 +130,28 @@
     const lines = []; let subtotal = 0, total = 0;
     out.forEach(({ f, ls, kasSetup }) => {
       ls.forEach((a) => {
-        const s = a.l.start, end = monthEnd(s, months), d = pd(s), dm = dim(d.y, d.m), days = dm - d.d + 1, frac = days / dm, units = frac + (months - 1);
+        // отрезки: неполный первый месяц — своей строкой «с ДД.ММ, пропорционально»; если в нём дней ≤ shortDays — сразу и следующий месяц
+        const s = a.l.start, d = pd(s), dm = dim(d.y, d.m), days = dm - d.d + 1, part = days < dm;
+        const segs = [];
+        if (part) {
+          segs.push({ from: s, to: monthEnd(s, 1), units: days / dm, days, dm, label: 'за ' + monthName(s) + ' (с ' + ddmm(s) + ', пропорционально)' });
+          const rest = months - 1 + (days <= shortDays ? 1 : 0);
+          if (rest > 0) { const nx = addDays(monthEnd(s, 1), 1); segs.push({ from: nx, to: monthEnd(nx, rest), units: rest, days: null, dm: null, label: monthsLabel(nx, rest) }); }
+        } else segs.push({ from: s, to: monthEnd(s, months), units: months, days: null, dm: null, label: monthsLabel(s, months) });
         const disc = a.kas ? M.dKas : M.dTot;
-        const full = Math.round(a.price * units);
-        let sum = Math.round(a.price * units * (1 - disc / 100));
-        let promo = 0, promoId = null;
-        if (!a.gift && a.l.promo && a.l.promo.pct > 0 && !a.kas) {
-          promo = Math.round(a.price * (1 - disc / 100) * frac * a.l.promo.pct / 100); promoId = a.l.promo.id || null; sum -= promo;
-        }
-        subtotal += full; total += sum;
-        lines.push({ ref: a.l.ref, firm: f.id, kind: a.gift ? 'gift' : 'sub', key: a.pk, title: a.t + (a.pack ? ' (в пакете «Все контролёры»)' : ''), pack: !!a.pack,
-          period_from: s, period_to: end, days, days_in_month: dm, months, price: Math.round(a.price), calc_pct: a.gift ? 0 : disc,
-          promo_pct: promoId || promo ? a.l.promo.pct : 0, promo_sum: promo, grant_id: promoId, gift: a.gift, full: a.gift ? 0 : full, sum: a.gift ? 0 : sum });
+        segs.forEach((g, gi) => {
+          const full = Math.round(a.price * g.units);
+          let sum = Math.round(a.price * g.units * (1 - disc / 100));
+          let promo = 0, promoId = null;
+          // скидка по акции — на первый оплачиваемый месяц робота (первый отрезок, не больше месяца)
+          if (gi === 0 && !a.gift && a.l.promo && a.l.promo.pct > 0 && !a.kas) {
+            promo = Math.round(a.price * (1 - disc / 100) * Math.min(1, g.units) * a.l.promo.pct / 100); promoId = a.l.promo.id || null; sum -= promo;
+          }
+          if (!a.gift) { subtotal += full; total += sum; }
+          lines.push({ ref: a.l.ref, firm: f.id, kind: a.gift ? 'gift' : 'sub', key: a.pk, title: a.t + (a.pack ? ' (в пакете «Все контролёры»)' : '') + ' — оплата ' + g.label, pack: !!a.pack,
+            period_from: g.from, period_to: g.to, days: g.days, days_in_month: g.dm, months: g.units >= 1 ? g.units : 0, price: Math.round(a.price), calc_pct: a.gift ? 0 : disc,
+            promo_pct: promoId || promo ? a.l.promo.pct : 0, promo_sum: promo, grant_id: promoId, gift: a.gift, full: a.gift ? 0 : full, sum: a.gift ? 0 : sum });
+        });
       });
       if (kasSetup) {
         subtotal += P.kc; total += P.kc;
@@ -146,5 +163,5 @@
       calc: { dPre: M.dPre, dVol: M.dVol, dTot: M.dTot, dKas: M.dKas, cap: P.cap, dvN: P.dvN, firms: M.firms, packFirms: Q.pack, month: Math.round(M.month + M.kasM), once: M.once } };
   }
 
-  G.EsepCalc = { GROUPS, ALL, KAS, CTL, DEF, C1K, GIFT_T, KAS_OLD, keysOf, norm, item, money, invoice, dates: { addDays, monthEnd, lineStart, dim, iso, pd } };
+  G.EsepCalc = { GROUPS, ALL, KAS, CTL, DEF, C1K, GIFT_T, KAS_OLD, keysOf, norm, item, money, invoice, dates: { addDays, monthEnd, lineStart, dim, iso, pd, monthName, monthsLabel } };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

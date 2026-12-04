@@ -21,15 +21,16 @@ type Sel = { company_id: string; robot_id: string; start?: string };
 // Собрать счёт: данные из базы → /calc-core.js → строки для pay_invoice_write и для экрана
 async function build(sel: Sel[], months: number, today: string) {
   const ids = [...new Set(sel.map((s) => s.company_id))];
-  const [cfg, rb, cr, co, gr, kp] = await Promise.all([
+  const [cfg, rb, cr, co, gr, kp, ps] = await Promise.all([
     adm.from('billing_settings').select('calc').eq('id', 1).maybeSingle(),
     adm.from('robots').select('id,name,code,calc_key,needs_cloud_1c,gift_1c,sort_order'),
     adm.from('company_robots').select('company_id,robot_id,status,enabled,is_trial,gift,paid_until,calc_tier,autorenew').in('company_id', ids),
     adm.from('companies').select('id,name').in('id', ids),
     adm.from('promotion_grants').select('id,company_id,pct,robot_ids,use_until').in('company_id', ids).is('cancelled_at', null).is('used_at', null),
     adm.from('invoice_lines').select('company_id,calc_key,invoices!inner(status)').in('company_id', ids).eq('kind', 'sub').like('calc_key', 'kas%').eq('invoices.status', 'paid'),
+    adm.from('pay_settings').select('short_days').eq('id', 1).maybeSingle(),
   ]);
-  for (const r of [cfg, rb, cr, co, gr, kp]) if (r.error) throw new Error(r.error.message);
+  for (const r of [cfg, rb, cr, co, gr, kp, ps]) if (r.error) throw new Error(r.error.message);
   const R = new Map((rb.data || []).map((x: any) => [x.id, x]));
   const CR = new Map((cr.data || []).map((x: any) => [x.company_id + ':' + x.robot_id, x]));
   const name = new Map((co.data || []).map((x: any) => [x.id, x.name]));
@@ -53,7 +54,8 @@ async function build(sel: Sel[], months: number, today: string) {
     }).filter(Boolean);
     return { id: cid, has1c, kasNew: !kasPaid.has(cid), lines };
   });
-  const q = C.invoice(P, firms, { months });
+  // мало дней до конца месяца (≤ short_days, по умолчанию 10) — в счёт сразу и следующий месяц (решение Жанны 04.12.2026 22:17)
+  const q = C.invoice(P, firms, { months, shortDays: ps.data?.short_days ?? 10 });
   q.bad.forEach((b: any) => errors.push('«' + (b.ref?.robot || '') + '»: ' + b.why));
   const lines = q.lines.map((l: any) => ({
     company_id: l.firm, firm: name.get(l.firm) || '', robot_id: l.ref ? l.ref.robot_id : null, robot: l.ref ? l.ref.robot : '', kind: l.kind,

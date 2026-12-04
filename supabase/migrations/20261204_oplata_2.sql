@@ -50,13 +50,15 @@ alter table public.pay_settings add column if not exists kaspi_qr text;         
 alter table public.pay_settings add column if not exists kaspi_link text;                  -- ссылка на оплату Kaspi Pay (если есть)
 alter table public.pay_settings add column if not exists knp text not null default '859';  -- КНП в счёте
 alter table public.pay_settings add column if not exists due_days integer not null default 5 check (due_days between 1 and 30);   -- оплатить в течение N рабочих дней
+-- в неполном первом месяце осталось дней ≤ short_days — в счёт сразу добавляется следующий месяц отдельной строкой (решение Жанны 04.12.2026 22:17)
+alter table public.pay_settings add column if not exists short_days integer not null default 10 check (short_days between 0 and 31);
 
 create or replace function public.admin_pay_settings()
  returns jsonb language plpgsql stable security definer set search_path = '' as $function$
 begin
   if not private.is_admin() then raise exception 'Только для администратора ESEP'; end if;
   return (select jsonb_build_object('seller_company_id', s.seller_company_id, 'auto_off', s.auto_off, 'remind_days', s.remind_days,
-                                    'kaspi_qr', s.kaspi_qr, 'kaspi_link', s.kaspi_link, 'knp', s.knp, 'due_days', s.due_days,
+                                    'kaspi_qr', s.kaspi_qr, 'kaspi_link', s.kaspi_link, 'knp', s.knp, 'due_days', s.due_days, 'short_days', s.short_days,
                                     'updated_at', s.updated_at, 'who', p.full_name)
             from public.pay_settings s left join public.profiles p on p.id = s.updated_by where s.id = 1);
 end $function$;
@@ -65,7 +67,7 @@ grant execute on function public.admin_pay_settings() to authenticated, service_
 
 create or replace function public.admin_pay_settings_save(p jsonb)
  returns jsonb language plpgsql security definer set search_path = '' as $function$
-declare s public.pay_settings; v_seller uuid; v_off boolean; v_days integer; v_qr text; v_link text; v_knp text; v_due integer; b jsonb := '{}'::jsonb; a jsonb := '{}'::jsonb;
+declare s public.pay_settings; v_seller uuid; v_off boolean; v_days integer; v_qr text; v_link text; v_knp text; v_due integer; v_short integer; b jsonb := '{}'::jsonb; a jsonb := '{}'::jsonb;
 begin
   if not private.is_admin() then raise exception 'Только для администратора ESEP'; end if;
   insert into public.pay_settings(id) values (1) on conflict (id) do nothing;
@@ -77,11 +79,13 @@ begin
   v_link := case when p ? 'kaspi_link' then nullif(btrim(p ->> 'kaspi_link'), '') else s.kaspi_link end;
   v_knp := case when p ? 'knp' then coalesce(nullif(btrim(p ->> 'knp'), ''), '859') else s.knp end;
   v_due := case when p ? 'due_days' then (p ->> 'due_days')::integer else s.due_days end;
+  v_short := case when p ? 'short_days' then (p ->> 'short_days')::integer else s.short_days end;
   if v_seller is not null and not exists (select 1 from public.companies where id = v_seller and archived_at is null) then
     raise exception 'Фирма-продавец не найдена или в архиве';
   end if;
   if v_days is null or v_days < 1 or v_days > 30 then raise exception 'Напоминание — за 1–30 дней'; end if;
   if v_due is null or v_due < 1 or v_due > 30 then raise exception 'Срок оплаты счёта — 1–30 рабочих дней'; end if;
+  if v_short is null or v_short < 0 or v_short > 31 then raise exception 'Порог «мало дней до конца месяца» — 0–31'; end if;
   if v_qr is not null and (v_qr !~ '^data:image/(png|jpeg|gif|webp);base64,' or length(v_qr) > 400000) then raise exception 'QR — картинка PNG или JPG до 300 КБ'; end if;
   if v_link is not null and v_link !~ '^https://' then raise exception 'Ссылка Kaspi Pay — адрес https://…'; end if;
   if v_knp !~ '^\d{3}$' then raise exception 'КНП — три цифры'; end if;
@@ -92,9 +96,10 @@ begin
   if v_link is distinct from s.kaspi_link then b := b || jsonb_build_object('kaspi_link', s.kaspi_link); a := a || jsonb_build_object('kaspi_link', v_link); end if;
   if v_knp is distinct from s.knp then b := b || jsonb_build_object('knp', s.knp); a := a || jsonb_build_object('knp', v_knp); end if;
   if v_due is distinct from s.due_days then b := b || jsonb_build_object('due_days', s.due_days); a := a || jsonb_build_object('due_days', v_due); end if;
+  if v_short is distinct from s.short_days then b := b || jsonb_build_object('short_days', s.short_days); a := a || jsonb_build_object('short_days', v_short); end if;
   if a = '{}'::jsonb then return public.admin_pay_settings(); end if;
   update public.pay_settings set seller_company_id = v_seller, auto_off = v_off, remind_days = v_days, kaspi_qr = v_qr, kaspi_link = v_link,
-         knp = v_knp, due_days = v_due, updated_at = now(), updated_by = auth.uid() where id = 1;
+         knp = v_knp, due_days = v_due, short_days = v_short, updated_at = now(), updated_by = auth.uid() where id = 1;
   perform private.pay_log('settings_edit', null, null, b, a);
   return public.admin_pay_settings();
 end $function$;
@@ -132,6 +137,24 @@ begin
 end $function$;
 revoke all on function public.admin_set_calc_tier(uuid, uuid, integer) from public, anon;
 grant execute on function public.admin_set_calc_tier(uuid, uuid, integer) to authenticated, service_role;
+
+-- «Подписки» в «Управлении»: + услуга «Калькулятора», ступень объёма, «Не продлевать» (тело — из 20261204_oplata_1.sql)
+create or replace function public.admin_pay_subs()
+ returns jsonb language plpgsql stable security definer set search_path = '' as $function$
+begin
+  if not private.is_admin() then raise exception 'Только для администратора ESEP'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object(
+      'company_id', cr.company_id, 'firm', co.name, 'bin', co.bin, 'robot_id', cr.robot_id, 'robot', rb.name,
+      'status', cr.status, 'enabled', cr.enabled, 'is_trial', cr.is_trial, 'trial_until', cr.trial_until, 'gift', cr.gift,
+      'paid_until', cr.paid_until, 'pay_by', private.pay_workday_le(cr.paid_until), 'paid_off_at', cr.paid_off_at,
+      'calc_key', rb.calc_key, 'calc_tier', cr.calc_tier, 'autorenew', cr.autorenew)
+      order by co.name, rb.sort_order)
+    from public.company_robots cr
+    join public.companies co on co.id = cr.company_id and co.archived_at is null
+    join public.robots rb on rb.id = cr.robot_id), '[]'::jsonb);
+end $function$;
+revoke all on function public.admin_pay_subs() from public, anon;
+grant execute on function public.admin_pay_subs() to authenticated, service_role;
 
 -- ===== 4. Плательщики, счета, оплаты, платёжки =====
 create table if not exists public.payers (
@@ -609,20 +632,22 @@ begin
     perform public.admin_trial_make_paid(f.company_id);
   end loop;
   -- «Оплачено до» = конец оплаченного периода строки; настроенные роботы работают, ненастроенные ждут настройки
-  update public.company_robots cr set paid_until = greatest(coalesce(cr.paid_until, l.period_to), l.period_to),
+  -- у робота может быть несколько строк (неполный месяц + следующий) — берём конец последнего оплаченного месяца
+  update public.company_robots cr set paid_until = greatest(coalesce(cr.paid_until, l.until), l.until),
          enabled = case when cr.status = 'active' then true else cr.enabled end,
          paid_off_at = null, paid_warned7_at = null, paid_warned1_at = null
-    from public.invoice_lines l
-   where l.invoice_id = i.id and l.kind in ('sub', 'gift') and cr.company_id = l.company_id and cr.robot_id = l.robot_id and not cr.gift;
+    from (select company_id, robot_id, max(period_to) as until from public.invoice_lines
+           where invoice_id = i.id and kind in ('sub', 'gift') group by company_id, robot_id) l
+   where cr.company_id = l.company_id and cr.robot_id = l.robot_id and not cr.gift;
   update public.promotion_grants g set used_invoice_id = i.id, used_at = now()
    where g.used_at is null and g.id in (select grant_id from public.invoice_lines where invoice_id = i.id and grant_id is not null);
   for f in select l.company_id, co.name as firm, max(l.period_to) as until,
-                  string_agg(distinct l.title, ', ') filter (where l.kind = 'sub') as names
+                  (select string_agg(rb2.name, ', ' order by rb2.sort_order) from public.robots rb2 where rb2.id in (select l2.robot_id from public.invoice_lines l2 where l2.invoice_id = i.id and l2.company_id = l.company_id and l2.kind = 'sub')) as names
              from public.invoice_lines l join public.companies co on co.id = l.company_id where l.invoice_id = i.id group by l.company_id, co.name loop
     select string_agg(rb.name, ', ' order by rb.sort_order) into v_wait
       from public.invoice_lines l join public.company_robots cr on cr.company_id = l.company_id and cr.robot_id = l.robot_id
       join public.robots rb on rb.id = l.robot_id
-     where l.invoice_id = i.id and l.company_id = f.company_id and l.kind = 'sub' and cr.status <> 'active';
+     where l.invoice_id = i.id and l.company_id = f.company_id and l.kind = 'sub' and cr.status <> 'active' and l.period_to = (select max(l3.period_to) from public.invoice_lines l3 where l3.invoice_id = i.id and l3.company_id = l.company_id and l3.robot_id = l.robot_id);
     insert into public.events(company_id, title, body, severity, status, details)
     values (f.company_id, 'Оплата по счёту ' || i.number || ' получена',
             'Оплата по счёту ' || i.number || ' получена. Роботы фирмы «' || f.firm || '» оплачены до ' || to_char(f.until, 'DD.MM.YYYY')

@@ -131,7 +131,7 @@ revoke all on function private.pay_workday_before(date) from public, anon, authe
 -- Новая дата не раньше сегодня возвращает роботов, выключенных из-за конца подписки; напоминания по новой дате придут заново.
 create or replace function public.admin_set_paid_until(p_company uuid, p_robot uuid, p_date date)
  returns integer language plpgsql security definer set search_path = '' as $function$
-declare r record; n integer := 0; v_today date := (now() at time zone 'Asia/Almaty')::date; v_back boolean; names text[] := '{}'; v_firm text;
+declare r record; n integer := 0; v_today date := (now() at time zone 'Asia/Almaty')::date; v_back boolean; names text[] := '{}'; v_firm text; v_days integer;
 begin
   if not private.is_admin() then raise exception 'Только для администратора ESEP'; end if;
   if p_date is not null and (p_date < date '2020-01-01' or p_date > v_today + 1100) then raise exception 'Проверьте дату «Оплачено до»'; end if;
@@ -160,11 +160,12 @@ begin
     n := n + 1;
   end loop;
   -- фирме: подписка продлена (только если дата в будущем и есть работающие роботы)
+  select coalesce(max(remind_days), 7) into v_days from public.pay_settings where id = 1;
   if n > 0 and p_date is not null and p_date >= v_today and array_length(names, 1) > 0 then
     insert into public.events(company_id, title, body, severity, status, details)
     values (p_company, 'Роботы оплачены до ' || to_char(p_date, 'DD.MM.YYYY'),
             'Подписка на роботов по фирме «' || v_firm || '» оплачена до ' || to_char(p_date, 'DD.MM.YYYY') || ': ' || array_to_string(names, ', ') || '. '
-              || 'За неделю до конца придёт напоминание. Дата — во вкладке «Роботы и отчёты».',
+              || 'За ' || v_days || ' дн. до конца придёт напоминание. Дата — во вкладке «Роботы и отчёты».',
             'info', 'new', jsonb_build_object('kind', 'pay_sub', 'step', 'paid', 'paid_until', p_date));
   end if;
   return n;
@@ -227,7 +228,8 @@ begin
   select * into s from public.pay_settings where id = 1;
   -- напоминания
   for g in select cr.company_id, cr.paid_until as e, co.name as firm, string_agg(rb.name, ', ' order by rb.sort_order) as robots,
-                  bool_or(cr.paid_warned7_at is null) as need7, bool_or(cr.paid_warned1_at is null) as need1
+                  bool_or(cr.paid_warned7_at is null) as need7, bool_or(cr.paid_warned1_at is null) as need1,
+                  bool_or(cr.paid_warned7_at is not null) as had7, bool_or(cr.paid_warned1_at is not null) as had1
              from public.company_robots cr
              join public.companies co on co.id = cr.company_id and co.archived_at is null
              join public.robots rb on rb.id = cr.robot_id
@@ -241,7 +243,14 @@ begin
     wk := case when d_pay + 1 = g.e then ' ' || to_char(g.e, 'DD.MM') || ' — выходной день, банк платежи не проводит.'
                when d_pay < g.e then ' С ' || to_char(d_pay + 1, 'DD.MM') || ' по ' || to_char(g.e, 'DD.MM') || ' — выходные и праздники, банк платежи не проводит.' else '' end;
     lead := case when coalesce(s.auto_off, false) then ' Если оплата не придёт, с ' || to_char(g.e + 1, 'DD.MM.YYYY') || ' роботы встанут на паузу; отчёты сохранятся.' else '' end;
-    if g.need1 and v_today >= r1 then
+    -- к фирме с той же датой, которой напоминание уже ушло, добавили робота: отмечаем молча, второе сообщение не шлём
+    if g.need1 and v_today >= r1 and g.had1 then
+      update public.company_robots set paid_warned1_at = now(), paid_warned7_at = coalesce(paid_warned7_at, now())
+       where company_id = g.company_id and paid_until = g.e and enabled and not gift and paid_warned1_at is null;
+    elsif g.need7 and v_today >= r7 and v_today < r1 and g.had7 then
+      update public.company_robots set paid_warned7_at = now()
+       where company_id = g.company_id and paid_until = g.e and enabled and not gift and paid_warned7_at is null;
+    elsif g.need1 and v_today >= r1 then
       insert into public.events(company_id, title, body, severity, status, details)
       values (g.company_id,
               case when v_today > d_pay then 'Подписка на роботов заканчивается ' || e_txt
@@ -269,16 +278,19 @@ begin
   end loop;
   -- выключение на следующий день после конца подписки — только при auto_off; пустая дата не выключается
   if coalesce(s.auto_off, false) then
-    for g in select cr.company_id, cr.paid_until as e, co.name as firm, co.bin, string_agg(rb.name, ', ' order by rb.sort_order) as robots
+    for g in select cr.company_id, cr.paid_until as e, co.name as firm, co.bin, string_agg(rb.name, ', ' order by rb.sort_order) as robots,
+                    bool_and(cr.paid_off_at is not null) as again
                from public.company_robots cr
                join public.companies co on co.id = cr.company_id and co.archived_at is null
                join public.robots rb on rb.id = cr.robot_id
-              where cr.paid_until is not null and cr.paid_until < v_today and cr.enabled and not cr.gift and cr.paid_off_at is null
+              where cr.paid_until is not null and cr.paid_until < v_today and cr.enabled and not cr.gift
               group by cr.company_id, cr.paid_until, co.name, co.bin loop
       e_txt := to_char(g.e, 'DD.MM.YYYY');
-      -- пауза: настройки и отчёты сохраняются; подарочные контролёры выключит gift_sync
-      update public.company_robots set enabled = false, paid_off_at = now()
-       where company_id = g.company_id and paid_until = g.e and enabled and not gift and paid_off_at is null;
+      -- пауза: настройки и отчёты сохраняются; подарочные контролёры выключит gift_sync.
+      -- Отбор — по enabled и дате; paid_off_at — только для текста и от дублей: робот, который уже стоял на паузе и был включён в обход, гасится молча
+      update public.company_robots set enabled = false, paid_off_at = coalesce(paid_off_at, now())
+       where company_id = g.company_id and paid_until = g.e and enabled and not gift;
+      if g.again then continue; end if;
       insert into public.events(company_id, title, body, severity, status, details)
       values (g.company_id, 'Подписка на роботов закончилась ' || e_txt,
               'Подписка на роботов по фирме «' || g.firm || '» закончилась ' || e_txt || '. Роботы на паузе: ' || g.robots || '. '
@@ -302,11 +314,62 @@ begin
 end $function$;
 revoke all on function private.pay_tick(date) from public, anon, authenticated;
 
+-- задание пересоздаётся при каждом применении — так меняются время и команда
 do $$ begin
-  if not exists (select 1 from cron.job where jobname = 'pay-daily') then
-    perform cron.schedule('pay-daily', '10 4 * * *', 'select private.pay_tick()');   -- 04:10 UTC = 09:10 Алматы, после trials-daily и promo-daily
-  end if;
+  if exists (select 1 from cron.job where jobname = 'pay-daily') then perform cron.unschedule('pay-daily'); end if;
+  perform cron.schedule('pay-daily', '10 4 * * *', 'select private.pay_tick()');   -- 04:10 UTC = 09:10 Алматы, после trials-daily и promo-daily
 end $$;
+
+-- ===== 4. Пауза из-за конца подписки не обходится (замечание контролёра 04.12.2026) =====
+-- Клиент включает и выключает роботов через set_firm_robots (enabled), а у authenticated есть DELETE на company_robots.
+-- а) Включить робота с прошедшей «Оплачено до» при auto_off может только администратор ESEP (или служебный вызов без пользователя) —
+--    остальным ошибка «Подписка закончилась … — оплатите». Подарочные контролёры не проверяются: gift_sync включает их,
+--    только пока у фирмы работает робот 1С (а его включение проверяется здесь же).
+-- б) Удаление строки не стирает дату: перед удалением «Оплачено до» запоминается в private.pay_keep, при новом подключении
+--    того же робота к фирме возвращается в строку (и проверка «а» срабатывает). Своей связи с companies нет — чтобы каскадное
+--    удаление фирмы не ломалось; строки удалённых фирм лишь лежат в таблице.
+create table if not exists private.pay_keep (
+  company_id uuid not null,
+  robot_id uuid not null,
+  paid_until date not null,
+  paid_off_at timestamptz,
+  kept_at timestamptz not null default now(),
+  primary key (company_id, robot_id)
+);
+revoke all on private.pay_keep from public, anon, authenticated;
+
+create or replace function private.pay_keep_del() returns trigger language plpgsql security definer set search_path = '' as $function$
+begin
+  if old.paid_until is not null and not old.gift then
+    insert into private.pay_keep(company_id, robot_id, paid_until, paid_off_at) values (old.company_id, old.robot_id, old.paid_until, old.paid_off_at)
+    on conflict (company_id, robot_id) do update set paid_until = excluded.paid_until, paid_off_at = excluded.paid_off_at, kept_at = now();
+  end if;
+  return old;
+end $function$;
+revoke all on function private.pay_keep_del() from public, anon, authenticated;
+drop trigger if exists pay_keep_del on public.company_robots;
+create trigger pay_keep_del before delete on public.company_robots for each row execute function private.pay_keep_del();
+
+create or replace function private.pay_guard() returns trigger language plpgsql security definer set search_path = '' as $function$
+declare k record; v_today date := (now() at time zone 'Asia/Almaty')::date; v_name text;
+begin
+  if tg_op = 'INSERT' and new.paid_until is null then
+    delete from private.pay_keep where company_id = new.company_id and robot_id = new.robot_id returning * into k;
+    if k.paid_until is not null then new.paid_until := k.paid_until; new.paid_off_at := k.paid_off_at; end if;
+  end if;
+  if new.enabled and not new.gift and new.paid_until is not null and new.paid_until < v_today
+     and (tg_op = 'INSERT' or not old.enabled)
+     and auth.uid() is not null and not private.is_admin()
+     and coalesce((select auto_off from public.pay_settings where id = 1), false) then
+    select name into v_name from public.robots where id = new.robot_id;
+    raise exception 'Робот «%»: подписка закончилась % — оплатите, чтобы включить робота', coalesce(v_name, ''), to_char(new.paid_until, 'DD.MM.YYYY')
+      using errcode = 'P0001';
+  end if;
+  return new;
+end $function$;
+revoke all on function private.pay_guard() from public, anon, authenticated;
+drop trigger if exists pay_guard on public.company_robots;
+create trigger pay_guard before insert or update of enabled, paid_until on public.company_robots for each row execute function private.pay_guard();
 
 -- Проверка после применения (esep-test):
 --   select private.is_workday('2026-12-16'), private.is_workday('2026-12-12'), private.pay_workday_le('2026-12-13'), private.pay_workday_le('2026-12-16');

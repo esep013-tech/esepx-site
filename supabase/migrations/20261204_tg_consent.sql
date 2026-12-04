@@ -25,6 +25,8 @@ do $$ declare mx int; begin
   perform setval('public.companies_short_no_seq', greatest((select coalesce(max(short_no), 0) from public.companies), 1));
 end $$;
 alter table public.companies alter column short_no set default nextval('public.companies_short_no_seq');
+-- фирмы добавляют сами пользователи — им нужен доступ к счётчику
+grant usage, select on sequence public.companies_short_no_seq to authenticated, service_role;
 create unique index if not exists companies_short_no_uq on public.companies (short_no);
 
 -- ---------- короткая метка для уведомлений ----------
@@ -46,7 +48,7 @@ begin
   -- ФИО по виду: отчество, инициалы, фамилия с типичным окончанием
   if v ~ '[А-ЯЁӘҒҚҢӨҰҮҺІа-яёәғқңөұүһі]+(вич|вна|ична|улы|ұлы|кызы|қызы)([^а-яёәғқңөұүһі]|$)' then return 'В метке не должно быть ФИО (найдено отчество)'; end if;
   if v ~ '(^|[^А-ЯЁа-яё])[А-ЯЁӘҒҚҢӨҰҮҺІ]\.\s?[А-ЯЁӘҒҚҢӨҰҮҺІ]\.' then return 'В метке не должно быть ФИО (найдены инициалы)'; end if;
-  if v ~ '(^|[^А-ЯЁа-яё])[А-ЯЁӘҒҚҢӨҰҮҺІ][а-яёәғқңөұүһі]+(ов|ев|ёв|ин|ын|ова|ева|ёва|ина|ына|ский|ская|цкий|цкая|енко|бай|баев|баева)([^а-яёәғқңөұүһі]|$)' then
+  if v ~ '(^|[^А-ЯЁа-яё])[А-ЯЁӘҒҚҢӨҰҮҺІ][а-яёәғқңөұүһі]+(ов|ев|ёв|ова|ева|ёва|ский|ская|цкий|цкая|енко|баев|баева)([^а-яёәғқңөұүһі]|$)' then
     return 'В метке не должно быть ФИО (похоже на фамилию). Используйте условное слово, например «Стройка» или «Магазин 2»'; end if;
   -- имена людей кабинета (участники этой фирмы) и руководитель / контактное лицо из реквизитов
   for w in

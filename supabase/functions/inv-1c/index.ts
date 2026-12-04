@@ -17,6 +17,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { llmChat, serverSetting } from '../_shared/llm.ts';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
+import { withVolume } from '../_shared/pay_volume.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -137,7 +138,12 @@ async function ai(adm: any, uid: string | null, text: string) {
   try { return JSON.parse(r.text || '{}'); } catch { throw new Error('ИИ не прочитал счёт: ИИ вернул не JSON'); }
 }
 
-Deno.serve(async (req) => {
+// объём по предоплате (ответ Жанны 21): записанный счёт поставщика = 1; остаток оплаченной ступени месяца проверяется до записи в 1С (_shared/pay_volume.ts)
+// повторный write по тому же счёту поставщика (дописать платёжку или доверенность, загрузить заново) не считается в любой месяц: ключ — БИН поставщика, номер и дата счёта.
+// Считается при записи (решение Жанны 23 — момент выбран здесь): счёт разбирается в браузере, сервер видит только запись в 1С — польза клиента.
+Deno.serve(withVolume('inv', (p) => p.action === 'write' ? { company: String(p.company_id || ''), qty: 1,
+    key: String(p.inv?.number || '').trim() ? 'inv:' + String(p.bin || '').replace(/\D/g, '') + ':' + String(p.inv.number).trim().toLowerCase().slice(0, 60) + ':' + String(p.inv?.date || '').slice(0, 10) : null } : null,
+  async (u, c) => !!(await u.rpc('bank_can_write', { p_company: c })).data, (r) => !!r?.ok, async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const url = Deno.env.get('SUPABASE_URL')!, sbSrv = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -587,4 +593,4 @@ Deno.serve(async (req) => {
     if (res.pp || res.poa) res.print = await printOf(org, acc.Ref_Key, cp.Ref_Key, cpAcc ? cpAcc.Ref_Key : '');
     return j(res);
   } catch (e) { return j({ ok: false, error: String((e as Error).message || e) }); }
-});
+}));

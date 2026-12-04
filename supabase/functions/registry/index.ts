@@ -1,6 +1,7 @@
 // Сверка реквизитов фирмы по БИН/ИИН с государственными источниками: КГД (X-Portal-Token) и портал «Открытые данные» data.egov.kz (apiKey).
 // Секреты (кладёт Жанна): KGD_TOKEN, EGOV_KEY. Ключи наружу не выдаются.
 // Пользователь кабинета: { company_id } — фирма должна быть ему доступна (RLS). Ответ: { ok, data } и запись в companies.registry / registry_at.
+// Пользователь с правом «Оплата»: { payer: bin } — реквизиты плательщика для счёта (только название, адрес, ИП/ЮЛ, НДС; в базу не пишет).
 // Сервер (x-server-key): { probe: true, bin, pay_kbk? } — сырой ответ источников для проверки.
 // Условия data.egov.kz: не больше 40 запросов в минуту, данные не изменять, источник указывать. Всю базу не копируем — только поля своих фирм.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
@@ -191,6 +192,22 @@ Deno.serve(async (req) => {
     const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
     const { data: me } = await sb.auth.getUser();
     if (!me?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
+    // «Оплата» → «Другой плательщик»: название, адрес, ИП/ЮЛ, НДС по БИН/ИИН (оплата роботов, этап 2). Право «Оплата» хоть в одной фирме,
+    // не больше 10 проверок в минуту и 50 в сутки на пользователя (data.egov.kz — 40 в минуту на всех). Ничего не пишет: плательщик сохраняется в payers только при выставлении счёта.
+    if (p.payer) {
+      const { data: can } = await sb.rpc('my_can_any', { p_action: 'pay' });
+      if (!can) return j({ ok: false, error: 'Нет права оплачивать роботов' }, 403);
+      const bin = String(p.payer).replace(/\D/g, '');
+      if (!/^\d{12}$/.test(bin)) return j({ ok: false, error: 'БИН/ИИН — 12 цифр' }, 400);
+      // лимит атомарно в базе: 10 проверок в минуту и 50 в сутки на пользователя
+      const { data: hit, error: he } = await adm.rpc('pay_payer_hit', { p_user: me.user.id });
+      if (he) return j({ ok: false, error: he.message });
+      if (hit === 'minute') return j({ ok: false, error: 'Слишком часто — подождите минуту или впишите реквизиты вручную' }, 429);
+      if (hit !== 'ok') return j({ ok: false, error: 'На сегодня проверок плательщика больше нельзя — впишите реквизиты вручную' }, 429);
+      const d = await check(bin);
+      const out = { bin, kind: d.kind, name: d.name || null, address: d.addr || null, vat_payer: d.vat ? !!d.vat.payer : null, errors: d.errors, sources: d.sources };
+      return j({ ok: true, payer: out });
+    }
     const { data: firm } = await sb.from('companies').select('id,bin').eq('id', String(p.company_id || '')).maybeSingle();
     if (!firm) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 404);
     // «Обновить» у лицевых счетов: платежи в бюджет из КГД после даты проверки ЛС (по КБК с долгом) — видит любой участник фирмы

@@ -14,6 +14,7 @@
 // Чего нет в 1С (контрагента, образца) — не выдумываем: возвращаем причину, строку решает пользователь.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
+import { withVolume, vypKey } from '../_shared/pay_volume.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -119,7 +120,11 @@ async function cpNew(base: string, bin: string, rawName: string, kbe: string, co
   return { ok: true, key: String(w.js.Ref_Key), name: short, kgd: !!full, ci };
 }
 
-Deno.serve(async (req) => {
+// объём по предоплате (ответ Жанны 21): строка выписки = 1; остаток оплаченной ступени месяца проверяется до записи в 1С (_shared/pay_volume.ts)
+// решение Жанны 23: строка считается при сверке выписки (bank-1c count); здесь — тот же ключ строки, так что посчитанная при сверке
+// (или в любой прошлый месяц) строка записывается бесплатно; не посчитанная при сверке — считается здесь один раз
+Deno.serve(withVolume('vyp', async (p) => p.action === 'fix_money' ? null : { company: String(p.company_id || ''), qty: 1, key: await vypKey(p.account, p.row || {}) },
+  async (u, c) => !!(await u.rpc('bank_can_write', { p_company: c })).data, (r) => !!r?.ok, async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const url = Deno.env.get('SUPABASE_URL')!, sbSrv = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -127,6 +132,8 @@ Deno.serve(async (req) => {
     const p = await req.json().catch(() => ({} as any)), id = String(p.company_id || ''), row = p.row || {}, plan = p.plan || {}, fill = p.fill || {};
     const guid = (x: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(x || '')) ? String(x) : '';
     if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
+    // действия: без action — запись строки выписки (считается в объёме), fix_money — исправление суммы; другое — отказ (объём не обойти)
+    if (p.action != null && p.action !== 'fix_money') return j({ ok: false, error: 'Неизвестное действие' }, 400);
     const skey = req.headers.get('x-server-key') || ''; let who = 'сервер';
     if (skey) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); }
     else {
@@ -784,4 +791,4 @@ Deno.serve(async (req) => {
   } catch (e) {
     return j({ ok: false, error: String((e as Error).message ?? e) }, 200);
   }
-});
+}));

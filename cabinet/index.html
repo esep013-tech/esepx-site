@@ -1273,6 +1273,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <button type="button" role="tab" id="at-onec" aria-selected="false">Доступ к 1С <span id="onec-count"></span></button>
       <button type="button" role="tab" id="at-users" aria-selected="false">Пользователи</button>
       <button type="button" role="tab" id="at-promo" aria-selected="false">Акции</button>
+      <button type="button" role="tab" id="at-ai" aria-selected="false">Журнал ИИ</button>
     </div>
 
     <div id="admin-dash" class="stack">
@@ -1397,6 +1398,19 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div class="row"><button type="button" class="btn small" id="promo-new">Запустить акцию</button></div>
       <div id="promo-msg" class="msg" hidden></div>
       <div id="promo-list" class="stack"></div>
+    </div>
+
+    <div id="admin-ai" class="stack" hidden>
+      <p class="muted" style="margin:0">Что и когда ушло в модель ИИ: вопрос помощнику (с метками вместо названий, без реквизитов и сумм) или текст счёта поставщика. Данных фирм здесь нет — только то, что видела модель. Хранится 3 года.</p>
+      <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap">
+        <label class="small">С <input type="date" id="ai-log-from" style="width:auto"></label>
+        <label class="small">по <input type="date" id="ai-log-to" style="width:auto"></label>
+        <label class="small">Кто <select id="ai-log-who" style="width:auto"><option value="">все</option></select></label>
+        <button type="button" class="btn small" id="ai-log-go">Показать</button>
+        <button type="button" class="btn ghost small" id="ai-log-xls">⬇ Excel</button>
+      </div>
+      <div id="ai-log-msg" class="msg" hidden></div>
+      <div id="ai-log-list" class="stack"></div>
     </div>
 
     <div id="admin-onec" class="stack" hidden>
@@ -8969,7 +8983,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('admin-users').hidden = t !== 'users';
     $('at-onec').setAttribute('aria-selected', t === 'onec'); $('admin-onec').hidden = t !== 'onec';
     $('at-promo').setAttribute('aria-selected', t === 'promo'); $('admin-promo').hidden = t !== 'promo';
+    $('at-ai').setAttribute('aria-selected', t === 'ai'); $('admin-ai').hidden = t !== 'ai';
     if (t === 'promo') { renderPromos(); return; }
+    if (t === 'ai') { renderAiLog(); return; }
     if (t === 'onec') { renderOnec(); return; }
     if (t === 'users') { renderUsers(); return; }
     if (t === 'dash') renderDash(); else if (t === 'fb') renderFb(); else if (t === 'run') renderRuns(); else if (t === 'err') renderErrors(); else renderAdmin();
@@ -8979,6 +8995,43 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('at-users').onclick = () => { location.hash = '#admin/users'; };
   $('at-onec').onclick = () => { location.hash = '#admin/onec'; };
   $('at-promo').onclick = () => { location.hash = '#admin/promo'; };
+  $('at-ai').onclick = () => { location.hash = '#admin/ai'; };
+  // ---------- Управление → «Журнал ИИ» (04.12.2026): что ушло в модель и что пришло; только администратор ESEP (admin_ai_log) ----------
+  let aiLogRows = [];
+  const AI_FN = { assistant: 'Помощник', 'inv-1c': 'Счета от поставщиков' };
+  const aiSent = (x) => (Array.isArray(x.sent) ? x.sent : []).map((m) => (m.role === 'user' ? 'Вопрос: ' : 'Ответ: ') + m.content).join('\n');
+  const aiMasked = (m) => Object.entries(m || {}).map(([k, n]) => ({ firm: 'фирм', person: 'людей', iik: 'ИИК', bik: 'БИК', email: 'почта', card: 'карт', phone: 'тел.', bin: 'БИН/ИИН', cp: 'контрагентов', sum: 'сумм' }[k] || k) + ' ' + n).join(', ');
+  async function renderAiLog() {
+    const box = fresh('ai-log-list'); msg($('ai-log-msg'), '', 'ok');
+    if (!$('ai-log-from').value) { const d = new Date(Date.now() - 7 * 864e5 + 5 * 3600e3); $('ai-log-from').value = d.toISOString().slice(0, 10); }
+    const { data, error } = await sb.rpc('admin_ai_log', { p_from: $('ai-log-from').value || null, p_to: $('ai-log-to').value || null, p_user: $('ai-log-who').value || null });
+    if (error) { msg($('ai-log-msg'), errText(error), 'err'); return; }
+    aiLogRows = data || [];
+    { const sel = $('ai-log-who'), cur = sel.value, seen = new Set([...sel.options].map((o) => o.value)); aiLogRows.forEach((x) => { if (x.user_id && !seen.has(x.user_id)) { seen.add(x.user_id); sel.append(new Option(x.who, x.user_id)); } }); sel.value = cur; }
+    if (!aiLogRows.length) { box.append(el('div', 'card empty', 'За эти дни обращений к ИИ нет.')); return; }
+    const w = el('div', 'bk-wrap'), t = el('table', 'bk-tbl'), hr = el('tr');
+    ['Дата', 'Кто', 'Где', 'Модель', 'Куда ушло', 'Что ушло', 'Что пришло', 'Скрыто', 'Итог'].forEach((h) => hr.append(el('th', null, h)));
+    t.append(el('thead')); t.tHead.append(hr); const tb = el('tbody'); t.append(tb);
+    aiLogRows.forEach((x) => { const r = el('tr');
+      r.append(el('td', 'd', fmt(x.at)), el('td', null, x.who || '—'), el('td', null, AI_FN[x.fn] || x.fn), el('td', null, x.model || '—'), el('td', null, x.host || '—'));
+      const s1 = el('td'); s1.style.whiteSpace = 'pre-wrap'; s1.textContent = aiSent(x); r.append(s1);
+      const s2 = el('td'); s2.style.whiteSpace = 'pre-wrap'; s2.textContent = (x.received || '') + ((x.calls || []).length ? '\nИнструменты: ' + x.calls.map((c) => c.tool).join(', ') : ''); r.append(s2);
+      r.append(el('td', null, aiMasked(x.masked)), el('td', null, x.blocked ? '⛔ не отправлено: ' + (x.error || '') : x.ok ? '✓' : 'ошибка: ' + (x.error || '')));
+      tb.append(r); });
+    w.append(t); box.append(w);
+  }
+  $('ai-log-go').onclick = () => renderAiLog();
+  $('ai-log-xls').onclick = async () => {
+    try {
+      const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP';
+      const ws = wb.addWorksheet('Журнал ИИ', { views: [{ state: 'frozen', ySplit: 1 }] });
+      ws.columns = [['at', 'Дата', 18], ['who', 'Кто', 24], ['fn', 'Где', 18], ['model', 'Модель', 14], ['host', 'Куда ушло', 20], ['sent', 'Что ушло', 60], ['received', 'Что пришло', 60], ['calls', 'Инструменты', 24], ['masked', 'Скрыто', 24], ['res', 'Итог', 24]].map(([key, header, width]) => ({ key, header, width }));
+      ws.getRow(1).font = { bold: true };
+      aiLogRows.forEach((x) => ws.addRow({ at: fmt(x.at), who: x.who || '', fn: AI_FN[x.fn] || x.fn, model: x.model || '', host: x.host || '', sent: aiSent(x), received: x.received || '', calls: (x.calls || []).map((c) => c.tool).join(', '), masked: aiMasked(x.masked), res: x.blocked ? 'не отправлено: ' + (x.error || '') : x.ok ? 'ок' : 'ошибка: ' + (x.error || '') }));
+      ws.eachRow((row) => { row.alignment = { vertical: 'top', horizontal: 'left', wrapText: true }; });
+      bulkSave(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'ESEP — журнал ИИ.xlsx');
+    } catch (e) { msg($('ai-log-msg'), e.message, 'err'); }
+  };
   // ---------- Управление → «Акции» (04.12.2026): акции без правки кода — что даёт, кому, срок, плашка; журнал изменений ----------
   const PROMO_AUD = { after_trial: 'фирмам, у которых пробный закончится в срок акции', all: 'всем фирмам с подключёнными роботами', firms: 'выбранным фирмам', new_trial: 'всем, кто начнёт пробный в срок акции' };
   const PROMO_ACT = { create: 'создана', edit: 'изменена', start: 'запущена', pause: 'на паузе', resume: 'продолжена', stop: 'остановлена', grant: 'скидка записана фирме', cancel_grant: 'скидка у фирмы отменена' };
@@ -9998,7 +10051,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (h === 'billing' && isAdmin) { show('billing'); renderBilling(); return; }
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }
     if (h === 'useful') { show('useful'); if (!$('useful-frame').src) $('useful-frame').src = '/polezno.html?embed=1&v=' + APP_VER; return; }
-    if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/promo') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/promo' ? 'promo' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
+    if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/promo' || h === 'admin/ai') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/promo' ? 'promo' : h === 'admin/ai' ? 'ai' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
     const m = h.match(/^f-([0-9a-f-]{36})(?:\/(robots|feed|team|tax|bank|inv|akt|rb)(?:\/([a-z0-9_]+))?)?$/);
     rbPage = m && m[2] === 'rb' ? (m[3] || '') : '';
     if (m && m[2] === 'tax') {

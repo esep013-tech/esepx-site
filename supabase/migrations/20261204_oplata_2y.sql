@@ -161,3 +161,77 @@ begin
 end $function$;
 revoke all on function public.pay_volume_check(uuid, text, integer, text[]) from public, anon;
 grant execute on function public.pay_volume_check(uuid, text, integer, text[]) to authenticated, service_role;
+
+-- ===== 24. Подарок «Контроль порога НДС» / «Контроль порога СНР» — к любой подписке, которая работает с 1С =====
+-- Роботы 1С (needs_cloud_1c), «Продажи Kaspi Магазина в 1С» и услуги 1С «Калькулятора» (calc_key из C1K в calc-core.js: pack, diag, debts, poa,
+-- unpaid, orig, vyp, inv, akt, kas), а также оплаченные подписки на объём «Разноска выписок», «Счета от поставщиков», «Акты сверки»
+-- (pay_volume_subs.paid_until ≥ сегодня по Алматы). Тот же список — в функции pay (has1c) и calc-core.js (invoice → c1k), как в «Калькуляторе».
+-- тело из 20261203_snr_threshold.sql + новые условия has1c
+create or replace function private.gift_sync(p_company uuid) returns void language plpgsql security definer set search_path to '' as $function$
+declare c record; g record; cur record; has1c boolean; want boolean;
+begin
+  select id, tax_regime, vat_payer, archived_at into c from public.companies where id = p_company;
+  if c.id is null then return; end if;
+  -- «робот 1С работает» — то же правило, что private.robot_on: включён, «Готов к работе», пробный — не истёк
+  has1c := c.archived_at is null and (exists (
+    select 1 from public.company_robots cr join public.robots r on r.id = cr.robot_id
+     where cr.company_id = p_company and cr.enabled and cr.status = 'active' and (not cr.is_trial or cr.trial_until is null or cr.trial_until > now())
+       and (r.needs_cloud_1c or r.code = 'kaspi_1c' or regexp_replace(coalesce(r.calc_key, ''), '\d+$', '') in ('pack', 'diag', 'debts', 'poa', 'unpaid', 'orig', 'vyp', 'inv', 'akt', 'kas'))
+       and not r.gift_1c)
+    -- оплаченная подписка на объём (решение Жанны 24)
+    or exists (select 1 from public.pay_volume_subs s where s.company_id = p_company and s.paid_until >= (now() at time zone 'Asia/Almaty')::date));
+  perform set_config('esep.gift_sync', '1', true);   -- свои изменения: триггер gift_bought их не считает покупкой
+  for g in select id, code from public.robots where gift_1c and is_active loop
+    want := has1c and case g.code
+      when 'vat_threshold' then c.tax_regime = 'general' and c.vat_payer = false
+      when 'snr_threshold' then c.tax_regime = 'simplified'
+      else false end;
+    select * into cur from public.company_robots where company_id = p_company and robot_id = g.id;
+    if want then
+      if cur.robot_id is null then
+        insert into public.company_robots(company_id, robot_id, enabled, status, is_trial, gift) values (p_company, g.id, true, 'active', false, true)
+        on conflict (company_id, robot_id) do nothing;
+      elsif cur.gift or not cur.enabled or cur.is_trial then
+        -- отключённый или пробный контролёр становится подарком; купленный отдельно (включён, не пробный, не подарок) — не трогаем
+        update public.company_robots set enabled = true, status = 'active', is_trial = false, trial_until = null, gift = true
+         where company_id = p_company and robot_id = g.id and not (enabled and status = 'active' and not is_trial and gift);
+      end if;
+    elsif cur.robot_id is not null and cur.gift and cur.enabled then
+      update public.company_robots set enabled = false where company_id = p_company and robot_id = g.id;
+    end if;
+  end loop;
+  perform set_config('esep.gift_sync', '', true);
+end $function$;
+revoke all on function private.gift_sync(uuid) from public, anon, authenticated;
+
+-- подписка на объём оплачена или изменена — подарок пересчитывается
+create or replace function private.gift_sync_vol() returns trigger language plpgsql security definer set search_path to '' as $function$
+begin
+  perform private.gift_sync(case when tg_op = 'DELETE' then old.company_id else new.company_id end);
+  return null;
+end $function$;
+revoke all on function private.gift_sync_vol() from public, anon, authenticated;
+drop trigger if exists gift_sync on public.pay_volume_subs;
+create trigger gift_sync after insert or delete or update of paid_until on public.pay_volume_subs for each row execute function private.gift_sync_vol();
+
+-- подписка на объём кончилась (вчера или раньше за последнюю неделю) — подарок снимается, если других услуг 1С нет; каждый день 04:20 UTC
+create or replace function private.gift_vol_tick() returns integer language plpgsql security definer set search_path to '' as $function$
+declare v_today date := (now() at time zone 'Asia/Almaty')::date; r record; n integer := 0;
+begin
+  for r in select distinct company_id from public.pay_volume_subs where paid_until < v_today and paid_until >= v_today - 7 loop
+    perform private.gift_sync(r.company_id); n := n + 1;
+  end loop;
+  return n;
+end $function$;
+revoke all on function private.gift_vol_tick() from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from cron.job where jobname = 'gift-vol-daily') then perform cron.unschedule('gift-vol-daily'); end if;
+  perform cron.schedule('gift-vol-daily', '20 4 * * *', 'select private.gift_vol_tick()');
+end $$;
+
+-- фирмы, у которых уже оплачена подписка на объём, — подарок сейчас (разово при применении; повтор ничего не меняет)
+do $$ declare r record; begin
+  for r in select distinct company_id from public.pay_volume_subs where paid_until >= (now() at time zone 'Asia/Almaty')::date loop
+    perform private.gift_sync(r.company_id);
+  end loop;
+end $$;

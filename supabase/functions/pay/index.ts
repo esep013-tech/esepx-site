@@ -27,7 +27,7 @@ async function build(sel: Sel[], months: number, today: string) {
     adm.from('billing_settings').select('calc').eq('id', 1).maybeSingle(),
     adm.from('robots').select('id,name,code,calc_key,needs_cloud_1c,gift_1c,sort_order'),
     adm.from('company_robots').select('company_id,robot_id,status,enabled,is_trial,gift,paid_until,calc_tier,autorenew,setup_paid').in('company_id', ids),
-    adm.from('companies').select('id,name').in('id', ids),
+    adm.from('companies').select('id,name,tax_regime').in('id', ids),
     adm.from('promotion_grants').select('id,company_id,pct,robot_ids,use_until').in('company_id', ids).is('cancelled_at', null).is('used_at', null).is('reserved_invoice_id', null),   // закреплённая за другим счётом — не даём второй раз
     // подключение Kaspi уже оплачено или выставлено: строка «подключение» в оплаченном или открытом счёте
     adm.from('invoice_lines').select('company_id,invoices!inner(status)').in('company_id', ids).eq('kind', 'setup').in('invoices.status', ['paid', 'issued', 'partly']),
@@ -46,9 +46,12 @@ async function build(sel: Sel[], months: number, today: string) {
   const errors: string[] = [];
   const firms = ids.map((cid) => {
     const mine = sel.filter((s) => s.company_id === cid);
-    // робот 1С у фирмы: в этом счёте или уже работает — подарок НДС/СНР (как gift_sync)
-    const has1c = (cr.data || []).some((x: any) => x.company_id === cid && R.get(x.robot_id)?.needs_cloud_1c && !R.get(x.robot_id)?.gift_1c
-      && (x.enabled || mine.some((s) => s.robot_id === x.robot_id)));
+    // подарок НДС/СНР (решение Жанны 24, как private.gift_sync): у фирмы работает робот 1С (needs_cloud_1c или услуга 1С «Калькулятора» — C1K:
+    // роботы 1С, «Продажи Kaspi Магазина в 1С») или оплачена подписка на объём («Разноска выписок», «Счета от поставщиков», «Акты сверки»).
+    // Строки 1С в этом же счёте calc-core засчитывает сам (invoice → c1k).
+    const has1c = (cr.data || []).some((x: any) => { const r = R.get(x.robot_id); return x.company_id === cid && r && !r.gift_1c
+        && (r.needs_cloud_1c || C.C1K.includes(String(r.calc_key || '').replace(/\d+$/, ''))) && (x.enabled || mine.some((s) => s.robot_id === x.robot_id)); })
+      || (vs.data || []).some((x: any) => x.company_id === cid && x.paid_until && x.paid_until >= today);
     const lines = mine.map((s) => {
       // объём фирмы (выписки, счета, акты): ступень — выбранная на «Оплате» (pay_volume_subs.tier), продолжение — со дня после «Оплачено до»
       if (s.fn) {
@@ -65,7 +68,9 @@ async function build(sel: Sel[], months: number, today: string) {
       return { key: r.calc_key, tier: c.calc_tier || 0, gift: !!c.gift, start: s.start || C.dates.lineStart(c.paid_until, today),
         promo: g ? { pct: g.pct, id: g.id } : null, ref: { company_id: cid, robot_id: s.robot_id, robot: r.name, sort: r.sort_order || 0 } };
     }).filter(Boolean);
-    return { id: cid, has1c, kasNew: !kasPaid.has(cid), lines };
+    // какой контролёр порога дарить, если в счёте оба: по режиму фирмы (СНР — упрощённая декларация), как gift_sync
+    const giftPref = (co.data || []).find((x: any) => x.id === cid)?.tax_regime === 'simplified' ? 'snr' : 'vat';
+    return { id: cid, has1c, giftPref, kasNew: !kasPaid.has(cid), lines };
   });
   // мало дней до конца месяца (≤ short_days, по умолчанию 10) — в счёт сразу и следующий месяц (решение Жанны 04.12.2026 22:17)
   const q = C.invoice(P, firms, { months, shortDays: ps.data?.short_days ?? 10 });

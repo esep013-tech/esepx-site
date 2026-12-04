@@ -8570,7 +8570,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-04.15';
+  const APP_VER = '2026-12-04.16';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -9029,7 +9029,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const payToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' });
   const payAddDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   const PAY_ACT = { settings_edit: 'Настройки изменены', paid_until_edit: '«Оплачено до» изменена', remind7: 'Напоминание фирме за 7 дней', remind1: 'Напоминание фирме за 1 рабочий день', robot_off: 'Роботы на паузе — подписка закончилась',
-    invoice_create: 'Счёт выставлен', invoice_renew: 'Автосчёт на продление', invoice_cancel: 'Счёт отменён', proof_upload: 'Прикреплена платёжка', confirm: 'Оплата подтверждена', reject: 'Платёжка отклонена', robot_on: 'Роботы оплачены', autorenew: '«Продлевать автоматически» изменено' };
+    invoice_create: 'Счёт выставлен', renew_error: 'Автосчёт: ошибка', invoice_renew: 'Автосчёт на продление', invoice_cancel: 'Счёт отменён', proof_upload: 'Прикреплена платёжка', confirm: 'Оплата подтверждена', reject: 'Платёжка отклонена', robot_on: 'Роботы оплачены', autorenew: '«Продлевать автоматически» изменено' };
   document.querySelectorAll('#pay-filter button').forEach((b) => b.onclick = () => {
     payTab = b.dataset.f; document.querySelectorAll('#pay-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); msg($('pay-msg'), '', 'ok'); renderPay();
   });
@@ -9199,8 +9199,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       else if (l.action === 'paid_until_edit' && 'paid_until' in A) d = (payD(B.paid_until) || 'нет даты') + ' → ' + (payD(A.paid_until) || 'нет даты') + (A.resumed ? ', робот снова работает' : '');
       else if (l.action === 'remind7' || l.action === 'remind1') d = 'оплачено до ' + payD(A.paid_until) + ', оплатить до ' + payD(A.pay_by);
       else if (l.action === 'robot_off') d = 'оплачено до ' + payD(A.paid_until) + (A.robots ? ': ' + A.robots : '');
-      else if (A.invoice) d = 'счёт ' + A.invoice + (A.total ? ' на ' + payMoney(A.total) : '') + (A.amount ? ', оплата ' + payMoney(A.amount) + (A.left > 0 ? ', доплатить ' + payMoney(A.left) : '') : '') + (A.paid_until ? ', оплачено до ' + payD(A.paid_until) : '') + (A.note ? ': ' + A.note : '');
+      else if (A.invoice && l.action !== 'autorenew') d = 'счёт ' + A.invoice + (A.total ? ' на ' + payMoney(A.total) : '') + (A.amount ? ', оплата ' + payMoney(A.amount) + (A.left > 0 ? ', доплатить ' + payMoney(A.left) : '') : '') + (A.paid_until ? ', оплачено до ' + payD(A.paid_until) : '') + (A.note ? ': ' + A.note : '');
       else if (l.action === 'autorenew') d = A.autorenew ? 'продлевать' : 'не продлевать';
+      else if (l.action === 'renew_error') d = (A.errors || []).join('; ');
       else if ('calc_key' in A) d = 'услуга «Калькулятора»: ' + (B.calc_key || '—') + ' → ' + (A.calc_key || '—');
       else if ('calc_tier' in A) d = 'ступень объёма: ' + (Number(B.calc_tier) + 1) + ' → ' + (Number(A.calc_tier) + 1);
       c.append(el('div', 'small', fmt(l.at) + ' · ' + (l.who || 'кабинет (ежедневная проверка)') + ' · ' + (PAY_ACT[l.action] || l.action) + (l.firm ? ' — «' + l.firm + '»' : '') + (l.robot ? ', ' + l.robot : '') + (d ? ': ' + d : '')));
@@ -9362,7 +9363,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       try {
         const r = await payFn('pay', body);
         d.close(); paySel = null; payQuote = null;
-        msg($('pp-msg'), 'Счёт ' + r.invoice.number + ' на ' + payMoney(r.invoice.total) + ' выставлен — оплатите до ' + payD(r.invoice.due_on) + '. Он в «Моих счетах» ниже.', 'ok');
+        msg($('pp-msg'), (r.invoice.existing ? 'Такой счёт уже выставлен: ' + r.invoice.number + ' на ' + payMoney(r.invoice.total) + ' — оплатите до ' : 'Счёт ' + r.invoice.number + ' на ' + payMoney(r.invoice.total) + ' выставлен — оплатите до ') + payD(r.invoice.due_on) + '. Он в «Моих счетах» ниже.', 'ok');
         await renderPayPage(); payOpenInvoice(r.invoice.id);
       } catch (e) { msg(m, e.message, 'err'); }
       ok.disabled = false;
@@ -9384,14 +9385,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (['issued', 'partly', 'expired'].includes(i.status)) { act.append(' ', payAttachBtn(i.id, i.number)); }
       if (['issued', 'expired'].includes(i.status) && !(Number(i.paid_sum) > 0)) {
         const cx = el('button', 'btn small ghost', 'Отменить'); cx.type = 'button';
-        cx.onclick = async () => { if (!confirm('Отменить счёт ' + i.number + '? Отменённый счёт не оплачивайте; новый можно выставить в любой момент.')) return;
+        cx.onclick = async () => { if (!confirm('Отменить счёт ' + i.number + '? Отменённый счёт не оплачивайте; новый можно выставить в любой момент.' + (i.kind === 'renew' ? '\n\nЭто счёт на продление: после отмены автопродление этих роботов выключится — включить можно здесь же, «Продлевать автоматически».' : ''))) return;
           const { error: e } = await sb.rpc('pay_invoice_cancel', { p_id: i.id }); if (e) { msg($('pp-msg'), errText(e), 'err'); return; } msg($('pp-msg'), 'Счёт ' + i.number + ' отменён.', 'ok'); paySel = null; renderPayPage(); };
         act.append(' ', cx);
       }
       const stt = el('td', 'small', (PAY_ST[i.status] || i.status) + (i.status === 'partly' ? ': оплачено ' + payMoney(i.paid_sum) + ', доплатить ' + payMoney(i.total - i.paid_sum) : ''));
       if (i.proofs) stt.append(el('div', 'tiny muted', 'платёжек: ' + i.proofs + (i.proof_new ? ', на проверке: ' + i.proof_new : '')));
       const n = el('td'); n.append(el('b', null, i.number), el('div', 'tiny muted', payD(i.issued_on) + (i.kind === 'renew' ? ' · продление' : '') + (i.period_from ? ' · за ' + payD(i.period_from) + ' – ' + payD(i.period_to) : '')));
-      tr.append(n, el('td', 'small', (i.payer_name || '') + (i.payer_bin ? ' · ' + i.payer_bin : '')), el('td', 'small', (i.firms || []).join(', ')), el('td', null, payMoney(i.total)),
+      tr.append(n, el('td', 'small', (i.payer_name || '') + (i.payer_bin ? ' · ' + i.payer_bin : '')), el('td', 'small', (i.firms || []).join(', ')), el('td', null, i.partial ? 'ваши фирмы: ' + payMoney(i.part_total) + ' (весь счёт ' + payMoney(i.total) + ')' : payMoney(i.total)),
         el('td', 'small', ['issued', 'partly'].includes(i.status) ? payD(i.due_on) : ''), stt, act);
       tb.append(tr);
     });
@@ -9436,6 +9437,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const qr = i.kaspi_qr ? '<div class="qr"><img src="' + esc(i.kaspi_qr) + '" alt="Kaspi QR"><div><div class="k">Оплата по Kaspi QR</div><div>Отсканируйте QR в приложении Kaspi.kz и введите сумму ' + n2(i.total) + ' ₸.</div>'
       + (i.kaspi_link ? '<div style="margin-top:4px">Или по ссылке: ' + esc(i.kaspi_link) + '</div>' : '') + '<div style="margin-top:4px">После оплаты прикрепите чек к счёту в кабинете ESEP: раздел «Оплата» → «Мои счета» → «Прикрепить платёжку».</div></div></div>' : '';
     const logo = location.origin + '/img/esep-logo-ring@3x.png';
+    // счёт на несколько фирм у участника одной из них — только строки его фирм (чужие названия и БИН не показываются)
+    const part = i.partial ? '<div style="margin:6px 0;padding:6px;border:1px solid #000">Показаны только строки ваших фирм: ' + n2(i.part_total) + ' ₸. Весь счёт — ' + n2(i.total) + ' ₸, его видит плательщик.</div>' : '';
     return invDocHtml('Счёт на оплату ' + i.number,
       '<div style="display:flex;gap:12px;align-items:center;margin-bottom:8px"><img src="' + logo + '" alt="ESEP" style="height:44px"><div style="font-size:8pt">' + esc(S.name) + '<br>' + binL(S.bin) + ' ' + esc(S.bin) + (S.address ? '<br>' + esc(S.address) : '') + '</div></div>'
       + '<div class="k" style="margin-bottom:2px">Образец платёжного поручения</div><table class="b2" style="table-layout:fixed"><colgroup><col style="width:56%"><col style="width:26%"><col style="width:18%"></colgroup>'
@@ -9445,9 +9448,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       + '<div class="ln"><span>Поставщик:</span><b>' + binL(S.bin) + ' ' + esc(S.bin) + ', ' + esc(S.name) + (S.address ? ', ' + esc(S.address) : '') + '</b></div>'
       + '<div class="ln"><span>Покупатель:</span><b>' + binL(B.bin) + ' ' + esc(B.bin) + ', ' + esc(B.name) + (B.address ? ', ' + esc(B.address) : '') + '</b></div>'
       + '<div class="ln"><span>Договор:</span><b>Публичная оферта ESEP</b></div>'
-      + '<table class="b2" style="margin-top:6px;table-layout:fixed"><colgroup><col style="width:4%"><col style="width:22%"><col style="width:30%"><col style="width:15%"><col style="width:10%"><col style="width:8%"><col style="width:11%"></colgroup><tr><th>№</th><th>Фирма</th><th>Услуга (робот ESEP)</th><th>Период</th><th>Цена в месяц</th><th>Скидка</th><th>Сумма</th></tr>' + rows + '</table>'
+      + part + '<table class="b2" style="margin-top:6px;table-layout:fixed"><colgroup><col style="width:4%"><col style="width:22%"><col style="width:30%"><col style="width:15%"><col style="width:10%"><col style="width:8%"><col style="width:11%"></colgroup><tr><th>№</th><th>Фирма</th><th>Услуга (робот ESEP)</th><th>Период</th><th>Цена в месяц</th><th>Скидка</th><th>Сумма</th></tr>' + rows + '</table>'
       + '<table style="width:auto;margin:6px 0 0 0"><tr><td class="k">Итого:</td><td class="k n">' + n2(i.total) + '</td></tr>' + (Number(i.discount) ? '<tr><td>в том числе скидка:</td><td class="n">' + n2(i.discount) + '</td></tr>' : '') + '<tr><td class="k">' + esc(i.vat_text || 'Без НДС') + '</td><td></td></tr></table>'
-      + '<div style="margin-top:8px">Всего наименований ' + (i.lines || []).length + ', на сумму ' + n2(i.total) + ' тенге</div><div class="k">Всего к оплате: ' + esc(sumWords(i.total)) + '</div>'
+      + '<div style="margin-top:8px">Всего наименований ' + (i.partial ? 'в счёте' : (i.lines || []).length) + ', на сумму ' + n2(i.total) + ' тенге</div><div class="k">Всего к оплате: ' + esc(sumWords(i.total)) + '</div>'
       + '<div style="margin-top:8px"><span class="k">Назначение платежа:</span> Оплата по счёту ' + esc(i.number) + ' от ' + esc(payD(i.issued_on)) + ' за услуги роботов ESEP. ' + esc(i.vat_text || 'Без НДС') + '.</div>'
       + '<div style="margin-top:4px"><span class="k">Оплатить до:</span> ' + esc(payD(i.due_on)) + '. Подписка — предоплата за календарный месяц; первый месяц — пропорционально дням.</div>'
       + (i.status === 'paid' ? '<div class="k" style="margin-top:6px">Оплачен.</div>' : i.status === 'cancelled' ? '<div class="k" style="margin-top:6px">Счёт отменён — не оплачивайте.</div>' : '')

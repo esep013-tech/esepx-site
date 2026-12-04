@@ -16,9 +16,13 @@ const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers
 // force — роботы ESEP со служебным ключом: объём считается, но не ограничивается (проверка кода, круг 4).
 export async function volTake(sb: any, company: string, fn: VolFn, qty: number, key?: string | null, force = false): Promise<any> {
   // резерв — с квитанцией (hold): подтверждается или возвращается volDone; без ответа функции дольше 15 минут его вернёт pay-volume-sweep
-  const { data, error } = await sb.rpc('pay_volume_take', { p_company: company, p_fn: fn, p_qty: qty, p_key: key ?? null, ...(force ? { p_force: true } : {}), ...(qty > 0 ? { p_hold: true } : {}) });
-  if (error) { console.log('pay_volume_take', fn, error.message); return { ok: true, skip: true }; }
-  return data || { ok: true, skip: true };
+  // тот же ключ ещё «в работе» (busy) — ждём, пока первый вызов ответит, и спрашиваем снова (до ~60 с); не дождались — отказ «уже обрабатывается»
+  for (let i = 0; ; i++) {
+    const { data, error } = await sb.rpc('pay_volume_take', { p_company: company, p_fn: fn, p_qty: qty, p_key: key ?? null, ...(force ? { p_force: true } : {}), ...(qty > 0 ? { p_hold: true } : {}) });
+    if (error) { console.log('pay_volume_take', fn, error.message); return { ok: true, skip: true }; }
+    if (!data?.busy || i >= 40) return data || { ok: true, skip: true };
+    await new Promise((r) => setTimeout(r, 1500));
+  }
 }
 
 // ответ функции получен: ok — резерв остаётся в счётчике, иначе возвращается
@@ -30,7 +34,7 @@ export async function volDone(sb: any, v: any, company: string, fn: VolFn, qty: 
 
 // отказ: оплаченный объём месяца закончился — в 1С ничего не пишем
 export function volRefusal(v: any): Response {
-  return new Response(JSON.stringify({ ok: false, code: 'volume', error: v.text, vol: v }), { status: 200, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
+  return new Response(JSON.stringify({ ok: false, code: v.code === 'busy' ? 'busy' : 'volume', error: v.text, vol: v }), { status: 200, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
 }
 
 export function withVolume(fn: VolFn, pick: (p: any) => VolPick, can: (sbUser: any, company: string) => Promise<boolean>,

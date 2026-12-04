@@ -19,21 +19,7 @@ alter table public.tax_form_seen add column if not exists acc_date date;
 alter table public.tax_form_seen add column if not exists acc_ogd jsonb;
 
 -- ===== 2 =====
--- период '2026-Q3' → '3 квартал 2026', '2026-H1' → '1 полугодие 2026', '2025-Y' → '2025 год', '2026-M05' → '05.2026'
-create or replace function private.kn_period_text(p text)
-returns text
-language sql
-immutable
-set search_path to ''
-as $$
-  select case
-    when p ~ '^\d{4}-Q\d$' then substr(p, 7, 1) || ' квартал ' || left(p, 4)
-    when p ~ '^\d{4}-H\d$' then substr(p, 7, 1) || ' полугодие ' || left(p, 4)
-    when p ~ '^\d{4}-M\d{2}$' then substr(p, 7, 2) || '.' || left(p, 4)
-    when p ~ '^\d{4}-Y$' then left(p, 4) || ' год'
-    else p
-  end;
-$$;
+-- private.kn_period_text(p_key) уже есть (ею пользуется kn_plan_cycle) — не переопределяем, берём как есть.
 
 -- коды ОГД (4 цифры) из текста — по порядку, без повторов
 create or replace function private.kn_ogd_codes(p text)
@@ -112,11 +98,9 @@ begin
 end;
 $$;
 
-revoke all on function private.kn_period_text(text) from public, anon;
 revoke all on function private.kn_ogd_codes(text) from public, anon;
 revoke all on function public.kn_ugd(uuid) from public, anon;
 revoke all on function public.kn_ugd_apply(uuid, text, text) from public, anon;
-grant execute on function private.kn_period_text(text) to authenticated, service_role;
 grant execute on function private.kn_ogd_codes(text) to authenticated, service_role;
 grant execute on function public.kn_ugd(uuid) to authenticated, service_role;
 grant execute on function public.kn_ugd_apply(uuid, text, text) to authenticated, service_role;

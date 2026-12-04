@@ -13,10 +13,24 @@ export type VolPick = { company: string; qty: number; key?: string | null } | nu
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 
 // резерв (qty > 0) или возврат резерва (qty < 0). Ошибка базы (SQL ещё не применён) — загрузку не останавливаем, пишем в лог.
-export async function volTake(sb: any, company: string, fn: VolFn, qty: number, key?: string | null): Promise<any> {
-  const { data, error } = await sb.rpc('pay_volume_take', { p_company: company, p_fn: fn, p_qty: qty, p_key: key ?? null });
+// force — роботы ESEP со служебным ключом: объём считается, но не ограничивается (проверка кода, круг 4).
+export async function volTake(sb: any, company: string, fn: VolFn, qty: number, key?: string | null, force = false): Promise<any> {
+  // резерв — с квитанцией (hold): подтверждается или возвращается volDone; без ответа функции дольше 15 минут его вернёт pay-volume-sweep
+  const { data, error } = await sb.rpc('pay_volume_take', { p_company: company, p_fn: fn, p_qty: qty, p_key: key ?? null, ...(force ? { p_force: true } : {}), ...(qty > 0 ? { p_hold: true } : {}) });
   if (error) { console.log('pay_volume_take', fn, error.message); return { ok: true, skip: true }; }
   return data || { ok: true, skip: true };
+}
+
+// ответ функции получен: ok — резерв остаётся в счётчике, иначе возвращается
+export async function volDone(sb: any, v: any, company: string, fn: VolFn, qty: number, key: string | null | undefined, ok: boolean) {
+  if (!v || v.dup || v.skip) return;
+  if (v.hold) { const { error } = await sb.rpc('pay_volume_done', { p_hold: v.hold, p_ok: ok }); if (error) console.log('pay_volume_done', fn, error.message); return; }
+  if (!ok) await volTake(sb, company, fn, -qty, key);
+}
+
+// отказ: оплаченный объём месяца закончился — в 1С ничего не пишем
+export function volRefusal(v: any): Response {
+  return new Response(JSON.stringify({ ok: false, code: 'volume', error: v.text, vol: v }), { status: 200, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
 }
 
 export function withVolume(fn: VolFn, pick: (p: any) => VolPick, can: (sbUser: any, company: string) => Promise<boolean>,
@@ -40,16 +54,15 @@ export function withVolume(fn: VolFn, pick: (p: any) => VolPick, can: (sbUser: a
       }
     } catch { ok = false; }
     if (!ok) return handler(req);
-    const v = await volTake(srv, w.company, fn, w.qty, w.key);
-    // отказ: оплаченный объём месяца закончился — в 1С ничего не пишем
-    if (!v.ok) return new Response(JSON.stringify({ ok: false, code: 'volume', error: v.text, vol: v }), { status: 200, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
+    const v = await volTake(srv, w.company, fn, w.qty, w.key, !!skey);
+    if (!v.ok) return volRefusal(v);
     if (v.dup || v.skip) return handler(req);
     let res: Response | null = null;
     try { res = await handler(req); }
     finally {
       let good = false;
       if (res) { try { good = done(await res.clone().json()); } catch { good = false; } }
-      if (!good) await volTake(srv, w.company, fn, -w.qty, w.key).catch(() => null);
+      await volDone(srv, v, w.company, fn, w.qty, w.key, good).catch(() => null);
     }
     return res!;
   };

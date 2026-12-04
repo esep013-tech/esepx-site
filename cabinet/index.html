@@ -5182,6 +5182,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       mk.disabled = true; mk.textContent = 'Создаю…';
       let data = null, err = ''; try { const x = await sb.functions.invoke('akt-1c', { body: { action: 'make', company_id: st.firmId, cp_key: d.cp.key, bin: d.cp.bin, from: d.from, to: d.to, fname: st.fname } }); data = x.data; if (x.error) err = errText(x.error); } catch (e) { err = (e && e.message) || 'нет связи'; }
       if (aktSt !== st) return;
+      if (data && data.code === 'volume') { msg($('akt-msg'), 'Акт не создан: оплаченный объём «Актов сверки» на этот месяц закончился.', 'err'); mk.disabled = false; mk.textContent = 'Создать акт сверки в 1С'; volStop(data.vol, st.firmId); return; }
       if (!data || !data.ok) { if (data && data.act_ex) d.act_ex = data.act_ex; msg($('akt-msg'), 'Акт не создан: ' + ((data && data.error) || err || 'сервер не ответил'), 'err'); aktDraw(); return; }
       st.made = data; msg($('akt-msg'), 'Акт сверки №' + data.number + ' создан в 1С.', 'ok'); aktDraw();
     };

@@ -9,7 +9,7 @@
 //        Шапка и список счетов — из последнего акта в базе. Право записи — как у выписок (bank_can_write).
 //   Сам акт кабинет в базе не хранит.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { withVolume } from '../_shared/pay_volume.ts';
+import { volTake, volDone, volRefusal } from '../_shared/pay_volume.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -40,11 +40,10 @@ const KIND: Record<string, string> = {
 };
 const kindOf = (t: string) => { const n = String(t || '').replace(/^.*Document_/, ''); return KIND[n] || n.replace(/([а-я])([А-Я])/g, '$1 $2'); };
 
-// объём по предоплате (ответ Жанны 21): сверенный акт = 1 — считается при «data» (сверка с 1С), один раз на контрагента и период в месяц;
-// «make» (создание акта после сверки) отдельно не считается. Остаток проверяется до обращения к 1С (_shared/pay_volume.ts)
-Deno.serve(withVolume('akt', (p) => p.action === 'data' ? { company: String(p.company_id || ''), qty: 1,
-    key: 'akt:' + String(p.from || '') + ':' + String(p.to || '') + ':' + (String(p.bin || '').replace(/\D/g, '') || String(p.name || '').trim().toLowerCase()).slice(0, 200) } : null,
-  async (u, c) => !!(await u.rpc('firm_can', { p_company: c, p_action: 'akt_view' })).data, (r) => !!r?.ok && !r.need_cp, async (req) => {
+// объём по предоплате (ответ Жанны 21): сверенный акт = 1, один раз в месяц на пару «контрагент из 1С + период» — при «data» или «make», что раньше.
+// Резерв — внутри обработчика, когда контрагент уже найден и права проверены той же проверкой, что и сама функция (проверка кода, круг 4);
+// ответ не ok — резерв возвращается (Deno.serve ниже). Роботы со служебным ключом не ограничиваются, только считаются.
+async function handle(req: Request, held: { done?: (ok: boolean) => Promise<unknown> }): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const url = Deno.env.get('SUPABASE_URL')!, sbSrv = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -83,6 +82,10 @@ Deno.serve(withVolume('akt', (p) => p.action === 'data' ? { company: String(p.co
         return j({ ok: true, cp: null, cands, need_cp: true });
       }
       const cpKey = cp.Ref_Key, C = "cast(guid'" + cpKey + "', 'Catalog_Контрагенты')";
+      // объём: контрагент из 1С + нормализованный период — один раз в месяц (data и make вместе)
+      { const vk = 'akt:' + cpKey + ':' + from + ':' + to, v = await volTake(sbSrv, id, 'akt', 1, vk, srv);
+        if (!v.ok) return volRefusal(v);
+        held.done = (ok: boolean) => volDone(sbSrv, v, id, 'akt', 1, vk, ok); }
       // сальдо на начало: остатки по всем счетам с субконто «Контрагент» = этот контрагент (дебет — нам должны, кредит — мы должны)
       const bal = async (d: string) => { const xs = await list("AccountingRegister_Типовой/Balance(Period=datetime'" + d + "T00:00:00',Condition='" + "ExtDimension1 eq " + C.replace(/'/g, "''") + "')?$format=json");
         let s = 0; xs.forEach((x: any) => { s += Number(x['СуммаBalance']) || 0; }); return r2(s); };
@@ -149,4 +152,14 @@ Deno.serve(withVolume('akt', (p) => p.action === 'data' ? { company: String(p.co
     }
     return j({ ok: false, error: 'Неизвестное действие' }, 400);
   } catch (e) { return j({ ok: false, error: (e as Error).message || 'Ошибка' }); }
-}));
+}
+
+Deno.serve(async (req) => {
+  const held: { done?: (ok: boolean) => Promise<unknown> } = {};
+  let res: Response | null = null;
+  try { res = await handle(req, held); }
+  finally {
+    if (held.done) { let good = false; if (res) { try { const r = await res.clone().json(); good = !!r?.ok && !r.need_cp; } catch { good = false; } } await held.done(good).catch(() => null); }
+  }
+  return res!;
+});

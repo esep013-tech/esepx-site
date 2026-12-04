@@ -527,6 +527,8 @@ var c=window.AbortController?new AbortController():null,tm=setTimeout(function()
 fetch(U+'/rest/v1/rpc/promo_banner',{method:'POST',headers:{apikey:K,'Content-Type':'application/json'},body:'{}',signal:c?c.signal:undefined}).then(function(r){return r.ok?r.json():null}).then(function(d){clearTimeout(tm);
 var it=d&&d.items&&d.items[0],n=d&&d.trial_days>14?d.trial_days:0;
 document.querySelectorAll('.promo-in').forEach(function(e){e.textContent=n?' (сейчас по акции — '+n+')':'';e.style.display=n?'inline':''});
+if(n){var w=n%10==1&&n%100!=11?'день':n%10>=2&&n%10<=4&&(n%100<12||n%100>14)?'дня':'дней',tw=document.createTreeWalker(b,4),t;/* акция с продлением: «14 дней» в текстах и кнопках страницы → дни пробного сейчас */
+while((t=tw.nextNode()))if(/(^|\D)14 дней/.test(t.nodeValue)&&!(t.parentNode&&/^(SCRIPT|STYLE)$/.test(t.parentNode.nodeName)))t.nodeValue=t.nodeValue.replace(/(^|\D)14 дней/g,'$1'+n+' '+w)}
 if(!it||!it.text){off();return}
 var a=document.querySelector('aside.promo');if(!a){off();return}
 var s=a.querySelector('.in span'),l=a.querySelector('.in a');if(s)s.textContent=it.text;if(l){l.textContent=it.btn||'';l.hidden=!it.btn}

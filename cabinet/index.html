@@ -1270,6 +1270,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <button type="button" role="tab" id="at-fb" aria-selected="false">Обращения <span id="fb-count"></span></button>
       <button type="button" role="tab" id="at-run" aria-selected="false">Запуски</button>
       <button type="button" role="tab" id="at-err" aria-selected="false">Ошибки <span id="err-count"></span></button>
+      <button type="button" role="tab" id="at-switch" aria-selected="false">Роботы и функции</button>
       <button type="button" role="tab" id="at-onec" aria-selected="false">Доступ к 1С <span id="onec-count"></span></button>
       <button type="button" role="tab" id="at-users" aria-selected="false">Пользователи</button>
       <button type="button" role="tab" id="at-promo" aria-selected="false">Акции</button>
@@ -1374,6 +1375,15 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div id="runs" class="stack" style="gap:0"></div>
         </div>
       </details>
+    </div>
+
+    <!-- «Роботы и функции»: выключатели для всех пользователей без правки кода (решение Жанны 04.12.2026); журнал — кто, когда, что -->
+    <div id="admin-switch" class="stack" hidden>
+      <p class="muted" style="margin:0">Выключенный робот — на паузе у всех фирм: проверки и запуски не идут, у пользователей пометка «временно недоступен»; подключения, настройки, пробный период и отчёты сохраняются. Выключенная функция скрыта у пользователей, а сервер на прямой вызов отвечает «Функция временно недоступна». Включили — всё работает как раньше.</p>
+      <div id="sw-msg" class="msg" hidden></div>
+      <div class="card stack" style="gap:0"><h3 style="margin:0 0 6px">Функции кабинета</h3><div id="sw-feat" class="stack" style="gap:0"></div></div>
+      <div class="card stack" style="gap:0"><h3 style="margin:0 0 6px">Роботы</h3><div id="sw-rob" class="stack" style="gap:0"></div></div>
+      <div class="card stack" style="gap:6px"><h3 style="margin:0">Журнал переключений</h3><div id="sw-log" style="overflow-x:auto"></div></div>
     </div>
 
     <div id="admin-users" class="stack" hidden>
@@ -1791,6 +1801,10 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   const $ = (id) => document.getElementById(id);
   const views = ['auth','welcome','name','setpass','firms','firm','profile','admin','history','news','useful','billing','calc'];
   const ROLE = {owner:'Владелец', manager:'Руководитель', chief_accountant:'Главный бухгалтер', operator_1c:'Оператор 1С', service:'Сопровождение'};
+  // выключатели администратора ESEP («Управление → Роботы и функции»): выключенные функции кабинета (public.app_features)
+  let featOff = new Set();
+  const FEAT_OFF_TXT = 'Функция временно недоступна.';
+  async function featLoad() { const { data, error } = await sb.from('app_features').select('code,off'); if (!error) featOff = new Set((data || []).filter((x) => x.off).map((x) => x.code)); }
   let user = null, profile = null, robotsCatalog = null, feedFilter = 'new', currentFirm = null, focusEvent = null;
   // ---------- личные настройки экрана: любой отбор запоминается для пользователя (в профиле — на всех устройствах) ----------
   let PREFS = {}, prefT = null;
@@ -4116,9 +4130,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // ---------- «Выписки банка»: файл читается на компьютере пользователя (cabinet/bank.js), с 1С сверяет функция bank-1c (только чтение)
   // «Выписки банка», «Счета от поставщиков», «Акты сверки» — по роли в фирме (решение Жанны 03.12.2026): руководителю не показываются;
   // без фирмы — есть ли хоть одна фирма, где роль это может (кнопки на «Главной», помощник). Запись в 1С — ещё и на сервере (bank_can_write)
-  const bankOn = (f) => f ? canF(f, 'bank_view') : canAny('bank_view');
-  const invOn = (f) => f ? canF(f, 'inv_view') : canAny('inv_view');
-  const aktOn = (f) => f ? canF(f, 'akt_view') : canAny('akt_view');
+  const bankOn = (f) => !featOff.has('bank_upload') && (f ? canF(f, 'bank_view') : canAny('bank_view'));
+  const invOn = (f) => !featOff.has('inv_upload') && (f ? canF(f, 'inv_view') : canAny('inv_view'));
+  const aktOn = (f) => !featOff.has('akt_upload') && (f ? canF(f, 'akt_view') : canAny('akt_view'));
+  // 📎 у помощника: выключена загрузка через помощника или сама функция — ответ «временно недоступна»
+  const aiFileOn = () => !featOff.has('ai_file') && (bankOn() || invOn() || aktOn());
+  const aiOff = (file, files, code) => { if (!featOff.has('ai_file') && !featOff.has(code)) return false; aiAdd('u', '📎 ' + (files && files.length ? [...files] : [file]).map((f) => f.name).join(', ')); aiAdd('a', FEAT_OFF_TXT); return true; };
   // строка вместо кнопки записи в 1С — у тех, чья роль в фирме не записывает (сопровождение)
   const noWriteNote = () => el('div', 'small muted', 'Записывают в 1С владелец, главный бухгалтер и оператор 1С.');
   let bankSt = null, bank1c = null, bankFilter = 'all', bankFirmId = null;
@@ -4165,6 +4182,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   };
   dropOn($('bkh-card'), bankHome, 'on');
   async function aiBank(file) {
+    if (aiOff(file, null, 'bank_upload')) return;
     aiAdd('u', '📎 ' + file.name); const a = aiAdd('a', 'Читаю выписку и ищу фирму…');
     try {
       const r = await bankRoute(file);
@@ -4174,7 +4192,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     } catch (e) { a.className = 'ai-m a e'; a.textContent = (e && e.message) || 'Не удалось прочитать файл'; }
   }
   $('ai-file').onchange = (e) => { const fl = [...e.target.files]; e.target.value = ''; if (fl[0]) aiFile(fl[0], fl); };
-  dropOn($('ai-dialog'), (f, fl) => { if (bankOn() || invOn() || aktOn()) aiFile(f, fl); }, 'drop');
+  dropOn($('ai-dialog'), (f, fl) => { if (aiFileOn()) aiFile(f, fl); }, 'drop');
   $('bank-file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (!$('v-firm').classList.contains('bank-page')) bankGo(currentFirm.id, f); else bankRead(f); };
   // разбор файла выписки на компьютере пользователя: { st } или ошибка
   async function bankParse(file) {
@@ -4286,6 +4304,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('inv-file').onchange = (e) => { const fl = [...e.target.files]; e.target.value = ''; if (fl.length) invRead(fl); };
   dropOn($('inv-card'), (f, fl) => invRead(fl && fl.length ? [...fl] : [f]), 'on');
   async function aiInv(file, files) {
+    if (aiOff(file, files, 'inv_upload')) return;
     const fl = files && files.length ? [...files] : [file];
     aiAdd('u', '📎 ' + fl.map((f) => f.name).join(', ')); const a = aiAdd('a', 'Читаю ' + (fl.length > 1 ? 'счета' : 'счёт') + ' и ищу фирму…');
     try { const r = await invRouteAll(fl); const went = invDispatch(a, r, (t, k) => { a.textContent = t; if (k === 'err') a.className = 'ai-m a e'; }); if (went) setTimeout(() => $('ai-dialog').close(), 1200); else a.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => setTimeout(() => $('ai-dialog').close(), 300))); }
@@ -4293,6 +4312,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // помощник: выписка или счёт — по типу и тексту файла (несколько файлов — счета)
   async function aiFile(file, files) {
+    if (featOff.has('ai_file')) { aiAdd('u', '📎 ' + file.name); aiAdd('a', FEAT_OFF_TXT); return; }
     if (!bankOn() && !aktOn()) return aiInv(file, files);   // открыты только «Счета от поставщиков»
     if (files && files.length > 1) return aiInv(file, files);
     if (/\.txt$/i.test(file.name)) return aiBank(file);
@@ -5082,6 +5102,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     } catch (e) { msg(box, (e && e.message) || 'Не удалось прочитать акт', 'err'); }
   }
   async function aiAkt(file) {
+    if (aiOff(file, null, 'akt_upload')) return;
     aiAdd('u', '📎 ' + file.name); const a = aiAdd('a', 'Похоже на акт сверки — читаю…');
     try { const A = await aktParse(file, (t, p) => { a.textContent = t + (p ? ' ' + Math.round(p * 100) + '%' : ''); }), r = await aktFirmOf(A);
       if (r.firm) { a.textContent = 'Акт сверки для «' + r.firm.name + '» — открываю сверку…'; aktGo(r.firm.id, A, file.name); setTimeout(() => $('ai-dialog').close(), 1200); return; }
@@ -7707,7 +7728,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           notes.push(pn);
         }
         if (rb.run_mode === 'schedule' && !robotsEdit && !ml) notes.push(el('div', 'tiny muted', 'Работает по расписанию — запуск по кнопке для этого робота не предусмотрен.'));
-        if (!robotOn(i)) notes.push(el('div', 'small muted', 'Пробный период закончился — робот на паузе, отчёты сохранены.'));
+        if (rb.paused_at) notes.push(el('div', 'small muted', '⏸ Робот временно недоступен: проверки приостановлены, подключение, настройки и отчёты сохранены.'));
+        else if (!robotOn(i)) notes.push(el('div', 'small muted', 'Пробный период закончился — робот на паузе, отчёты сохранены.'));
         else if (canRun && !robotsEdit && rb.run_mode !== 'schedule') {
           const rr = el('div', 'runrow');
           const srv = rb.executor === 'server';
@@ -8709,7 +8731,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // робот всегда выглядывает из-за правого края и выезжает при наведении; нажатие открывает или закрывает окно разговора
   $('ai-fab-btn').onclick = () => { if (aiAccess) aiToggle(); };
   // выписку можно бросить прямо на робота, не открывая помощника: он откроется сам и разберёт файл
-  dropOn($('ai-fab'), (f, fl) => { if (!aiAccess || !(bankOn() || invOn() || aktOn())) return; if (!$('ai-dialog').open) aiToggle(); aiFile(f, fl); }, 'drop');
+  dropOn($('ai-fab'), (f, fl) => { if (!aiAccess || !aiFileOn()) return; if (!$('ai-dialog').open) aiToggle(); aiFile(f, fl); }, 'drop');
   // ответ модели — только текст; из разметки понимаем **жирный** и ссылки на страницы кабинета [текст](#адрес)
   function aiHtml(t) {
     const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -8719,7 +8741,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const d = el('div', 'ai-m ' + kind); if (kind === 'a') d.innerHTML = aiHtml(text); else d.textContent = text;
     $('ai-log').append(d); $('ai-log').scrollTop = $('ai-log').scrollHeight; return d;
   }
-  function aiToggle() { $('ai-clip').hidden = !(bankOn() || invOn() || aktOn()); if (!$('ai-log').children.length) aiAdd('a', 'Спросите, как что-то сделать в кабинете или что есть по вашим фирмам: сроки ЭЦП, задачи, отчёты роботов, реквизиты. Я дам ответ и ссылку на нужную страницу.'); if ($('ai-dialog').open) { $('ai-dialog').close(); return; } $('ai-dialog').show(); $('ai-q').focus(); }
+  function aiToggle() { $('ai-clip').hidden = !aiFileOn(); if (!$('ai-log').children.length) aiAdd('a', 'Спросите, как что-то сделать в кабинете или что есть по вашим фирмам: сроки ЭЦП, задачи, отчёты роботов, реквизиты. Я дам ответ и ссылку на нужную страницу.'); if ($('ai-dialog').open) { $('ai-dialog').close(); return; } $('ai-dialog').show(); $('ai-q').focus(); }
   $('ai-x').onclick = () => $('ai-dialog').close();
   $('ai-q').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('ai-form').requestSubmit(); } };
   $('ai-form').onsubmit = async (e) => {
@@ -9032,6 +9054,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     renderAdmin();
   });
   function adminTab(t) {
+    $('at-switch').setAttribute('aria-selected', t === 'switch'); $('admin-switch').hidden = t !== 'switch';
+    if (t === 'switch') { ['dash', 'tasks', 'fb', 'run', 'err', 'users', 'onec', 'promo', 'ai', 'pay'].forEach((k) => { const b = $('at-' + k), p = $('admin-' + k); if (b) b.setAttribute('aria-selected', false); if (p) p.hidden = true; }); renderSwitch(); return; }
     $('at-dash').setAttribute('aria-selected', t === 'dash');
     $('at-tasks').setAttribute('aria-selected', t === 'tasks');
     $('admin-dash').hidden = t !== 'dash';
@@ -9081,6 +9105,39 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (error) { msg(out, error.message || errText(error), 'err'); return false; }
     msg($('promo-msg'), st === 'active' ? '«' + p.title + '» действует' + (data && data.granted ? ' — скидка записана фирмам: ' + data.granted : '') + '.' : st === 'paused' ? '«' + p.title + '» на паузе — плашки скрыты, новые скидки не записываются.' : '«' + p.title + '» остановлена. Уже записанные скидки остались у фирм.', 'ok');
     return true;
+  }
+  // ---------- «Управление → Роботы и функции»: пауза робота для всех и выключение функций кабинета (только администратор ESEP) ----------
+  $('at-switch').onclick = () => { location.hash = '#admin/switch'; };
+  async function renderSwitch() {
+    const fb = $('sw-feat'), rb = $('sw-rob'), lb = $('sw-log'); msg($('sw-msg'), '', 'ok');
+    const [{ data: fs, error: e1 }, { data: rs, error: e2 }, { data: cr }, { data: lg }] = await Promise.all([
+      sb.from('app_features').select('code,title,off,updated_at').order('sort'),
+      sb.from('robots').select('id,code,name,paused_at,sort_order').eq('is_active', true).order('sort_order'),
+      sb.from('company_robots').select('robot_id').eq('enabled', true),
+      sb.rpc('admin_switch_log', { p_limit: 200 })]);
+    if (e1 || e2) { msg($('sw-msg'), 'Не удалось загрузить выключатели: ' + errText(e1 || e2), 'err'); return; }
+    const nOn = {}; (cr || []).forEach((x) => { nOn[x.robot_id] = (nOn[x.robot_id] || 0) + 1; });
+    const row = (box, kind, code, title, sub, on) => {
+      const r = el('div', 'need-r'), m = el('div', 'need-m'); m.append(el('b', null, title), el('span', 'small muted', sub));
+      const lbl = el('label', 'gchip'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on; lbl.append(cb, ' ' + (on ? 'работает' : 'выключено'));
+      cb.onchange = async () => {
+        const off = !cb.checked;
+        if (off && !confirm('Выключить «' + title + '» для всех пользователей?\n\n' + (kind === 'robot' ? 'Подключённые фирмы встанут на паузу, настройки сохранятся.' : 'Пользователи не увидят эту функцию, сервер будет отвечать «Функция временно недоступна».'))) { cb.checked = true; return; }
+        cb.disabled = true;
+        const { error } = await sb.rpc('admin_switch_set', { p_kind: kind, p_code: code, p_off: off });
+        if (error) { cb.checked = !off; cb.disabled = false; msg($('sw-msg'), errText(error), 'err'); return; }
+        robotsCatalog = null; await featLoad(); renderSwitch();
+      };
+      r.append(el('span', 'need-tag ' + (on ? '' : 'bad'), on ? 'Вкл' : 'Выкл'), m, lbl); box.append(r);
+    };
+    fb.replaceChildren(); (fs || []).forEach((f) => row(fb, 'feature', f.code, f.title, f.off ? 'выключено' + (f.updated_at ? ' ' + fmt(f.updated_at) : '') + ' — у пользователей скрыто' : 'видна всем, у кого есть права', !f.off));
+    rb.replaceChildren(); (rs || []).forEach((x) => row(rb, 'robot', x.code, x.name, (x.paused_at ? 'на паузе с ' + fmt(x.paused_at) + ' · ' : '') + 'подключён к фирмам: ' + (nOn[x.id] || 0), !x.paused_at));
+    lb.replaceChildren();
+    const L = Array.isArray(lg) ? lg : [];
+    if (!L.length) { lb.append(el('div', 'small muted', 'Переключений ещё не было.')); return; }
+    const t = el('table', 't'), th = el('tr'); ['Когда', 'Кто', 'Что', 'Действие'].forEach((h) => th.append(el('th', null, h))); t.append(el('thead'), el('tbody')); t.tHead.append(th);
+    L.forEach((x) => { const tr = el('tr'); tr.append(el('td', null, fmt(x.at)), el('td', null, x.who || ''), el('td', null, (x.kind === 'robot' ? 'Робот: ' : 'Функция: ') + (x.title || x.code)), el('td', null, x.off ? 'выключил' : 'включил')); t.tBodies[0].append(tr); });
+    lb.append(t);
   }
   async function renderPromos() {
     const box = fresh('promo-list');
@@ -10048,7 +10105,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!profile) {
       await sb.rpc('accept_my_invites'); await loadProfile();
       if (profile && (profile.archived_at || profile.blocked_at)) { profile = null; show('auth'); return; }
-      const { data: adm } = await sb.rpc('am_i_admin'); isAdmin = !!adm; await loadRights(); { const { data: cu } = await sb.rpc('can_run_uipath'); canUipath = !!cu; } aiInit(); $('nav-admin').hidden = !isAdmin; $('nav-bill').hidden = !isAdmin; $('nav-calc').hidden = !isAdmin;
+      const { data: adm } = await sb.rpc('am_i_admin'); isAdmin = !!adm; await Promise.all([loadRights(), featLoad()]); { const { data: cu } = await sb.rpc('can_run_uipath'); canUipath = !!cu; } aiInit(); $('nav-admin').hidden = !isAdmin; $('nav-bill').hidden = !isAdmin; $('nav-calc').hidden = !isAdmin;
       updateBadges();
     }
     if ((!profile || !profile.full_name) && !(user.invited_at && !(user.user_metadata && user.user_metadata.has_password))) { show('name'); return; }
@@ -10071,6 +10128,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const h = location.hash.slice(1);
     if (h === 'profile') { renderProfile(); show('profile'); return; }
     if (h === 'history') { show('history'); renderHistory(); return; }
+    if (h === 'admin/switch' && isAdmin) { show('admin'); adminTab('switch'); return; }
     if (h === 'news') { show('news'); renderNews(); return; }
     if (h === 'billing' && isAdmin) { show('billing'); renderBilling(); return; }
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }

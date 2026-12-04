@@ -13,6 +13,7 @@
 //           Каждый POST один раз; не получилось — остановка с причиной и списком того, что уже создано. Документы не проводятся.
 // Ничего из счёта в базе кабинета не хранится — после работы кабинет очищает экран.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -145,6 +146,7 @@ Deno.serve(async (req) => {
     const url = Deno.env.get('SUPABASE_URL')!, sbSrv = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
     const sbUser = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
     const p = await req.json().catch(() => ({} as any)), act = String(p.action || '');
+    if (await featureOff(sbSrv, 'inv_upload', req)) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });   // «Управление → Роботы и функции»
     // служебный ключ сервера — только для проверки подбора (match, только чтение); всё остальное — от вошедшего администратора
     const skey = req.headers.get('x-server-key') || ''; let srv = false;
     if (skey && (act === 'match' || act === 'meta')) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); srv = true; }

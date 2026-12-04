@@ -7,6 +7,7 @@
 //           свёрнутые до «документ + приход/расход»; docs — банковские документы периода, в том числе непроведённые.
 // Сами строки выписки на сервер не передаются и нигде не сохраняются. Секреты: ONEC_USER, ONEC_PASSWORD (как у onec-check).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -69,6 +70,7 @@ Deno.serve(async (req) => {
   try {
     const sbUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
     const p = await req.json().catch(() => ({} as any));
+    if (await featureOff(createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } }), 'bank_upload', req)) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });
     const id = String(p.company_id || ''), account = String(p.account || '').toUpperCase().trim(), from = String(p.from || ''), to = String(p.to || '');
     if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
     const osv = p.action === 'osv';   // ОСВ по счёту 1030 за месяц — для печати из кабинета

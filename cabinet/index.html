@@ -1273,6 +1273,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <button type="button" role="tab" id="at-onec" aria-selected="false">Доступ к 1С <span id="onec-count"></span></button>
       <button type="button" role="tab" id="at-users" aria-selected="false">Пользователи</button>
       <button type="button" role="tab" id="at-promo" aria-selected="false">Акции</button>
+      <button type="button" role="tab" id="at-pay" aria-selected="false">Оплаты</button>
     </div>
 
     <div id="admin-dash" class="stack">
@@ -1397,6 +1398,14 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div class="row"><button type="button" class="btn small" id="promo-new">Запустить акцию</button></div>
       <div id="promo-msg" class="msg" hidden></div>
       <div id="promo-list" class="stack"></div>
+    </div>
+
+    <!-- Управление → «Оплаты» (04.12.2026, этап 1): «Оплачено до» по подключениям, фирма-продавец, выключение после конца подписки, журнал -->
+    <div id="admin-pay" class="stack" hidden>
+      <p class="muted" style="margin:0">Подписки на роботов. «Оплачено до» — последний оплаченный день; пустая дата — подписки нет, робот не выключается. За 7 дней и за 1 рабочий день до конца фирма получает напоминание «оплатите до» (с учётом выходных и праздников). Счета и оплата в кабинете — следующим этапом.</p>
+      <div class="sub" id="pay-filter"><button type="button" data-f="subs" aria-pressed="true">Подписки</button><button type="button" data-f="set" aria-pressed="false">Настройки</button><button type="button" data-f="log" aria-pressed="false">Журнал</button></div>
+      <div id="pay-msg" class="msg" hidden></div>
+      <div id="pay-box" class="stack"></div>
     </div>
 
     <div id="admin-onec" class="stack" hidden>
@@ -8969,6 +8978,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('admin-users').hidden = t !== 'users';
     $('at-onec').setAttribute('aria-selected', t === 'onec'); $('admin-onec').hidden = t !== 'onec';
     $('at-promo').setAttribute('aria-selected', t === 'promo'); $('admin-promo').hidden = t !== 'promo';
+    $('at-pay').setAttribute('aria-selected', t === 'pay'); $('admin-pay').hidden = t !== 'pay';
+    if (t === 'pay') { renderPay(); return; }
     if (t === 'promo') { renderPromos(); return; }
     if (t === 'onec') { renderOnec(); return; }
     if (t === 'users') { renderUsers(); return; }
@@ -8979,6 +8990,144 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('at-users').onclick = () => { location.hash = '#admin/users'; };
   $('at-onec').onclick = () => { location.hash = '#admin/onec'; };
   $('at-promo').onclick = () => { location.hash = '#admin/promo'; };
+  $('at-pay').onclick = () => { location.hash = '#admin/pay'; };
+  // ---------- Управление → «Оплаты» (04.12.2026, этап 1): «Оплачено до» по подключениям, фирма-продавец, выключение после конца подписки, журнал ----------
+  let payTab = 'subs', payQ = '', payF = 'all';
+  const payD = (d) => d ? String(d).slice(0, 10).split('-').reverse().join('.') : '';
+  const payToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' });
+  const payAddDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  const PAY_ACT = { settings_edit: 'Настройки изменены', paid_until_edit: '«Оплачено до» изменена', remind7: 'Напоминание фирме за 7 дней', remind1: 'Напоминание фирме за 1 рабочий день', robot_off: 'Роботы на паузе — подписка закончилась' };
+  document.querySelectorAll('#pay-filter button').forEach((b) => b.onclick = () => {
+    payTab = b.dataset.f; document.querySelectorAll('#pay-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); msg($('pay-msg'), '', 'ok'); renderPay();
+  });
+  function renderPay() { if (payTab === 'set') payDrawSettings(); else if (payTab === 'log') payDrawLog(); else payDrawSubs(); }
+  async function payDrawSubs() {
+    const box = fresh('pay-box');
+    const { data, error } = await sb.rpc('admin_pay_subs');
+    if (error) { msg($('pay-msg'), errText(error), 'err'); return; }
+    const today = payToday(), soon = payAddDays(today, 7);
+    const flt = el('div', 'row'); flt.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
+    const q = el('input'); q.type = 'search'; q.placeholder = 'Фирма или БИН'; q.value = payQ; q.style.maxWidth = '260px';
+    const sel = el('select'); sel.style.width = 'auto';
+    [['all', 'Все подключения'], ['dated', 'С датой «Оплачено до»'], ['nodate', 'Без даты'], ['soon', 'Кончается за 7 дней'], ['over', 'Подписка закончилась']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; sel.append(o); });
+    sel.value = payF;
+    const wrap = el('div', 'bulk-wrap'), t = el('table', 'bulk-tbl');
+    t.innerHTML = '<thead><tr><th>Робот</th><th>Состояние</th><th>Оплачено до</th><th>Изменить дату</th></tr></thead>';
+    const tb = el('tbody'); t.append(tb); wrap.append(t);
+    const dateCtl = (val, onSave, label) => {
+      const c = el('div', 'row'); c.style.cssText = 'gap:6px;flex-wrap:nowrap;align-items:center';
+      const i = el('input'); i.type = 'date'; i.value = val || ''; i.style.cssText = 'width:auto;padding:5px 8px';
+      const b = el('button', 'btn small', label || 'Сохранить'); b.type = 'button';
+      b.onclick = async () => { b.disabled = true; try { await onSave(i.value || null); } finally { b.disabled = false; } };
+      c.append(i, b); return c;
+    };
+    const save = async (r, robot, d) => {
+      const what = robot ? '«' + r.robot + '»' : 'всех роботов фирмы';
+      if (!d && !confirm('Убрать дату «Оплачено до» у ' + what + ' («' + r.firm + '»)? Без даты робот не выключается и напоминаний нет.')) return;
+      const { data: n, error: e } = await sb.rpc('admin_set_paid_until', { p_company: r.company_id, p_robot: robot, p_date: d });
+      if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; }
+      msg($('pay-msg'), n ? '«' + r.firm + '»: «Оплачено до» ' + (d ? payD(d) : 'убрана') + ' — ' + what + '.' + (d && d >= today ? ' Фирма получила сообщение.' : '') : 'Дата уже такая — ничего не изменилось.', 'ok');
+      payDrawSubs();
+    };
+    const state = (r) => r.gift ? 'в подарок к роботам 1С' : r.paid_off_at ? 'На паузе: подписка закончилась ' + payD(r.paid_until) : r.status !== 'active' ? 'Ждёт настройки' : !r.enabled ? 'Выключен' : r.is_trial ? 'Пробный' + (r.trial_until ? ' до ' + dDate(r.trial_until) : '') : 'Работает';
+    const draw = () => {
+      tb.replaceChildren();
+      const s = q.value.trim().toLowerCase();
+      const rows = (data || []).filter((r) => (!s || String(r.firm || '').toLowerCase().includes(s) || String(r.bin || '').includes(s))
+        && (payF === 'all' || (payF === 'dated' && r.paid_until) || (payF === 'nodate' && !r.paid_until && !r.gift)
+          || (payF === 'soon' && r.paid_until && r.paid_until >= today && r.paid_until <= soon) || (payF === 'over' && r.paid_until && r.paid_until < today)));
+      if (!rows.length) { const tr = el('tr'), td = el('td', 'muted', 'Нет подключений по этому отбору.'); td.colSpan = 4; tr.append(td); tb.append(tr); return; }
+      let cur = null;
+      rows.forEach((r) => {
+        if (r.company_id !== cur) {
+          cur = r.company_id;
+          const tr = el('tr'), td = el('td'); td.colSpan = 4; td.style.paddingTop = '12px';
+          const h = el('div', 'row'); h.style.cssText = 'gap:8px 14px;flex-wrap:wrap;align-items:center';
+          h.append(el('b', null, r.firm), el('span', 'small muted', 'БИН/ИИН ' + (r.bin || '—')), el('span', 'small muted', 'Всем роботам фирмы:'), dateCtl('', (d) => save(r, null, d), 'Поставить'));
+          td.append(h); tr.append(td); tb.append(tr);
+        }
+        const tr = el('tr');
+        const pu = el('td');
+        if (r.paid_until) {
+          const sp = el('span', null, payD(r.paid_until)); if (r.paid_until <= soon) { sp.style.color = r.paid_until < today ? 'var(--bad)' : 'var(--warn)'; sp.style.fontWeight = '600'; } pu.append(sp);
+          if (r.pay_by && r.pay_by !== r.paid_until) pu.append(el('div', 'tiny muted', 'оплатить до ' + payD(r.pay_by) + ' (последний рабочий день)'));
+        } else pu.append(el('span', 'muted', r.gift ? '—' : 'нет даты'));
+        const ed = el('td');
+        if (r.gift) ed.append(el('span', 'tiny muted', 'вместе с роботами 1С'));
+        else { ed.append(dateCtl(r.paid_until, (d) => save(r, r.robot_id, d))); }
+        tr.append(el('td', null, r.robot), el('td', 'small', state(r)), pu, ed); tb.append(tr);
+      });
+    };
+    q.oninput = () => { payQ = q.value; draw(); }; sel.onchange = () => { payF = sel.value; draw(); };
+    flt.append(q, sel);
+    box.append(flt, el('div', 'tiny muted', 'Новая дата не раньше сегодня сразу включает роботов, которые стояли на паузе из-за конца подписки; фирма получает сообщение «Роботы оплачены до …». Очистить дату — стереть её в поле и нажать «Сохранить».'), wrap);
+    draw();
+  }
+  let payFirms = null;
+  async function payDrawSettings() {
+    const box = fresh('pay-box');
+    const [{ data: s, error }, { data: subs }] = await Promise.all([sb.rpc('admin_pay_settings'), sb.rpc('admin_pay_subs')]);
+    if (error) { msg($('pay-msg'), errText(error), 'err'); return; }
+    if (!payFirms) { const { data } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,requisites').is('archived_at', null).order('name'); payFirms = data || []; }
+    const st = s || { auto_off: false, remind_days: 7 };
+    const c = el('div', 'card stack'); c.style.gap = '14px';
+    const lab = (t, ctl, hint) => { const l = el('label', 'f', t); l.append(ctl); if (hint) l.append(el('span', 'tiny muted', hint)); return l; };
+    const sel = el('select'); { const o = el('option', null, '— не выбрана —'); o.value = ''; sel.append(o); }
+    payFirms.forEach((f) => { const o = el('option', null, f.name + (f.bin ? ' · ' + f.bin : '')); o.value = f.id; sel.append(o); });
+    sel.value = st.seller_company_id || '';
+    const rq = el('div', 'stack'); rq.style.gap = '4px';
+    const drawRq = () => {
+      rq.replaceChildren();
+      const f = payFirms.find((x) => x.id === sel.value);
+      if (!f) { rq.append(el('div', 'msg tip', 'Фирма-продавец не выбрана — счёт на оплату не из чего будет собрать.')); return; }
+      const R = f.requisites || {}, F = R.f || {}, banks = Array.isArray(R.banks) ? R.banks : [], bk = banks.find((x) => x && x[3]) || banks[0] || [];
+      rq.append(el('b', 'small', 'В счёт попадёт (из «Реквизитов» фирмы):'));
+      [['Название', f.full_name || f.name], [binLbl(f), f.bin], ['Адрес', F.addr_legal || F.addr_fact], ['Банк', bk[0]], ['БИК', bk[1]], ['ИИК', bk[2]], ['КБе', rqKbe(f)]]
+        .forEach(([k, v]) => rq.append(el('div', 'small' + (v ? '' : ' muted'), k + ': ' + (v || 'не заполнено'))));
+      if (!bk[1] || !bk[2]) { const w = el('div', 'msg tip'); w.append('В «Реквизитах» фирмы нет ' + [!bk[2] && 'ИИК', !bk[1] && 'БИК'].filter(Boolean).join(' и ') + ' — без них счёт не выставить. Заполните: '); const a = el('a', null, '«Реквизиты»'); a.href = '#req'; w.append(a, ' → фирма «' + f.name + '» → банковский счёт.'); rq.append(w); }
+    };
+    sel.onchange = drawRq; drawRq();
+    c.append(lab('Фирма-продавец', sel, 'Реквизиты продавца в настройках не хранятся: при выставлении счёта они берутся из «Реквизитов» этой фирмы и сохраняются в счёте.'), rq);
+    const days = el('input'); days.type = 'number'; days.min = 1; days.max = 30; days.step = 1; days.value = st.remind_days || 7; days.style.maxWidth = '120px';
+    c.append(lab('Первое напоминание — за дней до конца подписки', days, 'Второе — в рабочий день перед последним рабочим днём для оплаты. Если конец подписки выпадает на выходные или праздники РК, фирме пишут «оплатите до <последний рабочий день>».'));
+    const today = payToday(), past = (subs || []).filter((r) => r.paid_until && r.paid_until < today && r.enabled && !r.gift).length, none = (subs || []).filter((r) => !r.paid_until && !r.gift && r.enabled && !r.is_trial).length;
+    const offL = el('label', 'row small'); offL.style.cssText = 'gap:8px;align-items:center';
+    const off = el('input', 'sw'); off.type = 'checkbox'; off.checked = !!st.auto_off;
+    offL.append(off, el('span', null, 'Выключать роботов на следующий день после конца подписки'));
+    c.append(offL, el('div', 'tiny muted', 'Проверка — каждый день в 09:10. Робот встаёт на паузу на следующий день после «Оплачено до» (и в выходной тоже); отчёты остаются. Роботы без даты не выключаются. Сейчас с прошедшей датой: ' + past + ', без даты (платные): ' + none + '.'));
+    const row = el('div', 'row'); row.style.gap = '8px';
+    const sv = el('button', 'btn small', 'Сохранить'); sv.type = 'button';
+    sv.onclick = async () => {
+      if (off.checked && !st.auto_off && !confirm('Включить выключение роботов после конца подписки?\n\nПри ближайшей проверке встанут на паузу роботы с прошедшей датой «Оплачено до»: ' + past + '. Роботы без даты продолжат работать.')) return;
+      sv.disabled = true;
+      const { error: e } = await sb.rpc('admin_pay_settings_save', { p: { seller_company_id: sel.value || null, auto_off: off.checked, remind_days: Number(days.value) } });
+      sv.disabled = false;
+      if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; }
+      msg($('pay-msg'), 'Настройки оплаты сохранены.', 'ok'); payDrawSettings();
+    };
+    row.append(sv); c.append(row);
+    if (st.updated_at) c.append(el('div', 'tiny muted', 'Изменено ' + fmt(st.updated_at) + (st.who ? ' · ' + st.who : '')));
+    box.append(c);
+  }
+  async function payDrawLog() {
+    const box = fresh('pay-box');
+    const { data, error } = await sb.rpc('admin_pay_log', { p_limit: 300 });
+    if (error) { msg($('pay-msg'), errText(error), 'err'); return; }
+    if (!data || !data.length) { box.append(el('div', 'card empty', 'Записей пока нет.')); return; }
+    const c = el('div', 'card stack'); c.style.gap = '6px';
+    const val = (k, v, nm) => k === 'seller_company_id' ? (v ? '«' + (nm || 'фирма удалена') + '»' : '—') : k === 'auto_off' ? (v ? 'вкл.' : 'выкл.') : v == null ? '—' : String(v);
+    const KN = { seller_company_id: 'фирма-продавец', auto_off: 'выключение после конца подписки', remind_days: 'напоминание за дней' };
+    data.forEach((l) => {
+      const A = l.after || {}, B = l.before || {};
+      let d = '';
+      if (l.action === 'settings_edit') d = Object.keys(A).map((k) => (KN[k] || k) + ': ' + val(k, B[k], l.seller_before) + ' → ' + val(k, A[k], l.seller_after)).join('; ');
+      else if (l.action === 'paid_until_edit') d = (payD(B.paid_until) || 'нет даты') + ' → ' + (payD(A.paid_until) || 'нет даты') + (A.resumed ? ', робот снова работает' : '');
+      else if (l.action === 'remind7' || l.action === 'remind1') d = 'оплачено до ' + payD(A.paid_until) + ', оплатить до ' + payD(A.pay_by);
+      else if (l.action === 'robot_off') d = 'оплачено до ' + payD(A.paid_until) + (A.robots ? ': ' + A.robots : '');
+      c.append(el('div', 'small', fmt(l.at) + ' · ' + (l.who || 'кабинет (ежедневная проверка)') + ' · ' + (PAY_ACT[l.action] || l.action) + (l.firm ? ' — «' + l.firm + '»' : '') + (l.robot ? ', ' + l.robot : '') + (d ? ': ' + d : '')));
+    });
+    box.append(c);
+  }
   // ---------- Управление → «Акции» (04.12.2026): акции без правки кода — что даёт, кому, срок, плашка; журнал изменений ----------
   const PROMO_AUD = { after_trial: 'фирмам, у которых пробный закончится в срок акции', all: 'всем фирмам с подключёнными роботами', firms: 'выбранным фирмам', new_trial: 'всем, кто начнёт пробный в срок акции' };
   const PROMO_ACT = { create: 'создана', edit: 'изменена', start: 'запущена', pause: 'на паузе', resume: 'продолжена', stop: 'остановлена', grant: 'скидка записана фирме', cancel_grant: 'скидка у фирмы отменена' };
@@ -9998,7 +10147,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (h === 'billing' && isAdmin) { show('billing'); renderBilling(); return; }
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }
     if (h === 'useful') { show('useful'); if (!$('useful-frame').src) $('useful-frame').src = '/polezno.html?embed=1&v=' + APP_VER; return; }
-    if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/promo') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/promo' ? 'promo' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
+    if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/promo' || h === 'admin/pay') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/promo' ? 'promo' : h === 'admin/pay' ? 'pay' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
     const m = h.match(/^f-([0-9a-f-]{36})(?:\/(robots|feed|team|tax|bank|inv|akt|rb)(?:\/([a-z0-9_]+))?)?$/);
     rbPage = m && m[2] === 'rb' ? (m[3] || '') : '';
     if (m && m[2] === 'tax') {

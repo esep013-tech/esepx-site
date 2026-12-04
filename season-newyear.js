@@ -1,11 +1,13 @@
 /* ESEP: новогоднее оформление «Мягкая зима» (выбор Жанны 03.12.2026) — сияние со звёздочками в шапке, мягкие сугробы под шапкой,
    округлые ёлочки из-за сугроба, линейная ёлочка у логотипа сайта (в кабинете — у заголовка «Главная», это CSS),
    стеклянные шары на нитях в шапке кабинета (качаются от «ветра», от мыши — сильнее), новый помощник в шапке и шарфе,
-   снегопад (снежинки-кристаллы под карточками, в кабинете — только на главной).
+   снегопад (снежинки-кристаллы под карточками; в кабинете — только на главной, на сайте — на всех страницах поверх фонов разделов).
    Подключает theme.js только в сезон; включено, пока на <html> стоит data-season="newyear". Стили — season-newyear.css. */
 (function () {
   var root = document.documentElement, CAB = /^\/cabinet/.test(location.pathname), NS = 'http://www.w3.org/2000/svg';
   var RM = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  // сайт (04.12.2026): снег по всей странице, поверх фонов разделов, но под содержимым — правила html.ny-site в season-newyear.css
+  if (!CAB) root.classList.add('ny-site');
   function on() { return root.getAttribute('data-season') === 'newyear'; }
   function ready(f) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', f); else f(); }
   function html(s) { var t = document.createElement('template'); t.innerHTML = s; return t.content.firstElementChild; }

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#271d3b">
 <link rel="stylesheet" href="/theme.css?v=20261203ny">
-<script src="/theme.js?v=20261203mz3"></script>
+<script src="/theme.js?v=20261204sf"></script>
 <meta name="robots" content="noindex">
 <title>Кабинет ESEP</title>
 <link rel="icon" type="image/svg+xml" href="/img/fav/esep.svg?v=20261203" data-fav><link rel="icon" type="image/png" sizes="48x48" href="/img/fav/esep-48.png?v=20261203" data-fav><link rel="icon" type="image/png" sizes="32x32" href="/img/fav/esep-32.png?v=20261203" data-fav><link rel="apple-touch-icon" href="/img/fav/esep-180.png?v=20261203">
@@ -2074,7 +2074,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (error && /banned/i.test(error.message)) { msg($('email-msg'), '', 'err'); await checkStopped(email); return; }
     if (error) msg($('email-msg'), /invalid login/i.test(error.message) ? 'Почта или пароль не подходят. Если пароль не задан или забыт — нажмите «Забыли пароль?».' : /not confirmed/i.test(error.message) ? 'Почта ещё не подтверждена. Откройте письмо, которое мы прислали при регистрации.' : errText(error), 'err');
   });
-  $('logout').onclick = async () => { deepHash = ''; await sb.auth.signOut(); };
+  // «Выйти» — сразу на главную сайта (решение Жанны 04.12.2026): на esepx.kz — esepx.kz/, на тесте — test.esepx.kz/
+  $('logout').onclick = async () => { deepHash = ''; try { await sb.auth.signOut(); } finally { location.replace('/'); } };
 
   // показать/скрыть пароль; когда пароль виден — поле «Повторите» не нужно и становится серым
   document.querySelectorAll('.eye').forEach((b) => b.onclick = () => {
@@ -8345,7 +8346,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-04.1';
+  const APP_VER = '2026-12-04.2';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

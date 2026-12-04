@@ -155,6 +155,7 @@ begin
     raise exception 'Нет доступа к фирме';
   end if;
   if p_keys is null then return private.pay_vol_state(p_company, p_fn, greatest(1, p_qty), false, null, false, false, null); end if;
+  if cardinality(p_keys) > 20000 then raise exception 'Слишком много строк — загрузите выписку по частям'; end if;
   n := cardinality(private.pay_vol_new_keys(p_company, p_fn, p_keys));
   if n = 0 then return jsonb_build_object('ok', true, 'dup', true, 'new', 0); end if;
   return private.pay_vol_state(p_company, p_fn, n, false, null, false, false, greatest(coalesce(p_qty, 0), cardinality(p_keys))) || jsonb_build_object('new', n);

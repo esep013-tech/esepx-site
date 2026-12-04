@@ -5522,6 +5522,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // посчитать новые строки выписки после сверки (bank-1c count); отказ по объёму — ответ сервера для окна, иначе null (сервер не ответил — не мешаем)
   async function bankCount(st, firmId) {
+    if (!bank1c || !bank1c.account_found) return null;   // счёта выписки в 1С нет — сверки не было, объём не тратим
     const fresh = st.rows.filter((r) => r.ms !== 'ok' && r.ms !== 'chk'); if (!fresh.length) return null;
     try {
       const keys = await Promise.all(fresh.map((r) => bankRowKey(st.account, r)));

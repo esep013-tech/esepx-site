@@ -914,13 +914,18 @@ async function diagnostics(base: string, fromDate?: string) {
   // (часто у реализации способ выписки «в бумажном виде»). Отозванные, аннулированные и расторгнутые не считаем.
   if (avrOut) {
     const noBase = avrOut.filter((x: any) => !/Отозван|Аннулир|Расторгнут/i.test(String(x['Статус'] || '')) && (isUndef(x['ДокументОснование_Type']) || isEmptyKey(x['ДокументОснование'])));
-    // подсказка: реализация того же контрагента рядом по дате (±31 день) и сумме, к которой ещё не прикреплён ни один ЭАВР
+    // подсказка: реализация того же контрагента рядом по дате (±31 день) и сумме, к которой ещё не прикреплён ни один ЭАВР.
+    // Занятые реализации — по всем ЭАВР (выданным и полученным, кроме отозванных/аннулированных/расторгнутых) в окне поиска реализаций ±62 дня,
+    // а не только за период проверки (замечание контролёра 04.12.2026).
     const sales: any[] = [];
     if (noBase.length) {
       const ds = noBase.map((x: any) => String(x.Date || '').slice(0, 10)).filter((d: string) => d && !d.startsWith('0001')).sort();
       if (ds.length) {
         try {
-          const busy = new Set(avrOut.map((x: any) => String(x['ДокументОснование'] || '')).filter((k: string) => !isEmptyKey(k)));
+          const busy = new Set<string>();
+          const all = await odata(base, q('Document_ЭлектронныйАктВыполненныхРабот', 'ДокументОснование,ДокументОснование_Type,Статус',
+            "DeletionMark eq false and Date ge datetime'" + addDays(ds[0], -62) + "T00:00:00' and Date le datetime'" + addDays(ds[ds.length - 1], 62) + "T23:59:59'"));
+          [...all, ...avrOut].forEach((x: any) => { if (!isUndef(x['ДокументОснование_Type']) && !isEmptyKey(x['ДокументОснование']) && !/Отозван|Аннулир|Расторгнут/i.test(String(x['Статус'] || ''))) busy.add(String(x['ДокументОснование'])); });
           const rs = await odata(base, q('Document_РеализацияТоваровУслуг', 'Ref_Key,Number,Date,Контрагент_Key,СуммаДокумента,СпособВыпискиАктовВыполненныхРабот',
             "DeletionMark eq false and Date ge datetime'" + addDays(ds[0], -31) + "T00:00:00' and Date le datetime'" + addDays(ds[ds.length - 1], 31) + "T23:59:59'"));
           rs.forEach((r: any) => { if (!busy.has(String(r.Ref_Key))) sales.push(r); });
@@ -931,18 +936,23 @@ async function diagnostics(base: string, fromDate?: string) {
     add('ЭАВР выданные без реализации', noBase, 'Контрагент', (x, d) => {
       const day = String(x.Date || '').slice(0, 10), sum = Number(x['СуммаДокумента'] || 0), ck = String(x['Контрагент'] || '');
       const near = (r: any) => Math.abs(Date.parse(String(r.Date).slice(0, 10)) - Date.parse(day)) / 864e5;
+      const eqSum = (r: any) => sum > 0 && Math.abs(Number(r['СуммаДокумента'] || 0) - sum) < 1;
       const c = sales.filter((r) => !used.has(r.Ref_Key) && String(r['Контрагент_Key'] || '') === ck && near(r) <= 31)
-        .sort((a, b) => Number(Math.abs(Number(a['СуммаДокумента'] || 0) - sum) >= 1) - Number(Math.abs(Number(b['СуммаДокумента'] || 0) - sum) >= 1)
+        .sort((a, b) => Number(!eqSum(a)) - Number(!eqSum(b))
           || Number(a['СпособВыпискиАктовВыполненныхРабот'] !== 'ВБумажномВиде') - Number(b['СпособВыпискиАктовВыполненныхРабот'] !== 'ВБумажномВиде') || near(a) - near(b));
-      const r = c[0]; if (!r) return;
-      const same = sum > 0 && Math.abs(Number(r['СуммаДокумента'] || 0) - sum) < 1, paper = r['СпособВыпискиАктовВыполненныхРабот'] === 'ВБумажномВиде';
-      if (same) used.add(r.Ref_Key);
+      // кнопка «Привязать» — только если подходит ровно одна реализация: тот же контрагент, сумма ±1 ₸, дата не дальше 7 дней
+      const exact = c.filter((y) => eqSum(y) && near(y) <= 7), one = exact.length === 1;
+      const r = one ? exact[0] : c[0]; if (!r) return;
+      const same = eqSum(r), paper = r['СпособВыпискиАктовВыполненныхРабот'] === 'ВБумажномВиде';
+      if (one) used.add(r.Ref_Key);
       const no = String(r.Number || '').replace(/^0+/, '') || String(r.Number || '');
-      (d as any).hint = { k: same ? 'same' : 'other', p: same ? (near(r) <= 7 ? 90 : 85) : 50,
-        // контрагент и сумма совпали — кнопка «Привязать» в кабинете: реализация — документ-основание ЭАВР (способ выписки реализации не меняем)
-        ...(same ? { bind: { kind: 'eavr_sale', key: String(r.Ref_Key), t: 'реализации № ' + no + ' от ' + dm(String(r.Date).slice(0, 10)) } } : {}),
+      (d as any).hint = { k: same ? 'same' : 'other', p: one ? 90 : same ? 70 : 50,
+        // одна точная реализация — кнопка «Привязать» в кабинете: реализация — документ-основание ЭАВР (способ выписки реализации не меняем)
+        ...(one ? { bind: { kind: 'eavr_sale', key: String(r.Ref_Key), t: 'реализации № ' + no + ' от ' + dm(String(r.Date).slice(0, 10)) } } : {}),
         t: 'Реализация № ' + no + ' от ' + dm(String(r.Date).slice(0, 10)) + ' на ' + money2(Number(r['СуммаДокумента'] || 0)) + (paper ? ' — «в бумажном виде»' : '')
-          + (same ? ': прикрепите ЭАВР к реализации № ' + no + (paper ? ' и смените способ выписки' : '') : ' — контрагент и дата рядом, сумма другая — проверьте') };
+          + (one ? ': прикрепите ЭАВР к реализации № ' + no + (paper ? ' и смените способ выписки' : '')
+            : same ? (exact.length > 1 ? ' — таких реализаций с той же суммой ' + exact.length + ', выберите нужную в 1С' : ' — сумма та же, но дата дальше недели — проверьте')
+            : ' — контрагент и дата рядом, сумма другая — проверьте') };
     });
   }
   // Непроведённые реализации (8) — со способом выписки
@@ -1162,6 +1172,24 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
   items.sort((a, b) => a.contractor.localeCompare(b.contractor, 'ru') || a.date.localeCompare(b.date));
   return { from, mode: m, items, checked: real.length + rec.length, unfilled: null as null | { real: number; rec: number; poa: number } };
 }
+// заголовок, текст, важность и статус отчёта журнала — одни и те же при прогоне робота и после «Оригинал есть» в кабинете
+function mdSummary(from: string, mode: string, items: any[], u: { real: number; rec: number; poa: number } | null) {
+  const main = items.filter((x) => !x.blk), bank = items.filter((x) => x.blk === 'bank'), ea = items.filter((x) => x.blk === 'eavr');
+  const n = main.length + bank.length;   // ЭАВР в заголовок и текст не входит: руководителю его не показываем
+  const rs = main.filter((x) => x.doc === 'Реализация').length, ps = main.filter((x) => x.doc === 'Поступление').length;
+  const poa = mode === 'esep' ? main.filter((x) => /доверенност/i.test(x.miss)).length : 0;
+  const how = mode === '1c' ? 'принцип 1С: нет статуса «Оригинал получен»' : 'разработка ЕСЕП: в доп. сведении «Оригинал…» стоит «Нет»';
+  const un = u ? u.real + u.rec + u.poa : 0;
+  const unf = un ? '\n\nНе заполнено «Оригинал…» (ни «Да», ни «Нет»): ' + [u!.real ? 'реализации — ' + u!.real : '', u!.poa ? 'доверенности — ' + u!.poa : '', u!.rec ? 'поступления — ' + u!.rec : ''].filter(Boolean).join(', ') + '. В журнал они не попали — отметьте в 1С.' : '';
+  return {
+    n, eavr: ea.length,
+    title: n ? 'Нет оригиналов с ' + dmy(from) + ': ' + n + ' ' + docsWord(n) : 'Оригиналы с ' + dmy(from) + ': все на месте',
+    body: n ? [rs ? 'Реализации: ' + rs + (poa ? ' (из них без оригинала доверенности: ' + poa + ')' : '') : '', ps ? 'Поступления: ' + ps : '', bank.length ? 'Банки: ' + bank.length : ''].filter(Boolean).join('\n')
+      + '\nДокументы с ' + dmy(from) + ', ' + how + '.' + unf : (unf ? unf.trim() : null),
+    severity: n ? 'warning' : 'info', status: n ? 'new' : 'done',
+    label: n ? 'Оригиналы с ' + dmy(from) + ': нет у ' + n + ' ' + docsWord(n) : 'Оригиналы с ' + dmy(from) + ': все на месте',
+  };
+}
 const docsWord = (n: number) => n % 10 === 1 && n % 100 !== 11 ? 'документ' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'документа' : 'документов';
 async function runMissingDocs(robot: any, run: any) {
   const { data: firms } = await db.from('companies').select('id,name,onec_url').in('id', run.company_ids);
@@ -1176,23 +1204,14 @@ async function runMissingDocs(robot: any, run: any) {
         if (!f.onec_url) throw new Error('в профиле фирмы не указан адрес 1С');
         const st = setOf[f.id] || {};
         const r = await missingDocs(f.onec_url, st.from, st.mode);
-        const main = r.items.filter((x) => !x.blk), bank = r.items.filter((x) => x.blk === 'bank'), ea = r.items.filter((x) => x.blk === 'eavr');
-        const n = main.length + bank.length;   // ЭАВР в заголовок и текст не входит: руководителю его не показываем
-        const rs = main.filter((x) => x.doc === 'Реализация').length, ps = main.filter((x) => x.doc === 'Поступление').length;
-        const poa = r.mode === 'esep' ? main.filter((x) => /доверенност/i.test(x.miss)).length : 0;
-        const how = r.mode === '1c' ? 'принцип 1С: нет статуса «Оригинал получен»' : 'разработка ЕСЕП: в доп. сведении «Оригинал…» стоит «Нет»';
-        const u = r.unfilled, un = u ? u.real + u.rec + u.poa : 0;
-        const unf = un ? '\n\nНе заполнено «Оригинал…» (ни «Да», ни «Нет»): ' + [u!.real ? 'реализации — ' + u!.real : '', u!.poa ? 'доверенности — ' + u!.poa : '', u!.rec ? 'поступления — ' + u!.rec : ''].filter(Boolean).join(', ') + '. В журнал они не попали — отметьте в 1С.' : '';
+        const sm = mdSummary(r.from, r.mode, r.items, r.unfilled);
         const { error } = await db.from('events').insert({
-          company_id: f.id, robot_id: robot.id, run_id: run.id,
-          title: n ? 'Нет оригиналов с ' + dmy(r.from) + ': ' + n + ' ' + docsWord(n) : 'Оригиналы с ' + dmy(r.from) + ': все на месте',
-          body: n ? [rs ? 'Реализации: ' + rs + (poa ? ' (из них без оригинала доверенности: ' + poa + ')' : '') : '', ps ? 'Поступления: ' + ps : '', bank.length ? 'Банки: ' + bank.length : ''].filter(Boolean).join('\n')
-            + '\nДокументы с ' + dmy(r.from) + ', ' + how + '.' + unf : (unf ? unf.trim() : null),
-          severity: n ? 'warning' : 'info', status: n ? 'new' : 'done', ...(n ? {} : { done_at: new Date().toISOString() }),
-          details: { kind: 'missing_docs', date: kzToday(), from: r.from, mode: r.mode, checked: r.checked, items: r.items, eavr: ea.length, unfilled: r.unfilled },
+          company_id: f.id, robot_id: robot.id, run_id: run.id, title: sm.title, body: sm.body,
+          severity: sm.severity, status: sm.status, ...(sm.status === 'done' ? { done_at: new Date().toISOString() } : {}),
+          details: { kind: 'missing_docs', date: kzToday(), from: r.from, mode: r.mode, checked: r.checked, items: r.items, eavr: sm.eavr, unfilled: r.unfilled },
         });
         if (error) throw new Error(error.message);
-        await db.from('robot_status').upsert({ company_id: f.id, robot_id: robot.id, key: 'missing_docs', label: n ? 'Оригиналы с ' + dmy(r.from) + ': нет у ' + n + ' ' + docsWord(n) : 'Оригиналы с ' + dmy(r.from) + ': все на месте', at: new Date().toISOString() }, { onConflict: 'company_id,robot_id,key' });
+        await db.from('robot_status').upsert({ company_id: f.id, robot_id: robot.id, key: 'missing_docs', label: sm.label, at: new Date().toISOString() }, { onConflict: 'company_id,robot_id,key' });
         done++;
       } catch (e) {
         errs.push(f.name + ': ' + (e as Error).message);
@@ -1239,6 +1258,11 @@ async function userOf(req: Request) {
   const { data: u } = await sbUser.auth.getUser();
   return u && u.user ? { sbUser, user: u.user } : null;
 }
+// кто записал — для отметки в отчёте: ФИО из профиля, без почты; нет ФИО — id пользователя
+async function whoOf(user: any) {
+  const { data: pr } = await db.from('profiles').select('full_name').eq('id', user.id).maybeSingle();
+  return String((pr && pr.full_name) || '').trim() || String(user.id);
+}
 async function eventFor(sbUser: any, id: string, kind: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Не указан отчёт');
   const { data: ev } = await db.from('events').select('id,company_id,robot_id,title,details,superseded_at').eq('id', id).maybeSingle();
@@ -1263,16 +1287,16 @@ async function origMarkAction(req: Request, p: any) {
   if (okKeys.size) {
     // отчёт перечитываем перед записью (рядом мог отметить кто-то ещё) и убираем записанные строки; счётчики в заголовке — заново
     const { data: e2 } = await db.from('events').select('details').eq('id', ctx.ev.id).maybeSingle();
-    const d = (e2 && e2.details) || d0, who = String((me.user.email || '')).split('@')[0];
+    const d = (e2 && e2.details) || d0, who = await whoOf(me.user);
     const gone = (d.items || []).filter((x: any) => okKeys.has(String(x.key)));
     const items = (d.items || []).filter((x: any) => !okKeys.has(String(x.key)));
     const at = new Date().toISOString();
     const log = [...(d.orig_set || []), ...gone.map((x: any) => ({ key: x.key, doc: x.doc, number: x.number, date: x.date, at, by: who }))].slice(-2000);
-    const n = items.filter((x: any) => x.blk !== 'eavr').length;
-    const title = n ? 'Нет оригиналов с ' + dmy(d.from) + ': ' + n + ' ' + docsWord(n) : 'Оригиналы с ' + dmy(d.from) + ': все на месте';
-    await db.from('events').update({ details: { ...d, items, orig_set: log, eavr: items.filter((x: any) => x.blk === 'eavr').length }, title }).eq('id', ctx.ev.id);
-    await db.from('robot_status').update({ label: n ? 'Оригиналы с ' + dmy(d.from) + ': нет у ' + n + ' ' + docsWord(n) : 'Оригиналы с ' + dmy(d.from) + ': все на месте' })
-      .eq('company_id', ctx.ev.company_id).eq('robot_id', ctx.ev.robot_id).eq('key', 'missing_docs');
+    // заголовок, текст, важность и статус — как при прогоне робота (стало «все на месте» — отчёт закрывается, как у робота)
+    const sm = mdSummary(d.from, String(d.mode || 'esep'), items, d.unfilled || null);
+    await db.from('events').update({ details: { ...d, items, orig_set: log, eavr: sm.eavr }, title: sm.title, body: sm.body, severity: sm.severity,
+      ...(sm.status === 'done' ? { status: 'done', done_at: at } : {}) }).eq('id', ctx.ev.id);
+    await db.from('robot_status').update({ label: sm.label }).eq('company_id', ctx.ev.company_id).eq('robot_id', ctx.ev.robot_id).eq('key', 'missing_docs');
   }
   return json({ ok: true, results: res });
 }
@@ -1290,7 +1314,8 @@ async function bindAction(req: Request, p: any) {
   let ctx; try { ctx = await eventFor(me.sbUser, id, kind); } catch (e) { return json({ ok: false, error: (e as Error).message }, 403); }
   const find = (d: any) => {
     if (kind === 'poa') { const x = (d.items || []).find((y: any) => String(y.key) === key); return x && x.hints && x.hints.basis ? { x, h: x.hints.basis } : null; }
-    for (const c of d.checks || []) { const x = (c.items || []).find((y: any) => String(y.key) === key && y.hint); if (x) return { x, h: x.hint }; }
+    // тот же документ может быть в нескольких проверках — берём строку, где у подсказки есть что привязать
+    for (const c of d.checks || []) { const x = (c.items || []).find((y: any) => String(y.key) === key && y.hint && y.hint.bind); if (x) return { x, h: x.hint }; }
     return null;
   };
   const f0 = find(ctx.ev.details || {});
@@ -1304,7 +1329,7 @@ async function bindAction(req: Request, p: any) {
   // отметка «привязано» в отчёте (перечитываем отчёт перед записью); при следующей проверке строка уйдёт сама
   const { data: e2 } = await db.from('events').select('details').eq('id', ctx.ev.id).maybeSingle();
   const d = (e2 && e2.details) || ctx.ev.details, f = find(d);
-  const bound = { at: new Date().toISOString(), by: String(me.user.email || '').split('@')[0] };
+  const bound = { at: new Date().toISOString(), by: await whoOf(me.user) };
   if (f) { f.h.bound = bound; await db.from('events').update({ details: d }).eq('id', ctx.ev.id); }
   return json({ ok: true, bound });
 }

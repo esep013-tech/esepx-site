@@ -143,10 +143,10 @@ Deno.serve(async (req) => {
     const url = Deno.env.get('SUPABASE_URL')!, sbSrv = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
     const sbUser = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
     const p = await req.json().catch(() => ({} as any)), act = String(p.action || '');
-    if (await featureOff(sbSrv, 'inv_upload', req)) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });   // «Управление → Роботы и функции»
     // служебный ключ сервера — только для проверки подбора (match, только чтение); всё остальное — от вошедшего администратора
     const skey = req.headers.get('x-server-key') || ''; let srv = false;
     if (skey && (act === 'match' || act === 'meta')) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); srv = true; }
+    if (!srv && await featureOff(sbSrv, 'inv_upload')) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });   // srv — только после проверки ключа; «Управление → Роботы и функции»
     const { data: u } = srv ? { data: { user: { email: 'сервер' } } } as any : await sbUser.auth.getUser(); if (!u || !u.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
     // доступ: администратор ESEP или роль хотя бы в одной фирме, которой положены «Счета от поставщиков»; по фирме — ниже
     if (!srv) { const { data: ok } = await sbUser.rpc('my_can_any', { p_action: 'inv_view' }); if (!ok) return j({ ok: false, error: 'У вашей роли нет доступа к «Счетам от поставщиков»' }, 403); }

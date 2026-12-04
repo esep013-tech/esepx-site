@@ -1232,8 +1232,10 @@ async function handleRun(runId: string, key = '', resume = false, tok = '') {
   const { data: run } = await db.from('robot_runs').select('*').eq('id', runId).maybeSingle();
   if (resume) {   // продолжение запуска Дт/Кт по частям
     if (!run || run.status !== 'running') return;
-    const { data: robot } = await db.from('robots').select('id,code,name,executor').eq('id', run.robot_id).maybeSingle();
+    const { data: robot } = await db.from('robots').select('id,code,name,executor,paused_at').eq('id', run.robot_id).maybeSingle();
     if (!robot || robot.code !== 'counterparty_debts') return;
+    // пауза администратора ESEP пришла посреди запуска — следующую часть не делаем
+    if (robot.paused_at) { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), now_firms: null, note: 'Робот временно недоступен (пауза администратора ESEP)' }).eq('id', run.id).eq('status', 'running'); return; }
     try { await runDebts(robot, run, { key, t0, tok: tok || undefined }); }
     catch (e) { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), now_firms: null, note: String((e as Error).message).slice(0, 2000) }).eq('id', run.id); }
     return;
@@ -1272,6 +1274,8 @@ async function eventFor(sbUser: any, id: string, kind: string) {
   const { data: ev } = await db.from('events').select('id,company_id,robot_id,title,details,superseded_at').eq('id', id).maybeSingle();
   if (!ev || (ev.details || {}).kind !== kind) throw new Error('Отчёт не найден');
   if (ev.superseded_at) throw new Error('Это прошлая проверка — откройте свежий отчёт');
+  // пауза администратора ESEP («Управление → Роботы и функции»): из отчёта робота на паузе в 1С не пишем
+  if (ev.robot_id) { const { data: rb } = await db.from('robots').select('paused_at').eq('id', ev.robot_id).maybeSingle(); if (rb && rb.paused_at) throw new Error('Робот временно недоступен'); }
   const { data: can } = await sbUser.rpc('firm_can', { p_company: ev.company_id, p_action: 'mark' });
   if (!can) throw new Error('Записывать в 1С из отчёта могут владелец, главный бухгалтер, оператор 1С и сопровождение');
   const { data: f } = await db.from('companies').select('id,onec_url').eq('id', ev.company_id).maybeSingle();

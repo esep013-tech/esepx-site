@@ -1840,7 +1840,18 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   // выключатели администратора ESEP («Управление → Роботы и функции»): выключенные функции кабинета (public.app_features)
   let featOff = new Set();
   const FEAT_OFF_TXT = 'Функция временно недоступна.';
-  async function featLoad() { const { data, error } = await sb.from('app_features').select('code,off'); if (!error) featOff = new Set((data || []).filter((x) => x.off).map((x) => x.code)); }
+  let featAt = 0;
+  // вернёт true, если набор выключенных функций изменился
+  async function featLoad() { const { data, error } = await sb.from('app_features').select('code,off'); featAt = Date.now(); if (error) return false;
+    const nx = new Set((data || []).filter((x) => x.off).map((x) => x.code)), was = [...featOff].sort().join(), now = [...nx].sort().join(); featOff = nx; return was !== now; }
+  // перечитать выключатели при переходах (не чаще раза в минуту) и раз в 5 минут: изменилось — кнопки пропадают или появляются без перезагрузки
+  function featRefresh() {
+    if (!user || !profile || Date.now() - featAt < 60000) return;
+    featLoad().then((ch) => { if (!ch) return;
+      if (typeof fgFirms !== 'undefined' && fgFirms) { $('bkh-card').hidden = !bankOn() || !fgFirms.length; $('ivh-card').hidden = !invOn() || !fgFirms.length; $('akh-card').hidden = !aktOn() || !fgFirms.length; }
+      $('ai-clip').hidden = !aiFileOn(); route(); }).catch(() => null);
+  }
+  setInterval(() => { if (document.visibilityState === 'visible') featRefresh(); }, 300000);
   let user = null, profile = null, robotsCatalog = null, feedFilter = 'new', currentFirm = null, focusEvent = null;
   // ---------- личные настройки экрана: любой отбор запоминается для пользователя (в профиле — на всех устройствах) ----------
   let PREFS = {}, prefT = null;
@@ -8720,7 +8731,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-04.13';
+  const APP_VER = '2026-12-04.14';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -10430,7 +10441,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const { data: adm } = await sb.rpc('am_i_admin'); isAdmin = !!adm; await Promise.all([loadRights(), featLoad()]); { const { data: cu } = await sb.rpc('can_run_uipath'); canUipath = !!cu; } aiInit(); $('nav-admin').hidden = !isAdmin; $('nav-bill').hidden = !isAdmin; $('nav-calc').hidden = !isAdmin;
       if (IS_TEST) testRoleBar();
       updateBadges();
-    }
+    } else featRefresh();
     if ((!profile || !profile.full_name) && !(user.invited_at && !(user.user_metadata && user.user_metadata.has_password))) { show('name'); return; }
     if (/[?&]newpass=1/.test(location.search) && !newpassDone) { $('sp-title').textContent = 'Задайте новый пароль'; $('sp-user').value = user.email || ''; show('setpass'); $('sp1').focus(); return; }
     $('sp-title').textContent = 'Придумайте пароль';

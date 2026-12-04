@@ -5,6 +5,8 @@
 //   read  { text }  — разбор текста счёта ИИ. Текст приходит из браузера уже без реквизитов: БИН, ИИК, БИК, телефоны и почта заменены
 //                     метками [БИН1], [ИИК1]… (правило: номера счетов, телефоны и почту в ИИ не передавать). Здесь — вторая проверка.
 //                     Сканы и фото кабинет не принимает (ИИ увидел бы реквизиты).
+//                     Выключатель private.settings ai_inv_read (по умолчанию 'false' — решение Жанны 04.12.2026, пока нет модели в РК): выключен — read отказывает (ai_off).
+//                     Вызов модели — _shared/llm.ts (журнал ai_log).
 //   match { company_id, bin, name, iik, contract_no, number, date, items:[{name, unit, service}] } — только GET: поставщик по БИН, договоры,
 //                     нет ли уже такого счёта, 5 ближайших позиций номенклатуры, заглушки «ТМЦ на сумму» и «Услуга на сумму», кому доверенность, счета фирмы.
 //   write { company_id, inv, bin, name, iik, bik, cp_key, contract_key, contract_no, contract_date, items:[{key|'stub'|'stub_s', name, unit, qty, price, sum, service}],
@@ -13,11 +15,11 @@
 //           Каждый POST один раз; не получилось — остановка с причиной и списком того, что уже создано. Документы не проводятся.
 // Ничего из счёта в базе кабинета не хранится — после работы кабинет очищает экран.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { llmChat, serverSetting } from '../_shared/llm.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-const USER = Deno.env.get('ONEC_USER') || '', PASS = Deno.env.get('ONEC_PASSWORD') || '', KEY = Deno.env.get('OPENAI_API_KEY') || '';
-const MODELS = [...new Set([Deno.env.get('OPENAI_MODEL') || '', 'gpt-4.1', 'gpt-4o', 'gpt-4o-mini'].filter(Boolean))];
+const USER = Deno.env.get('ONEC_USER') || '', PASS = Deno.env.get('ONEC_PASSWORD') || '';
 const MADE = 'Создано роботом ESEP из счёта поставщика';
 // заглушки (решение Жанны 21.11.2026): товары — «ТМЦ на сумму», работы и услуги — «Услуга на сумму»
 const STUB = 'ТМЦ на сумму', STUB_S = 'Услуга на сумму';
@@ -127,16 +129,11 @@ const PROMPT = `Ты читаешь текст счёта на оплату от
 {"number":"номер счёта","date":"ГГГГ-ММ-ДД","supplier":"название поставщика как в счёте","supplier_bin":"метка БИН поставщика, например [БИН1], или пусто","supplier_iik":"метка ИИК поставщика (бенефициара) или пусто","supplier_bik":"метка БИК банка поставщика или пусто","buyer_bin":"метка БИН покупателя или пусто","contract_no":"номер договора, если указан, иначе пусто","contract_date":"ГГГГ-ММ-ДД или пусто","knp":"КНП, если указан, иначе пусто","vat_rate":число (16, 12, 0) или null если без НДС,"vat_included":true/false,"vat_sum":число или null,"total":число — итог к оплате,"items":[{"name":"наименование как в счёте","unit":"ед. изм. как в счёте","qty":число,"price":число,"sum":число,"service":true если это работа или услуга}]}
 Числа — без пробелов, точка как разделитель. Ничего не выдумывай: чего нет в тексте — пусто или null. Позиции — все строки таблицы товаров, без строк «Итого», «НДС», «Всего».`;
 
-async function ai(text: string) {
-  const messages = [{ role: 'system', content: PROMPT }, { role: 'user', content: text.slice(0, 30000) }];
-  let last = '';
-  for (const model of MODELS) {
-    const r = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + KEY }, body: JSON.stringify({ model, messages, temperature: 0, response_format: { type: 'json_object' } }) });
-    const js = await r.json().catch(() => ({}));
-    if (r.ok && js.choices?.[0]?.message?.content) { try { return JSON.parse(js.choices[0].message.content); } catch { last = 'ИИ вернул не JSON'; continue; } }
-    last = js.error?.message || 'ошибка ' + r.status; if (r.status !== 404 && !/model/i.test(last)) break;
-  }
-  throw new Error('ИИ не прочитал счёт: ' + last);
+// вызов ИИ — через общую точку _shared/llm.ts (журнал «Журнал ИИ», выбор модели)
+async function ai(adm: any, uid: string | null, text: string) {
+  const r = await llmChat({ adm, fn: 'inv-1c', user_id: uid, system: PROMPT, messages: [{ role: 'user', content: text.slice(0, 30000) }], json: true, temperature: 0 });
+  if (!r.ok) throw new Error('ИИ не прочитал счёт: ' + (r.error || 'нет ответа'));
+  try { return JSON.parse(r.text || '{}'); } catch { throw new Error('ИИ не прочитал счёт: ИИ вернул не JSON'); }
 }
 
 Deno.serve(async (req) => {
@@ -153,9 +150,10 @@ Deno.serve(async (req) => {
     if (!srv) { const { data: ok } = await sbUser.rpc('my_can_any', { p_action: 'inv_view' }); if (!ok) return j({ ok: false, error: 'У вашей роли нет доступа к «Счетам от поставщиков»' }, 403); }
 
     if (act === 'read') {
-      if (!KEY) return j({ ok: false, error: 'ИИ не подключён: в секретах сервера нет ключа OPENAI_API_KEY' });
+      // решение Жанны 04.12.2026: пока нет модели в РК, нестандартные счета ИИ не читает (private.settings ai_inv_read, по умолчанию 'false')
+      if ((await serverSetting(sbSrv, 'ai_inv_read', 'false')) !== 'true') return j({ ok: false, ai_off: true, error: 'Нестандартные счета пока не читаются автоматически: загрузите счёт PDF из 1С или другой учётной программы либо внесите счёт в 1С вручную.' });
       const t = mask(String(p.text || '')); if (t.replace(/\s/g, '').length < 40) return j({ ok: false, error: 'В файле почти нет текста — похоже на скан. Пришлите счёт PDF из программы, Excel или Word.' });
-      const x = await ai(t);
+      const x = await ai(sbSrv, srv ? null : (u.user.id || null), t);
       const items = (Array.isArray(x.items) ? x.items : []).map((i: any) => ({ name: String(i.name || '').trim().slice(0, 300), unit: String(i.unit || '').trim().slice(0, 20), qty: Number(i.qty) || 0, price: r2(i.price), sum: r2(i.sum), service: !!i.service })).filter((i: any) => i.name);
       return j({ ok: true, inv: { number: String(x.number || '').trim().slice(0, 30), date: /^\d{4}-\d{2}-\d{2}$/.test(String(x.date)) ? x.date : '', supplier: String(x.supplier || '').trim().slice(0, 200), supplier_bin: String(x.supplier_bin || ''), supplier_iik: String(x.supplier_iik || ''), supplier_bik: String(x.supplier_bik || ''), buyer_bin: String(x.buyer_bin || ''), contract_no: String(x.contract_no || '').trim().slice(0, 50), contract_date: /^\d{4}-\d{2}-\d{2}$/.test(String(x.contract_date)) ? x.contract_date : '', knp: String(x.knp || '').replace(/\D/g, '').slice(0, 3), vat_rate: x.vat_rate == null ? null : Number(x.vat_rate), vat_included: x.vat_included !== false, vat_sum: x.vat_sum == null ? null : r2(x.vat_sum), total: r2(x.total), items } });
     }

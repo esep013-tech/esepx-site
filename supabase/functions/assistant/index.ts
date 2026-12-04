@@ -1,9 +1,11 @@
-// ИИ-помощник кабинета ESEP. Отвечает на вопросы о работе с кабинетом и по данным, которые видит сам пользователь (RLS).
+// ИИ-помощник кабинета ESEP. Данные фирм в модель НЕ передаются (карточка 2026-12-04-pomoshnik-bez-dannyh): модель получает только вопрос (фирмы и люди — метками «Фирма N», «Человек N»;
 // Модель — через _shared/llm.ts (LLM_PROVIDER openai|local|stub, OPENAI_API_KEY, LLM_MODEL/OPENAI_MODEL); каждый вызов — в журнал ai_log.
 // Доступ и дневной лимит — ai_take: всем участникам фирм общий лимит (private.settings ai_daily_limit), исключения — ai_access (null — без лимита, 0 — выключен); ai_take занимает одно обращение. Вызов: { messages: [{role:'user'|'assistant', content}] }.
-// В модель НЕ передаются: логины порталов, телефоны и e-mail, номера счетов (ИИК), адрес 1С, Chat ID. Паролей в кабинете нет вообще.
+//   реквизиты, контрагенты и суммы — масками, _shared/ai_privacy.ts), справку GUIDE и каталог TOOLS, и возвращает план JSON {text, calls}. Инструменты выполняет этот сервер
+//   правами пользователя (RLS), ответ с данными собирает по шаблонам; в модель результат не возвращается. Кабинету — answer (показать) и model_text (в историю).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { llmChat, llmProvider } from '../_shared/llm.ts';
+import { llmChat, llmLogUpdate, llmProvider, serverSetting, type LlmMsg } from '../_shared/llm.ts';
+import { buildDict, firmByLabel, guardFor, maskText, newMaskState, pseudoMap, unmaskText, type Dict, type Person } from '../_shared/ai_privacy.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -40,98 +42,221 @@ const GUIDE = `Кабинет ESEP (esepx.kz/cabinet) — кабинет бух�
 Роботы: «Счета на оплату», «Доверенности», «Расчёты с контрагентами (Дт/Кт)» (сроки долга от «1–3 года» к «до месяца», последняя колонка «Больше 3 лет — к списанию»; столбец «Анализ» — какие документы не закрыты после сверки сумм, что по счёту на оплату не реализовано или переплачено, какие позиции разошлись; галочка «Печать, PDF и Excel — с анализом»), «Диагностика поступлений и реализаций» (сначала синхронизация 1С с ИС ЭСФ роботом — по рабочим дням или по «↻ Синхронизировать с ИС ЭСФ», потом отчёт; проверка «ЭАВР выданные без реализации» — электронный АВР выдан на портале, а в 1С не прикреплён к реализации (документ-основание пустой, отозванные, аннулированные и расторгнутые не считаются): номер, дата, контрагент, сумма и подсказка — реализация того же контрагента рядом по дате и сумме, часто «в бумажном виде»: прикрепить ЭАВР к ней и сменить способ выписки; кнопка «Привязать» у подсказок роботов: только у подсказки с полным совпадением (85 % и выше) — в «Доверенностях под контролем» (поставщик, сумма и все товары совпали — доверенность записывается документом-основанием поступления ТМЗ) и в «Диагностике поступлений и реализаций» у «ЭАВР выданные без реализации» — только если у контрагента ровно одна свободная реализация на ту же сумму (±1 ₸) не дальше 7 дней от даты ЭАВР, иначе подсказка без кнопки (реализация записывается документом-основанием ЭАВР; способ выписки реализации меняют в 1С сами); перед записью кабинет заново сверяет эти условия с 1С и, если что-то не сходится, не пишет; перед записью кабинет спрашивает «Привязать … к …?», после — «✓ привязано», при следующей проверке строка уходит; уже указанное другое основание не затирается — тогда понятная ошибка; могут владелец, главный бухгалтер, оператор 1С и сопровождение; у подсказок про оплату и отгрузку счетов на оплату и про ЭСФ кнопки нет — привязывают в 1С), «Мониторинг кабинета налогоплательщика» (лицевые счета, уведомления, сдача отчётности), «Статистика», «Контроль порога НДС» (фирмы на ОУР без НДС: каждое утро оборот с 1 января по счёту 6010 за вычетом возвратов 6020 к порогу 10 000 МРП; в норме / близко к порогу от 80 % / превышен), «Контроль порога СНР» (фирмы на СНР на основе упрощённой декларации: каждое утро доход с 1 января по всем доходам 6000-х счетов, возвраты и скидки 6020, 6030 — минус, к порогу 600 000 МРП; отдельным пунктом — ОКЭД из «Реквизитов» по перечню запрещённых видов деятельности ПП РК № 970: любой код фирмы в перечне, основной или дополнительный, — «запрещённый вид деятельности»: «ОКЭД XXXXX (вид деятельности № N перечня, ПП РК № 970) — СНР на основе упрощённой декларации применять нельзя», «Если код не используется — исключите его из регистрационных данных»; ОКЭД не заполнены — «заполните ОКЭД в Реквизитах»; проверка ОКЭД идёт без 1С при каждом открытии). Оба контролёра можно подключить как любого робота, а к фирме с любым роботом, работающим с 1С, подходящий по режиму контролёр подключается сам, бесплатно — метка «в подарок к роботам 1С»; отключили все роботы 1С — подарочный контролёр отключается), «Журнал отсутствующих оригиналов» (реализации — накладная и доверенность, поступления — оригинал входящего документа; у робота в фирме выбирают «Документы с» (по умолчанию 01.01.2023) и принцип: «разработка ЕСЕП» — доп. сведения «Оригинал…» в документах 1С, следит и за доверенностями, или «учёт оригиналов 1С» — оригинал есть, только если у документа состояние «Оригинал получен», остальные состояния и пустое — оригинала нет; отчёт блоками «Реализации», «Поступления», «Банки», «Документы с ЭАВР» — у каждого свой цвет, иконка и число документов (так же в печати, PDF и Excel), блок ЭАВР руководителю не показывается; «Отметить наличие оригинала» — оригинал на руках: в столбце 📄 «Оригинал есть» отметить строки (галочка в заголовке — все видимые строки блока) и нажать кнопку «Отметить наличие оригинала» над таблицей — кабинет сам запишет в 1С (принцип ЕСЕП — доп. сведение «Оригинал…» = Да, для доверенности — сведение про доверенность; принцип 1С — состояние «Оригинал получен»), записанная строка уходит из журнала; если 1С не дала записать — причина красным под номером документа, остальные строки записываются; могут владелец, главный бухгалтер, оператор 1С и сопровождение, руководитель — нет; отбор по документу и что отсутствует, печать, PDF, Excel, галочки «отработано», комментарии — прошлый и новый, как в других отчётах; «отметить все» — в каждом блоке отдельно; отмечено «Да» / «Оригинал получен» — оригинал есть, иначе нет; доверенность проверяется, только если в реализации есть её номер или дата; настройку 1С под выбранный принцип делает администратор ESEP — как она устроена, пользователям не рассказывать). Кнопка «Открыть отчёт в роботе →» в сообщении открывает сразу страницу робота. Профиль → «Звук новых сообщений» (по умолчанию включён у всех, можно выключить): сигнал, когда приходит новое сообщение, пока кабинет открыт во вкладке (браузер разрешает звук после первого нажатия на странице). Отметки «отработано» сбрасываются при каждой новой проверке. «Отметить все»: в отчётах «Журнал отсутствующих оригиналов» (в каждом блоке), «Контроль выданных счетов на оплату» и «Доверенности под контролем» в заголовке столбца галочек «отработано» есть галочка — она отмечает или снимает сразу все строки, которые сейчас видны на экране: по отбору (контрагент, даты, статус) и без скрытых кнопкой «Скрыть отмеченные» (скрытые не трогаются); больше 20 строк — кабинет переспросит; отмечена часть — в галочке «минус». Видят её те, кто может отмечать строки (владелец, главный бухгалтер, оператор 1С, сопровождение); в прошлой проверке её нет. У строк этих отчётов есть столбец «Комментарий»: пишется прямо в строке и сохраняется сам, писать может любой, кто видит отчёт; в следующей проверке он становится «прошлым» (серым, с датой) у той же строки, пока не напишут новый; печать, PDF и Excel — с комментариями или без (галочка над таблицей).
 Оформление: кнопка в шапке рядом с логотипом (солнце или луна) — «Как на устройстве», «Светлая», «Тёмная». К праздникам там же появляется блок «Праздничное оформление»: сейчас «Новогоднее» (с 03.12 по 10.01, включено у всех) — «Мягкая зима»: зимнее сияние со звёздочками в шапке, сугробы и ёлочки под шапкой, стеклянные шары на нитях справа в шапке, ёлочка у заголовка «Главная», помощник в новогодней шапке и шарфе, снег идёт только на главной, иконка вкладки браузера — в новогодней шапочке. Убрать украшения — «Оформление» → «Стандартный вид», вернуть — «Новогоднее»; выбор запоминается в профиле и действует на всех устройствах пользователя, у каждого свой. Печать, PDF и Excel всегда без украшений.
 Пароли в кабинете не хранятся — только логины; для паролей есть шаблон Excel, который хранится на компьютере пользователя.
+Помощник (робот-помощник справа внизу): отвечает, как что сделать в кабинете, и показывает данные по фирмам пользователя — сроки ЭЦП, фирмы по признаку (плательщики НДС, режим, работники), сведения из «Реквизитов», отчётность к сдаче и просроченную, мои задачи, неотработанное и новые отчёты роботов, налоговую задолженность по лицевым счетам, «Расчёты с контрагентами» (нам должны / мы должны), порог НДС и СНР, запрещённые для СНР ОКЭД, пробный период, акции. Данные фирм в ИИ не передаются: модель видит только вопрос, где названия фирм и имена заменены метками («Фирма 1»), а БИН/ИИН, телефоны, почта, счета, контрагенты и суммы — убраны; ответ с данными собирает сервер кабинета правами пользователя. В вопросе можно писать название фирмы как обычно — до ИИ оно не дойдёт.
 Права: менять профиль фирмы может владелец; отметку «Плательщик НДС» и дату постановки на учёт — владелец и главный бухгалтер; реквизиты — владелец, главный бухгалтер, сопровождение; оператор 1С и руководитель смотрят. Всё по ролям фирмы, не по людям: выписки, счета и акты сверки — сверять владелец, главный бухгалтер, оператор 1С, сопровождение; записывать в 1С — владелец, главный бухгалтер, оператор 1С; запуск роботов и галочки «отработано» — владелец, главный бухгалтер, оператор 1С, сопровождение; выбор роботов фирмы — владелец, главный бухгалтер, сопровождение; комментарии к строкам отчётов — все роли; руководитель смотрит отчёты, печатает и пишет комментарии.`;
 
-const SYSTEM = (today: string) => `Ты — помощник в кабинете ESEP для бухгалтера. Сегодня ${today} (Казахстан). Отвечай по-русски, коротко и по делу, без вступлений.
-Правила:
-1. Отвечай только по справке о кабинете и по данным пользователя ниже. Если нужных данных нет — так и скажи и подскажи, где их посмотреть или заполнить. Ничего не выдумывай: ни цифр, ни дат, ни названий.
-1а. На вопросы «сколько», «у каких фирм», «кто» сначала смотри раздел СВОДКА: там готовые числа и полные списки — приводи их целиком и не пересчитывай сам. Если данные есть только по части фирм, скажи и то, что известно, и по скольким фирмам данных нет.
-1б. Слова пользователя: «сдать отчёт», «отчётность» — это налоговые формы (ФНО) и статистика из раздела «Отчётность к сдаче»; «отчёты роботов», «не отработано» — результаты проверок роботов. Не путай их; если непонятно, что имеется в виду, ответь коротко по обоим.
-2. Когда советуешь что-то сделать или посмотреть, давай ссылку на нужную страницу в виде [название](#ссылка), например [Реквизиты](#req) или [ИП Пример — сообщения](#f-<id>/feed). Используй только ссылки из справки; id фирмы бери из данных.
-3. Перечисления — списком, по одной фирме в строке. Даты — в виде ДД.ММ.ГГГГ.
-4. По налогам и законам давай только то, что следует из данных кабинета; на общие вопросы о законодательстве отвечай осторожно и советуй проверить по первоисточнику.
-5. Паролей, логинов, телефонов и номеров счетов у тебя нет — если спрашивают, скажи, что они смотрятся в карточке реквизитов или в личном шаблоне.
-6. Не называй программы и сервисы, на которых работают роботы и кабинет (UiPath, Orchestrator, Supabase, OData и т. п.): говори «робот», «робот на компьютере ESEP», «сервер кабинета».`;
+// ---------- Каталог инструментов: модель выбирает, сервер выполняет правами пользователя (RLS). Данные в модель не возвращаются. ----------
+// Новый инструмент = функция в RUN + строка в TOOLS + строка в таблице карточки 2026-12-04-pomoshnik-bez-dannyh.md.
+const FIRM_FIELDS: Record<string, string> = { bin: 'БИН/ИИН', full_name: 'полное наименование', regime: 'налоговый режим', vat: 'НДС', employees: 'работники', eds: 'срок ЭЦП', forms: 'налоговые формы', robots: 'роботы', kgd: 'УГД', kgd2: 'УГД по месту жительства', reg_date: 'дата регистрации', kbe: 'КБе', vat_date: 'на учёте по НДС с', oked: 'ОКЭД', banks: 'банки', trial: 'пробный период' };
+const FILTERS: Record<string, string> = { all: 'все фирмы', vat_payer: 'плательщики НДС', not_vat_payer: 'не плательщики НДС', vat_unknown: 'НДС не указан', general: 'общеустановленный режим', simplified: 'упрощённая декларация', retail: 'розничный налог', employees: 'есть работники', no_employees: 'без работников', suspended: 'отчётность приостановлена', no_1c: 'адрес 1С не указан' };
+const TOOLS = `Инструменты (имя — что делает — параметры). firm — метка «Фирма N» из списка фирм; не указана — по всем фирмам.
+- firms_by — сколько и какие фирмы по признаку — {"filter": один из ${Object.keys(FILTERS).join(', ')}}
+- eds — сроки ЭЦП: у кого кончается или истекла — {"days": число дней вперёд, по умолчанию 30}
+- firm_card — сведения о фирме из карточки и «Реквизитов» — {"firm": "Фирма N", "fields": [из: ${Object.keys(FIRM_FIELDS).join(', ')}]}
+- tax_due — налоговая отчётность и статистика к сдаче — {"firm"?, "overdue"?: true — только просроченные}
+- my_tasks — мои задачи — {"firm"?, "overdue"?: true}
+- robot_todo — неотработанное в отчётах роботов (счета на оплату, расчёты с контрагентами, доверенности, диагностика…) — {"firm"?, "robot"?: название робота как в кабинете}
+- reports — новые (неотработанные) отчёты роботов списком — {"firm"?, "robot"?}
+- ls_debts — налоговая задолженность по лицевым счетам — {"firm"?}
+- dtkt — «Расчёты с контрагентами»: нам должны / мы должны — {"firm"?}
+- vat_threshold — порог НДС: оборот и сколько осталось — {"firm"?}
+- snr_threshold — порог СНР: доход и сколько осталось — {"firm"?}
+- snr_oked — запрещённые для СНР ОКЭД (ПП РК № 970) — {}
+- trial — пробный период — {"firm"?}
+- promo — действующие акции и скидки — {}
+«Долги» без уточнения — вызывай и ls_debts, и dtkt.`;
 
-// что видит пользователь (его правами) — текстом, без логинов, контактов и номеров счетов.
-// Сначала СВОДКА: списки и числа посчитаны здесь, а не моделью — чтобы ответы «сколько» и «у каких фирм» были точными.
+const SYSTEM = (today: string, firms: string) => `Ты — помощник в кабинете ESEP для бухгалтера. Сегодня ${today} (Казахстан). Отвечай по-русски, коротко и по делу, без вступлений.
+Данных фирм у тебя НЕТ и не будет: названия фирм и людей заменены метками («Фирма 1», «Человек 2», «Я»), реквизиты, контрагенты и суммы — метками в скобках ([БИН], [Контрагент 1], [СУММА]). Данные по фирмам показывает сервер кабинета сам — по инструментам, которые ты выберешь.
+Фирмы пользователя: ${firms || 'нет'}.
+Отвечай ТОЛЬКО JSON: {"text": "…", "calls": [{"tool": "…", "args": {…}}]} — не больше 3 вызовов.
+Правила:
+1. Вопрос по данным («сколько», «у каких фирм», «что просрочено», «долги», «отчёт робота») — выбери инструменты из каталога, а в "text" — одна короткая строка (например «Вот что по Фирма 1:») или пусто. Никаких цифр, дат, названий и выводов о данных сам не пиши — их покажет сервер.
+1а. Вопрос «как сделать», «где найти» — "calls": [], ответ в "text" по справке о кабинете.
+1б. Слова пользователя: «сдать отчёт», «отчётность» — это налоговые формы (ФНО) и статистика (tax_due); «отчёты роботов», «не отработано» — результаты проверок роботов (robot_todo, reports). Не путай их; если непонятно, что имеется в виду, вызови оба.
+1в. Подходящего инструмента нет и справка не помогает — так и скажи и подскажи раздел кабинета, где это посмотреть.
+2. Когда советуешь что-то сделать или посмотреть, давай ссылку на нужную страницу в виде [название](#ссылка), например [Реквизиты](#req). Используй только ссылки из справки; ссылки на конкретную фирму ставит сервер, ты фирмы называй метками.
+3. Перечисления — списком, по одному пункту в строке.
+4. По налогам и законам давай только то, что следует из справки; на общие вопросы о законодательстве отвечай осторожно и советуй проверить по первоисточнику.
+5. Паролей, логинов, телефонов и номеров счетов у тебя нет — если спрашивают, скажи, что они смотрятся в карточке реквизитов или в личном шаблоне.
+6. Не называй программы и сервисы, на которых работают роботы и кабинет (UiPath, Orchestrator, Supabase, OData и т. п.): говори «робот», «робот на компьютере ESEP», «сервер кабинета».
+7. На вопрос «передаёте ли вы мои данные в ИИ» отвечай: данные фирм в ИИ не передаются — модель видит только вопрос, где названия, реквизиты и суммы заменены метками; ответ с данными собирает сервер кабинета.`;
+
 const dmy = (v: any) => /^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(8, 10) + '.' + String(v).slice(5, 7) + '.' + String(v).slice(0, 4) : String(v || '');
-async function context(sb: any) {
-  const [{ data: firms }, { data: tasks }, { data: auto }, { data: todo }, { data: evs }, { data: trials }, { data: snrOk }, { data: promo }] = await Promise.all([
-    sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,reports_suspended,reports_suspended_until,onec_url,requisites,company_tax_forms(form_code,off),company_robots(status,enabled,robots(name))').is('archived_at', null).order('name'),
-    sb.rpc('my_tasks'), sb.rpc('my_auto_tasks'), sb.rpc('my_todo'),
-    sb.from('events').select('company_id,title,body,severity,created_at').eq('status', 'new').is('superseded_at', null).order('created_at', { ascending: false }).limit(60),
-    sb.from('robot_trials').select('company_id,started_at,ends_at,ended_at,paid_at').not('company_id', 'is', null),   // пробный период по фирмам пользователя (его правами)
-    sb.rpc('snr_oked_mine'),
-    sb.rpc('promo_active'),   // действующие акции и скидки, записанные фирмам пользователя (владелец, главный бухгалтер, сопровождение)
-  ]);
-  const trialOf: Record<string, any> = {}; (trials || []).forEach((t: any) => { trialOf[t.company_id] = t; });
-  const grantOf: Record<string, any> = {}; ((promo && promo.grants) || []).forEach((g: any) => { if (!grantOf[g.company_id]) grantOf[g.company_id] = g; });
-  const F: any[] = firms || [], today = kzToday(), L: string[] = [], name: Record<string, string> = {};
-  F.forEach((f) => { name[f.id] = f.name; });
-  const list = (title: string, arr: any[], fmt = (f: any) => f.name) => L.push('- ' + title + ' (' + arr.length + ')' + (arr.length ? ': ' + arr.map(fmt).join('; ') : ''));
-  const days = (d: string) => Math.round((Date.parse(d) - Date.parse(today)) / 864e5);
-  L.push('СВОДКА (посчитано кабинетом — этим числам и спискам верь, сам не пересчитывай):', '- Фирм всего: ' + F.length);
-  if (promo && (promo.promos || []).length) L.push('- Действующие акции ESEP: ' + promo.promos.map((x: any) => '«' + x.text + '» (до ' + dmy(x.ends_on) + ')').join('; '));
-  list('Плательщики НДС', F.filter((f) => f.vat_payer === true));
-  list('Не плательщики НДС', F.filter((f) => f.vat_payer === false));
-  list('НДС в профиле не указан', F.filter((f) => f.vat_payer == null));
-  const regs = new Map<string, any[]>(); F.forEach((f) => { const k = f.tax_regime ? (REGIME[f.tax_regime] || f.tax_regime) : 'режим не указан'; if (!regs.has(k)) regs.set(k, []); regs.get(k)!.push(f); });
-  regs.forEach((arr, k) => list('Налоговый режим «' + k + '»', arr));
-  list('Есть работники', F.filter((f) => f.has_employees === true)); list('Без работников', F.filter((f) => f.has_employees === false));
-  const eds = F.filter((f) => f.eds_valid_until).sort((a, b) => String(a.eds_valid_until).localeCompare(String(b.eds_valid_until)));
-  list('Срок ЭЦП известен', eds, (f) => f.name + ' — до ' + dmy(f.eds_valid_until) + (days(f.eds_valid_until) < 0 ? ' (ИСТЁК ' + (-days(f.eds_valid_until)) + ' дн. назад)' : ' (осталось ' + days(f.eds_valid_until) + ' дн.)'));
-  L.push('- Срок ЭЦП НЕ заполнен: у ' + (F.length - eds.length) + ' фирм из ' + F.length + ' (срок записывает робот, когда входит в кабинет налогоплательщика этой фирмы; про эти фирмы сказать, когда кончается ЭЦП, нельзя)');
-  list('ЭЦП кончается в ближайшие 30 дней или уже истекла', eds.filter((f) => days(f.eds_valid_until) <= 30));
-  list('Сдача налоговой отчётности приостановлена', F.filter((f) => f.reports_suspended), (f) => f.name + (f.reports_suspended_until ? ' — до ' + dmy(f.reports_suspended_until) : ''));
-  list('Адрес облачной 1С не указан', F.filter((f) => !f.onec_url));
-  // СНР: ОКЭД по перечню запрещённых видов деятельности (ПП РК № 970) — посчитано кабинетом
-  { const S: any[] = Array.isArray(snrOk) ? snrOk : [], hit = (h: any) => 'ОКЭД ' + h.code + ' — вид ' + h.group_no + ' «' + h.group_name + '»' + (h.note ? ' (' + h.note + ')' : '');
-    list('СНР, фирмы с подключённым «Контролем порога СНР»: ОКЭД фирмы (основной или дополнительный) в перечне запрещённых ПП РК № 970 — СНР на основе упрощённой декларации применять нельзя; если код не используется — исключить его из регистрационных данных', S.filter((x) => x.state === 'banned'), (x) => x.name + ' — ' + (x.hits || []).map(hit).join('; '));
-    list('СНР, фирмы с подключённым «Контролем порога СНР»: ОКЭД не заполнены в «Реквизитах» — проверить вид деятельности нельзя', S.filter((x) => x.state === 'empty')); }
-  L.push('', 'ФИРМЫ (одна строка — одна фирма):');
-  F.forEach((f) => {
-    const q = f.requisites || {}, v = q.f || {}, p: string[] = [f.name, 'id ' + f.id];
-    if (f.full_name && f.full_name !== f.name) p.push('полное: ' + f.full_name);
-    if (f.bin) p.push('БИН/ИИН ' + f.bin);
-    p.push('режим: ' + (f.tax_regime ? (REGIME[f.tax_regime] || f.tax_regime) : 'не указан'), 'НДС: ' + (f.vat_payer == null ? 'не указано' : f.vat_payer ? 'плательщик' : 'нет'));
-    if (f.has_employees != null) p.push('работники: ' + (f.has_employees ? 'есть' : 'нет'));
-    p.push('ЭЦП до: ' + (f.eds_valid_until ? dmy(f.eds_valid_until) : 'не заполнено'));
-    const forms = (f.company_tax_forms || []).filter((x: any) => !x.off).map((x: any) => x.form_code); if (forms.length) p.push('налоговые формы: ' + forms.join(', '));
-    const rb = (f.company_robots || []).filter((x: any) => x.status === 'active' && x.enabled && x.robots).map((x: any) => x.robots.name); if (rb.length) p.push('роботы: ' + rb.join(', '));
-    { const t = trialOf[f.id]; if (t && !t.paid_at) p.push(!t.started_at ? 'пробный период: включён, роботы настраиваются (дни пробного начнутся с первого «Готов к работе»)'
-        : t.ended_at || Date.parse(t.ends_at) <= Date.now() ? 'пробный период: закончился ' + dmy(t.ends_at) + ' (роботы на паузе)'
-        : 'пробный период: до ' + dmy(t.ends_at) + ', осталось ' + Math.max(0, Math.ceil((Date.parse(t.ends_at) - Date.now()) / 864e5)) + ' дн.'); }
-    { const g = grantOf[f.id]; if (g) p.push('скидка по акции «' + g.title + '»: ' + g.pct + '% на первый оплаченный месяц роботов (' + g.robots + ')' + (g.use_until ? ', воспользоваться до ' + dmy(g.use_until) : '')); }
-    const RQ: [string, string][] = [['kgd', 'УГД'], ['kgd2', 'УГД по месту жительства'], ['reg_date', 'дата регистрации'], ['kbe', 'КБе'], ['addr_legal', 'юр. адрес'], ['addr_fact', 'факт. адрес'], ['vat_date', 'на учёте по НДС с'], ['dir_name', 'руководитель'], ['dir_pos', 'должность'], ['acc_name', 'контактное лицо'], ['notes', 'примечания']];
-    RQ.forEach(([k, t]) => { if (v[k]) p.push(t + ': ' + (/date/.test(k) ? dmy(v[k]) : v[k])); });
-    if ((q.oked || []).length) p.push('ОКЭД: ' + q.oked.map((x: any) => (x || []).filter(Boolean).join(' ')).join(', '));
-    if ((q.banks || []).length) p.push('банки: ' + q.banks.map((x: any) => [x[0], x[5], x[3] ? '(основной)' : ''].filter(Boolean).join(' ')).join(', '));
-    if ((q.kkm || []).length) p.push('ККМ: ' + q.kkm.map((x: any) => (x || []).filter(Boolean).join(' ')).join('; '));
-    const ports = [...Object.keys(q.portals || {}), ...(q.portals_x || []).map((x: any) => x[0])].filter(Boolean); if (ports.length) p.push('есть доступ к порталам: ' + ports.join(', '));
-    (q.extra || []).forEach((x: any) => { if (x[0]) p.push(x[0] + ': ' + (x[1] || '')); });
-    L.push('• ' + p.join(' | '));
-  });
-  L.push('', 'ОТЧЁТНОСТЬ К СДАЧЕ И ДРУГИЕ ЗАДАЧИ ОТ КАБИНЕТА (налоговые формы ФНО, статистика, продление ЭЦП). Вопросы «какие отчёты сдать», «что осталось сдать» — отвечай по этому разделу:');
-  const A: any[] = auto || [];
-  if (!A.length) L.push('(сейчас таких задач нет)');
-  A.forEach((a) => { const it = a.items || [], left = it.filter((i: any) => !i.done);
-    L.push('• ' + a.title + ' — не сделано ' + left.length + ' из ' + it.length + (left.length ? ': ' + left.map((i: any) => [i.name, i.label, i.due ? 'срок ' + dmy(i.due) + (i.due < today ? ' (ПРОСРОЧЕНО)' : '') : ''].filter(Boolean).join(', ')).join('; ') : '')); });
-  L.push('', 'МОИ ЗАДАЧИ (поставленные людьми):');
-  const T = (tasks || []).filter((t: any) => t.status !== 'done');
-  if (!T.length) L.push('(нет незавершённых)');
-  const ST: Record<string, string> = { new: 'новая', work: 'в работе', review: 'ждёт проверки' };
-  T.forEach((t: any) => L.push('• ' + t.title + ' | срок: ' + (t.due ? dmy(t.due) + (t.due_time ? ' ' + t.due_time : '') + (t.due < today ? ' (ПРОСРОЧЕНА)' : '') : 'без срока') + ' | ' + (ST[t.status] || t.status) + ' | исполнитель: ' + t.assignee + ' | поставил: ' + t.creator
-    + ((t.firms || []).length ? ' | фирмы: ' + t.firms.map((x: any) => x.name + (x.done ? ' ✓' : '')).join(', ') : '')));
-  L.push('', 'НЕОТРАБОТАННОЕ В ОТЧЁТАХ РОБОТОВ (это результаты проверок роботов: счета, доверенности, долги, диагностика — НЕ налоговая отчётность):');
-  const D: any[] = todo || [];
-  if (!D.length) L.push('(всё отработано)');
-  D.forEach((r) => L.push('• ' + r.robot + ' — не отработано ' + r.open + (r.amount ? ' на сумму ' + Math.round(r.amount).toLocaleString('ru-RU') + ' ₸' : '') + ((r.firms || []).length ? '; по фирмам: ' + r.firms.map((x: any) => x.name + ' (' + x.open + ')').join(', ') : '')));
-  L.push('', 'НОВЫЕ ОТЧЁТЫ РОБОТОВ (ещё не отработаны):');
-  const E: any[] = evs || [];
-  if (!E.length) L.push('(нет)');
-  E.forEach((e) => L.push('• ' + dmy(String(e.created_at).slice(0, 10)) + ' | ' + (name[e.company_id] || '') + ' (id ' + e.company_id + ') | ' + e.title + (e.body ? ' | ' + String(e.body).replace(/\s+/g, ' ').slice(0, 260) : '')));
-  return L.join('\n').slice(0, 70000);
+const tenge = (x: any) => Math.round(Number(x) || 0).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₸';
+const days = (d: string) => Math.round((Date.parse(String(d).slice(0, 10)) - Date.parse(kzToday())) / 864e5);
+const fl = (f: any) => '[' + String(f.name || '').replace(/[\[\]]/g, '') + '](#f-' + f.id + ')';   // ссылка на фирму
+const norm = (s: any) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"]/g, '').trim();
+const VAT_WARN = 0.8;
+
+type Ctx = { sb: any; firms: any[]; dict: Dict; byId: Record<string, any>; cache: Record<string, any> };
+const once = async (c: Ctx, k: string, f: () => Promise<any>) => (k in c.cache ? c.cache[k] : (c.cache[k] = await f()));
+// фирма из параметра: метка → фирма пользователя; нет такой — null (и шаблон «такой фирмы у вас нет»)
+function pickFirm(c: Ctx, a: any): { all: boolean; f: any | null } {
+  if (a == null || a.firm == null || String(a.firm).trim() === '') return { all: true, f: null };
+  const e = firmByLabel(c.dict, a.firm); return { all: false, f: e ? c.byId[e.id] || null : null };
+}
+const NO_FIRM = 'Такой фирмы среди ваших нет — проверьте название или откройте [«Фирмы»](#firms).';
+
+const RUN: Record<string, (c: Ctx, a: any) => Promise<string>> = {
+  async firms_by(c, a) {
+    const k = FILTERS[a?.filter] ? a.filter : 'all', F = c.firms;
+    const pick: Record<string, (f: any) => boolean> = { all: () => true, vat_payer: (f) => f.vat_payer === true, not_vat_payer: (f) => f.vat_payer === false, vat_unknown: (f) => f.vat_payer == null,
+      general: (f) => f.tax_regime === 'general', simplified: (f) => f.tax_regime === 'simplified', retail: (f) => f.tax_regime === 'retail', employees: (f) => f.has_employees === true, no_employees: (f) => f.has_employees === false,
+      suspended: (f) => !!f.reports_suspended, no_1c: (f) => !f.onec_url };
+    const L = F.filter(pick[k]);
+    return '**' + FILTERS[k][0].toUpperCase() + FILTERS[k].slice(1) + ': ' + L.length + ' из ' + F.length + '**' + (L.length ? '\n' + L.map((f) => '- ' + fl(f)).join('\n') : '');
+  },
+  async eds(c, a) {
+    const n = Math.max(0, Math.min(365, Number(a?.days) || 30)), F = c.firms, known = F.filter((f) => f.eds_valid_until);
+    const L = known.filter((f) => days(f.eds_valid_until) <= n).sort((x, y) => String(x.eds_valid_until).localeCompare(String(y.eds_valid_until)));
+    return '**ЭЦП: кончается в ближайшие ' + n + ' дн. или истекла — ' + L.length + '**' + (L.length ? '\n' + L.map((f) => { const d = days(f.eds_valid_until); return '- ' + fl(f) + ' — до ' + dmy(f.eds_valid_until) + (d < 0 ? ' (истекла ' + -d + ' дн. назад)' : ' (осталось ' + d + ' дн.)'); }).join('\n') : '')
+      + (known.length < F.length ? '\nСрок ЭЦП не заполнен у ' + (F.length - known.length) + ' из ' + F.length + ' фирм — его записывает робот, когда входит в кабинет налогоплательщика. Смотреть: [«Реквизиты»](#req).' : '');
+  },
+  async firm_card(c, a) {
+    const { all, f } = pickFirm(c, a); if (all) return 'Назовите фирму — и я покажу её сведения.'; if (!f) return NO_FIRM;
+    const ask = (Array.isArray(a?.fields) ? a.fields : []).filter((x: string) => FIRM_FIELDS[x]);
+    const flds = ask.length ? ask : ['regime', 'vat', 'eds', 'robots'];
+    const q = f.requisites || {}, v = q.f || {}, out: string[] = [];
+    const val: Record<string, () => string> = {
+      bin: () => f.bin || '', full_name: () => f.full_name || '', regime: () => f.tax_regime ? (REGIME[f.tax_regime] || f.tax_regime) : 'не указан',
+      vat: () => f.vat_payer == null ? 'не указано' : f.vat_payer ? 'плательщик' : 'не плательщик', employees: () => f.has_employees == null ? 'не указано' : f.has_employees ? 'есть' : 'нет',
+      eds: () => f.eds_valid_until ? 'до ' + dmy(f.eds_valid_until) : 'не заполнено',
+      forms: () => (f.company_tax_forms || []).filter((x: any) => !x.off).map((x: any) => x.form_code).join(', ') || 'нет',
+      robots: () => (f.company_robots || []).filter((x: any) => x.status === 'active' && x.enabled && x.robots).map((x: any) => x.robots.name).join(', ') || 'не подключены',
+      kgd: () => v.kgd || '', kgd2: () => v.kgd2 || '', reg_date: () => dmy(v.reg_date), kbe: () => v.kbe || '', vat_date: () => dmy(v.vat_date),
+      oked: () => (q.oked || []).map((x: any) => (x || []).filter(Boolean).join(' ')).join(', '),
+      banks: () => (q.banks || []).map((x: any) => [x[0], x[3] ? '(основной)' : ''].filter(Boolean).join(' ')).join(', '),
+      trial: () => { const t = c.cache.trials?.[f.id]; return !t || t.paid_at ? 'нет' : !t.started_at ? 'включён, роботы настраиваются' : t.ended_at || Date.parse(t.ends_at) <= Date.now() ? 'закончился ' + dmy(t.ends_at) : 'до ' + dmy(t.ends_at); },
+    };
+    if (flds.includes('trial')) await RUN.trial(c, {});
+    flds.forEach((k: string) => out.push('- ' + FIRM_FIELDS[k] + ': ' + (val[k]() || 'не заполнено')));
+    return '**' + fl(f) + '**\n' + out.join('\n') + '\nВсё по фирме: [«Реквизиты»](#req), [«Настройки фирмы»](#f-' + f.id + '/team).';
+  },
+  async tax_due(c, a) {
+    const { all, f } = pickFirm(c, a); if (!all && !f) return NO_FIRM;
+    const A: any[] = await once(c, 'auto', async () => (await c.sb.rpc('my_auto_tasks')).data || []), today = kzToday(), out: string[] = [];
+    A.forEach((t) => {
+      let it = (t.items || []).filter((i: any) => !i.done);
+      if (f) it = it.filter((i: any) => (i.company_id ? i.company_id === f.id : norm(i.name) === norm(f.name)));
+      if (a?.overdue) it = it.filter((i: any) => i.due && i.due < today);
+      if (it.length) out.push('**' + t.title + '** — не сделано ' + it.length + '\n' + it.map((i: any) => '- ' + [i.name, i.label, i.due ? 'срок ' + dmy(i.due) + (i.due < today ? ' (просрочено)' : '') : ''].filter(Boolean).join(', ')).join('\n'));
+    });
+    return out.length ? out.join('\n') + '\nПодробно: [«Налоговые отчёты к сдаче»](#home).' : (a?.overdue ? 'Просроченной отчётности нет.' : 'Отчётности к сдаче сейчас нет.');
+  },
+  async my_tasks(c, a) {
+    const { all, f } = pickFirm(c, a); if (!all && !f) return NO_FIRM;
+    const today = kzToday(), ST: Record<string, string> = { new: 'новая', work: 'в работе', review: 'ждёт проверки' };
+    let T: any[] = ((await c.sb.rpc('my_tasks')).data || []).filter((t: any) => t.status !== 'done');
+    if (f) T = T.filter((t: any) => (t.firms || []).some((x: any) => x.company_id === f.id || norm(x.name) === norm(f.name)));
+    if (a?.overdue) T = T.filter((t: any) => t.due && t.due < today);
+    if (!T.length) return a?.overdue ? 'Просроченных задач нет.' : 'Незавершённых задач нет.';
+    return '**Задачи: ' + T.length + '**\n' + T.slice(0, 40).map((t: any) => '- ' + t.title + ' — ' + (t.due ? 'срок ' + dmy(t.due) + (t.due < today ? ' (просрочена)' : '') : 'без срока') + ', ' + (ST[t.status] || t.status)).join('\n')
+      + (T.length > 40 ? '\n… и ещё ' + (T.length - 40) : '') + '\nВсе задачи — на панели задач справа.';
+  },
+  async robot_todo(c, a) {
+    const { all, f } = pickFirm(c, a); if (!all && !f) return NO_FIRM;
+    let D: any[] = await once(c, 'todo', async () => (await c.sb.rpc('my_todo')).data || []);
+    if (a?.robot) { const r = norm(a.robot); D = D.filter((t) => norm(t.robot).includes(r) || r.includes(norm(t.robot))); }
+    const out: string[] = [];
+    D.forEach((t) => {
+      const fs = (t.firms || []).filter((x: any) => !f || x.company_id === f.id).filter((x: any) => Number(x.open) > 0);
+      if (!fs.length) return;
+      const n = fs.reduce((s: number, x: any) => s + (Number(x.open) || 0), 0), amt = fs.reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0);
+      out.push('**' + t.robot + '** — не отработано ' + n + (amt > 0 && t.task !== 'debts' ? ' на ' + tenge(amt) : '') + '\n' + fs.map((x: any) => '- [' + x.name + '](#f-' + x.company_id + '/feed) — ' + x.open).join('\n'));
+    });
+    return out.length ? out.join('\n') : 'Всё отработано.';
+  },
+  async reports(c, a) {
+    const { all, f } = pickFirm(c, a); if (!all && !f) return NO_FIRM;
+    let q = c.sb.from('events').select('company_id,title,created_at').eq('status', 'new').is('superseded_at', null).order('created_at', { ascending: false }).limit(30);
+    if (f) q = q.eq('company_id', f.id);
+    let E: any[] = (await q).data || [];
+    if (a?.robot) { const r = norm(a.robot); E = E.filter((e) => norm(e.title).includes(r)); }
+    if (!E.length) return 'Новых отчётов роботов нет.';
+    return '**Новые отчёты роботов: ' + E.length + '**\n' + E.map((e) => '- ' + dmy(String(e.created_at).slice(0, 10)) + ' — [' + (c.byId[e.company_id]?.name || 'фирма') + '](#f-' + e.company_id + '/feed): ' + e.title).join('\n');
+  },
+  async ls_debts(c, a) {
+    const { all, f } = pickFirm(c, a); if (!all && !f) return NO_FIRM;
+    const L = (await c.sb.rpc('my_ls_control')).data || {};
+    const D: any[] = (L.debts || []).filter((d: any) => !f || d.id === f.id);
+    const head = '**Налоговая задолженность (лицевые счета)**' + (L.last ? ' — на ' + dmy(String(L.last).slice(0, 10)) : '');
+    if (!L.firms) return head + '\nЛицевые счета по вашим фирмам ещё не проверялись.';
+    if (!D.length) return head + '\n' + (f ? fl(f) + ': долгов нет.' : 'Долгов нет.') + ' Подробно: [«Налоговая задолженность»](#home/ls).';
+    return head + '\n' + D.map((d) => '- [' + d.name + '](#f-' + d.id + ') — ' + tenge(Math.abs(Number(d.debt) || 0))).join('\n') + '\nПодробно: [«Налоговая задолженность»](#home/ls).';
+  },
+  async dtkt(c, a) {
+    const { all, f } = pickFirm(c, a); if (!all && !f) return NO_FIRM;
+    const D: any[] = await once(c, 'todo', async () => (await c.sb.rpc('my_todo')).data || []);
+    const t = D.find((x) => x.task === 'debts');
+    const fs = (t?.firms || []).filter((x: any) => !f || x.company_id === f.id).filter((x: any) => Number(x.dt) || Number(x.kt));
+    if (!fs.length) return '**Расчёты с контрагентами**\n' + (f ? fl(f) + ': ' : '') + 'просроченных долгов в отчёте робота нет (или робот не подключён).';
+    return '**Расчёты с контрагентами**\n' + fs.map((x: any) => '- [' + x.name + '](#f-' + x.company_id + '/feed) — нам должны ' + tenge(x.dt) + ', мы должны ' + tenge(x.kt)).join('\n');
+  },
+  async vat_threshold(c, a) {
+    const { all, f } = pickFirm(c, a); if (!all && !f) return NO_FIRM;
+    const [{ data: lim }, { data: on }] = await Promise.all([c.sb.rpc('vat_threshold'), once(c, 'thon', async () => await c.sb.rpc('threshold_on_mine'))]);
+    const set = new Set((on && on.vat) || []), year = new Date(Date.now() + 5 * 3600e3).getUTCFullYear();
+    const L = c.firms.filter((x) => set.has(x.id) && (!f || x.id === f.id));
+    if (!L.length) return f ? fl(f) + ': «Контроль порога НДС» не подключён.' : '«Контроль порога НДС» не подключён ни у одной фирмы.';
+    const limit = Number(lim) || 0;
+    return '**Порог НДС' + (limit ? ' (' + tenge(limit) + ')' : '') + '**\n' + L.map((x) => {
+      if (x.vat_turnover == null || x.vat_turnover_year !== year) return '- ' + fl(x) + ' — ещё не проверено';
+      const t = Number(x.vat_turnover), left = limit - t;
+      return '- ' + fl(x) + ' — оборот ' + tenge(t) + (limit ? (left < 0 ? ', превышен на ' + tenge(-left) : ', осталось ' + tenge(left) + (t >= limit * VAT_WARN ? ' (близко к порогу)' : '')) : '');
+    }).join('\n') + '\nПодробно: [«Порог НДС»](#home/vat).';
+  },
+  async snr_threshold(c, a) {
+    const { all, f } = pickFirm(c, a); if (!all && !f) return NO_FIRM;
+    const on = await once(c, 'thon', async () => await c.sb.rpc('threshold_on_mine')); const set = new Set((on?.data && on.data.snr) || []);
+    const year = new Date(Date.now() + 5 * 3600e3).getUTCFullYear();
+    const L = c.firms.filter((x) => set.has(x.id) && (!f || x.id === f.id));
+    if (!L.length) return f ? fl(f) + ': «Контроль порога СНР» не подключён.' : '«Контроль порога СНР» не подключён ни у одной фирмы.';
+    return '**Порог СНР (доход за год)**\n' + L.map((x) => '- ' + fl(x) + ' — ' + (x.snr_income == null || x.snr_income_year !== year ? 'ещё не посчитан' : tenge(x.snr_income))).join('\n') + '\nПодробно: [«Порог СНР»](#home/snr).';
+  },
+  async snr_oked(c) {
+    const S: any[] = (await c.sb.rpc('snr_oked_mine')).data || [];
+    const bad = S.filter((x) => x.state === 'banned'), empty = S.filter((x) => x.state === 'empty');
+    if (!S.length) return '«Контроль порога СНР» не подключён ни у одной фирмы.';
+    return '**СНР: запрещённые ОКЭД (ПП РК № 970)**\n' + (bad.length ? bad.map((x) => '- [' + (c.byId[x.company_id]?.name || x.name || 'фирма') + '](#f-' + x.company_id + ') — ' + (x.hits || []).map((h: any) => 'ОКЭД ' + h.code + ' «' + h.group_name + '»').join('; ')).join('\n') : 'Запрещённых ОКЭД нет.')
+      + (empty.length ? '\nОКЭД не заполнены: ' + empty.map((x) => '[' + (c.byId[x.company_id]?.name || x.name || 'фирма') + '](#f-' + x.company_id + ')').join(', ') + ' — заполните в [«Реквизитах»](#req).' : '') + '\nПодробно: [«Порог СНР»](#home/snr).';
+  },
+  async trial(c, a) {
+    const { all, f } = pickFirm(c, a); if (!all && !f) return NO_FIRM;
+    const T: any[] = await once(c, 'trialRows', async () => (await c.sb.from('robot_trials').select('company_id,started_at,ends_at,ended_at,paid_at').not('company_id', 'is', null)).data || []);
+    c.cache.trials = c.cache.trials || Object.fromEntries(T.map((t) => [t.company_id, t]));
+    const L = T.filter((t) => !t.paid_at && (!f || t.company_id === f.id) && c.byId[t.company_id]);
+    if (!L.length) return f ? fl(f) + ': пробного периода нет.' : 'Пробного периода нет ни у одной фирмы.';
+    return '**Пробный период**\n' + L.map((t) => '- ' + fl(c.byId[t.company_id]) + ' — ' + (!t.started_at ? 'включён, роботы настраиваются (дни пойдут с первого «Готов к работе»)'
+      : t.ended_at || Date.parse(t.ends_at) <= Date.now() ? 'закончился ' + dmy(t.ends_at) + ' (роботы на паузе)' : 'до ' + dmy(t.ends_at) + ', осталось ' + Math.max(0, Math.ceil((Date.parse(t.ends_at) - Date.now()) / 864e5)) + ' дн.')).join('\n');
+  },
+  async promo(c) {
+    const P = (await c.sb.rpc('promo_active')).data || {};
+    const pr: any[] = P.promos || [], gr: any[] = P.grants || [];
+    if (!pr.length && !gr.length) return 'Действующих акций и скидок сейчас нет.';
+    return '**Акции и скидки**\n' + [...pr.map((x) => '- «' + x.text + '» — до ' + dmy(x.ends_on)),
+      ...gr.filter((g) => c.byId[g.company_id]).map((g) => '- ' + fl(c.byId[g.company_id]) + ': скидка ' + g.pct + '% на первый оплаченный месяц роботов (' + g.robots + ')' + (g.use_until ? ', до ' + dmy(g.use_until) : ''))].join('\n');
+  },
+};
+
+// stub (esep-test без ключа ИИ): план по ключевым словам вопроса
+function stubPlan(msgs: LlmMsg[]): string {
+  const q = norm(msgs[msgs.length - 1]?.content || ''), m = q.match(/фирм\p{L}*\s*№?\s*(\d+)/u), firm = m ? 'Фирма ' + m[1] : undefined, calls: any[] = [];
+  const add = (tool: string, args: any = {}) => calls.length < 3 && calls.push({ tool, args: firm && tool !== 'eds' && tool !== 'firms_by' && tool !== 'promo' && tool !== 'snr_oked' ? { firm, ...args } : args });
+  if (/как |где |как\?|почему/.test(q) && !/сколько|у кого|какие/.test(q)) return JSON.stringify({ text: 'Подскажу по справке: откройте нужный раздел в меню слева. (Режим проверки без ИИ.)', calls: [] });
+  if (/эцп/.test(q)) add('eds');
+  if (/долг|задолж/.test(q)) { add('ls_debts'); add('dtkt'); }
+  if (/ндс/.test(q) && /порог|оборот|осталось/.test(q)) add('vat_threshold');
+  else if (/плательщик/.test(q) && /ндс/.test(q)) add('firms_by', { filter: 'vat_payer' });
+  if (/снр/.test(q)) add(/окэд/.test(q) ? 'snr_oked' : 'snr_threshold');
+  if (/сдать|отчетност|просроч/.test(q)) add('tax_due', /просроч/.test(q) ? { overdue: true } : {});
+  if (/задач/.test(q)) add('my_tasks');
+  if (/не отработ|неотработ/.test(q)) add('robot_todo');
+  if (/отчет робот|новые отчет|что нового/.test(q)) add('reports');
+  if (/пробн/.test(q)) add('trial');
+  if (/акци|скидк/.test(q)) add('promo');
+  if (/реквизит|угд|окэд|режим|кбе/.test(q) && firm) add('firm_card', { fields: ['regime', 'vat', 'kgd', 'oked', 'eds'] });
+  return JSON.stringify({ text: calls.length ? '' : 'Такого запроса у помощника нет (режим проверки без ИИ). Посмотрите [«Главную»](#home).', calls });
 }
 
 Deno.serve(async (req) => {
@@ -141,17 +266,56 @@ Deno.serve(async (req) => {
     const { data: me } = await sb.auth.getUser();
     if (!me?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
     const p = await req.json().catch(() => ({} as any));
+    // история: ответы с данными (старая вкладка кабинета клала в историю показанный ответ) в модель не отдаём — только текст модели (model_text)
     const msgs = (Array.isArray(p.messages) ? p.messages : []).filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+      .filter((m: any) => !(m.role === 'assistant' && /\]\(#f-|₸/.test(m.content)))
       .slice(-10).map((m: any) => ({ role: m.role, content: m.content.slice(0, 2000) }));
     if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return j({ ok: false, error: 'Напишите вопрос' }, 400);
     if (!llmProvider()) return j({ ok: false, need_setup: true, error: 'Помощник ещё не подключён: в секретах сервера нет LLM_PROVIDER или OPENAI_API_KEY.' });
     const { data: take, error: te } = await adm.rpc('ai_take', { p_user: me.user.id });
     if (te) return j({ ok: false, error: te.message });
     if (!take?.ok) return j({ ok: false, error: take?.error || 'Нет доступа', used: take?.used, limit: take?.limit });
-    const ctx = await context(sb);
-    const res = await llmChat({ adm, fn: 'assistant', user_id: me.user.id, system: SYSTEM(kzToday()) + '\n\nСПРАВКА О КАБИНЕТЕ:\n' + GUIDE + '\n\nДАННЫЕ ПОЛЬЗОВАТЕЛЯ:\n' + ctx, messages: msgs });
+
+    // фирмы и люди пользователя — его правами (RLS); из них словарь меток
+    const [{ data: firms }, { data: prof }, { data: tasks }] = await Promise.all([
+      sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,reports_suspended,reports_suspended_until,onec_url,requisites,vat_turnover,vat_turnover_at,vat_turnover_year,snr_income,snr_income_year,company_tax_forms(form_code,off),company_robots(status,enabled,robots(name))').is('archived_at', null).order('name'),
+      sb.from('profiles').select('full_name').eq('id', me.user.id).maybeSingle(),
+      sb.rpc('my_tasks'),
+    ]);
+    const F: any[] = firms || [];
+    const people: Person[] = [];
+    {
+      const ids = F.map((f) => f.id);
+      if (ids.length) {
+        const { data: ms } = await sb.from('memberships').select('user_id').in('company_id', ids);
+        const uids = [...new Set((ms || []).map((m: any) => m.user_id).filter((x: string) => x && x !== me.user.id))];
+        if (uids.length) { const { data: ps } = await sb.from('profiles').select('id,full_name').in('id', uids); (ps || []).forEach((x: any) => { if (x.full_name) people.push({ id: x.id, name: x.full_name }); }); }
+      }
+      (tasks || []).forEach((t: any) => [t.assignee, t.creator].forEach((n: any, i: number) => { if (n && n !== prof?.full_name) people.push({ id: 'task:' + (t.id || '') + ':' + i, name: String(n) }); }));
+      // ФИО из реквизитов (руководитель, контактное лицо)
+      F.forEach((f) => { const v = (f.requisites || {}).f || {}; ['dir_name', 'acc_name'].forEach((k) => { if (v[k]) people.push({ id: 'req:' + f.id + ':' + k, name: String(v[k]) }); }); });
+    }
+    const dict = buildDict(F, people.filter((x, i, a) => a.findIndex((y) => norm(y.name) === norm(x.name)) === i), prof?.full_name || null);
+    const st = newMaskState();
+    const maskSums = (await serverSetting(adm, 'ai_mask_sums', 'true')) !== 'false';
+    const sent: LlmMsg[] = msgs.map((m: any) => ({ role: m.role, content: maskText(m.content, dict, st, { sums: maskSums }) }));
+    const res = await llmChat({ adm, fn: 'assistant', user_id: me.user.id, json: true,
+      system: SYSTEM(kzToday(), dict.firms.map((e) => e.label).join(', ')) + '\n\n' + TOOLS + '\n\nСПРАВКА О КАБИНЕТЕ:\n' + GUIDE,
+      messages: sent, masked: st.counts, pseudo_map: pseudoMap(dict), guard: guardFor(dict), stub: stubPlan });
+    if (res.blocked) return j({ ok: true, answer: 'В вопросе остались данные, которые нельзя передать в ИИ (название, БИН или имя). Переформулируйте без названий — например «Фирма 1» — или откройте нужный раздел кабинета.', model_text: '', used: take.used, limit: take.limit });
     if (!res.ok) return j({ ok: false, error: 'Модель ответила ошибкой: ' + String(res.error).slice(0, 300), used: take.used, limit: take.limit });
-    return j({ ok: true, answer: res.text || 'Модель не дала ответа — попробуйте переформулировать вопрос.', used: take.used, limit: take.limit, model: res.model });
+
+    // план от модели: JSON; не JSON — показываем как текст без инструментов
+    let plan: any = null; try { plan = JSON.parse(res.text); } catch { plan = null; }
+    const text = plan && typeof plan === 'object' ? String(plan.text || '') : res.text;
+    const calls = (plan && Array.isArray(plan.calls) ? plan.calls : []).filter((x: any) => x && RUN[x.tool]).slice(0, 3);
+    const c: Ctx = { sb, firms: F, dict, byId: Object.fromEntries(F.map((f) => [f.id, f])), cache: {} };
+    const blocks: string[] = [];
+    for (const x of calls) { try { blocks.push(await RUN[x.tool](c, x.args || {})); } catch (e) { blocks.push('Не удалось получить данные: ' + String((e as Error).message || e).slice(0, 200)); } }
+    await llmLogUpdate(adm, res.log_id, { calls: calls.map((x: any) => ({ tool: x.tool, args: x.args || {} })) });
+    const shown = [unmaskText(text, dict, st).trim(), ...blocks].filter(Boolean).join('\n\n') || 'Модель не дала ответа — попробуйте переформулировать вопрос.';
+    // model_text — что кабинет кладёт в историю разговора: текст модели с метками, без данных
+    return j({ ok: true, answer: shown, model_text: text || (calls.length ? '(показаны данные: ' + calls.map((x: any) => x.tool).join(', ') + ')' : ''), used: take.used, limit: take.limit, model: res.model });
   } catch (e) {
     return j({ ok: false, error: String((e as Error).message ?? e) });
   }

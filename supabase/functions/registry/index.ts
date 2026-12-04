@@ -1,7 +1,7 @@
 // Сверка реквизитов фирмы по БИН/ИИН с государственными источниками: КГД (X-Portal-Token) и портал «Открытые данные» data.egov.kz (apiKey).
 // Секреты (кладёт Жанна): KGD_TOKEN, EGOV_KEY. Ключи наружу не выдаются.
 // Пользователь кабинета: { company_id } — фирма должна быть ему доступна (RLS). Ответ: { ok, data } и запись в companies.registry / registry_at.
-// Пользователь с правом «Оплата»: { payer: bin } — реквизиты плательщика для счёта (только название, адрес, ИП/ЮЛ, НДС; пишет в payers).
+// Пользователь с правом «Оплата»: { payer: bin } — реквизиты плательщика для счёта (только название, адрес, ИП/ЮЛ, НДС; в базу не пишет).
 // Сервер (x-server-key): { probe: true, bin, pay_kbk? } — сырой ответ источников для проверки.
 // Условия data.egov.kz: не больше 40 запросов в минуту, данные не изменять, источник указывать. Всю базу не копируем — только поля своих фирм.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
@@ -193,24 +193,19 @@ Deno.serve(async (req) => {
     const { data: me } = await sb.auth.getUser();
     if (!me?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
     // «Оплата» → «Другой плательщик»: название, адрес, ИП/ЮЛ, НДС по БИН/ИИН (оплата роботов, этап 2). Право «Оплата» хоть в одной фирме,
-    // не больше 10 проверок в минуту на пользователя (data.egov.kz — 40 в минуту на всех). В companies не пишет — только в payers.
+    // не больше 10 проверок в минуту и 50 в сутки на пользователя (data.egov.kz — 40 в минуту на всех). Ничего не пишет: плательщик сохраняется в payers только при выставлении счёта.
     if (p.payer) {
       const { data: can } = await sb.rpc('my_can_any', { p_action: 'pay' });
       if (!can) return j({ ok: false, error: 'Нет права оплачивать роботов' }, 403);
       const bin = String(p.payer).replace(/\D/g, '');
       if (!/^\d{12}$/.test(bin)) return j({ ok: false, error: 'БИН/ИИН — 12 цифр' }, 400);
-      const { count } = await adm.from('pay_payer_hits').select('user_id', { count: 'exact', head: true }).eq('user_id', me.user.id).gte('at', new Date(Date.now() - 60000).toISOString());
-      if ((count || 0) >= 10) return j({ ok: false, error: 'Слишком часто — подождите минуту или впишите реквизиты вручную' }, 429);
-      await adm.from('pay_payer_hits').insert({ user_id: me.user.id });
-      await adm.from('pay_payer_hits').delete().lt('at', new Date(Date.now() - 86400000).toISOString());
+      // лимит атомарно в базе: 10 проверок в минуту и 50 в сутки на пользователя
+      const { data: hit, error: he } = await adm.rpc('pay_payer_hit', { p_user: me.user.id });
+      if (he) return j({ ok: false, error: he.message });
+      if (hit === 'minute') return j({ ok: false, error: 'Слишком часто — подождите минуту или впишите реквизиты вручную' }, 429);
+      if (hit !== 'ok') return j({ ok: false, error: 'На сегодня проверок плательщика больше нельзя — впишите реквизиты вручную' }, 429);
       const d = await check(bin);
       const out = { bin, kind: d.kind, name: d.name || null, address: d.addr || null, vat_payer: d.vat ? !!d.vat.payer : null, errors: d.errors, sources: d.sources };
-      if (out.name) {
-        const reg = { at: d.at, name: d.name, address: d.addr || null, kind: d.kind, vat: d.vat || null, sources: d.sources };
-        const { data: had } = await adm.from('payers').select('id').eq('bin', bin).maybeSingle();
-        if (had) await adm.from('payers').update({ registry: reg, updated_at: new Date().toISOString() }).eq('id', had.id);
-        else await adm.from('payers').insert({ bin, name: out.name, address: out.address, kind: d.kind, registry: reg, created_by: me.user.id });
-      }
       return j({ ok: true, payer: out });
     }
     const { data: firm } = await sb.from('companies').select('id,bin').eq('id', String(p.company_id || '')).maybeSingle();

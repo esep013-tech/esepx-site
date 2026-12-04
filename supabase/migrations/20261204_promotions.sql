@@ -89,6 +89,20 @@ revoke all on public.promotions, public.promotion_log, public.promotion_grants f
 grant select on public.promotions, public.promotion_log, public.promotion_grants to authenticated;
 grant all on public.promotions, public.promotion_log, public.promotion_grants to service_role;
 
+-- Сообщение о скидке в «Сообщениях» фирмы видят только владелец, главный бухгалтер, сопровождение (и администратор ESEP).
+-- Метка — events.promotion_id; дополнительная ОГРАНИЧИВАЮЩАЯ политика чтения: остальные события и прежние политики events не меняются
+-- (restrictive складывается с ними через «и»), счётчики непрочитанных в кабинете читают events теми же правами — тоже не посчитают.
+alter table public.events add column if not exists promotion_id uuid references public.promotions(id) on delete set null;
+create index if not exists events_promotion_idx on public.events(promotion_id) where promotion_id is not null;
+do $$ begin
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'events' and policyname = 'events_promo_roles') then
+    create policy events_promo_roles on public.events as restrictive for select to authenticated
+      using (promotion_id is null or private.is_admin()
+             or exists (select 1 from public.memberships m where m.company_id = events.company_id and m.user_id = auth.uid()
+                         and m.role in ('owner'::public.member_role, 'chief_accountant'::public.member_role, 'service'::public.member_role)));
+  end if;
+end $$;
+
 -- ===== 2. Служебное =====
 create or replace function private.promo_today()
  returns date language sql stable set search_path = '' as $function$
@@ -159,8 +173,8 @@ begin
   values (p.id, p_company, p.discount_pct, p.robot_ids, p_reason, uu)
   on conflict (promotion_id, company_id) do nothing returning id into gid;
   if gid is null then return null; end if;
-  insert into public.events(company_id, title, body, severity, status)
-  values (p_company, 'Скидка ' || p.discount_pct || '% на первый оплаченный месяц роботов',
+  insert into public.events(company_id, promotion_id, title, body, severity, status)
+  values (p_company, p.id, 'Скидка ' || p.discount_pct || '% на первый оплаченный месяц роботов',
           'По акции «' || p.title || '» фирме «' || firm || '» записана скидка ' || p.discount_pct || '% на первый оплаченный месяц роботов: '
             || private.promo_robots_text(p.robot_ids) || '.'
             || coalesce(' Воспользоваться — до ' || to_char(uu, 'DD.MM.YYYY') || ' включительно.', '')
@@ -173,13 +187,16 @@ begin
 end $function$;
 revoke all on function private.promo_grant(uuid, uuid, text) from public, anon, authenticated;
 
--- Пробный закончился (или стал платным): скидка по действующей акции «после пробного». Возвращает строку для задачи администраторам.
-create or replace function private.promo_after_trial(p_company uuid)
+-- Пробный закончился (или стал платным): скидка по действующей акции «после пробного», если пробный закончился в срок акции
+-- (p_ended — когда закончился пробный; по Казахстану). Возвращает строку для задачи администраторам.
+drop function if exists private.promo_after_trial(uuid);
+create or replace function private.promo_after_trial(p_company uuid, p_ended timestamptz default now())
  returns text language plpgsql security definer set search_path = '' as $function$
-declare p public.promotions; gid uuid; txt text;
+declare p public.promotions; gid uuid; txt text; d date := (coalesce(p_ended, now()) at time zone 'Asia/Almaty')::date;
 begin
   for p in select * from public.promotions pr
             where pr.status = 'active' and coalesce(pr.discount_pct, 0) > 0 and pr.audience = 'after_trial' and private.promo_live(pr)
+              and d between pr.starts_on and pr.ends_on
             order by pr.created_at loop
     gid := private.promo_grant(p.id, p_company, 'trial_ended');
     if gid is not null then
@@ -189,7 +206,7 @@ begin
   end loop;
   return txt;
 end $function$;
-revoke all on function private.promo_after_trial(uuid) from public, anon, authenticated;
+revoke all on function private.promo_after_trial(uuid, timestamptz) from public, anon, authenticated;
 
 -- Скидка «всем фирмам с роботами» / «выбранным фирмам»: при запуске и раз в день, пока акция действует (фирмы, подключившие роботов позже, тоже получат)
 create or replace function private.promo_grant_launch(p_promo uuid)
@@ -274,9 +291,12 @@ begin
     if old.id is null then raise exception 'Акция не найдена'; end if;
     if old.status = 'stopped' then raise exception 'Акция остановлена — её нельзя изменить. Нажмите «Копировать», чтобы запустить такую же'; end if;
   end if;
-  -- Kaspi без скидок: «Продажи Kaspi Магазина в 1С» в список роботов скидки не попадает
-  ids := array(select r.id from public.robots r where r.id = any(array(select x::uuid from jsonb_array_elements_text(coalesce(p->'robot_ids', '[]'::jsonb)) x)) and r.code <> 'kaspi_1c');
-  if cardinality(ids) = 0 then ids := null; end if;
+  -- скидка — только на платных роботов (trial_ok: без подарочных контролёров порога); Kaspi без скидок
+  ids := array(select x::uuid from jsonb_array_elements_text(coalesce(p->'robot_ids', '[]'::jsonb)) x);
+  if cardinality(ids) > 0 then
+    ids := array(select r.id from public.robots r where r.id = any(ids) and r.code <> 'kaspi_1c' and r.trial_ok);
+    if cardinality(ids) = 0 then raise exception 'Kaspi и подарочные контролёры — без скидок: выберите других роботов или «Все роботы»'; end if;
+  else ids := null; end if;
   firms := array(select co.id from public.companies co where co.id = any(array(select x::uuid from jsonb_array_elements_text(coalesce(p->'company_ids', '[]'::jsonb)) x)));
   v.title := btrim(coalesce(p->>'title', ''));
   if v.title = '' then raise exception 'Напишите название акции'; end if;
@@ -550,11 +570,14 @@ grant execute on function public.start_firm_trial(uuid) to authenticated, servic
 -- «Сделать платным» — как в trial_stage1 + скидка по действующей акции «после пробного»
 create or replace function public.admin_trial_make_paid(p_company uuid)
  returns void language plpgsql security definer set search_path = '' as $function$
+declare v_ended timestamptz;
 begin
   if not private.is_admin() then raise exception 'Только для администратора ESEP'; end if;
+  -- когда закончился пробный (ещё идёт — сейчас): скидка «после пробного» — только если это в срок акции
+  select min(coalesce(ended_at, now())) into v_ended from public.robot_trials where company_id = p_company and paid_at is null;
   update public.robot_trials set paid_at = now(), ended_at = coalesce(ended_at, now())
    where company_id = p_company and paid_at is null;
-  if found then perform private.promo_after_trial(p_company); end if;
+  if found then perform private.promo_after_trial(p_company, v_ended); end if;
   -- настроенные пробные роботы становятся платными и снова работают; ненастроенные остаются в «Ждут настройки»
   update public.company_robots set is_trial = false, trial_until = null,
          enabled = case when status = 'active' then true else enabled end
@@ -588,7 +611,7 @@ begin
     insert into public.events(company_id, title, body, severity, status)
     values (t.company_id, 'Пробный период роботов закончился',
             'Пробный период по фирме «' || t.firm || '» закончился ' || d || '. Роботы на паузе, их отчёты сохранены в «Сообщениях». Чтобы роботы снова работали, подключите их: вкладка «Роботы и отчёты» → «Посмотреть цены».', 'warning', 'new');
-    promo := private.promo_after_trial(t.company_id);
+    promo := private.promo_after_trial(t.company_id, now());
     select full_name into who from public.profiles where id = t.user_id;
     for a in select user_id from public.platform_admins loop
       kid := null;
@@ -607,7 +630,7 @@ end $function$;
 revoke all on function private.trials_tick() from public, anon, authenticated;
 
 -- ===== 6. Telegram: сообщение о скидке — только владельцу, главному бухгалтеру, сопровождению =====
--- Тело — из 20261119_notify_targets_and_digest.sql, добавлено одно условие (последняя строка where).
+-- Тело — из 20261119_notify_targets_and_digest.sql, добавлено одно условие (последняя строка where: событие с меткой акции — только этим ролям).
 create or replace function public.notify_event_targets(p_event uuid) returns jsonb
 language sql stable security definer set search_path to '' as $$
   select coalesce(jsonb_agg(distinct t.address), '[]'::jsonb)
@@ -619,7 +642,11 @@ language sql stable security definer set search_path to '' as $$
   where e.id = p_event
     and (m.role::text = 'owner' or m.robot_ids is null or e.robot_id is null or e.robot_id = any(m.robot_ids))
     and e.company_id = any(private.notify_target_firms(t))
-    and (m.role::text in ('owner', 'chief_accountant', 'service') or not exists (select 1 from public.promotion_grants g where g.event_id = e.id))
+    and (e.promotion_id is null or m.role::text in ('owner', 'chief_accountant', 'service'))
 $$;
 revoke all on function public.notify_event_targets(uuid) from public, anon, authenticated;
 grant execute on function public.notify_event_targets(uuid) to service_role;
+
+-- Метка акции у уже записанных сообщений о скидке (повторное применение ничего не меняет)
+update public.events e set promotion_id = g.promotion_id
+  from public.promotion_grants g where g.event_id = e.id and e.promotion_id is null;

@@ -8904,7 +8904,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   let promoDlg = null, promoCat = null, promoFirms = null;
   async function promoForm(src, copy) {
     if (!promoDlg) { promoDlg = el('dialog'); promoDlg.id = 'promo-dialog'; promoDlg.style.cssText = 'width:min(720px,calc(100vw - 24px));max-height:92vh;overflow:auto'; document.body.append(promoDlg); }
-    if (!promoCat) { const { data } = await sb.from('robots').select('id,code,name,sort_order').eq('is_active', true).order('sort_order'); promoCat = (data || []).filter((r) => r.code !== 'kaspi_1c'); }
+    // скидка — только на платных роботов (trial_ok: без подарочных контролёров порога); Kaspi — без скидок
+    if (!promoCat) { const { data } = await sb.from('robots').select('id,code,name,sort_order,trial_ok').eq('is_active', true).eq('trial_ok', true).order('sort_order'); promoCat = (data || []).filter((r) => r.code !== 'kaspi_1c'); }
     if (!promoFirms) { const { data } = await sb.from('companies').select('id,name').is('archived_at', null).order('name'); promoFirms = data || []; }
     const p = Object.assign({ title: '', banner_text: '', banner_btn: 'Попробовать', discount_pct: null, robot_ids: null, trial_extra_days: null, audience: 'after_trial', company_ids: [], starts_on: promoToday(), ends_on: '', use_until: '', show_site: true, show_home: true, show_trial: true, status: 'draft' }, src || {});
     if (copy) { delete p.id; p.status = 'draft'; p.title = p.title + ' (копия)'; if (p.starts_on < promoToday()) p.starts_on = promoToday(); if (p.ends_on && p.ends_on < p.starts_on) p.ends_on = ''; }

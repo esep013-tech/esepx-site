@@ -273,6 +273,8 @@
 - Оба SQL-файла дважды подряд на локальном PostgreSQL 16 с заглушками схемы Supabase — идемпотентны; проверены: проверка метки (11 примеров), согласие (status/give/revoke), отбор фирм получателя до/после согласия и при tg_clients='false', tg_user_ok, admin_ai_log (не админ — отказ, админ — строки).
 - Не проверено вживую: ответы помощника на тесте (stub), Telegram (в тесте бота нет).
 
+Выложено в `test`: слияние e821e24 (от свежего origin/test; конфликты — версия и «Что нового» взяты из ветки, она основана на выпуске main 2026-12-04.8; `assistant` — новая версия). Сайт test.esepx.kz — после подтягивания Plesk.
+
 Перед применением в esep-test: сверить, что текущие `private.tg_notify_kick` и `private.notify_digest_kick` в проекте совпадают с версией из `20261119_notify_targets_and_digest.sql` (новый файл заменяет их целиком): `select pg_get_functiondef('private.tg_notify_kick()'::regprocedure);`.
 
 ## Проверка кода

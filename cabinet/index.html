@@ -6987,7 +6987,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return f.company_robots.some((x) => x.robots && x.robots.code === code && x.enabled && x.status === 'active');
   }
   function uqBox(firmId, code, opt = {}) {
-    const w = el('div', 'row uq'), b = el('button', 'btn small' + (opt.compact ? ' ghost' : ''), '↻ Обновить сейчас'), t = el('span', 'small muted');
+    const w = el('div', 'row uq'), b = el('button', 'btn small' + (opt.compact ? ' ghost' : ''), code === 'esf_diagnostics' ? '↻ Синхронизировать с ИС ЭСФ' : '↻ Обновить сейчас'), t = el('span', 'small muted');
     b.type = 'button'; b.title = (UQ_HINT[code] || '') + ' Не чаще раза в час.'; w.append(b, t);
     let st = null, polling = false, tick = null;
     const isOpen = () => !!(st && (st.status === 'queued' || st.status === 'started'));
@@ -7511,7 +7511,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           // по рабочим дням в 7:00 или по кнопке «↻ Обновить сейчас» ниже (очередь робота, раз в час; решение Жанны 03.12.2026)
           if (rb.code === 'esf_diagnostics') {
             const sw = el('div', 'small muted'); sw.style.marginTop = '6px';
-            sw.append('«Проверить сейчас» сверяет только то, что уже есть в 1С. Чтобы сначала подтянуть в 1С свежие ЭСФ, СНТ и ЭАВР из ИС ЭСФ, нужна синхронизация — её делает робот по рабочим дням. «↻ Обновить сейчас» — синхронизация по этой фирме и затем новый отчёт.');
+            sw.append('«Проверить сейчас» — быстро (обычно до минуты): сверяет то, что уже есть в 1С. «↻ Синхронизировать с ИС ЭСФ» — дольше (обычно 5–15 минут, если робот свободен): сначала подтягивает в 1С свежие ЭСФ, СНТ и ЭАВР из ИС ЭСФ, потом делает новый отчёт; не чаще раза в час на фирму. По рабочим дням синхронизацию робот делает сам.');
             notes.push(sw);
           }
           const FROM_LBL = { unpaid_invoices: 'Счета с', powers_of_attorney: 'Доверенности с', esf_diagnostics: 'Проверять с', missing_docs: 'Документы с' };
@@ -7555,7 +7555,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (UQ_CODES.includes(rb.code) && !robotsEdit && uqCan(currentFirm, rb.code)) {
           const uw = el('div', 'stack'); uw.style.gap = '4px';
           uw.append(uqBox(firmId, rb.code, { onDone: () => { if (currentFirm && currentFirm.id === firmId) renderRobots(); } }),
-            el('div', 'tiny muted', (rb.code === 'kn_monitoring' ? UQ_HINT.kn_monitoring + ' ' : '') + 'Робот обновит данные этой фирмы, когда освободится. Не чаще раза в час.'));
+            el('div', 'tiny muted', (rb.code === 'kn_monitoring' ? UQ_HINT.kn_monitoring + ' ' : '') + (rb.code === 'esf_diagnostics' ? 'Робот синхронизирует фирму с ИС ЭСФ, когда освободится, и сделает новый отчёт. Не чаще раза в час.' : 'Робот обновит данные этой фирмы, когда освободится. Не чаще раза в час.')));
           runTop.append(uw);
         }
         if (!runTop.childNodes.length) runTop.remove();

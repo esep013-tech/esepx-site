@@ -218,12 +218,11 @@ Deno.serve(async (req) => {
         details = shortDeep(p.table);
       }
       const quiet = p.quiet === true || p.quiet === 'true';
-      // «⚙️ Техническая информация» (время цикла, число запросов) — служебное: клиенту в отчёте и в Telegram не показываем, храним в details.tech (05.12.2026)
-      let body = p.body ? shortForms(String(p.body)) : '';
+      // «⚙️ Техническая информация» (время цикла, число запросов) — служебное: клиенту в отчёте и в Telegram не показываем, храним в event_tech — видит только администратор ESEP (05.12.2026)
+      let body = p.body ? shortForms(String(p.body)) : '', tech = '';
       // блок — от заголовка до пустой строки: дальше могут идти «ПРОБЛЕМЫ» и другое для клиента
       { const m = body.match(/\n*[ \t]*(?:⚙️|⚙)?[ \t]*Техническая информация[^\n]*(?:\n(?![ \t]*\n)[^\n]*)*/u);
-        if (m && m.index !== undefined) { const tech = m[0].trim(); body = (body.slice(0, m.index).trimEnd() + '\n\n' + body.slice(m.index + m[0].length).trim()).trim();
-          details = details && typeof details === 'object' && !Array.isArray(details) ? { ...(details as Record<string, unknown>), tech } : (details ?? { tech }); } }
+        if (m && m.index !== undefined) { tech = m[0].trim(); body = (body.slice(0, m.index).trimEnd() + '\n\n' + body.slice(m.index + m[0].length).trim()).trim(); } }
       const { data: ev, error } = await db.from('events').insert({
         company_id: companyId, robot_id: robot.id, title: title.slice(0, 300),
         body: body ? body.slice(0, 8000) : null, severity, file_url: fileUrl, status: quiet ? 'done' : 'new',
@@ -231,6 +230,7 @@ Deno.serve(async (req) => {
         run_id: p.run_id ? String(p.run_id) : null, details,
       }).select('id').single();
       if (error) return json({ ok: false, error: error.message }, 500);
+      if (tech) await db.from('event_tech').insert({ event_id: ev.id, company_id: companyId, robot_id: robot.id, tech: tech.slice(0, 4000) });
       return json({ ok: true, event_id: ev.id, quiet });
     }
 

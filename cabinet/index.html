@@ -1356,6 +1356,11 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div id="uq-msg" class="msg" hidden></div>
         <div id="uq-list" class="stack" style="gap:0"></div>
       </div>
+      <div class="card stack" id="tech-card">
+        <h2>Техническая информация роботов</h2>
+        <p class="small muted" style="margin:0">Время цикла и число запросов из отчётов роботов (например, «Продажи Kaspi Магазина в 1С»). В отчётах фирм этого нет — видит только администратор ESEP.</p>
+        <div id="tech-list" class="stack" style="gap:0"></div>
+      </div>
       <form id="f-run" class="card stack">
         <h2>Запустить проверку</h2>
         <div class="grid2">
@@ -9809,6 +9814,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     renderOrch();
     renderUq();
     renderC1();
+    renderTech();
+  }
+  // ---------- «Управление» → «Запуски»: техническая информация из отчётов роботов (только администратор ESEP, 05.12.2026) ----------
+  async function renderTech() {
+    const box = $('tech-list'); box.replaceChildren();
+    const { data, error } = await sb.from('event_tech').select('created_at,tech,companies(name),robots(name)').order('created_at', { ascending: false }).limit(30);
+    if (error) { box.append(el('div', 'small muted', errText(error))); return; }
+    if (!data || !data.length) { box.append(el('div', 'small muted', 'Пока нет.')); return; }
+    const t = el('table'), hr = el('tr'); ['Когда', 'Фирма', 'Робот', 'Техническая информация'].forEach((h) => hr.append(el('th', null, h))); t.append(hr);
+    data.forEach((x) => { const tr = el('tr'); tr.append(el('td', null, fmt(x.created_at)), el('td', null, (x.companies && x.companies.name) || '—'), el('td', null, (x.robots && x.robots.name) || '—'));
+      const td = el('td', 'small', String(x.tech || '').replace(/^\s*(?:⚙️|⚙)?\s*Техническая информация\s*/u, '')); td.style.whiteSpace = 'pre-line'; tr.append(td); t.append(tr); });
+    const w = el('div', 'tax-tbl-wrap'); w.append(t); box.append(w);
   }
   // ---------- «Управление» → «Запуски»: очередь «↻ Обновить сейчас» и пауза ----------
   const UQ_ST = { queued: '⏳ ждёт', started: '▶ работает', done: '✓ готово', error: '⚠ ошибка', cancelled: '— снято' };

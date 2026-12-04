@@ -203,10 +203,10 @@ export async function bindPoaToReceipt(base: string, poaKey: string, recKey: str
 export async function bindEavrToSale(base: string, eavrKey: string, saleKey: string): Promise<{ ok: boolean; error?: string; already?: boolean }> {
   if (!guidOk(eavrKey) || !guidOk(saleKey)) return { ok: false, error: 'неверная ссылка на документ' };
   try {
-    const ea = await one(base, 'Document_ЭлектронныйАктВыполненныхРабот', eavrKey, 'Ref_Key,Date,DeletionMark,Направление,Статус,Контрагент,СуммаДокумента', 'ЭАВР');
+    const ea = await one(base, 'Document_ЭлектронныйАктВыполненныхРабот', eavrKey, 'Ref_Key,Date,DeletionMark,Направление,Статус,Контрагент,ИтогоСтоимостьСУчетомКосвенныхНалогов', 'ЭАВР');
     if (ea.DeletionMark || EAVR_OFF.test(String(ea['Статус'] || ''))) return { ok: false, error: 'ЭАВР в 1С отозван, аннулирован или помечен на удаление' };
     if (String(ea['Направление'] || '') !== 'Исходящий') return { ok: false, error: 'это не ЭАВР выданный' };
-    const sum = Number(ea['СуммаДокумента'] || 0), day = String(ea.Date || '').slice(0, 10), ck = String(ea['Контрагент'] || '');
+    const sum = Number(ea['ИтогоСтоимостьСУчетомКосвенныхНалогов'] || 0), day = String(ea.Date || '').slice(0, 10), ck = String(ea['Контрагент'] || '');
     if (!(sum > 0) || !day || isEmptyKey(ck)) return { ok: false, error: 'у ЭАВР не прочитаны сумма, дата или контрагент — привяжите вручную' };
     const sale = await one(base, 'Document_РеализацияТоваровУслуг', saleKey, 'Ref_Key,Date,DeletionMark,Контрагент_Key,СуммаДокумента', 'реализация');
     const fit = (r: any) => !r.DeletionMark && String(r['Контрагент_Key'] || '') === ck && Math.abs(Number(r['СуммаДокумента'] || 0) - sum) < 1 && days(String(r.Date), day) <= 7;

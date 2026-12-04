@@ -129,8 +129,8 @@ Deno.serve(async (req) => {
     if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
     const skey = req.headers.get('x-server-key') || ''; let who = 'сервер';
     if (skey) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); }
-    if (!skey && await featureOff(sbSrv, 'bank_upload')) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });   // ключ проверен выше; без него — «Управление → Роботы и функции»
     else {
+      if (await featureOff(sbSrv, 'bank_upload')) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });   // без служебного ключа — «Управление → Роботы и функции»
       const { data: u } = await sbUser.auth.getUser(); if (!u || !u.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
       const { data: can } = await sbUser.rpc('bank_can_write', { p_company: id }); if (!can) return j({ ok: false, error: 'Записывать в 1С могут владелец, главный бухгалтер и оператор 1С' }, 403);
       who = u.user.email || 'пользователь';

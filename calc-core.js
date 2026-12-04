@@ -138,8 +138,10 @@
           const rest = months - 1 + (days <= shortDays ? 1 : 0);
           if (rest > 0) { const nx = addDays(monthEnd(s, 1), 1); segs.push({ from: nx, to: monthEnd(nx, rest), units: rest, days: null, dm: null, label: monthsLabel(nx, rest) }); }
         } else segs.push({ from: s, to: monthEnd(s, months), units: months, days: null, dm: null, label: monthsLabel(s, months) });
-        const disc = a.kas ? M.dKas : M.dTot;
+        const disc0 = a.kas ? M.dKas : M.dTot;
         segs.forEach((g, gi) => {
+          // скидка за предоплату 6/12 мес — только на полные месяцы; неполный месяц — без неё (скидка за объём остаётся). Вопрос Жанне в карточке.
+          const disc = g.units < 1 ? (a.kas ? 0 : Math.min(P.cap, M.dVol)) : disc0;
           const full = Math.round(a.price * g.units);
           let sum = Math.round(a.price * g.units * (1 - disc / 100));
           let promo = 0, promoId = null;

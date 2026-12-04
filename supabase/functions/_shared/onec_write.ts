@@ -156,9 +156,70 @@ async function setBasis(base: string, obj: string, key: string, basis: string, b
   }
   return { ok: true };
 }
-// «Доверенности под контролем»: доверенность — документ-основание поступления ТМЗ (так робот и считает доверенность закрытой)
-export const bindPoaToReceipt = (base: string, poaKey: string, recKey: string) =>
-  setBasis(base, 'Document_ПоступлениеТоваровУслуг', recKey, poaKey, 'Document_Доверенность', 'документ-основание поступления');
-// «Диагностика поступлений и реализаций»: реализация — документ-основание ЭАВР выданного
-export const bindEavrToSale = (base: string, eavrKey: string, saleKey: string) =>
-  setBasis(base, 'Document_ЭлектронныйАктВыполненныхРабот', eavrKey, saleKey, 'Document_РеализацияТоваровУслуг', 'документ-основание ЭАВР');
+const dd = (iso: string) => iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : '';
+const addD = (iso: string, n: number) => new Date(Date.parse(iso.slice(0, 10) + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const days = (a: string, b: string) => Math.abs(Date.parse(a.slice(0, 10)) - Date.parse(b.slice(0, 10))) / 864e5;
+const EAVR_OFF = /Отозван|Аннулир|Расторгнут/i;
+async function one(base: string, obj: string, key: string, sel: string, what: string) {
+  const r = await onecCall(base, obj + "(guid'" + key + "')?$format=json&$select=" + sel);
+  if (r.status !== 200 || !r.js) throw new Error(onecErr(r, what));
+  return r.js;
+}
+async function list(base: string, path: string, what: string) {
+  const r = await onecCall(base, path); if (r.status !== 200) throw new Error(onecErr(r, what)); return (r.js && r.js.value) || [];
+}
+
+// «Доверенности под контролем»: доверенность — документ-основание поступления ТМЗ (так робот и считает доверенность закрытой).
+// Перед записью заново проверяем по 1С то же, что дало подсказке 95 %: поставщик тот же, поступление не раньше доверенности,
+// сумма поступления = сумме счёта поставщика из доверенности (±1 ₸), все товары доверенности есть в поступлении;
+// счёт поступления не основание другой доверенности. Не сходится — не пишем.
+export async function bindPoaToReceipt(base: string, poaKey: string, recKey: string): Promise<{ ok: boolean; error?: string; already?: boolean }> {
+  if (!guidOk(poaKey) || !guidOk(recKey)) return { ok: false, error: 'неверная ссылка на документ' };
+  try {
+    const poa = await one(base, 'Document_Доверенность', poaKey, 'Ref_Key,Date,DeletionMark,Контрагент_Key,ДокументОснование_Key,Товары', 'доверенность');
+    const rec = await one(base, 'Document_ПоступлениеТоваровУслуг', recKey, 'Ref_Key,Date,DeletionMark,Контрагент_Key,СуммаДокумента,СчетНаОплатуПоставщика_Key,Товары', 'поступление');
+    if (poa.DeletionMark || rec.DeletionMark) return { ok: false, error: 'документ в 1С помечен на удаление' };
+    if (String(poa['Контрагент_Key'] || '') !== String(rec['Контрагент_Key'] || '')) return { ok: false, error: 'в 1С у поступления другой поставщик — привяжите вручную' };
+    if (String(rec.Date).slice(0, 10) < String(poa.Date).slice(0, 10)) return { ok: false, error: 'поступление раньше доверенности — привяжите вручную' };
+    const inv = String(poa['ДокументОснование_Key'] || '');
+    if (isEmptyKey(inv)) return { ok: false, error: 'у доверенности нет счёта поставщика — сумму не сверить, привяжите вручную' };
+    const iv = await one(base, 'Document_СчетНаОплатуПоставщика', inv, 'Ref_Key,СуммаДокумента', 'счёт поставщика');
+    if (Math.abs(Number(iv['СуммаДокумента'] || 0) - Number(rec['СуммаДокумента'] || 0)) >= 1) return { ok: false, error: 'сумма поступления не совпадает с суммой счёта поставщика — привяжите вручную' };
+    const want = new Set<string>((poa['Товары'] || []).map((g: any) => String(g['НаименованиеТовара'] || '')).filter((k: string) => !isEmptyKey(k)));
+    const have = new Set<string>((rec['Товары'] || []).map((g: any) => String(g['Номенклатура_Key'] || '')));
+    if (!want.size || [...want].some((g) => !have.has(g))) return { ok: false, error: 'товары поступления не совпадают с доверенностью — привяжите вручную' };
+    const ri = String(rec['СчетНаОплатуПоставщика_Key'] || '');
+    if (!isEmptyKey(ri) && ri !== inv) {
+      const other = await list(base, 'Document_Доверенность?$format=json&$select=Ref_Key&$filter=' + enc("ДокументОснование_Key eq guid'" + ri + "' and DeletionMark eq false"), 'доверенности');
+      if (other.some((o: any) => o.Ref_Key !== poaKey)) return { ok: false, error: 'поступление оформлено по счёту другой доверенности — привяжите вручную' };
+    }
+  } catch (e) { return { ok: false, error: (e as Error).message }; }
+  return setBasis(base, 'Document_ПоступлениеТоваровУслуг', recKey, poaKey, 'Document_Доверенность', 'документ-основание поступления');
+}
+
+// «Диагностика поступлений и реализаций»: реализация — документ-основание ЭАВР выданного.
+// Перед записью заново проверяем по 1С: ЭАВР исходящий, не отозван/аннулирован/расторгнут; реализация того же контрагента, сумма ±1 ₸,
+// дата не дальше 7 дней; к ней не прикреплён другой ЭАВР; и такая реализация у контрагента ровно одна. Не сходится — не пишем.
+export async function bindEavrToSale(base: string, eavrKey: string, saleKey: string): Promise<{ ok: boolean; error?: string; already?: boolean }> {
+  if (!guidOk(eavrKey) || !guidOk(saleKey)) return { ok: false, error: 'неверная ссылка на документ' };
+  try {
+    const ea = await one(base, 'Document_ЭлектронныйАктВыполненныхРабот', eavrKey, 'Ref_Key,Date,DeletionMark,Направление,Статус,Контрагент,СуммаДокумента', 'ЭАВР');
+    if (ea.DeletionMark || EAVR_OFF.test(String(ea['Статус'] || ''))) return { ok: false, error: 'ЭАВР в 1С отозван, аннулирован или помечен на удаление' };
+    if (String(ea['Направление'] || '') !== 'Исходящий') return { ok: false, error: 'это не ЭАВР выданный' };
+    const sum = Number(ea['СуммаДокумента'] || 0), day = String(ea.Date || '').slice(0, 10), ck = String(ea['Контрагент'] || '');
+    if (!(sum > 0) || !day || isEmptyKey(ck)) return { ok: false, error: 'у ЭАВР не прочитаны сумма, дата или контрагент — привяжите вручную' };
+    const sale = await one(base, 'Document_РеализацияТоваровУслуг', saleKey, 'Ref_Key,Date,DeletionMark,Контрагент_Key,СуммаДокумента', 'реализация');
+    const fit = (r: any) => !r.DeletionMark && String(r['Контрагент_Key'] || '') === ck && Math.abs(Number(r['СуммаДокумента'] || 0) - sum) < 1 && days(String(r.Date), day) <= 7;
+    if (!fit(sale)) return { ok: false, error: 'реализация в 1С не совпадает с ЭАВР по контрагенту, сумме или дате (не дальше 7 дней) — привяжите вручную' };
+    const busy = new Set<string>();
+    for (const x of await list(base, 'Document_ЭлектронныйАктВыполненныхРабот?$format=json&$select=Ref_Key,ДокументОснование,ДокументОснование_Type,Статус&$filter='
+      + enc("DeletionMark eq false and Date ge datetime'" + addD(day, -62) + "T00:00:00' and Date le datetime'" + addD(day, 62) + "T23:59:59'"), 'ЭАВР'))
+      if (x.Ref_Key !== eavrKey && !isUndef(x['ДокументОснование_Type']) && !isEmptyKey(x['ДокументОснование']) && !EAVR_OFF.test(String(x['Статус'] || ''))) busy.add(String(x['ДокументОснование']));
+    if (busy.has(saleKey)) return { ok: false, error: 'к этой реализации уже прикреплён другой ЭАВР — привяжите вручную' };
+    const cand = (await list(base, 'Document_РеализацияТоваровУслуг?$format=json&$select=Ref_Key,Date,DeletionMark,Контрагент_Key,СуммаДокумента&$filter='
+      + enc("DeletionMark eq false and Контрагент_Key eq guid'" + ck + "' and Date ge datetime'" + addD(day, -7) + "T00:00:00' and Date le datetime'" + addD(day, 7) + "T23:59:59'"), 'реализации'))
+      .filter((r: any) => fit(r) && !busy.has(String(r.Ref_Key)));
+    if (cand.length !== 1 || cand[0].Ref_Key !== saleKey) return { ok: false, error: 'у контрагента ' + (cand.length > 1 ? 'несколько реализаций' : 'нет реализации') + ' на эту сумму рядом с ' + dd(day) + ' — выберите и привяжите в 1С' };
+  } catch (e) { return { ok: false, error: (e as Error).message }; }
+  return setBasis(base, 'Document_ЭлектронныйАктВыполненныхРабот', eavrKey, saleKey, 'Document_РеализацияТоваровУслуг', 'документ-основание ЭАВР');
+}

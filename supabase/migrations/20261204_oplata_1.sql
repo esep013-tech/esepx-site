@@ -211,3 +211,103 @@ begin
 end $function$;
 revoke all on function public.my_pay_soon() from public, anon;
 grant execute on function public.my_pay_soon() to authenticated, service_role;
+
+-- ===== 3. Ежедневная проверка подписок (09:10 Алматы, после trials-daily и promo-daily) =====
+-- E — «Оплачено до», D — последний рабочий день ≤ E (если E выпадает на выходные/праздники — раньше).
+-- • за 7 дней (день E − 7, если он не рабочий — предыдущий рабочий): сообщение фирме «оплатите до D»;
+-- • рабочий день перед D: второе сообщение «последний рабочий день для оплаты — D»;
+-- • E + 1 (любой день, в т. ч. выходной), только при auto_off: роботы с этой датой на паузе, сообщение фирме, задача администраторам.
+-- Одно сообщение на фирму и дату, а не на каждого робота. Повторный запуск не дублирует (отметки paid_warned7_at, paid_warned1_at, paid_off_at).
+-- p_today — для проверки на тесте: select private.pay_tick('2026-12-10');
+create or replace function private.pay_tick(p_today date default null)
+ returns integer language plpgsql security definer set search_path = '' as $function$
+declare s record; g record; a record; kid uuid; n integer := 0; v_today date; d_pay date; r1 date; r7 date; wk text; e_txt text; d_txt text; lead text;
+begin
+  v_today := coalesce(p_today, (now() at time zone 'Asia/Almaty')::date);
+  select * into s from public.pay_settings where id = 1;
+  -- напоминания
+  for g in select cr.company_id, cr.paid_until as e, co.name as firm, string_agg(rb.name, ', ' order by rb.sort_order) as robots,
+                  bool_or(cr.paid_warned7_at is null) as need7, bool_or(cr.paid_warned1_at is null) as need1
+             from public.company_robots cr
+             join public.companies co on co.id = cr.company_id and co.archived_at is null
+             join public.robots rb on rb.id = cr.robot_id
+            where cr.paid_until is not null and cr.enabled and not cr.gift
+              and cr.paid_until >= v_today and cr.paid_until <= v_today + coalesce(s.remind_days, 7) + 14
+            group by cr.company_id, cr.paid_until, co.name loop
+    d_pay := private.pay_workday_le(g.e);
+    r1 := private.pay_workday_before(d_pay);
+    r7 := private.pay_workday_le(g.e - coalesce(s.remind_days, 7));
+    e_txt := to_char(g.e, 'DD.MM.YYYY'); d_txt := to_char(d_pay, 'DD.MM.YYYY');
+    wk := case when d_pay < g.e then ' С ' || to_char(d_pay + 1, 'DD.MM') || ' по ' || to_char(g.e, 'DD.MM') || ' — выходные и праздники, банк платежи не проводит.' else '' end;
+    lead := case when coalesce(s.auto_off, false) then ' Если оплата не придёт, с ' || to_char(g.e + 1, 'DD.MM.YYYY') || ' роботы встанут на паузу; отчёты сохранятся.' else '' end;
+    if g.need1 and v_today >= r1 then
+      insert into public.events(company_id, title, body, severity, status, details)
+      values (g.company_id,
+              case when v_today > d_pay then 'Подписка на роботов заканчивается ' || e_txt
+                   else 'Последний рабочий день для оплаты роботов — ' || case when v_today = d_pay then 'сегодня, ' when private.pay_workday_le(d_pay) = d_pay and v_today + 1 = d_pay then 'завтра, ' else '' end || d_txt end,
+              'Подписка на роботов по фирме «' || g.firm || '» оплачена до ' || e_txt || ': ' || g.robots || '. '
+                || case when v_today > d_pay then 'Последний рабочий день для оплаты был ' || d_txt || ' — оплатите как можно скорее.' else 'Оплатите до ' || d_txt || ' включительно.' end
+                || wk || lead || ' Дата подписки — во вкладке «Роботы и отчёты».',
+              'warning', 'new', jsonb_build_object('kind', 'pay_sub', 'step', 'remind1', 'paid_until', g.e, 'pay_by', d_pay));
+      update public.company_robots set paid_warned1_at = now(), paid_warned7_at = coalesce(paid_warned7_at, now())
+       where company_id = g.company_id and paid_until = g.e and enabled and not gift and paid_warned1_at is null;
+      perform private.pay_log('remind1', g.company_id, null, null, jsonb_build_object('paid_until', g.e, 'pay_by', d_pay, 'day', v_today));
+      n := n + 1;
+    elsif g.need7 and v_today >= r7 and v_today < r1 then
+      insert into public.events(company_id, title, body, severity, status, details)
+      values (g.company_id, 'Подписка на роботов до ' || e_txt || ' — оплатите до ' || d_txt,
+              'Подписка на роботов по фирме «' || g.firm || '» оплачена до ' || e_txt || ': ' || g.robots || '. '
+                || 'Чтобы роботы работали дальше, оплатите продление до ' || d_txt || ' (последний рабочий день).' || wk || lead
+                || ' Дата подписки — во вкладке «Роботы и отчёты».',
+              'warning', 'new', jsonb_build_object('kind', 'pay_sub', 'step', 'remind7', 'paid_until', g.e, 'pay_by', d_pay));
+      update public.company_robots set paid_warned7_at = now()
+       where company_id = g.company_id and paid_until = g.e and enabled and not gift and paid_warned7_at is null;
+      perform private.pay_log('remind7', g.company_id, null, null, jsonb_build_object('paid_until', g.e, 'pay_by', d_pay, 'day', v_today));
+      n := n + 1;
+    end if;
+  end loop;
+  -- выключение на следующий день после конца подписки — только при auto_off; пустая дата не выключается
+  if coalesce(s.auto_off, false) then
+    for g in select cr.company_id, cr.paid_until as e, co.name as firm, co.bin, string_agg(rb.name, ', ' order by rb.sort_order) as robots
+               from public.company_robots cr
+               join public.companies co on co.id = cr.company_id and co.archived_at is null
+               join public.robots rb on rb.id = cr.robot_id
+              where cr.paid_until is not null and cr.paid_until < v_today and cr.enabled and not cr.gift and cr.paid_off_at is null
+              group by cr.company_id, cr.paid_until, co.name, co.bin loop
+      e_txt := to_char(g.e, 'DD.MM.YYYY');
+      -- пауза: настройки и отчёты сохраняются; подарочные контролёры выключит gift_sync
+      update public.company_robots set enabled = false, paid_off_at = now()
+       where company_id = g.company_id and paid_until = g.e and enabled and not gift and paid_off_at is null;
+      insert into public.events(company_id, title, body, severity, status, details)
+      values (g.company_id, 'Подписка на роботов закончилась ' || e_txt,
+              'Подписка на роботов по фирме «' || g.firm || '» закончилась ' || e_txt || '. Роботы на паузе: ' || g.robots || '. '
+                || 'Их отчёты сохранены в «Сообщениях». Роботы включатся сразу после оплаты.',
+              'warning', 'new', jsonb_build_object('kind', 'pay_sub', 'step', 'off', 'paid_until', g.e));
+      perform private.pay_log('robot_off', g.company_id, null, null, jsonb_build_object('paid_until', g.e, 'day', v_today, 'robots', g.robots));
+      for a in select user_id from public.platform_admins loop
+        kid := null;
+        insert into public.user_tasks(title, body, created_by, assignee_id, due_date, need_review, auto_key)
+        values ('Подписка закончилась: ' || g.firm,
+                'Подписка на роботов закончилась ' || e_txt || ', роботы на паузе: ' || g.robots || '. Фирма «' || g.firm || '», БИН ' || coalesce(g.bin, '—') || '. '
+                  || 'Связаться с клиентом. После оплаты поставьте новую дату — [«Управление → Оплаты»](#admin/pay) → «Подписки»; роботы включатся сами.',
+                a.user_id, a.user_id, v_today, false, 'pay:off:' || g.company_id || ':' || g.e || ':' || a.user_id)
+        on conflict (auto_key) where auto_key is not null do nothing returning id into kid;
+        if kid is not null then insert into public.user_task_firms(task_id, company_id) values (kid, g.company_id); end if;
+      end loop;
+      n := n + 1;
+    end loop;
+  end if;
+  return n;
+end $function$;
+revoke all on function private.pay_tick(date) from public, anon, authenticated;
+
+do $$ begin
+  if not exists (select 1 from cron.job where jobname = 'pay-daily') then
+    perform cron.schedule('pay-daily', '10 4 * * *', 'select private.pay_tick()');   -- 04:10 UTC = 09:10 Алматы, после trials-daily и promo-daily
+  end if;
+end $$;
+
+-- Проверка после применения (esep-test):
+--   select private.is_workday('2026-12-16'), private.is_workday('2026-12-12'), private.pay_workday_le('2026-12-13'), private.pay_workday_le('2026-12-16');
+--     ожидается: false, false, 2026-12-11, 2026-12-15 (16.12 — праздник из private.days_off)
+--   select * from cron.job where jobname = 'pay-daily';

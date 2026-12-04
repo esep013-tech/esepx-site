@@ -238,13 +238,14 @@ begin
     r1 := private.pay_workday_before(d_pay);
     r7 := private.pay_workday_le(g.e - coalesce(s.remind_days, 7));
     e_txt := to_char(g.e, 'DD.MM.YYYY'); d_txt := to_char(d_pay, 'DD.MM.YYYY');
-    wk := case when d_pay < g.e then ' С ' || to_char(d_pay + 1, 'DD.MM') || ' по ' || to_char(g.e, 'DD.MM') || ' — выходные и праздники, банк платежи не проводит.' else '' end;
+    wk := case when d_pay + 1 = g.e then ' ' || to_char(g.e, 'DD.MM') || ' — выходной день, банк платежи не проводит.'
+               when d_pay < g.e then ' С ' || to_char(d_pay + 1, 'DD.MM') || ' по ' || to_char(g.e, 'DD.MM') || ' — выходные и праздники, банк платежи не проводит.' else '' end;
     lead := case when coalesce(s.auto_off, false) then ' Если оплата не придёт, с ' || to_char(g.e + 1, 'DD.MM.YYYY') || ' роботы встанут на паузу; отчёты сохранятся.' else '' end;
     if g.need1 and v_today >= r1 then
       insert into public.events(company_id, title, body, severity, status, details)
       values (g.company_id,
               case when v_today > d_pay then 'Подписка на роботов заканчивается ' || e_txt
-                   else 'Последний рабочий день для оплаты роботов — ' || case when v_today = d_pay then 'сегодня, ' when private.pay_workday_le(d_pay) = d_pay and v_today + 1 = d_pay then 'завтра, ' else '' end || d_txt end,
+                   else 'Последний рабочий день для оплаты роботов — ' || case when v_today = d_pay then 'сегодня, ' when v_today + 1 = d_pay then 'завтра, ' else '' end || d_txt end,
               'Подписка на роботов по фирме «' || g.firm || '» оплачена до ' || e_txt || ': ' || g.robots || '. '
                 || case when v_today > d_pay then 'Последний рабочий день для оплаты был ' || d_txt || ' — оплатите как можно скорее.' else 'Оплатите до ' || d_txt || ' включительно.' end
                 || wk || lead || ' Дата подписки — во вкладке «Роботы и отчёты».',

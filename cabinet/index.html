@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#271d3b">
 <link rel="stylesheet" href="/theme.css?v=20261203ny">
-<script src="/theme.js?v=20261203mz3"></script>
+<script src="/theme.js?v=20261204sf"></script>
 <meta name="robots" content="noindex">
 <title>Кабинет ESEP</title>
 <link rel="icon" type="image/svg+xml" href="/img/fav/esep.svg?v=20261203" data-fav><link rel="icon" type="image/png" sizes="48x48" href="/img/fav/esep-48.png?v=20261203" data-fav><link rel="icon" type="image/png" sizes="32x32" href="/img/fav/esep-32.png?v=20261203" data-fav><link rel="apple-touch-icon" href="/img/fav/esep-180.png?v=20261203">
@@ -2082,7 +2082,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (error && /banned/i.test(error.message)) { msg($('email-msg'), '', 'err'); await checkStopped(email); return; }
     if (error) msg($('email-msg'), /invalid login/i.test(error.message) ? 'Почта или пароль не подходят. Если пароль не задан или забыт — нажмите «Забыли пароль?».' : /not confirmed/i.test(error.message) ? 'Почта ещё не подтверждена. Откройте письмо, которое мы прислали при регистрации.' : errText(error), 'err');
   });
-  $('logout').onclick = async () => { deepHash = ''; await sb.auth.signOut(); };
+  // «Выйти» — сразу на главную сайта (решение Жанны 04.12.2026): на esepx.kz — esepx.kz/, на тесте — test.esepx.kz/
+  $('logout').onclick = async () => { deepHash = ''; try { await sb.auth.signOut(); } finally { location.replace('/'); } };
 
   // показать/скрыть пароль; когда пароль виден — поле «Повторите» не нужно и становится серым
   document.querySelectorAll('.eye').forEach((b) => b.onclick = () => {
@@ -7009,7 +7010,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return f.company_robots.some((x) => x.robots && x.robots.code === code && x.enabled && x.status === 'active');
   }
   function uqBox(firmId, code, opt = {}) {
-    const w = el('div', 'row uq'), b = el('button', 'btn small' + (opt.compact ? ' ghost' : ''), '↻ Обновить сейчас'), t = el('span', 'small muted');
+    const w = el('div', 'row uq'), b = el('button', 'btn small' + (opt.compact ? ' ghost' : ''), code === 'esf_diagnostics' ? '↻ Синхронизировать с ИС ЭСФ' : '↻ Обновить сейчас'), t = el('span', 'small muted');
     b.type = 'button'; b.title = (UQ_HINT[code] || '') + ' Не чаще раза в час.'; w.append(b, t);
     let st = null, polling = false, tick = null;
     const isOpen = () => !!(st && (st.status === 'queued' || st.status === 'started'));
@@ -7018,10 +7019,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       b.disabled = isOpen() || left > 0;
       let s = '', cls = 'small muted';
       if (st && st.status === 'queued') {
-        if (st.not_before && new Date(st.not_before) > new Date()) s = '⏳ В очереди: ' + String(st.note || 'за компьютером ESEP сейчас работают').replace(/\s*—\s*повтор через.*$/, '') + ' — робот попробует снова в ' + new Date(st.not_before).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        if (st.not_before && new Date(st.not_before) > new Date()) s = '⏳ В очереди: ' + String(st.note || 'робот сейчас занят').replace(/\s*—\s*повтор через.*$/, '') + ' — робот попробует снова в ' + new Date(st.not_before).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
         else s = st.busy || st.position > 1 ? '⏳ В очереди №' + (st.position || 1) + ' — начнётся после текущей работы робота' : '⏳ В очереди: робот начнёт в течение минуты';
       } else if (st && st.status === 'started') s = '▶ Робот обновляет данные фирмы…';
-      else if (st && (st.status === 'error' || st.status === 'cancelled')) { s = '⚠ Обновление не получилось: ' + (st.note || 'робот на компьютере ESEP не ответил'); cls = 'small err-text'; }
+      else if (st && (st.status === 'error' || st.status === 'cancelled')) { s = '⚠ Обновление не получилось: ' + (st.note || 'робот не ответил'); cls = 'small err-text'; }
       else if (st && st.status === 'done' && st.finished_at) s = '✓ Обновлено ' + fmt(st.finished_at);
       if (st && st.error) { s = st.error; cls = 'small err-text'; }
       if (st && st.info) s = st.info + (s ? ' · ' + s : '');
@@ -7535,7 +7536,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           // по рабочим дням в 7:00 или по кнопке «↻ Обновить сейчас» ниже (очередь робота, раз в час; решение Жанны 03.12.2026)
           if (rb.code === 'esf_diagnostics') {
             const sw = el('div', 'small muted'); sw.style.marginTop = '6px';
-            sw.append('«Проверить сейчас» сверяет только то, что уже есть в 1С. Чтобы сначала подтянуть в 1С свежие ЭСФ, СНТ и ЭАВР из ИС ЭСФ, нужна синхронизация — её делает робот на компьютере ESEP (по рабочим дням в 7:00). «↻ Обновить сейчас» — синхронизация по этой фирме и затем новый отчёт.');
+            sw.append('«Проверить сейчас» — быстро (обычно до минуты): сверяет то, что уже есть в 1С. «↻ Синхронизировать с ИС ЭСФ» — дольше (обычно 5–15 минут, если робот свободен): сначала подтягивает в 1С свежие ЭСФ, СНТ и ЭАВР из ИС ЭСФ, потом делает новый отчёт; не чаще раза в час на фирму. По рабочим дням синхронизацию робот делает сам.');
             notes.push(sw);
           }
           const FROM_LBL = { unpaid_invoices: 'Счета с', powers_of_attorney: 'Доверенности с', esf_diagnostics: 'Проверять с', missing_docs: 'Документы с' };
@@ -7579,7 +7580,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (UQ_CODES.includes(rb.code) && !robotsEdit && uqCan(currentFirm, rb.code)) {
           const uw = el('div', 'stack'); uw.style.gap = '4px';
           uw.append(uqBox(firmId, rb.code, { onDone: () => { if (currentFirm && currentFirm.id === firmId) renderRobots(); } }),
-            el('div', 'tiny muted', (rb.code === 'kn_monitoring' ? UQ_HINT.kn_monitoring + ' ' : '') + 'Робот на компьютере ESEP обновит данные этой фирмы, когда освободится. Не чаще раза в час.'));
+            el('div', 'tiny muted', (rb.code === 'kn_monitoring' ? UQ_HINT.kn_monitoring + ' ' : '') + (rb.code === 'esf_diagnostics' ? 'Робот синхронизирует фирму с ИС ЭСФ, когда освободится, и сделает новый отчёт. Не чаще раза в час.' : 'Робот обновит данные этой фирмы, когда освободится. Не чаще раза в час.')));
           runTop.append(uw);
         }
         if (!runTop.childNodes.length) runTop.remove();

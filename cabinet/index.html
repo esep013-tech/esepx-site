@@ -1540,6 +1540,13 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     </details>
 
     <h2 class="pgroup">Работа в кабинете</h2>
+    <details class="card pset"><summary><span class="ps-t">Сводка при входе</span><span class="ps-v" id="ps-dg"></span></summary>
+      <div class="stack">
+        <label class="gchip"><input type="checkbox" id="dg-on"> Показывать сводку при входе</label>
+        <p class="small muted" style="margin:0">Окно «Что сделать сегодня»: просроченная и сегодняшняя отчётность, важные сообщения роботов, ваши задачи. Появляется раз в день — при входе или когда вы вернулись к кабинету после перерыва от 4 часов. Если делать нечего — не появляется. Сводка собирается в вашем браузере и в ИИ не отправляется. Утренняя сводка в Telegram — отдельно, в «Уведомлениях в Telegram», по вашему желанию.</p>
+        <div class="row"><button class="btn ghost small" type="button" id="dg-now">Показать сейчас</button></div>
+      </div>
+    </details>
     <details class="card pset"><summary><span class="ps-t">Звук новых сообщений</span><span class="ps-v" id="ps-snd"></span></summary>
       <div class="stack">
         <label class="gchip"><input type="checkbox" id="snd-on"> Звуковой сигнал, когда в кабинет приходит новое сообщение (включён у всех, можно выключить)</label>
@@ -2815,6 +2822,76 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('home-todo-h').hidden = nb.hidden && kb.hidden;
     promoDraw();
     yeDraw();
+    dgSoon();
+  }
+  // ---------- сводка «Что сделать сегодня» при входе (решение Жанны 04.12.2026) ----------
+  // Собирается в браузере из тех же данных, что «Главная» (homeEv, autoTasks, tasks): без новых запросов и без ИИ.
+  // Показ: включено в «Профиле» (ui_prefs.dg, по умолчанию да), сегодня по Алматы ещё не показывали и с прошлого показа прошло 4 ч;
+  // проверка — после загрузки «Главной» и при первом движении, клике или клавише после паузы от 4 часов. Делать нечего — окна нет.
+  const DG_GAP = 4 * 3600e3, dgDay = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' });
+  const dgKey = () => 'esep-dg-' + (user ? user.id : '');
+  const dgGet = () => { try { return JSON.parse(localStorage.getItem(dgKey()) || 'null') || {}; } catch (e) { return {}; } };
+  const dgDue = () => { const s = dgGet(); return s.d !== dgDay() && (!s.at || Date.now() - s.at >= DG_GAP); };
+  let dgT = null, dgDlg = null, dgAct = Date.now(), dgBusy = false;
+  function dgSoon() { clearTimeout(dgT); if (!user || !prefGet('dg', true) || !dgDue()) return; dgT = setTimeout(() => dgShow(false), 2500); }
+  function dgItems() {
+    const today = tkToday(), me = user.id, out = [];
+    const names = (items) => { const n = [...new Set(items.map((i) => i.name).filter(Boolean))]; return n.length > 3 ? n.slice(0, 3).join(', ') + ' и ещё ' + (n.length - 3) : n.join(', '); };
+    const openAuto = (a) => () => { tkTab = 'mine'; tkOpen.add('auto:' + a.id); tasksDraw(); if (!document.body.classList.contains('tk-dock')) tkToggle(true); };
+    const openTasks = () => { tkTab = 'mine'; tasksDraw(); if (!document.body.classList.contains('tk-dock')) tkToggle(true); };
+    (autoTasks || []).forEach((a) => { const left = (a.items || []).filter((x) => !x.done && x.due);
+      const late = left.filter((x) => x.due < today), now = left.filter((x) => x.due === today);
+      if (late.length) out.push({ g: 'late', tag: 'Просрочено', cls: 'bad', t: a.title, s: (names(late) || 'пунктов: ' + late.length) + ' · срок был ' + dRu(late.map((i) => i.due).sort()[0]), go: openAuto(a) });
+      if (now.length) out.push({ g: 'today', tag: 'Сегодня', cls: 'soon', t: a.title, s: (names(now) || 'пунктов: ' + now.length) + ' · срок сегодня', go: openAuto(a) }); });
+    const mine = (tasks || []).filter((t) => t.assignee_id === me && (t.status === 'new' || t.status === 'work'));
+    const lateT = mine.filter((t) => tkLate(t, today)), todayT = mine.filter((t) => !tkLate(t, today) && t.due === today), rev = (tasks || []).filter((t) => t.created_by === me && t.status === 'review');
+    if (lateT.length) out.push({ g: 'late', tag: 'Просрочено', cls: 'bad', t: 'Мои задачи: просрочено ' + lateT.length, s: lateT.slice(0, 3).map((t) => t.title).join(' · '), go: openTasks });
+    if (todayT.length) out.push({ g: 'today', tag: 'Сегодня', cls: 'soon', t: 'Мои задачи на сегодня: ' + todayT.length, s: todayT.slice(0, 3).map((t) => t.title).join(' · '), go: openTasks });
+    if (rev.length) out.push({ g: 'today', tag: 'Проверить', cls: 'soon', t: 'Задачи ждут вашей проверки: ' + rev.length, s: rev.slice(0, 3).map((t) => t.title).join(' · '), go: openTasks });
+    const crit = homeEv ? homeEv.crit || [] : [];
+    crit.slice(0, 5).forEach((e) => out.push({ g: 'rob', tag: 'Важно', cls: 'warn', t: (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), s: 'сообщение робота от ' + fmt(e.created_at), go: () => { location.hash = '#f-' + e.company_id + '/feed'; } }));
+    const opn = homeEv ? (homeEv.list || []).length : 0;
+    if (opn) out.push({ g: 'rob', tag: 'Роботы', cls: '', t: 'Новые сообщения роботов: ' + opn + (opn >= 400 ? ' и больше' : ''), s: crit.length ? 'из них важных: ' + crit.length : 'не разобраны', go: () => { location.hash = '#home/crit'; } });
+    return out;
+  }
+  // force — кнопка «Показать сейчас» в профиле: без проверки дня и паузы; пустая сводка — сообщение «делать нечего»
+  async function dgShow(force) {
+    if (!user || dgBusy || (dgDlg && dgDlg.open)) return;
+    if (!force && (!prefGet('dg', true) || !dgDue())) return;
+    if (!homeEv) return;   // «Главная» ещё не загрузилась — покажем после неё
+    const items = dgItems();
+    if (!items.length) { if (force) alert('Сегодня делать нечего: просроченного и срочного нет, новых сообщений роботов нет.'); return; }
+    try { localStorage.setItem(dgKey(), JSON.stringify({ d: dgDay(), at: Date.now() })); } catch (e) { /* без памяти браузера — покажется при следующем входе */ }
+    if (!dgDlg) { dgDlg = el('dialog'); dgDlg.id = 'dg-dialog'; dgDlg.style.width = 'min(620px,calc(100vw - 24px))'; document.body.append(dgDlg); }
+    dgDlg.replaceChildren();
+    const box = el('div', 'stack'); box.style.gap = '0';
+    box.append(el('h2', null, 'Что сделать сегодня'), el('div', 'small muted', new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Almaty' })));
+    [['late', 'Просрочено'], ['today', 'Сегодня'], ['rob', 'Сообщения роботов']].forEach(([g, h]) => {
+      const its = items.filter((x) => x.g === g); if (!its.length) return;
+      box.append(el('h3', null, h));
+      its.forEach((x) => { const r = el('div', 'need-r'), m = el('div', 'need-m'); m.append(el('b', null, x.t), el('span', 'small muted', x.s));
+        const b = el('button', 'btn small ghost', 'Открыть'); b.type = 'button'; b.onclick = () => { dgDlg.close(); x.go(); };
+        r.append(el('span', 'need-tag ' + x.cls, x.tag), m, b); box.append(r); });
+    });
+    const foot = el('div', 'row'); foot.style.cssText = 'gap:8px;margin-top:14px;align-items:center;flex-wrap:wrap';
+    const ok = el('button', 'btn', 'Понятно'); ok.type = 'button'; ok.onclick = () => dgDlg.close();
+    const set = el('a', 'small muted', 'Не показывать — в «Профиле»'); set.href = '#profile'; set.onclick = () => dgDlg.close();
+    foot.append(ok, set); box.append(foot);
+    dgDlg.append(box); dgDlg.showModal(); ok.focus();
+  }
+  // вкладка давно открыта: первое движение, клик или клавиша после паузы от 4 часов — освежить «Главную» и показать сводку
+  ['pointermove', 'pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => {
+    const now = Date.now(), idle = now - dgAct; dgAct = now;
+    if (idle < DG_GAP || !user || !prefGet('dg', true) || !dgDue() || dgBusy) return;
+    dgBusy = true; Promise.all([tasksLoad(), homeLoad()]).catch(() => null).finally(() => { dgBusy = false; dgShow(false); });
+  }, { capture: true, passive: true }));
+  function dgInit() {
+    const cb = $('dg-on'); if (!cb) return;
+    const show = () => { cb.checked = !!prefGet('dg', true); $('ps-dg').textContent = cb.checked ? 'включена' : 'выключена'; };
+    if (cb._on) { show(); return; } cb._on = true;
+    cb.addEventListener('change', () => { prefSet('dg', cb.checked); show(); });
+    $('dg-now').onclick = () => dgShow(true);
+    show();
   }
   // плашки акций на «Главной» («Управление → Акции»): акция пробного — пока пробный у пользователя не использован,
   // кнопка — тем, кто может включить пробный (владелец, главный бухгалтер, сопровождение фирмы); скидки, записанные фирмам пользователя, — всегда
@@ -6422,7 +6499,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function profSum() {
     $('ps-name').textContent = (profile && profile.full_name) || 'не указано';
     { const n = ntRows.filter((t) => t.enabled).length; $('ps-tg').textContent = n ? 'получателей включено: ' + n : 'выключены'; }
-    sndInit();
+    sndInit(); dgInit();
     $('ps-onec').textContent = onecMode() === 'app' ? 'в программе на этом компьютере' : 'в браузере';
   }
   const onecMode = () => { try { return localStorage.getItem('esep-onec-mode') === 'app' ? 'app' : 'web'; } catch (e) { return 'web'; } };

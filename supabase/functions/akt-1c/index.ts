@@ -41,7 +41,7 @@ const KIND: Record<string, string> = {
 };
 const kindOf = (t: string) => { const n = String(t || '').replace(/^.*Document_/, ''); return KIND[n] || n.replace(/([а-я])([А-Я])/g, '$1 $2'); };
 
-// объём по предоплате (ответ Жанны 21): сверенный акт = 1, один раз в месяц на пару «контрагент из 1С + период» — при «data» или «make», что раньше.
+// объём по предоплате (ответ Жанны 21): сверенный акт = 1, один раз на пару «контрагент из 1С + период» бессрочно по фирме (решение Жанны 23: исправленная версия того же акта бесплатна) — при «data» или «make», что раньше.
 // Резерв — внутри обработчика, когда контрагент уже найден и права проверены той же проверкой, что и сама функция (проверка кода, круг 4);
 // ответ не ok — резерв возвращается (Deno.serve ниже). Роботы со служебным ключом не ограничиваются, только считаются.
 async function handle(req: Request, held: { done?: (ok: boolean) => Promise<unknown> }): Promise<Response> {
@@ -85,7 +85,7 @@ async function handle(req: Request, held: { done?: (ok: boolean) => Promise<unkn
         return j({ ok: true, cp: null, cands, need_cp: true });
       }
       const cpKey = cp.Ref_Key, C = "cast(guid'" + cpKey + "', 'Catalog_Контрагенты')";
-      // объём: контрагент из 1С + нормализованный период — один раз в месяц (data и make вместе)
+      // объём: контрагент из 1С + нормализованный период — один раз бессрочно по фирме (data и make вместе, ключ хранит SQL 20261204_oplata_2y.sql)
       { const vk = 'akt:' + cpKey + ':' + from + ':' + to, v = await volTake(sbSrv, id, 'akt', 1, vk, srv);
         if (!v.ok) return volRefusal(v);
         held.done = (ok: boolean) => volDone(sbSrv, v, id, 'akt', 1, vk, ok); }

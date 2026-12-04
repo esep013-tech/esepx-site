@@ -139,7 +139,8 @@ async function ai(adm: any, uid: string | null, text: string) {
 }
 
 // объём по предоплате (ответ Жанны 21): записанный счёт поставщика = 1; остаток оплаченной ступени месяца проверяется до записи в 1С (_shared/pay_volume.ts)
-// повторный write по тому же счёту поставщика (дописать платёжку или доверенность) не считается: ключ — БИН поставщика, номер и дата счёта
+// повторный write по тому же счёту поставщика (дописать платёжку или доверенность, загрузить заново) не считается в любой месяц: ключ — БИН поставщика, номер и дата счёта.
+// Считается при записи (решение Жанны 23 — момент выбран здесь): счёт разбирается в браузере, сервер видит только запись в 1С — польза клиента.
 Deno.serve(withVolume('inv', (p) => p.action === 'write' ? { company: String(p.company_id || ''), qty: 1,
     key: String(p.inv?.number || '').trim() ? 'inv:' + String(p.bin || '').replace(/\D/g, '') + ':' + String(p.inv.number).trim().toLowerCase().slice(0, 60) + ':' + String(p.inv?.date || '').slice(0, 10) : null } : null,
   async (u, c) => !!(await u.rpc('bank_can_write', { p_company: c })).data, (r) => !!r?.ok, async (req) => {

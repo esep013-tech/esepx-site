@@ -92,10 +92,12 @@
   }
 
   // Счёт: та же арифметика, что в «Калькуляторе» (money), только Q собирается из выбранных строк «фирма × робот».
-  // firms: [{ id, has1c, kasNew, lines: [{ key: 'kn' | 'vyp' …, tier: 0…, gift: bool, start: 'ГГГГ-ММ-ДД', promo: { pct, id } | null, ref: любое }] }]
+  // firms: [{ id, has1c, giftPref?: 'vat' | 'snr', kasNew, lines: [{ key: 'kn' | 'vyp' …, tier: 0…, gift: bool, start: 'ГГГГ-ММ-ДД', promo: { pct, id } | null, ref: любое }] }]
   // opt: { months: 1 | 6 | 12, shortDays: N — если в неполном первом месяце дней ≤ N, в счёт сразу добавляется следующий месяц (решение Жанны 04.12.2026 22:17) }
   // Правила, которых в «Калькуляторе» нет, потому что он считает количество фирм, а не фирмы поимённо:
-  //  • подарок (НДС, СНР) — фирме, у которой есть робот 1С (в счёте или уже работает) или строка уже подарочная;
+  //  • подарок (НДС, СНР) — фирме, у которой есть услуга 1С (C1K: роботы 1С, Kaspi → 1С, «Разноска выписок», «Счета от поставщиков», «Акты сверки»,
+  //    пакет) в этом счёте или уже оплачена/работает (f.has1c), или строка уже подарочная (решение Жанны 24); как в «Калькуляторе» —
+  //    не больше одного подарка на фирму (сначала НДС, потом СНР), уже подарочная строка остаётся подарком;
   //  • пакет «Все контролёры» — фирме, у которой контролёры по отдельности дороже пакета; цена пакета делится между её контролёрами;
   //  • первый месяц — с дня начала до конца месяца, пропорционально дням, отдельной строкой; при коротком остатке месяца — и следующий месяц;
   //    скидка по акции — на первый оплачиваемый месяц;
@@ -108,16 +110,29 @@
     let kasNew = 0;
     firms.forEach((f) => {
       const ls = [];
+      // услуга 1С в этом счёте — тоже повод для подарка (как n1c в money)
+      const c1k = !!f.has1c || (f.lines || []).some((l) => { const x = item(l.key); return !!x && C1K.includes(x.k); });
+      const giftable = (f.lines || []).filter((l) => { const x = item(l.key); return !!x && !!x.gift; });
+      const giftN = giftable.filter((l) => !!l.gift).length;
+      // новый подарок — одна строка на фирму: по режиму фирмы (f.giftPref: 'vat' — ОУР, 'snr' — СНР, как gift_sync), иначе НДС, потом СНР
+      const pref = f.giftPref || 'vat', byPref = (a, b) => (b === pref) - (a === pref) || (b === 'vat') - (a === 'vat');
+      const giftNew = c1k && !giftN ? (giftable.slice().sort((a, b) => byPref(item(a.key).k, item(b.key).k))[0] || null) : null;
       (f.lines || []).forEach((l) => {
         const x = item(l.key);
         if (!x) { bad.push({ ref: l.ref, why: 'нет цены в «Калькуляторе»' }); return; }
         const pk = x.r ? x.k + Math.max(0, Math.min(x.r.length - 1, Number(l.tier) || 0)) : x.k;
         const t = x.r ? x.n + ', ' + x.r[Math.max(0, Math.min(x.r.length - 1, Number(l.tier) || 0))][0] : x.n;
-        const gift = !!x.gift && (l.gift || f.has1c);
+        const gift = !!x.gift && (!!l.gift || l === giftNew);
         ls.push({ l, x, pk, t, gift, kas: KAS.includes(x), ctl: x.m != null && !gift, tier: x.r ? Math.max(0, Math.min(x.r.length - 1, Number(l.tier) || 0)) : null });
       });
       // пакет: контролёры фирмы по отдельности дороже пакета → пакет
-      const ctl = ls.filter((a) => a.ctl), ctlSum = ctl.reduce((t, a) => t + P[a.pk], 0), pack = ctl.length > 1 && P.pack > 0 && ctlSum > P.pack;
+      let ctl = ls.filter((a) => a.ctl), ctlSum = ctl.reduce((t, a) => t + P[a.pk], 0), pack = ctl.length > 1 && P.pack > 0 && ctlSum > P.pack;
+      // пакет в «Калькуляторе» — тоже услуга 1С: фирме без 1С с пакетом один контролёр порога (НДС, потом СНР) — в подарок, если пакет и без него выгоднее
+      if (pack && !c1k && !giftN) {
+        const g = ctl.filter((a) => a.x.gift).sort((a, b) => byPref(a.x.k, b.x.k))[0];
+        const rest = ctl.filter((a) => a !== g), restSum = rest.reduce((t, a) => t + P[a.pk], 0);
+        if (g && rest.length > 1 && restSum > P.pack) { g.gift = true; g.ctl = false; ctl = rest; ctlSum = restSum; }
+      }
       if (pack) Q.pack += 1;
       ls.forEach((a) => {
         a.firm = f.id;

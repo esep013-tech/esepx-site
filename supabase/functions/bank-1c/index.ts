@@ -65,6 +65,26 @@ const DOCS: Record<string, { set: string; name: string; dir: 'in' | 'out' }> = {
 };
 const TYPE_RU: Record<string, string> = { ПриходныйКассовыйОрдер: 'Приходный кассовый ордер', РасходныйКассовыйОрдер: 'Расходный кассовый ордер', ОперацияБух: 'Операция (бухгалтерская)', ОплатаОтПокупателяПлатежнойКартой: 'Оплата от покупателя платёжной картой' };
 
+// сверка выписки показана — объём посчитан: { company_id, keys: ['vyp:<sha256>', …], total } → pay_volume_take_keys.
+// Отказ (оплаченный остаток месяца закончился) — { ok: false, code: 'volume', error, vol }: кабинет показывает выписку без сверки.
+async function count(req: Request, sbUser: any, id: string, p: any) {
+  const keys = [...new Set((Array.isArray(p.keys) ? p.keys : []).map(String).filter((k: string) => /^vyp:[0-9a-f]{64}$/.test(k)))].slice(0, 20000);
+  const total = Math.max(keys.length, Math.min(100000, Math.floor(Number(p.total) || 0)));
+  const sbSrv = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+  const skey = req.headers.get('x-server-key') || '';
+  if (skey) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); }
+  else {
+    const { data: u } = await sbUser.auth.getUser(); if (!u || !u.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
+    const { data: f } = await sbUser.from('companies').select('id').eq('id', id).maybeSingle();
+    if (!f) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403);
+  }
+  if (!keys.length) return j({ ok: true, new: 0, total });
+  const { data, error } = await sbSrv.rpc('pay_volume_take_keys', { p_company: id, p_fn: 'vyp', p_keys: keys, p_total: total, p_force: !!skey });
+  if (error) { console.log('pay_volume_take_keys', error.message); return j({ ok: true, skip: true }); }   // SQL ещё не применён — сверку не останавливаем
+  if (data && data.ok === false) return j({ ok: false, code: data.code === 'busy' ? 'busy' : 'volume', error: data.text, vol: data });
+  return j({ ok: true, new: data?.new || 0, total });
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -74,6 +94,10 @@ Deno.serve(async (req) => {
     if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
     const osv = p.action === 'osv';   // ОСВ по счёту 1030 за месяц — для печати из кабинета
     const accsOnly = p.action === 'accounts';   // расчётные счета фирмы из 1С — для чек-листа в задаче «выписки» (сохраняются в companies.onec_banks)
+    // объём «Разноски выписок» (решение Жанны 23): после сверки кабинет присылает ключи строк, которых нет в 1С (SHA-256, сами строки не передаются);
+    // каждая строка считается один раз по фирме бессрочно — повторная загрузка той же выписки бесплатна
+    const cnt = p.action === 'count';
+    if (cnt) return await count(req, sbUser, id, p);
     if (!osv && !accsOnly && !/^[A-Z0-9]{10,34}$/.test(account)) return j({ ok: false, error: 'Не указан номер счёта' }, 400);
     if (!accsOnly && (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to)) return j({ ok: false, error: 'Не указан период выписки' }, 400);
     if (!accsOnly && Date.parse(to) - Date.parse(from) > 400 * 86400e3) return j({ ok: false, error: 'Период выписки больше года — загрузите выписку по частям' }, 400);

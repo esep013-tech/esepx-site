@@ -43,7 +43,9 @@ html[data-theme="light"] .ny-drift .front path{fill:#fff;filter:drop-shadow(0 -1
 }
 
 /* ---------- главная сайта (селекторы только сайта: .hero, footer, #newyear — в кабинете их нет) ---------- */
-html[data-season="newyear"] main .hero{position:relative;isolation:isolate}
+html[data-season="newyear"] main .hero{position:relative}
+/* сияние и сугробы первого экрана — на уровне 0 (над фоном .hero, под снегом и содержимым); без isolation, иначе снег не виден на первом экране */
+.hero .ny-hsky,.hero .ny-sdrift{z-index:0}
 .hero .ny-hsky .ny-aurora{top:auto;bottom:-20%;height:70%;left:30%;right:-20%;opacity:.35;filter:blur(40px);animation-duration:30s}
 .hero .ny-hsky .ny-star{z-index:0}
 .ny-greet{display:flex;align-items:flex-end;gap:10px;margin-bottom:var(--space-4);font:700 16px/24px var(--font-body);color:var(--accent-text)}
@@ -59,6 +61,10 @@ html[data-theme="light"] .hero .ny-hsky .ny-aurora,html[data-theme="light"] #new
 
 /* ---------- снегопад: снежинки-кристаллы в слое ПОД содержимым (z-index:-1) — карточки, таблицы, формы и панели с фоном закрывают снег, текст не перебивается ---------- */
 #ny-snow{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:-1}
+/* сайт (решение Жанны 04.12.2026): снег на всех страницах и на первом экране — слой 1 поверх фонов разделов (.hero, подвал),
+   содержимое (.in: текст, кнопки, карточки) — слой 2 над снегом; шапка .top (z-index:20) остаётся над снегом. Клики снег не ловит. */
+html.ny-site #ny-snow{z-index:1}
+html.ny-site[data-season="newyear"] .in{position:relative;z-index:2}
 html:not([data-season="newyear"]) #ny-snow{display:none}
 
 /* ---------- помощник: новый, в шапке с помпоном и шарфе (SVG подставляет season-newyear.js); выглядывает из-за правого края, как раньше ---------- */

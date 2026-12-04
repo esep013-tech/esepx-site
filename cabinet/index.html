@@ -5322,8 +5322,37 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     catch (e) { err = (e && e.message) || 'нет связи'; }
     if (bankSt !== st || !currentFirm || currentFirm.id !== firmId) return;
     if (!data || !data.ok) bank1c = { error: 'Сверить с 1С не получилось: ' + ((data && data.error) || err || 'сервер не ответил') + '. Выписка показана без сверки.' };
-    else { bank1c = data; bank1c.from = from; bank1c.to = to; bankMatch(); }
+    else {
+      bank1c = data; bank1c.from = from; bank1c.to = to; bankMatch();
+      // объём «Разноски выписок» (решение Жанны 23): сверка с подсказками — это уже услуга, поэтому строки считаются здесь, а не при записи;
+      // строки, которые уже есть в 1С, не считаются; посчитанная раньше (в любой месяц) строка — бесплатно. Остаток кончился — сверка не показывается.
+      const v = await bankCount(st, firmId);
+      if (bankSt !== st || !currentFirm || currentFirm.id !== firmId) return;
+      if (v) {
+        st.rows.forEach((r) => { r.m = null; r.ms = ''; r.pay = false; });
+        bank1c = { error: v.code === 'busy' ? (v.text || 'Эта выписка сейчас уже обрабатывается — повторите позже.') : 'Сверка с 1С не показана: оплаченный объём «Разноски выписок» на этот месяц закончился. Выписка показана без сверки.' };
+        if (v.code !== 'busy') volStop(v, firmId);
+      }
+    }
     done(); bankDraw();
+  }
+  // ключ строки выписки — тот же расчёт, что vypKey в supabase/functions/_shared/pay_volume.ts (сервер получает только SHA-256, не саму строку)
+  async function bankRowKey(account, row) {
+    const s = ['v1', String(account || '').replace(/\s/g, '').toUpperCase(), String(row.date || '').slice(0, 10), String(row.time || '').trim(),
+      String(row.dir || ''), (Math.round(Number(row.sum || 0) * 100) / 100).toFixed(2), String(row.bin || '').replace(/\D/g, ''),
+      String(row.n || '').trim().toLowerCase()].join('|');
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+    return 'vyp:' + Array.from(h, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // посчитать новые строки выписки после сверки (bank-1c count); отказ по объёму — ответ сервера для окна, иначе null (сервер не ответил — не мешаем)
+  async function bankCount(st, firmId) {
+    const fresh = st.rows.filter((r) => r.ms !== 'ok' && r.ms !== 'chk'); if (!fresh.length) return null;
+    try {
+      const keys = await Promise.all(fresh.map((r) => bankRowKey(st.account, r)));
+      const { data } = await sb.functions.invoke('bank-1c', { body: { action: 'count', company_id: firmId, keys, total: st.rows.length } });
+      if (data && data.ok === false && (data.code === 'volume' || data.code === 'busy')) return { ...(data.vol || {}), code: data.code, text: (data.vol && data.vol.text) || data.error };
+    } catch (e) { /* нет связи или старая функция — сверку показываем */ }
+    return null;
   }
   // сопоставление строк выписки с движениями по счёту в 1С: направление + сумма + дата (сначала день в день, потом ±3 дня); номер платежа — в пользу совпадения
   function bankMatch() {
@@ -5714,7 +5743,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function bankWrite(btn) {
     const st = bankSt, firmId = currentFirm.id, rows = st.rows.filter((r) => r.sel && r.ms !== 'ok' && !bankRed(r).length); if (!rows.length) { alert('Нет отмеченных строк, которые можно записать: у отмеченных не выбран контрагент или договор.'); return; }
     if (!confirm('Записать в 1С документов: ' + rows.length + (bankCfg.post ? ' и провести их' : ', без проведения') + '?\nФирма: ' + currentFirm.name)) return;
-    if (!(await volCheck(firmId, 'vyp', rows.length))) return;   // объём по предоплате: вся выписка сразу — до записи
+    // объём по предоплате: вся выписка сразу — до записи; строки, посчитанные при сверке (или раньше), бесплатны (решение Жанны 23)
+    { let keys = null; try { keys = await Promise.all(rows.map((r) => bankRowKey(st.account, r))); } catch (e) { keys = null; }
+      if (!(await volCheck(firmId, 'vyp', rows.length, keys))) return; }
     btn.disabled = true; let ok = 0, bad = 0, rulesAdded = 0, korrN = 0, cardN = 0, payN = 0; const korrBad = [];
     for (const r of rows) {
       btn.textContent = 'Записываю ' + (ok + bad + 1) + ' из ' + rows.length + '…';
@@ -9259,7 +9290,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const seg = el('div', 'sub');
     [[1, '1 месяц'], [6, '6 месяцев'], [12, '12 месяцев']].forEach(([m, t]) => { const b = el('button', null, t); b.type = 'button'; b.setAttribute('aria-pressed', payMonths === m); b.onclick = () => { payMonths = m; [...seg.children].forEach((x) => x.setAttribute('aria-pressed', x === b)); payRequote(); }; seg.append(b); });
     per.append(el('span', 'small muted', 'Срок оплаты:'), seg, el('span', 'tiny muted', 'за 6 и 12 месяцев — скидка за предоплату'));
-    const volTip = el('div', 'tiny muted', '«Разноска выписок», «Счета от поставщиков» и «Акты сверки» оплачиваются ступенью объёма на месяц по фирме. Если ожидаете большой объём в этом месяце — выберите ступень выше. Неиспользованное вернётся на лицевой счёт.');
+    const volTip = el('div', 'tiny muted', '«Разноска выписок», «Счета от поставщиков» и «Акты сверки» оплачиваются ступенью объёма на месяц по фирме. Если ожидаете большой объём в этом месяце — выберите ступень выше. Неиспользованное вернётся на лицевой счёт. Повторная загрузка той же выписки, счёта или акта не тратит объём.');
     const wrap = el('div', 'bulk-wrap'), t = el('table', 'bulk-tbl');
     t.innerHTML = '<thead><tr><th></th><th>Робот</th><th>Сейчас</th><th>В счёте</th><th>Сумма</th><th>Продлевать автоматически</th></tr></thead>';
     const tb = el('tbody'); t.append(tb); wrap.append(t);
@@ -9352,8 +9383,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // объём по предоплате (ответ Жанны 21): оплаченный остаток месяца закончился — загрузка не выполнена.
   // Окно: текст сервера («В выписке N строк, оплачено и осталось M. Нужно доплатить до ступени «…» — X ₸»), «Выставить счёт на доплату» (тому же плательщику) или переход в «Оплату».
-  async function volCheck(company, fn, qty) {
-    const { data, error } = await sb.rpc('pay_volume_check', { p_company: company, p_fn: fn, p_qty: qty });
+  async function volCheck(company, fn, qty, keys) {
+    const { data, error } = await sb.rpc('pay_volume_check', { p_company: company, p_fn: fn, p_qty: qty, ...(keys ? { p_keys: keys } : {}) });
     if (error || !data || data.ok !== false) return true;   // проверка не ответила — решит сервер при записи
     volStop(data, company); return false;
   }
@@ -9361,7 +9392,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!v) return;
     const d = el('dialog'); d.style.width = 'min(520px,calc(100vw - 24px))'; document.body.append(d);
     const f = el('div', 'stack'); f.style.gap = '10px'; d.append(f);
-    f.append(el('h2', null, 'Оплаченный объём закончился'), el('p', 'small', v.text || ''));
+    f.append(el('h2', null, 'Оплаченный объём закончился'), el('p', 'small', v.text || ''), el('p', 'tiny muted', 'Повторная загрузка той же выписки, счёта или акта не тратит объём.'));
     const m = el('div', 'msg'); m.hidden = true; f.append(m);
     const row = el('div', 'row'); row.style.cssText = 'gap:8px;flex-wrap:wrap'; f.append(row);
     const close = () => { d.close(); d.remove(); };

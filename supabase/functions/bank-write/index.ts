@@ -13,7 +13,7 @@
 // (последний проведённый документ того же вида с этим контрагентом и видом операции) → POST → GET-проверка → по настройке Post.
 // Чего нет в 1С (контрагента, образца) — не выдумываем: возвращаем причину, строку решает пользователь.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { withVolume } from '../_shared/pay_volume.ts';
+import { withVolume, vypKey } from '../_shared/pay_volume.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -120,7 +120,9 @@ async function cpNew(base: string, bin: string, rawName: string, kbe: string, co
 }
 
 // объём по предоплате (ответ Жанны 21): строка выписки = 1; остаток оплаченной ступени месяца проверяется до записи в 1С (_shared/pay_volume.ts)
-Deno.serve(withVolume('vyp', (p) => p.action === 'fix_money' ? null : { company: String(p.company_id || ''), qty: 1 },
+// решение Жанны 23: строка считается при сверке выписки (bank-1c count); здесь — тот же ключ строки, так что посчитанная при сверке
+// (или в любой прошлый месяц) строка записывается бесплатно; не посчитанная при сверке — считается здесь один раз
+Deno.serve(withVolume('vyp', async (p) => p.action === 'fix_money' ? null : { company: String(p.company_id || ''), qty: 1, key: await vypKey(p.account, p.row || {}) },
   async (u, c) => !!(await u.rpc('bank_can_write', { p_company: c })).data, (r) => !!r?.ok, async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {

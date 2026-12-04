@@ -7,8 +7,18 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 
 export type VolFn = 'vyp' | 'inv' | 'akt';
-// что считать в запросе: фирма, сколько единиц, ключ «уже посчитано» (акт сверки: тот же контрагент и период — один раз в месяц); null — не считать
+// что считать в запросе: фирма, сколько единиц, ключ «уже посчитано» (бессрочно по фирме — решение Жанны 23); null — не считать
 export type VolPick = { company: string; qty: number; key?: string | null } | null;
+
+// ключ строки выписки (решение Жанны 23): счёт + дата + время + направление + сумма + БИН/ИИН + номер документа → SHA-256.
+// Тот же расчёт в кабинете (bankRowKey в cabinet/index.html) — сверка (bank-1c count) и запись (bank-write) дают один ключ; строка в базу не уходит.
+export async function vypKey(account: unknown, row: any): Promise<string> {
+  const s = ['v1', String(account || '').replace(/\s/g, '').toUpperCase(), String(row?.date || '').slice(0, 10), String(row?.time || '').trim(),
+    String(row?.dir || ''), (Math.round(Number(row?.sum || 0) * 100) / 100).toFixed(2), String(row?.bin || '').replace(/\D/g, ''),
+    String(row?.n || '').trim().toLowerCase()].join('|');
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+  return 'vyp:' + Array.from(h, (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 
@@ -37,13 +47,14 @@ export function volRefusal(v: any): Response {
   return new Response(JSON.stringify({ ok: false, code: v.code === 'busy' ? 'busy' : 'volume', error: v.text, vol: v }), { status: 200, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
 }
 
-export function withVolume(fn: VolFn, pick: (p: any) => VolPick, can: (sbUser: any, company: string) => Promise<boolean>,
+export function withVolume(fn: VolFn, pick: (p: any) => VolPick | Promise<VolPick>, can: (sbUser: any, company: string) => Promise<boolean>,
   done: (r: any) => boolean, handler: (req: Request) => Promise<Response>) {
   return async (req: Request): Promise<Response> => {
     if (req.method !== 'POST') return handler(req);
     let p: any = null;
     try { p = await req.clone().json(); } catch { return handler(req); }
-    const w = pick(p || {});
+    let w: VolPick = null;
+    try { w = await pick(p || {}); } catch { w = null; }
     if (!w || !/^[0-9a-f-]{36}$/i.test(String(w.company || '')) || !(w.qty > 0)) return handler(req);
     const url = Deno.env.get('SUPABASE_URL')!;
     const srv = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });

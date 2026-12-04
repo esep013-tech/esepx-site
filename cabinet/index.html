@@ -819,8 +819,9 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div class="stack" style="gap:8px">
         <span class="small muted">Куда прислать код</span>
         <div class="channels">
-          <label class="off"><input type="radio" name="ch" value="telegram" disabled> Telegram</label>
+          <label class="off"><input type="radio" name="ch" value="sms" disabled> SMS</label>
           <label class="off"><input type="radio" name="ch" value="whatsapp" disabled> WhatsApp</label>
+          <label class="off"><input type="radio" name="ch" value="telegram" disabled> Telegram</label>
         </div>
       </div>
       <div class="msg tip">Вход по номеру телефона скоро заработает. Пока войдите через почту.</div>
@@ -1528,7 +1529,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       </form>
     </details>
     <details class="card pset"><summary><span class="ps-t">Телефон</span><span class="ps-v" id="p-phone">—</span></summary>
-      <p class="small muted" style="margin:0">Смена номера появится позже: номер будет подтверждаться кодом в Telegram или WhatsApp. Чем больше подтверждённых контактов, тем проще вернуть доступ, если один из них потеряется.</p>
+      <p class="small muted" style="margin:0">Смена номера появится позже: номер будет подтверждаться кодом по SMS (а по вашему выбору и с вашего согласия — в WhatsApp или Telegram). Чем больше подтверждённых контактов, тем проще вернуть доступ, если один из них потеряется.</p>
     </details>
 
     <h2 class="pgroup">Вход и безопасность</h2>
@@ -1561,8 +1562,12 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <p class="small muted" style="margin:0">Звучит, пока кабинет открыт во вкладке браузера (её можно свернуть). Браузер разрешает звук после первого нажатия на странице — как в WhatsApp Web и Telegram Web. Когда кабинет закрыт, сообщения приходят в Telegram.</p>
       </div>
     </details>
-    <details class="card pset"><summary><span class="ps-t">Уведомления в Telegram</span><span class="ps-v" id="ps-tg"></span></summary>
+    <details class="card pset" id="tg-card"><summary><span class="ps-t">Уведомления в Telegram</span><span class="ps-v" id="ps-tg"></span></summary>
       <div class="stack">
+        <div class="msg tip stack" id="tg-consent" style="gap:6px">
+          <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="tg-consent-ck" style="margin-top:3px"> <span id="tg-consent-text">Согласен, что тексты отчётов будут проходить через серверы Telegram за пределами РК (ст. 16 Закона РК «О персональных данных и их защите»).</span></label>
+          <div class="small" id="tg-consent-st"></div>
+        </div>
         <form id="f-tg" class="stack">
           <label class="f">Мой Chat ID в Telegram<input type="text" id="tg-chat" inputmode="numeric" placeholder="например, 123456789" autocomplete="off"></label>
           <details class="small"><summary style="cursor:pointer;color:var(--accent,#6c4fd6)">Как узнать Chat ID ▾</summary>
@@ -1673,6 +1678,16 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   <div class="small muted" style="margin-top:10px">Источники: Комитет государственных доходов (kgd.gov.kz) и портал «Открытые данные» (data.egov.kz). По ИП из реестров приходят только наименование, дата регистрации и НДС.</div>
   <div class="actbar"><div id="rg-msg" class="msg" hidden></div>
     <div class="row"><button class="btn small" type="button" id="rg-apply">Принять отмеченное</button><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rg-task" checked>в задачу «внести или сверить в 1С» (открытая задача дополняется)</label><span style="flex:1"></span><button class="btn ghost small" type="button" id="rg-close">Закрыть</button></div></div>
+</dialog>
+<dialog id="tg-consent-dlg" style="width:min(480px,calc(100vw - 24px))">
+  <div class="stack">
+    <b>Уведомления в Telegram — нужно ваше согласие</b>
+    <p class="small" style="margin:0">У вас подключены уведомления в Telegram. Тексты отчётов роботов проходят через серверы Telegram за пределами Казахстана, поэтому по закону нужно ваше согласие. Пока его нет, в Telegram ничего не отправляется — все сообщения есть в кабинете.</p>
+    <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="tg-dlg-ck" style="margin-top:3px"> <span id="tg-dlg-text"></span></label>
+    <div id="tg-dlg-msg" class="msg" hidden></div>
+    <div class="row"><button class="btn small" type="button" id="tg-dlg-ok" disabled>Сохранить согласие</button><button class="btn ghost small" type="button" id="tg-dlg-no">Не сейчас</button></div>
+    <p class="tiny muted" style="margin:0">Изменить решение можно в любой момент: <a href="#profile">«Профиль»</a> → «Уведомления в Telegram».</p>
+  </div>
 </dialog>
 <dialog id="nom-dlg" style="width:min(560px,calc(100vw - 24px));max-height:92vh;overflow:auto">
   <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:6px"><b>Новая номенклатура в 1С</b><button class="btn ghost small" type="button" id="nom-x">Отмена</button></div>
@@ -2182,7 +2197,41 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const ssn = prefGet('season'); if ((ssn === 'on' || ssn === 'off') && window.esepTheme && esepTheme.setSeason) esepTheme.setSeason(ssn);
     // вошёл раньше, а потом попал в архив или чёрный список — выводим из кабинета с объяснением
     if (data && (data.archived_at || data.blocked_at)) { const st = data.archived_at ? 'archived' : 'blocked'; await sb.auth.signOut(); showStopped(st); }
+    tgConsentLoad(true);
   }
+  // ---------- согласие на Telegram (решение Жанны 04.12.2026): без согласия по фирме в Telegram ничего не уходит; хранится в базе (tg_consents) ----------
+  let tgState = null;
+  async function tgConsentLoad(ask) {
+    const { data } = await sb.rpc('tg_consent_status'); if (!data) return; tgState = data;
+    if ($('tg-card')) $('tg-card').hidden = data.tg_on === false;
+    const miss = data.missing || [], ck = $('tg-consent-ck'), stEl = $('tg-consent-st');
+    if (data.text) { $('tg-consent-text').textContent = data.text; $('tg-dlg-text').textContent = data.text; }
+    ck.checked = data.given > 0 && !miss.length;
+    stEl.textContent = data.given > 0
+      ? (miss.length ? 'Согласие дано не по всем фирмам — нет по: ' + miss.map((x) => x.name).join(', ') + '. По ним в Telegram ничего не отправляется; отметьте галочку, чтобы дать согласие и по ним.' : 'Согласие дано' + (data.given_at ? ' ' + fmt(data.given_at) : '') + '. Снимите галочку, чтобы отозвать: отправка в Telegram сразу прекратится.')
+      : 'Согласия нет — в Telegram ничего не отправляется. Все сообщения есть в кабинете.';
+    // при входе: Telegram подключён, а согласия нет — спросить один раз за сеанс
+    if (ask && data.tg_on !== false && data.has_tg && miss.length && !sessionStorage.getItem('esep-tg-asked')) {
+      sessionStorage.setItem('esep-tg-asked', '1'); $('tg-dlg-ck').checked = false; $('tg-dlg-ok').disabled = true; $('tg-dlg-msg').hidden = true;
+      try { $('tg-consent-dlg').showModal(); } catch (e) { /* окно уже открыто */ }
+    }
+  }
+  $('tg-dlg-ck').onchange = () => { $('tg-dlg-ok').disabled = !$('tg-dlg-ck').checked; };
+  $('tg-dlg-no').onclick = () => $('tg-consent-dlg').close();
+  $('tg-dlg-ok').onclick = async () => {
+    const { error } = await sb.rpc('tg_consent_give', { p_companies: null });
+    if (error) { msg($('tg-dlg-msg'), errText(error), 'err'); return; }
+    $('tg-consent-dlg').close(); tgConsentLoad(false);
+  };
+  $('tg-consent-ck').onchange = async () => {
+    const ck = $('tg-consent-ck');
+    if (ck.checked) { const { error } = await sb.rpc('tg_consent_give', { p_companies: null }); if (error) { ck.checked = false; msg($('tg-msg'), errText(error), 'err'); return; } }
+    else {
+      if (!confirm('Отозвать согласие? Отправка в Telegram прекратится по всем фирмам, сообщения останутся в кабинете.')) { ck.checked = true; return; }
+      const { error } = await sb.rpc('tg_consent_revoke'); if (error) { ck.checked = true; msg($('tg-msg'), errText(error), 'err'); return; }
+    }
+    tgConsentLoad(false);
+  };
   function backupTip() {
     // подсказку «добавьте телефон» включим, когда заработает вход по номеру
     const t = (user.phone && !user.email) ? 'Добавьте почту в профиле — она поможет вернуть доступ, если вы смените номер.' : '';
@@ -6095,6 +6144,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     menu.append(o1, o2); wrap.append(b, menu);
     // пока отключено: кнопка серая, не нажимается (включить — TG_SEND_ON = true)
     if (!TG_SEND_ON) { b.disabled = true; b.textContent = '✈️ В Telegram'; b.title = 'Отправка в Telegram пока отключена'; return wrap; }
+    if (tgState && tgState.tg_on === false) { wrap.hidden = true; return wrap; }   // Telegram клиентам выключен (private.settings tg_clients)
     b.onclick = (e) => { e.stopPropagation(); menu.hidden = !menu.hidden; };
     document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) menu.hidden = true; });
     const send = async (withPdf) => {
@@ -6105,7 +6155,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const { data, error } = await sb.functions.invoke('tg-send', { body: { action: 'event', event_id: ev.id, ...(pdf ? { pdf, name: nameFn() + '.pdf' } : {}) } });
         const ok = !error && data && data.ok;
         const text = ok ? '✓ Отправлено в Telegram' : (data && data.error) || 'Не получилось отправить в Telegram';
-        if (note) { note.hidden = false; note.className = 'small ' + (ok ? 'ok-text' : 'err-text'); note.replaceChildren(text); if (data && data.need_chat) { note.append(' '); const a = el('a', null, 'Открыть профиль'); a.href = '#profile'; note.append(a); } }
+        if (note) { note.hidden = false; note.className = 'small ' + (ok ? 'ok-text' : 'err-text'); note.replaceChildren(text); if (data && (data.need_chat || data.need_consent)) { note.append(' '); const a = el('a', null, 'Открыть профиль'); a.href = '#profile'; note.append(a); } }
         b.textContent = ok ? '✓ Отправлено' : t0;
         setTimeout(() => { b.textContent = t0; }, 4000);
       } catch (e) { b.textContent = t0; if (note) { note.hidden = false; note.className = 'small err-text'; note.textContent = 'Не получилось собрать PDF'; } }
@@ -9720,7 +9770,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       tr.append(a, s2); b.append(tr); br.append(b);
     });
     const af = fresh('all-firms');
-    const { data: fl } = await sb.from('companies').select('id,name,bin,owner_id,created_at,reports_suspended,reports_suspended_until,company_robots(status,robot_id,robots(name,sort_order)),company_accesses(kind)').is('archived_at', null).order('created_at', { ascending: false }).limit(500);
+    const { data: fl } = await sb.from('companies').select('id,name,bin,owner_id,created_at,short_no,notify_label,reports_suspended,reports_suspended_until,company_robots(status,robot_id,robots(name,sort_order)),company_accesses(kind)').is('archived_at', null).order('created_at', { ascending: false }).limit(500);
     const firms = fl || [];
     // все пользователи фирм (владелец и сотрудники) — чтобы искать по имени и почте любого из них
     const { data: mem } = firms.length ? await sb.from('memberships').select('company_id,user_id').in('company_id', firms.map((f) => f.id)) : { data: [] };
@@ -9739,7 +9789,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const list = firms.filter((f) => {
         const us = [...(usersOf[f.id] || [])].map((id) => people[id] || {});
         if (q) {
-          const hay = [f.name, ...us.flatMap((p) => [p.full_name, p.email])].map(low).join(' | ');
+          const hay = [f.name, f.short_no ? '№' + f.short_no : '', f.notify_label, ...us.flatMap((p) => [p.full_name, p.email])].map(low).join(' | ');
           if (!hay.includes(q) && !(qd.length >= 3 && String(f.bin || '').includes(qd))) return false;
         }
         const crs = (f.company_robots || []).filter((x) => !rb || x.robot_id === rb);
@@ -9763,7 +9813,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const act = (f.company_robots || []).filter((x) => x.status === 'active').length, wait = (f.company_robots || []).length - act;
       const o = people[f.owner_id] || {};
       const op = (d.open_by_firm || {})[f.id] || 0;
-      const nm = el('span', null, f.name); if (op) { const bg = el('span', 'nbadge', String(op)); bg.title = 'Непрочитанных сообщений'; nm.append(bg); }
+      const nm = el('span', null, (f.short_no ? '№' + f.short_no + ' · ' : '') + f.name); if (op) { const bg = el('span', 'nbadge', String(op)); bg.title = 'Непрочитанных сообщений'; nm.append(bg); }
       r.append(nm, el('span', 'small muted', 'роботов: ' + act + ' работают' + (wait ? ' · ' + wait + ' ждут' : '')));
       const others = [...(usersOf[f.id] || [])].filter((id) => id !== f.owner_id).length;
       const flags = [f.reports_suspended ? 'сдача НО приостановлена' + (f.reports_suspended_until ? ' до ' + dDate(f.reports_suspended_until) : '') : null, o.archived_at ? 'владелец в архиве' : o.blocked_at ? 'владелец в чёрном списке' : null].filter(Boolean);
@@ -9787,6 +9837,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         ac.append(b);
       });
       r.append(ac);
+      // короткая метка для уведомлений администратору в Telegram (вместо названия; ФИО, БИН/ИИН и название фирмы нельзя — проверяет база)
+      const lb = el('div', 'row small'); lb.style.gridColumn = '1/-1'; lb.style.gap = '6px'; lb.style.alignItems = 'center';
+      const li = el('input'); li.type = 'text'; li.maxLength = 40; li.value = f.notify_label || ''; li.placeholder = 'например: Стройка, Магазин 2'; li.style.width = '220px'; li.style.fontSize = '13px'; li.style.padding = '4px 8px';
+      const lsv = el('button', 'btn ghost small', 'Сохранить'); lsv.type = 'button'; const lm = el('span', 'small muted', '');
+      lsv.onclick = async () => {
+        lsv.disabled = true; const { data: v, error } = await sb.rpc('admin_set_notify_label', { p_company: f.id, p_label: li.value }); lsv.disabled = false;
+        if (error) { lm.className = 'small err-text'; lm.textContent = errText(error); return; }
+        f.notify_label = v || null; li.value = v || ''; lm.className = 'small ok-text'; lm.textContent = '✓ В Telegram: Фирма №' + f.short_no + (v ? ' «' + v + '»' : '');
+      };
+      lb.append(el('span', 'muted', 'Короткая метка для уведомлений:'), li, lsv, lm); lb.title = 'Так фирма называется в служебных сообщениях администратору в Telegram: «Фирма №' + (f.short_no || '?') + ' «метка»». Без ФИО, БИН/ИИН и названия фирмы.';
+      r.append(lb);
       return r;
     };
     $('af-q').oninput = drawFirms; rbSel.onchange = () => { prefSet('in:af-rb', rbSel.value); drawFirms(); }; $('af-st').onchange = drawFirms;

@@ -223,7 +223,7 @@ Deno.serve(async (req) => {
     const { data: me } = await sbUser.auth.getUser();
     if (!me?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
     // свой получатель (проверяется правами пользователя): тестовое сообщение или сводка прямо сейчас
-    if (!(await userOk(me.user.id, null))) return j({ ok: false, need_consent: true, error: NEED_CONSENT }, 403);
+    if (!(await userOk(me.user.id, null))) return j({ ok: false, need_consent: true, error: NEED_CONSENT });   // 200: кабинет показывает текст ошибки только из ответа
     if (p.target) {
       const { data: t } = await sbUser.from('notify_targets').select('id,address,enabled').eq('id', String(p.target)).maybeSingle();
       if (!t) return j({ ok: false, error: 'Получатель не найден' }, 404);
@@ -251,7 +251,7 @@ Deno.serve(async (req) => {
       // доступ к отчёту проверяем правами самого пользователя (RLS)
       const { data: ev } = await sbUser.from('events').select('id,company_id,title,body').eq('id', String(p.event_id || '')).maybeSingle();
       if (!ev) return j({ ok: false, error: 'Отчёт не найден или нет доступа' }, 404);
-      if (!(await userOk(me.user.id, ev.company_id))) return j({ ok: false, need_consent: true, error: NEED_CONSENT }, 403);
+      if (!(await userOk(me.user.id, ev.company_id))) return j({ ok: false, need_consent: true, error: NEED_CONSENT });   // 200: кабинет показывает текст ошибки только из ответа
       const { data: firm } = await adm.from('companies').select('name').eq('id', ev.company_id).maybeSingle();
       const text = shortText(firm, ev);
       if (p.pdf) {

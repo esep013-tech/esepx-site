@@ -483,5 +483,20 @@ footer::before{content:"";position:absolute;inset:0 0 auto;height:4px;background
 try{var k=Object.keys(localStorage).concat(Object.keys(sessionStorage)).some(function(x){return x.indexOf('sb-'+(/^test\./.test(location.hostname)?'ovupvwfxkueisrdputys':'tmmzufjavpczqgyxbgeh')+'-auth-token')===0});
 if(k){document.querySelectorAll('a[href="/cabinet/"]').forEach(function(a){if(a.classList.contains('enter')){a.innerHTML='Мой кабинет'}else{a.textContent='Открыть мой кабинет'}})}}catch(e){}
 </script>
+<script id="esep-promo">
+/* полоса акции — из кабинета «Управление → Акции» (RPC promo_banner; база — как у кабинета: test.* → esep-test). Нет акции или база не ответила за 3 с — полосы нет */
+(function(){var T=/^test\./.test(location.hostname),U=T?'https://ovupvwfxkueisrdputys.supabase.co':'https://tmmzufjavpczqgyxbgeh.supabase.co',K=T?'sb_publishable_ACSbHhbubnccDcdCrPjQPg_HtOd-cgp':'sb_publishable_PsA2SWLbZeD1qVeBdkC1Wg_Dd8vypR4',b=document.body,off=function(){b.removeAttribute('data-promo')};
+if(!window.fetch){off();return}
+var c=window.AbortController?new AbortController():null,tm=setTimeout(function(){if(c)c.abort()},3000);
+fetch(U+'/rest/v1/rpc/promo_banner',{method:'POST',headers:{apikey:K,'Content-Type':'application/json'},body:'{}',signal:c?c.signal:undefined}).then(function(r){return r.ok?r.json():null}).then(function(d){clearTimeout(tm);
+var it=d&&d.items&&d.items[0],n=d&&d.trial_days>14?d.trial_days:0;
+document.querySelectorAll('.promo-in').forEach(function(e){e.textContent=n?' (сейчас по акции — '+n+')':'';e.style.display=n?'inline':''});
+if(!it||!it.text){off();return}
+var a=document.querySelector('aside.promo');if(!a){off();return}
+var s=a.querySelector('.in span'),l=a.querySelector('.in a');if(s)s.textContent=it.text;if(l){l.textContent=it.btn||'';l.hidden=!it.btn}
+document.querySelectorAll('.promo-line').forEach(function(p){var x=document.createElement('b');x.textContent=it.text;p.replaceChildren?p.replaceChildren(x):(p.textContent='',p.appendChild(x))});
+a.setAttribute('aria-label','Акция');b.setAttribute('data-promo','on');
+}).catch(function(){clearTimeout(tm);off()});})();
+</script>
 </body>
 </html>

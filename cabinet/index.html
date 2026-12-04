@@ -7077,7 +7077,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!setup) robotsEdit = false;
     if (!robotsCatalog) { const { data } = await sb.from('robots').select('*').eq('is_active', true).order('sort_order'); robotsCatalog = data || []; }
     const firmId = currentFirm.id;
-    const [{ data: on }, { data: acc }, { data: ov }, { data: marks }, { data: newEv }, { data: lastEv }, { data: trial }] = await Promise.all([
+    const [{ data: on }, { data: acc }, { data: ov }, { data: marks }, { data: newEv }, { data: lastEv }, { data: trial }, , { data: ugd }] = await Promise.all([
       sb.from('company_robots').select('robot_id,enabled,status,is_trial,trial_until,settings,gift').eq('company_id', firmId),
       sb.from('company_accesses').select('kind').eq('company_id', firmId),
       sb.rpc('firm_robot_overview', { p_company: firmId }),
@@ -7086,6 +7086,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       sb.from('events').select('id,robot_id,task,title,details,items_total,created_at').eq('company_id', firmId).is('superseded_at', null).in('task', ['kn_check', 'ls_balances', 'stat', 'invoices', 'poa', 'debts', 'diag', 'missing_docs']).order('created_at', { ascending: false }).limit(40),
       setup ? Promise.resolve({ data: null }) : sb.rpc('firm_trial_info', { p_company: firmId }),   // пробный период фирмы: отсчёт и кнопка «Попробовать N дней»
       trialOfferLoad(),
+      setup ? Promise.resolve({ data: null }) : sb.rpc('kn_ugd', { p_company: firmId }),   // коды УГД из последней принятой ФНО — строка у «Мониторинга КН»
     ]);
     // галочки «отработано» по свежим отчётам — плашка зеленеет, когда всё отмечено
     const doneBy = {};
@@ -7097,7 +7098,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const dd = (iso) => iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : '';
     const resultOf = (rb) => {
       const E = evBy[rb.id] || {}; const parts = []; let warn = false, at = null;
-      const add = (txt, bad) => { parts.push([txt, bad]); if (bad) warn = true; };
+      const add = (txt, bad, extra) => { parts.push([txt, bad, extra]); if (bad) warn = true; };
       if (rb.code === 'unpaid_invoices' && E.invoices) {
         const d = E.invoices.details || {}, n = (d.items || []).length, left = undone(E.invoices, d.items); at = E.invoices.created_at;
         add(!n ? 'Счета на оплату с ' + dd(d.from) + ': все оплачены и отгружены' : left ? 'Счета на оплату с ' + dd(d.from) + ': ' + left + ' не отработано' + (left < n ? ' (из ' + n + ')' : '') : 'Счета на оплату с ' + dd(d.from) + ': все ' + n + ' отработаны', left > 0);
@@ -7164,6 +7165,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const its = (d.items || []).filter((u) => !/^kgd\|/.test(String(u.key || ''))), left = its.length ? undone(E.kn_check, its) : (d.docs_2m || 0);
           add(left ? 'За 2 месяца не исполнено: ' + left : its.length ? 'Документы за 2 месяца отработаны' : 'За 2 месяца всё исполнено', !!left);
         }
+        // код УГД из принятой ФНО не совпадает с «Реквизитами» (или там пусто) — короткая строка и кнопка
+        ugdDiff(currentFirm, ugd, ((currentFirm.requisites || {}).f || {})).forEach((k) => {
+          let b = null;
+          if (canF(currentFirm, 'req_edit')) { b = el('button', 'linkbtn', 'Записать в реквизиты'); b.type = 'button';
+            b.onclick = async (ev) => { ev.stopPropagation(); b.disabled = true; const q = await ugdWrite(currentFirm, k, ugd); b.disabled = false; if (q) { const sp = b.closest('.rp'); if (sp) sp.replaceWith(el('span', 'rp', '✓ Код УГД ' + ugd[k] + ' записан в реквизиты')); } }; }
+          add('Код УГД ' + (k === 'kgd2' ? 'по месту жительства ' : '') + 'в ФНО ' + ugd.form + (ugd.period ? ' за ' + ugd.period : '') + ': ' + ugd[k] + ' — в «Реквизитах» ' + (((currentFirm.requisites || {}).f || {})[k] ? 'другой' : 'пусто'), true, b);
+        });
         at = [E.kn_check, E.ls_balances].filter(Boolean).map((e) => e.created_at).sort().pop();
       } else if (rb.code === 'statistics' && E.stat) {
         // Статистика — отдельный робот (с 25.11.2026)
@@ -7172,7 +7180,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         at = E.stat.created_at;
       } else return null;
       const box = el('div', 'res ' + (warn ? 'res-warn' : 'res-ok'));
-      parts.forEach(([t, bad]) => box.append(el('span', bad ? 'rp bad' : 'rp', (bad ? '● ' : '✓ ') + t)));
+      parts.forEach(([t, bad, extra]) => { const sp = el('span', bad ? 'rp bad' : 'rp', (bad ? '● ' : '✓ ') + t); if (extra) sp.append(' ', extra); box.append(sp); });
       if (at) box.append(el('span', 'res-at', kzDay(at) + ' ' + kzTime(at)));
       return box;
     };
@@ -7808,6 +7816,33 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       o.value = code + ' — ' + name + (reg && /^УГД/.test(name) && !name.includes(reg.replace(/^г\. /, '')) ? ' (' + reg + ')' : ''); dl.append(o); });
     document.body.append(dl);
   }
+  // коды УГД из последней принятой ФНО 100/200/220/300/910 (kn_ugd): первый — по месту нахождения, второй у ИП — по месту жительства (правило Жанны 04.12.2026)
+  // предлагаем, только если в «Реквизитах» поле пустое или код другой; совпадает — молчим
+  const ugdLabel = (code) => { const r = RQ_UGD.split('|').find((x) => x.startsWith(code + ';')); return r ? code + ' — ' + r.split(';')[1] : code; };
+  const ugdDiff = (f, u, vals) => !u || !u.src ? [] : ['kgd', 'kgd2'].filter((k) => u[k] && (k === 'kgd' || binLbl(f) === 'ИИН') && ((String(vals[k] || '').match(/\d{4}/) || [])[0] || '') !== u[k]);
+  async function ugdWrite(f, k, u) {
+    const { data, error } = await sb.rpc('kn_ugd_apply', { p_company: f.id, p_field: k, p_label: ugdLabel(u[k]) });
+    if (error) { alert(errText(error)); return null; }
+    f.requisites = data; if (currentFirm && currentFirm.id === f.id && currentFirm !== f) currentFirm.requisites = data;
+    return data;
+  }
+  // «⚠ Взято из …» под кодом УГД, записанным роботом или кнопкой из ФНО (kgd_src / kgd2_src)
+  function rqUgdWarn(l, inp, src) { const w = el('span', 'tiny', '⚠ Взято из ' + src + '. Перед сдачей отчётности или оплатой налогов сверьте код с профилем компании в кабинете налогоплательщика.'); w.style.color = 'var(--warn,#e8b100)'; w.style.whiteSpace = 'normal'; w.style.fontWeight = '400'; inp.addEventListener('input', () => { w.hidden = true; }); l.append(w); }
+  // подсказка у полей «Код УГД»: «В принятой ФНО … код XXXX — [Записать в реквизиты]»
+  async function rqUgdHint(f, body, can) {
+    const { data: u } = await sb.rpc('kn_ugd', { p_company: f.id });
+    if (rqFirm !== f || !u) return;
+    ugdDiff(f, u, ((f.requisites || {}).f || {})).forEach((k) => {
+      const inp = body.querySelector('input[data-f="' + k + '"]'), l = inp && inp.closest('label'); if (!l) return;
+      const h = el('span', 'tiny', 'В принятой ФНО ' + u.form + (u.period ? ' за ' + u.period : '') + ' код ' + u[k] + (can ? ' — ' : '')); h.style.whiteSpace = 'normal'; h.style.fontWeight = '400';
+      if (can) { const b = el('button', 'linkbtn', 'Записать в реквизиты'); b.type = 'button';
+        b.onclick = async () => { b.disabled = true; const q = await ugdWrite(f, k, u); b.disabled = false; if (!q) return;
+          inp.value = q.f[k] || ''; h.remove(); l.querySelectorAll('span.tiny').forEach((x) => { if (/^⚠ Взято из /.test(x.textContent)) x.remove(); }); rqUgdWarn(l, inp, q.f[k + '_src']);
+          msg($('rq-msg'), 'Код УГД записан в реквизиты', 'ok'); if (rqAll.includes(f)) rqPageDraw(); };
+        h.append(b); }
+      l.append(h);
+    });
+  }
   const RQ_LISTS = [
     ['oked', 'ОКЭД (первый — основной)', ['Код', 'Название вида деятельности'], '+ ОКЭД'],
     ['banks', 'Банковские счета', ['Банк', 'БИК', 'ИИК (счёт)', 'Валюта: KZT, USD…'], '+ Счёт'],
@@ -7881,7 +7916,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (kind === 'ip' && binLbl(f) !== 'ИИН') l.hidden = true;
       l.append(inp);
       // код УГД, заполненный роботом из принятого отчёта (kgd_src / kgd2_src — откуда взят): предупредить, что его нужно сверить (решение Жанны 01.12.2026)
-      if ((k === 'kgd' || k === 'kgd2') && vals[k + '_src'] && vals[k]) { const w = el('span', 'tiny', '⚠ Взято из ' + vals[k + '_src'] + '. Перед сдачей отчётности или оплатой налогов сверьте код с профилем компании в кабинете налогоплательщика.'); w.style.color = 'var(--warn,#e8b100)'; w.style.whiteSpace = 'normal'; w.style.fontWeight = '400'; inp.addEventListener('input', () => { w.hidden = true; }); l.append(w); }
+      if ((k === 'kgd' || k === 'kgd2') && vals[k + '_src'] && vals[k]) rqUgdWarn(l, inp, vals[k + '_src']);
       grid.append(l);
     });
     // фактический адрес: отметка «Совпадает с юридическим» — подставляет юридический и держит их одинаковыми (решение Жанны 01.12.2026)
@@ -7906,6 +7941,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     { const onFirm = !$('rq-dialog').open && currentFirm && currentFirm.id === f.id, canP = onFirm && (isOwner() || isChief()); $('rq-save').hidden = $('rq-cancel').hidden = !(can || canP); $('fp-archive').hidden = !(onFirm && isOwner()); }
     $('rq-sync').hidden = !can;
     rqCopyHint();
+    rqUgdHint(f, body, can);
     if (!can) msg($('rq-msg'), 'Менять реквизиты могут владелец, главный бухгалтер и сопровождение. Свои группы можно менять всем.', 'tip');
   }
   // «Из госреестров»: что приходит из КГД и реестра юрлиц (data.egov.kz) — только чтение; меняется кнопкой «Сверить с госпорталами»
@@ -8370,7 +8406,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-04.5';
+  const APP_VER = '2026-12-04.6';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

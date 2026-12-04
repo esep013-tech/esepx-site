@@ -6,11 +6,14 @@
 // Логин/пароль 1С — секреты ONEC_USER, ONEC_PASSWORD (как у onec-check).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { robotOn } from '../_shared/robot_on.ts';
+import { origProps, origMark, onecReady } from '../_shared/onec_write.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const USER = Deno.env.get('ONEC_USER') || '';
 const PASS = Deno.env.get('ONEC_PASSWORD') || '';
-const json = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+// CORS — для действий из кабинета (orig_mark); роботов запускает база по ключу сервера
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+const json = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
 const kzToday = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
 const dmy = (iso: string) => iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : '';
 
@@ -867,7 +870,9 @@ async function diagnostics(base: string, fromDate?: string) {
   const AV = H + ',ДокументОснование,ДокументОснование_Type,РегистрационныйНомер,Контрагент';
   try {
     avrIn = await odata(base, q('Document_ЭлектронныйАктВыполненныхРабот', AV, "Направление eq 'Входящий' and " + per()));
-    avrOut = await odata(base, q('Document_ЭлектронныйАктВыполненныхРабот', AV, "Направление eq 'Исходящий' and " + per()));
+    // у выданных — ещё сумма (для проверки «ЭАВР выданные без реализации»); в базе нет суммы — читаем без неё
+    avrOut = await odataTry(base, q('Document_ЭлектронныйАктВыполненныхРабот', AV + ',СуммаДокумента', "Направление eq 'Исходящий' and " + per()),
+      q('Document_ЭлектронныйАктВыполненныхРабот', AV, "Направление eq 'Исходящий' and " + per()));
   } catch (e) { if (!/не опубликован/.test((e as Error).message)) throw e; }
   if (avrIn && avrOut) {
     add('Не подтверждено ЭАВР полученных', avrIn.filter((x: any) => notIn(x['Статус'], ['Подтвержденный', 'Отозванный', 'Расторгнут'])), 'Контрагент');
@@ -903,6 +908,39 @@ async function diagnostics(base: string, fromDate?: string) {
   const avrWait = avrOut ? avrOut.filter((x: any) => notIn(x['Статус'], ['Расторгнут', 'Аннулирован', 'Подтвержденный', 'Отозванный', 'Отклоненный'])) : [];
   if (avrOut) add('Неподтверждённые ЭАВР выданные', avrWait, 'Контрагент');
   else checks.push({ title: 'ЭАВР выданные', count: 0, skipped: 'ЭАВР не опубликован в OData этой базы' });
+  // ЭАВР выданные без реализации (04.12.2026): акт есть на портале, а к реализации в 1С не прикреплён — документ-основание пустой
+  // (часто у реализации способ выписки «в бумажном виде»). Отозванные, аннулированные и расторгнутые не считаем.
+  if (avrOut) {
+    const noBase = avrOut.filter((x: any) => !/Отозван|Аннулир|Расторгнут/i.test(String(x['Статус'] || '')) && (isUndef(x['ДокументОснование_Type']) || isEmptyKey(x['ДокументОснование'])));
+    // подсказка: реализация того же контрагента рядом по дате (±31 день) и сумме, к которой ещё не прикреплён ни один ЭАВР
+    const sales: any[] = [];
+    if (noBase.length) {
+      const ds = noBase.map((x: any) => String(x.Date || '').slice(0, 10)).filter((d: string) => d && !d.startsWith('0001')).sort();
+      if (ds.length) {
+        try {
+          const busy = new Set(avrOut.map((x: any) => String(x['ДокументОснование'] || '')).filter((k: string) => !isEmptyKey(k)));
+          const rs = await odata(base, q('Document_РеализацияТоваровУслуг', 'Ref_Key,Number,Date,Контрагент_Key,СуммаДокумента,СпособВыпискиАктовВыполненныхРабот',
+            "DeletionMark eq false and Date ge datetime'" + addDays(ds[0], -31) + "T00:00:00' and Date le datetime'" + addDays(ds[ds.length - 1], 31) + "T23:59:59'"));
+          rs.forEach((r: any) => { if (!busy.has(String(r.Ref_Key))) sales.push(r); });
+        } catch (_) { /* подсказки не обязательны */ }
+      }
+    }
+    const used = new Set<string>();
+    add('ЭАВР выданные без реализации', noBase, 'Контрагент', (x, d) => {
+      const day = String(x.Date || '').slice(0, 10), sum = Number(x['СуммаДокумента'] || 0), ck = String(x['Контрагент'] || '');
+      const near = (r: any) => Math.abs(Date.parse(String(r.Date).slice(0, 10)) - Date.parse(day)) / 864e5;
+      const c = sales.filter((r) => !used.has(r.Ref_Key) && String(r['Контрагент_Key'] || '') === ck && near(r) <= 31)
+        .sort((a, b) => Number(Math.abs(Number(a['СуммаДокумента'] || 0) - sum) >= 1) - Number(Math.abs(Number(b['СуммаДокумента'] || 0) - sum) >= 1)
+          || Number(a['СпособВыпискиАктовВыполненныхРабот'] !== 'ВБумажномВиде') - Number(b['СпособВыпискиАктовВыполненныхРабот'] !== 'ВБумажномВиде') || near(a) - near(b));
+      const r = c[0]; if (!r) return;
+      const same = sum > 0 && Math.abs(Number(r['СуммаДокумента'] || 0) - sum) < 1, paper = r['СпособВыпискиАктовВыполненныхРабот'] === 'ВБумажномВиде';
+      if (same) used.add(r.Ref_Key);
+      const no = String(r.Number || '').replace(/^0+/, '') || String(r.Number || '');
+      (d as any).hint = { k: same ? 'same' : 'other', p: same ? (near(r) <= 7 ? 90 : 85) : 50,
+        t: 'Реализация № ' + no + ' от ' + dm(String(r.Date).slice(0, 10)) + ' на ' + money2(Number(r['СуммаДокумента'] || 0)) + (paper ? ' — «в бумажном виде»' : '')
+          + (same ? ': прикрепите ЭАВР к реализации № ' + no + (paper ? ' и смените способ выписки' : '') : ' — контрагент и дата рядом, сумма другая — проверьте') };
+    });
+  }
   // Непроведённые реализации (8) — со способом выписки
   const unp = await odataTry(base, q('Document_РеализацияТоваровУслуг', 'Ref_Key,Number,Date,Контрагент_Key,СуммаДокумента,СпособВыпискиАктовВыполненныхРабот', 'Posted eq false and DeletionMark eq false and ' + per()),
     q('Document_РеализацияТоваровУслуг', 'Ref_Key,Number,Date,Контрагент_Key,СпособВыпискиАктовВыполненныхРабот', 'Posted eq false and DeletionMark eq false and ' + per()));
@@ -1058,17 +1096,8 @@ async function missingDocs(base: string, fromDate?: string, mode?: string) {
   const props: Record<string, { doc: string[]; poa: string[] }> = {};
   let stateOf: Map<string, string> | null = null;
   if (m === 'esep') {
-    const sets = await odata(base, 'Catalog_НаборыДополнительныхРеквизитовИСведений?$format=json&$select=Ref_Key,PredefinedDataName,ДополнительныеСведения');
-    const ch = await odata(base, 'ChartOfCharacteristicTypes_ДополнительныеРеквизитыИСведения?$format=json&$select=Ref_Key,Description,ЭтоДополнительноеСведение&$filter=' + encodeURIComponent('DeletionMark eq false'));
-    const nm = new Map<string, string>(ch.filter((p: any) => p['ЭтоДополнительноеСведение']).map((p: any) => [p.Ref_Key, String(p.Description || '')]));
-    for (const [, ru, pre] of MD_DOCS) {
-      const s = sets.find((x: any) => x.PredefinedDataName === pre); const p = { doc: [] as string[], poa: [] as string[] };
-      for (const r of (s && s['ДополнительныеСведения']) || []) {
-        const k = String(r['Свойство_Key'] || ''), n = nm.get(k); if (!n) continue;
-        if (/дов/i.test(n)) p.poa.push(k); else if (/оригинал|наличие/i.test(n)) p.doc.push(k);
-      }
-      props[ru] = p;
-    }
+    // те же свойства, в которые пишет кабинет («Оригинал есть») — общая функция _shared/onec_write.ts
+    Object.assign(props, await origProps((p) => odata(base, p)));
     if (!props['Реализация'].doc.length && !props['Поступление'].doc.length)
       throw new Error('1С фирмы не настроена для принципа «разработка ЕСЕП» — администратор ESEP настроит; или выберите принцип «учёт оригиналов 1С»');
     const all = [...new Set([...props['Реализация'].doc, ...props['Реализация'].poa, ...props['Поступление'].doc])];
@@ -1196,12 +1225,61 @@ async function handleRun(runId: string, key = '', resume = false, tok = '') {
   catch (e) { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), note: String((e as Error).message).slice(0, 2000) }).eq('id', run.id); }
 }
 
+// ---------- Действия из кабинета (вошедший пользователь, права по роли в фирме) ----------
+// orig_mark { event_id, keys[] } — «Оригинал есть»: записать в 1С наличие оригинала по строкам «Журнала отсутствующих оригиналов».
+// Права — как у галочки «отработано» (firm_can 'mark': владелец, главбух, оператор 1С, сопровождение; руководитель — нет).
+// Что писать, берём из отчёта робота в базе (строки и принцип), а не из запроса. Записанные строки уходят из отчёта.
+async function userOf(req: Request) {
+  const sbUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
+  const { data: u } = await sbUser.auth.getUser();
+  return u && u.user ? { sbUser, user: u.user } : null;
+}
+async function eventFor(sbUser: any, id: string, kind: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('Не указан отчёт');
+  const { data: ev } = await db.from('events').select('id,company_id,robot_id,title,details,superseded_at').eq('id', id).maybeSingle();
+  if (!ev || (ev.details || {}).kind !== kind) throw new Error('Отчёт не найден');
+  if (ev.superseded_at) throw new Error('Это прошлая проверка — откройте свежий отчёт');
+  const { data: can } = await sbUser.rpc('firm_can', { p_company: ev.company_id, p_action: 'mark' });
+  if (!can) throw new Error('Записывать в 1С из отчёта могут владелец, главный бухгалтер, оператор 1С и сопровождение');
+  const { data: f } = await db.from('companies').select('id,onec_url').eq('id', ev.company_id).maybeSingle();
+  if (!f || !f.onec_url) throw new Error('У фирмы не указан адрес 1С');
+  if (!onecReady()) throw new Error('Логин 1С не задан в секретах кабинета');
+  return { ev, base: String(f.onec_url) };
+}
+async function origMarkAction(req: Request, p: any) {
+  const me = await userOf(req); if (!me) return json({ ok: false, error: 'Войдите в кабинет' }, 401);
+  let ctx; try { ctx = await eventFor(me.sbUser, String(p.event_id || ''), 'missing_docs'); } catch (e) { return json({ ok: false, error: (e as Error).message }, 403); }
+  const keys = [...new Set((Array.isArray(p.keys) ? p.keys : []).map(String))].slice(0, 300);
+  if (!keys.length) return json({ ok: false, error: 'Не выбраны строки' }, 400);
+  const d0 = ctx.ev.details || {}, its = (d0.items || []).filter((x: any) => keys.includes(String(x.key)));
+  const res = await origMark(ctx.base, String(d0.mode || 'esep'), its);
+  keys.filter((k) => !its.some((x: any) => String(x.key) === k)).forEach((k) => res.push({ key: k, ok: true }));   // строки уже нет в отчёте — записана раньше
+  const okKeys = new Set(res.filter((r) => r.ok).map((r) => r.key));
+  if (okKeys.size) {
+    // отчёт перечитываем перед записью (рядом мог отметить кто-то ещё) и убираем записанные строки; счётчики в заголовке — заново
+    const { data: e2 } = await db.from('events').select('details').eq('id', ctx.ev.id).maybeSingle();
+    const d = (e2 && e2.details) || d0, who = String((me.user.email || '')).split('@')[0];
+    const gone = (d.items || []).filter((x: any) => okKeys.has(String(x.key)));
+    const items = (d.items || []).filter((x: any) => !okKeys.has(String(x.key)));
+    const at = new Date().toISOString();
+    const log = [...(d.orig_set || []), ...gone.map((x: any) => ({ key: x.key, doc: x.doc, number: x.number, date: x.date, at, by: who }))].slice(-2000);
+    const n = items.filter((x: any) => x.blk !== 'eavr').length;
+    const title = n ? 'Нет оригиналов с ' + dmy(d.from) + ': ' + n + ' ' + docsWord(n) : 'Оригиналы с ' + dmy(d.from) + ': все на месте';
+    await db.from('events').update({ details: { ...d, items, orig_set: log, eavr: items.filter((x: any) => x.blk === 'eavr').length }, title }).eq('id', ctx.ev.id);
+    await db.from('robot_status').update({ label: n ? 'Оригиналы с ' + dmy(d.from) + ': нет у ' + n + ' ' + docsWord(n) : 'Оригиналы с ' + dmy(d.from) + ': все на месте' })
+      .eq('company_id', ctx.ev.company_id).eq('robot_id', ctx.ev.robot_id).eq('key', 'missing_docs');
+  }
+  return json({ ok: true, results: res });
+}
+
 Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
+    const p = await req.json().catch(() => ({} as any));
+    if (p.action === 'orig_mark') return await origMarkAction(req, p);
     const key = req.headers.get('x-server-key') || '';
     const { data: ok } = key ? await db.rpc('server_robot_key_ok', { p_key: key }) : { data: false };
     if (!ok) return json({ ok: false, error: 'Нет доступа' }, 401);
-    const p = await req.json().catch(() => ({} as any));
     // служебная разведка OData (только GET, только по ключу сервера): ответ 1С сохраняется в private.probe
     if (p.probe && p.company_id && typeof p.path === 'string') {
       const { data: f } = await db.from('companies').select('onec_url').eq('id', String(p.company_id)).maybeSingle();

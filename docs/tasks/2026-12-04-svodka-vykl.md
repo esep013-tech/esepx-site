@@ -1,6 +1,6 @@
 # Сводка «Что сделать» при входе, выключатели роботов и функций, калькулятор на сайте, «О нас» от команды
 
-Статус: в работе
+Статус: проверка кода
 Размер: обычная
 
 ## Задача
@@ -41,6 +41,25 @@ SQL: `supabase/migrations/20261204_switches_calc.sql` (идемпотентно)
 - Отметка показа сводки — по браузеру.
 
 ## Сделано
+Программист, 04.12.2026. Ветка `dev/svodka-vykl` (от main 74e4c9f), в `test` — merge c36ee725b57faefd4ccc52cff2c6fca0cc8a4c3e (версия 2026-12-04.13; конфликты с test решены: APP_VER/version.json/changelog — обе записи, GUIDE и inv-1c — обе вставки, aiToggle и вход — с правками test).
+
+Коммиты: 865667c (п.1 сводка), a04101b (п.2 выключатели), c593408 (п.3 калькулятор на сайте), 3c0e5c6 (п.4 «О нас»), 58239d0 (версия).
+
+Файлы: `cabinet/index.html`, `cabinet/version.json`, `cabinet/changelog.json`, `index.html`, `kalkulyator.html`, `supabase/functions/_shared/feature_off.ts` (новый), `bank-1c`, `bank-write`, `inv-1c`, `akt-1c`, `robot-api`, `robot-1c`, `assistant` (GUIDE).
+
+SQL (не применены — применить в esep-test): `supabase/migrations/20261204_switches.sql`, `supabase/migrations/20261204_calc_public.sql`.
+
+Функции для esep-test (загрузчик с sha c36ee725b57faefd4ccc52cff2c6fca0cc8a4c3e): `assistant`, `bank-1c`, `bank-write`, `inv-1c`, `akt-1c`, `robot-api`, `robot-1c`.
+
+Решения по ходу:
+- `robots.is_active` не используется для выключения: при `false` робот пропадает из каталога и подключённые к фирмам перестают быть видны. Пауза — новое поле `robots.paused_at`; `company_robots` не трогается. `private.robot_on` учитывает паузу; триггеры на `robot_runs` и `uipath_queue`: от пользователя — ошибка «Робот временно недоступен», плановые — закрываются сразу с пометкой.
+- Функции сервера отвечают `{ ok:false, code:'feature_off', error:'Функция временно недоступна' }` со статусом 200 (как другие отказы этих функций — чтобы кабинет показал текст). Вызовы со служебным ключом (`x-server-key`) не закрываются.
+- Сводка: отметка показа — в браузере (`localStorage esep-dg-<user>`), настройка — `ui_prefs.dg`. Кнопка «Показать сейчас» в «Профиле» — для проверки.
+- Калькулятор на сайте — `kalkulyator.html?site=1` во фрейме (тот же `calc()`), цены — `public.calc_prices()` для anon (только числовые поля `billing_settings.calc`). Пока SQL не применён — на сайте «Не удалось загрузить цены».
+- Строки сайта про Telegram — те же, что уже были в `test` (без конфликта).
+- «О нас»: кроме блока «О нас», убрана строка доверия с годами в первом экране. В GUIDE, `polezno.html`, `privacy.html`, кабинете таких фраз нет.
+
+Проверил сам: `node --check` всех встроенных скриптов `cabinet/index.html`, `kalkulyator.html`, `index.html` (после слияния с test тоже); `deno` в среде нет — функции не проверены компилятором; SQL не выполнялся (по заданию).
 
 ## Проверка кода
 

@@ -9200,7 +9200,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       else if (l.action === 'paid_until_edit' && 'paid_until' in A) d = (payD(B.paid_until) || 'нет даты') + ' → ' + (payD(A.paid_until) || 'нет даты') + (A.resumed ? ', робот снова работает' : '');
       else if (l.action === 'remind7' || l.action === 'remind1') d = 'оплачено до ' + payD(A.paid_until) + ', оплатить до ' + payD(A.pay_by);
       else if (l.action === 'robot_off') d = 'оплачено до ' + payD(A.paid_until) + (A.robots ? ': ' + A.robots : '');
-      else if (A.invoice && l.action !== 'autorenew') d = 'счёт ' + A.invoice + (A.total ? ' на ' + payMoney(A.total) : '') + (A.amount ? ', оплата ' + payMoney(A.amount) + (A.left > 0 ? ', доплатить ' + payMoney(A.left) : '') : '') + (A.paid_until ? ', оплачено до ' + payD(A.paid_until) : '') + (A.note ? ': ' + A.note : '');
+      else if (A.invoice && l.action !== 'autorenew') d = 'счёт ' + A.invoice + (A.total ? ' на ' + payMoney(A.total) : '') + (A.amount ? ', оплата ' + payMoney(A.amount) + (A.left > 0 ? ', доплатить ' + payMoney(A.left) : '') : '') + (A.paid_until ? ', оплачено до ' + payD(A.paid_until) : '') + (A.auto ? ', закрыт лицевым счётом — подтверждён автоматически' : A.note ? ': ' + A.note : '');
       else if (l.action === 'autorenew') d = A.autorenew ? 'продлевать' : 'не продлевать';
       else if (l.action === 'renew_error') d = (A.errors || []).join('; ');
       else if ('calc_key' in A) d = 'услуга «Калькулятора»: ' + (B.calc_key || '—') + ' → ' + (A.calc_key || '—');
@@ -9463,7 +9463,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       + '<div style="margin-top:8px">Всего наименований ' + (i.partial ? 'в счёте' : (i.lines || []).length) + ', на сумму ' + n2(i.total) + ' тенге</div><div class="k">Всего к оплате: ' + esc(sumWords(i.total)) + '</div>'
       + '<div style="margin-top:8px"><span class="k">Назначение платежа:</span> Оплата по счёту ' + esc(i.number) + ' от ' + esc(payD(i.issued_on)) + ' за услуги роботов ESEP. ' + esc(i.vat_text || 'Без НДС') + '.</div>'
       + '<div style="margin-top:4px"><span class="k">Оплатить до:</span> ' + esc(payD(i.due_on)) + '. Подписка — предоплата за календарный месяц; первый месяц — пропорционально дням.</div>'
-      + (i.status === 'paid' ? '<div class="k" style="margin-top:6px">Оплачен.</div>' : i.status === 'cancelled' ? '<div class="k" style="margin-top:6px">Счёт отменён — не оплачивайте.</div>' : '')
+      + (i.status === 'paid' ? '<div class="k" style="margin-top:6px">Оплачен' + (i.auto_paid ? ' — закрыт лицевым счётом, подтверждён автоматически' : '') + '.</div>' : i.status === 'cancelled' ? '<div class="k" style="margin-top:6px">Счёт отменён — не оплачивайте.</div>' : '')
       + qr, css);
   }
   // лицевой счёт плательщика: переплата и возвраты копятся здесь и засчитываются в следующий счёт сами (ответ Жанны 19)

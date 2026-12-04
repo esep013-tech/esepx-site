@@ -82,9 +82,9 @@ async function payerOf(p: any, allowed: (cid: string) => Promise<boolean>) {
   if (!/^\d{12}$/.test(bin)) throw new Error('БИН/ИИН плательщика — 12 цифр');
   const nm = String(x.name || '').trim().slice(0, 300), ad = String(x.address || '').trim().slice(0, 500);
   if (!nm) throw new Error('Впишите название плательщика');
-  // если плательщик — фирма кабинета, к которой у пользователя есть доступ, — отметим связь
-  const { data: f } = await adm.from('companies').select('id').eq('bin', bin).is('archived_at', null).limit(1).maybeSingle();
-  return { bin, name: nm, address: ad || null, company_id: f && (await allowed(f.id)) ? f.id : null };
+  // «Другой плательщик» к фирме не привязывается: привязка — только при выборе «плательщик — сама фирма» (payer_company_id),
+  // иначе фирма, заведённая с чужим БИН, получила бы чужой лицевой счёт (проверка кода, этап 2, круг 3)
+  return { bin, name: nm, address: ad || null, company_id: null };
 }
 
 async function renewAll(today: string) {

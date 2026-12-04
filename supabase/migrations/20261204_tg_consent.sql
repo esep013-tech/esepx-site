@@ -79,15 +79,19 @@ create or replace function private.companies_notify_label_check()
  returns trigger language plpgsql security definer set search_path to '' as $$
 declare why text;
 begin
-  if new.notify_label is not distinct from old.notify_label then return new; end if;
+  if tg_op = 'UPDATE' and new.notify_label is not distinct from old.notify_label then return new; end if;
   new.notify_label := nullif(btrim(coalesce(new.notify_label, '')), '');
+  -- метку задаёт только администратор ESEP (из кабинета — admin_set_notify_label); служебные операции без пользователя — можно
+  if new.notify_label is not null and (select auth.uid()) is not null and not coalesce((select public.am_i_admin()), false) then
+    raise exception 'Короткую метку для уведомлений задаёт администратор ESEP' using errcode = '42501';
+  end if;
   why := private.notify_label_problem(new.id, new.notify_label);
   if why is not null then raise exception '%', why using errcode = '22023'; end if;
   return new;
 end $$;
 revoke all on function private.companies_notify_label_check() from public, anon, authenticated;
 drop trigger if exists companies_notify_label_check on public.companies;
-create trigger companies_notify_label_check before update of notify_label on public.companies
+create trigger companies_notify_label_check before insert or update of notify_label on public.companies
   for each row execute function private.companies_notify_label_check();
 
 -- задать метку: только администратор ESEP («Управление» → «Фирмы клиентов»)
@@ -225,7 +229,7 @@ $$;
 revoke all on function private.notify_target_firms(public.notify_targets) from public, anon, authenticated;
 
 -- новое сообщение робота будит tg-send, только если Telegram клиентам включён и у кого-то из людей фирмы есть получатель и согласие по фирме
--- (то же, что в 20261119_notify_targets_and_digest.sql, плюс проверки; адрес функций — functions_url, иначе прежний боевой)
+-- (то же, что в 20261119_notify_targets_and_digest.sql, плюс проверки; адрес функций — только functions_url: не задан — не вызываем)
 create or replace function private.tg_notify_kick() returns trigger
 language plpgsql security definer set search_path to '' as $function$
 declare v_key text; v_cd date; v_url text;
@@ -244,8 +248,8 @@ begin
                  where m.company_id = new.company_id and t.enabled and t.mode <> 'none'
                    and private.tg_consent_ok(m.user_id, new.company_id)) then return new; end if;
   select v into v_key from private.settings where k = 'server_robot_key';
-  select coalesce(nullif(v, ''), 'https://tmmzufjavpczqgyxbgeh.supabase.co/functions/v1') into v_url from private.settings where k = 'functions_url';
-  v_url := coalesce(v_url, 'https://tmmzufjavpczqgyxbgeh.supabase.co/functions/v1');
+  select nullif(v, '') into v_url from private.settings where k = 'functions_url';
+  if v_key is null or v_url is null then return new; end if;   -- адрес функций не задан — не вызываем (как promo_event_tg)
   perform net.http_post(
     url := v_url || '/tg-send',
     headers := jsonb_build_object('Content-Type', 'application/json', 'x-server-key', v_key),
@@ -261,8 +265,8 @@ declare nowl timestamp := now() at time zone 'Asia/Almaty'; d date := nowl::date
 begin
   if not private.tg_on('clients') then return 0; end if;
   select v into v_key from private.settings where k = 'server_robot_key';
-  select coalesce(nullif(v, ''), 'https://tmmzufjavpczqgyxbgeh.supabase.co/functions/v1') into v_url from private.settings where k = 'functions_url';
-  v_url := coalesce(v_url, 'https://tmmzufjavpczqgyxbgeh.supabase.co/functions/v1');
+  select nullif(v, '') into v_url from private.settings where k = 'functions_url';
+  if v_key is null or v_url is null then return 0; end if;   -- адрес функций не задан — не вызываем
   for r in update public.notify_targets set last_morning = d
     where enabled and morning is not null and tm >= morning and (tm - morning) < interval '3 hours' and (last_morning is null or last_morning < d)
       and private.tg_consent_ok(owner_id, null) returning id loop
@@ -282,6 +286,84 @@ begin
   return n;
 end $$;
 revoke all on function private.notify_digest_kick() from public, anon, authenticated;
+
+-- данные сводки: «отчётность к сдаче» — только строки с фирмой из согласованных, задачи — без фирм без согласия
+-- (то же, что в 20261119_notify_targets_and_digest.sql, плюс эти отборы; фирмы f — уже только с согласием, notify_target_firms)
+create or replace function public.notify_digest_data(p_target uuid, p_kind text) returns jsonb
+language plpgsql security definer set search_path to '' as $$
+declare t public.notify_targets; f uuid[]; d date := (now() at time zone 'Asia/Almaty')::date;
+  d0 timestamptz := (d::timestamp at time zone 'Asia/Almaty'); mine boolean; res jsonb; v jsonb;
+begin
+  select * into t from public.notify_targets where id = p_target;
+  if not found or not t.enabled then return null; end if;
+  if exists (select 1 from public.profiles p where p.id = t.owner_id and (p.blocked_at is not null or p.archived_at is not null)) then return null; end if;
+  f := private.notify_target_firms(t);
+  mine := exists (select 1 from public.profiles p where p.id = t.owner_id and btrim(coalesce(p.telegram_chat_id, '')) = t.address);
+  res := jsonb_build_object('address', t.address, 'kind', p_kind, 'date', d, 'firms', coalesce(array_length(f, 1), 0), 'mine', mine);
+  if coalesce(array_length(f, 1), 0) = 0 then return res; end if;
+
+  -- неотработанные отчёты роботов по фирмам (только роботы, которые хозяину получателя доступны)
+  select coalesce(jsonb_agg(x order by (x->>'crit')::int desc, (x->>'n')::int desc, x->>'name'), '[]'::jsonb) into v from (
+    select jsonb_build_object('id', c.id, 'name', c.name, 'n', count(*), 'crit', count(*) filter (where e.severity::text = 'critical'),
+      'titles', (array_agg(e.title order by (e.severity::text = 'critical') desc, e.created_at desc))[1:3]) x
+    from public.events e
+    join public.companies c on c.id = e.company_id
+    join public.memberships m on m.company_id = e.company_id and m.user_id = t.owner_id
+    where e.company_id = any(f) and e.status::text = 'new' and e.superseded_at is null and e.robot_id is not null
+      and (m.role::text = 'owner' or m.robot_ids is null or e.robot_id = any(m.robot_ids))
+    group by c.id, c.name) q;
+  res := res || jsonb_build_object('open', v);
+
+  if p_kind = 'morning' then
+    select coalesce(jsonb_agg(jsonb_build_object('name', c.name, 'until', c.eds_valid_until) order by c.eds_valid_until), '[]'::jsonb) into v
+    from public.companies c where c.id = any(f) and c.eds_valid_until is not null and c.eds_valid_until <= d + 14;
+    res := res || jsonb_build_object('eds', v);
+    if mine then
+      -- отчётность к сдаче считается правами хозяина получателя
+      perform set_config('request.jwt.claims', json_build_object('sub', t.owner_id, 'role', 'authenticated')::text, true);
+      select coalesce(jsonb_agg(jsonb_build_object('title', a->>'title', 'name', i->>'name', 'due', i->>'due') order by i->>'due', a->>'title', i->>'name'), '[]'::jsonb) into v
+      from jsonb_array_elements(coalesce(public.my_auto_tasks(), '[]'::jsonb)) a, jsonb_array_elements(coalesce(a->'items', '[]'::jsonb)) i
+      where not coalesce((i->>'done')::boolean, false) and (i->>'due') is not null and (i->>'due')::date <= d + 3
+        and (i->>'company_id') is not null and (i->>'company_id')::uuid = any(f);   -- только фирмы с согласием
+      res := res || jsonb_build_object('due', v);
+      select coalesce(jsonb_agg(jsonb_build_object('title', u.title, 'due', u.due_date) order by u.due_date), '[]'::jsonb) into v
+      from public.user_tasks u where u.assignee_id = t.owner_id and u.status <> 'done' and u.due_date is not null and u.due_date <= d
+        and not exists (select 1 from public.user_task_firms tf where tf.task_id = u.id and not (tf.company_id = any(f)));   -- задачи по фирмам без согласия — нет
+      res := res || jsonb_build_object('tasks', v);
+    end if;
+  else
+    -- что сегодня проверили роботы
+    select coalesce(jsonb_agg(x order by x->>'name'), '[]'::jsonb) into v from (
+      select jsonb_build_object('name', r.name, 'firms', count(distinct e.company_id), 'attn', count(distinct e.company_id) filter (where e.severity::text <> 'info')) x
+      from public.events e
+      join public.robots r on r.id = e.robot_id
+      join public.memberships m on m.company_id = e.company_id and m.user_id = t.owner_id
+      where e.company_id = any(f) and e.created_at >= d0
+        and (m.role::text = 'owner' or m.robot_ids is null or e.robot_id = any(m.robot_ids))
+      group by r.id, r.name) q;
+    res := res || jsonb_build_object('robots', v);
+    select to_jsonb(count(*)) into v from public.robot_runs rr where rr.created_at >= d0 and rr.status = 'error' and rr.company_ids && f;
+    res := res || jsonb_build_object('run_errors', v);
+    -- кто что сделал
+    select coalesce(jsonb_agg(x order by ((x->>'marks')::int + (x->>'done')::int + (x->>'runs')::int) desc), '[]'::jsonb) into v from (
+      select jsonb_build_object('name', coalesce(nullif(btrim(p.full_name), ''), 'Без имени'),
+        'marks', count(*) filter (where a.kind = 'mark'), 'done', count(*) filter (where a.kind = 'done'),
+        'runs', count(*) filter (where a.kind = 'run'), 'seen', count(*) filter (where a.kind = 'seen')) x
+      from public.activity_log a join public.profiles p on p.id = a.actor
+      where a.at >= d0 and a.company_id = any(f) and a.kind in ('mark', 'done', 'run', 'seen')
+      group by p.id, p.full_name) q;
+    res := res || jsonb_build_object('people', v);
+    if mine then
+      select coalesce(jsonb_agg(jsonb_build_object('title', u.title) order by u.done_at), '[]'::jsonb) into v
+      from public.user_tasks u where u.status = 'done' and u.done_at >= d0 and (u.assignee_id = t.owner_id or u.created_by = t.owner_id)
+        and not exists (select 1 from public.user_task_firms tf where tf.task_id = u.id and not (tf.company_id = any(f)));
+      res := res || jsonb_build_object('tasks_done', v);
+    end if;
+  end if;
+  return res;
+end $$;
+revoke all on function public.notify_digest_data(uuid, text) from public, anon, authenticated;
+grant execute on function public.notify_digest_data(uuid, text) to service_role;
 
 -- проверка:
 --   select k, v from private.settings where k in ('tg_clients', 'tg_admin');

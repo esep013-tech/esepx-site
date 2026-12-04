@@ -13,6 +13,7 @@
 // (последний проведённый документ того же вида с этим контрагентом и видом операции) → POST → GET-проверка → по настройке Post.
 // Чего нет в 1С (контрагента, образца) — не выдумываем: возвращаем причину, строку решает пользователь.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { withVolume } from '../_shared/pay_volume.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -118,7 +119,9 @@ async function cpNew(base: string, bin: string, rawName: string, kbe: string, co
   return { ok: true, key: String(w.js.Ref_Key), name: short, kgd: !!full, ci };
 }
 
-Deno.serve(async (req) => {
+// объём по предоплате (ответ Жанны 21): строка выписки = 1; остаток оплаченной ступени месяца проверяется до записи в 1С (_shared/pay_volume.ts)
+Deno.serve(withVolume('vyp', (p) => p.action ? null : { company: String(p.company_id || ''), qty: 1 },
+  async (u, c) => !!(await u.rpc('bank_can_write', { p_company: c })).data, (r) => !!r?.ok, async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const url = Deno.env.get('SUPABASE_URL')!, sbSrv = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -782,4 +785,4 @@ Deno.serve(async (req) => {
   } catch (e) {
     return j({ ok: false, error: String((e as Error).message ?? e) }, 200);
   }
-});
+}));

@@ -1,0 +1,56 @@
+// Объём по предоплате (ответ Жанны 21, карточка docs/tasks/2026-12-04-oplata.md, этап 2в) — одно место для bank-write, inv-1c и akt-1c.
+// «Разноска выписок» — строки выписки, «Счета от поставщиков» — счета, «Акты сверки» — акты: ступень оплачивается на месяц по фирме.
+// До записи в 1С сервер под блокировкой проверяет остаток оплаченной ступени месяца и резервирует (SQL public.pay_volume_take);
+// не получилось — резерв возвращается; получилось — остаётся в счётчике. При выключенном pay_volume_on («Управление → Оплаты»)
+// загрузка не останавливается, счётчик всё равно считает.
+// Подключение: Deno.serve(withVolume('vyp', pick, can, done, async (req) => { … }))
+import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+
+export type VolFn = 'vyp' | 'inv' | 'akt';
+// что считать в запросе: фирма, сколько единиц, ключ «уже посчитано» (акт сверки: тот же контрагент и период — один раз в месяц); null — не считать
+export type VolPick = { company: string; qty: number; key?: string | null } | null;
+
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+
+// резерв (qty > 0) или возврат резерва (qty < 0). Ошибка базы (SQL ещё не применён) — загрузку не останавливаем, пишем в лог.
+export async function volTake(sb: any, company: string, fn: VolFn, qty: number, key?: string | null): Promise<any> {
+  const { data, error } = await sb.rpc('pay_volume_take', { p_company: company, p_fn: fn, p_qty: qty, p_key: key ?? null });
+  if (error) { console.log('pay_volume_take', fn, error.message); return { ok: true, skip: true }; }
+  return data || { ok: true, skip: true };
+}
+
+export function withVolume(fn: VolFn, pick: (p: any) => VolPick, can: (sbUser: any, company: string) => Promise<boolean>,
+  done: (r: any) => boolean, handler: (req: Request) => Promise<Response>) {
+  return async (req: Request): Promise<Response> => {
+    if (req.method !== 'POST') return handler(req);
+    let p: any = null;
+    try { p = await req.clone().json(); } catch { return handler(req); }
+    const w = pick(p || {});
+    if (!w || !/^[0-9a-f-]{36}$/i.test(String(w.company || '')) || !(w.qty > 0)) return handler(req);
+    const url = Deno.env.get('SUPABASE_URL')!;
+    const srv = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+    // резерв — только у того, кому функция и так разрешит запись (служебный ключ или право по фирме); остальным ответит сама функция
+    const skey = req.headers.get('x-server-key') || '';
+    let ok = false;
+    try {
+      if (skey) { const { data } = await srv.rpc('server_robot_key_ok', { p_key: skey }); ok = !!data; }
+      else {
+        const u = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
+        ok = await can(u, w.company);
+      }
+    } catch { ok = false; }
+    if (!ok) return handler(req);
+    const v = await volTake(srv, w.company, fn, w.qty, w.key);
+    // отказ: оплаченный объём месяца закончился — в 1С ничего не пишем
+    if (!v.ok) return new Response(JSON.stringify({ ok: false, code: 'volume', error: v.text, vol: v }), { status: 200, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' } });
+    if (v.dup || v.skip) return handler(req);
+    let res: Response | null = null;
+    try { res = await handler(req); }
+    finally {
+      let good = false;
+      if (res) { try { good = done(await res.clone().json()); } catch { good = false; } }
+      if (!good) await volTake(srv, w.company, fn, -w.qty, w.key).catch(() => null);
+    }
+    return res!;
+  };
+}

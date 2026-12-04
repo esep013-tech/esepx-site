@@ -80,13 +80,12 @@
   const ddmm = (s) => { const a = pd(s); return String(a.d).padStart(2, '0') + '.' + String(a.m).padStart(2, '0'); };
   // «за январь 2027» / «за январь – июнь 2027» / «за декабрь 2026 – ноябрь 2027»
   const monthsLabel = (s, n) => { if (n <= 1) return 'за ' + monthName(s); const e = monthEnd(s, n), a = pd(s), b = pd(e); return 'за ' + (a.y === b.y ? MN[a.m - 1] : monthName(s)) + ' – ' + monthName(e); };
-  // с какого дня считать строку: продолжение оплаченного (день после «Оплачено до»), иначе — с сегодня.
-  // Если подписка кончилась в этом месяце — с первого неоплаченного дня (как в карточке: продление без разрыва);
-  // если раньше начала текущего месяца — с сегодня (за месяцы, когда робот стоял, не берём).
+  // с какого дня считать строку: подписка ещё идёт — со дня после «Оплачено до» (без разрыва);
+  // подписки нет или она уже кончилась — с сегодня, то есть с даты оплаты (ответ Жанны 17, 04.12.2026)
   function lineStart(paidUntil, today) {
     if (!paidUntil) return today;
-    const next = addDays(paidUntil, 1), t = pd(today);
-    return next < iso(t.y, t.m, 1) ? today : next;
+    const next = addDays(paidUntil, 1);
+    return next > today ? next : today;
   }
 
   // Счёт: та же арифметика, что в «Калькуляторе» (money), только Q собирается из выбранных строк «фирма × робот».
@@ -138,10 +137,9 @@
           const rest = months - 1 + (days <= shortDays ? 1 : 0);
           if (rest > 0) { const nx = addDays(monthEnd(s, 1), 1); segs.push({ from: nx, to: monthEnd(nx, rest), units: rest, days: null, dm: null, label: monthsLabel(nx, rest) }); }
         } else segs.push({ from: s, to: monthEnd(s, months), units: months, days: null, dm: null, label: monthsLabel(s, months) });
-        const disc0 = a.kas ? M.dKas : M.dTot;
+        // скидка за предоплату 6/12 мес — на весь оплачиваемый срок, включая неполный первый месяц (ответ Жанны 18, 04.12.2026)
+        const disc = a.kas ? M.dKas : M.dTot;
         segs.forEach((g, gi) => {
-          // скидка за предоплату 6/12 мес — только на полные месяцы; неполный месяц — без неё (скидка за объём остаётся). Вопрос Жанне в карточке.
-          const disc = g.units < 1 ? (a.kas ? 0 : Math.min(P.cap, M.dVol)) : disc0;
           const full = Math.round(a.price * g.units);
           let sum = Math.round(a.price * g.units * (1 - disc / 100));
           let promo = 0, promoId = null;

@@ -1,5 +1,5 @@
 // Общий модуль: запись в 1С по OData — одно действие, одна функция для всех (решение Жанны 01.12.2026).
-// Подключает robot-1c (действие кабинета «Оригинал есть»). Логин 1С — секреты ONEC_USER, ONEC_PASSWORD
+// Подключает robot-1c (действия кабинета «Оригинал есть» и «Привязать» у подсказок роботов). Логин 1С — секреты ONEC_USER, ONEC_PASSWORD
 // (пароль может быть пустым — тестовая 1С). Ничего в 1С не удаляем; проведённые документы не перепроводим.
 //
 // Журнал отсутствующих оригиналов читает (robot-1c → missingDocs) и пишет здесь ровно те же объекты:
@@ -131,3 +131,34 @@ export async function origMark(base: string, mode: string, items: any[]): Promis
   }
   return out;
 }
+// ---------- Привязка по подсказкам роботов ----------
+// Пишем только реквизит «Документ-основание» и только если он пустой (чужое основание не затираем).
+// PATCH — запись документа без проведения: проведённый документ остаётся проведённым, движения не перезаписываются.
+// После записи читаем документ снова: основание стоит и признак проведения не изменился.
+async function setBasis(base: string, obj: string, key: string, basis: string, basisObj: string, what: string): Promise<{ ok: boolean; error?: string; already?: boolean }> {
+  if (!guidOk(key) || !guidOk(basis)) return { ok: false, error: 'неверная ссылка на документ' };
+  const path = obj + "(guid'" + key + "')?$format=json";
+  const sel = '&$select=Ref_Key,Posted,DeletionMark,ДокументОснование,ДокументОснование_Type';
+  const a = await onecCall(base, path + sel);
+  if (a.status !== 200 || !a.js) return { ok: false, error: onecErr(a, what) };
+  if (a.js.DeletionMark) return { ok: false, error: 'документ в 1С помечен на удаление' };
+  const curB = String(a.js['ДокументОснование'] || ''), curT = String(a.js['ДокументОснование_Type'] || '');
+  if (!isUndef(curT) && !isEmptyKey(curB)) {
+    if (curB === basis) return { ok: true, already: true };
+    return { ok: false, error: 'у документа в 1С уже указан другой документ-основание — привяжите вручную' };
+  }
+  const w = await onecCall(base, path, 'PATCH', { 'ДокументОснование': basis, 'ДокументОснование_Type': 'StandardODATA.' + basisObj });
+  if (w.status !== 200 && w.status !== 204) return { ok: false, error: onecErr(w, what) };
+  const b = await onecCall(base, path + sel);
+  if (b.status === 200 && b.js) {
+    if (String(b.js['ДокументОснование'] || '') !== basis) return { ok: false, error: '1С приняла запись, но основание не сохранилось — привяжите вручную' };
+    if (!!b.js.Posted !== !!a.js.Posted) return { ok: false, error: 'после записи у документа изменилось проведение — проверьте документ в 1С' };
+  }
+  return { ok: true };
+}
+// «Доверенности под контролем»: доверенность — документ-основание поступления ТМЗ (так робот и считает доверенность закрытой)
+export const bindPoaToReceipt = (base: string, poaKey: string, recKey: string) =>
+  setBasis(base, 'Document_ПоступлениеТоваровУслуг', recKey, poaKey, 'Document_Доверенность', 'документ-основание поступления');
+// «Диагностика поступлений и реализаций»: реализация — документ-основание ЭАВР выданного
+export const bindEavrToSale = (base: string, eavrKey: string, saleKey: string) =>
+  setBasis(base, 'Document_ЭлектронныйАктВыполненныхРабот', eavrKey, saleKey, 'Document_РеализацияТоваровУслуг', 'документ-основание ЭАВР');

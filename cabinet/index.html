@@ -430,6 +430,7 @@ details.md-sec:not([open])>summary{border-radius:0 11px 11px 0}details.md-sec>su
 .md-sec .md-sub{color:var(--muted);font-size:12.5px}.md-sec .md-arr{margin-left:auto;color:var(--muted);font-size:13px;transition:transform .15s}details.md-sec[open] .md-arr{transform:rotate(180deg)}
 details.md-real{--md-c:var(--green)}details.md-rec{--md-c:#3d7fe0}details.md-bank{--md-c:var(--warn)}details.md-eavr{--md-c:var(--violet)}
 /* «Оригинал есть»: галочка выбора строки и кнопка записи в 1С */
+.bind-w{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:3px}.bind-b{padding:2px 10px!important;font-size:12px!important}.dg-t .bind-w{display:flex}
 .statrep td.og,.statrep th.og{width:30px;text-align:left;padding-right:0!important}.og-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.og-err{display:block;font-size:12px;color:var(--bad);font-style:normal;margin-top:2px}tr.og-sel td{background:color-mix(in srgb,var(--green) 10%,transparent)}
 .hint .hp-why{display:flex;flex-direction:column;gap:1px;margin-top:3px;padding:5px 8px;border-radius:8px;background:var(--bg2,rgba(127,127,127,.1));font-style:normal;color:var(--text);font-size:11.5px}.hint .hp{cursor:pointer;display:inline-block;font-style:normal;font-size:11px;font-weight:700;padding:0 5px;border-radius:8px;margin-right:5px;color:#fff}.hp-hi{background:var(--green)}.hp-mid{background:var(--warn)}.hp-lo{background:#9aa0a6}.hint{display:block;font-size:12.5px;line-height:1.35;color:var(--muted);font-style:italic}.hint.h-other{color:var(--warn)}.hint.h-text,.hint.h-same{color:var(--green)}td.has-hint{white-space:normal!important;min-width:150px}td.has-hint .hint{margin-top:3px;font-size:11.5px}tr.hintr td{padding-top:0!important;border-top:0!important}tr.hintr td .hint{padding:0 0 4px 26px}
 .tag.wait{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent)}
@@ -6440,11 +6441,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     esf.forEach((x) => keys.push(diagEsfKey(x)));
     const prog = el('div', 'small muted'), progT = el('span'); prog.append(progT, mkHideBtn());
     const upd = () => { const set = evMarks[ev.id] || new Set(); progT.textContent = 'Отработано: ' + keys.filter((k) => set.has(k)).length + ' из ' + keys.length; };
-    const row = (to, key, label, sub, chip, tone, hint, go) => {
+    const row = (to, key, label, sub, chip, tone, hint, go, what) => {
       const r = el('label', 'dg-r' + (tone ? ' ' + tone : ''));
       const b = markBox(ev, key, (v) => { r.classList.toggle('mkd', v); upd(); }); if (b.checked) r.classList.add('mkd');
       const t = el('div', 'dg-t'); const lb = el('b'); const ga = go ? onecLink(go[0], go[1], label) : null; if (ga) lb.append(ga); else lb.textContent = label; t.append(lb); if (sub) t.append(el('span', 'dg-c', sub));
-      if (hint && hint.t) t.append(hintEl(hint));
+      if (hint && hint.t) { t.append(hintEl(hint)); const bb = bindBtn(ev, hint, key.replace(/^doc:/, ''), (/ЭАВР/.test(what || '') ? 'ЭАВР' : 'документ') + ' ' + label); if (bb) t.append(bb); }
       r.append(b, t); if (chip) r.append(chip); r.append(noteCell(ev, key)); to.append(r); return r;
     };
     // группа: жирный заголовок «Проверка: N», под ней документы; больше 5 — свёрнуто
@@ -6463,7 +6464,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const items = c.items || [];
       if (!items.length) { row(box, 'chk:' + c.title, c.title + ': ' + c.count, ''); return; }
       group(c.title, c.count, items.map((x) => (to) => row(to, 'doc:' + x.key, '№ ' + (x.number || '—') + ' от ' + invD(x.date) + (x.sum ? ' · ' + invM(x.sum) + ' ₸' : ''),
-        [x.contractor || 'Без контрагента', x.way, x.status].filter(Boolean).join(' · '), null, '', x.hint, DIAG_1C(c.title) ? [DIAG_1C(c.title), x.key] : null)));
+        [x.contractor || 'Без контрагента', x.way, x.status].filter(Boolean).join(' · '), null, '', x.hint, DIAG_1C(c.title) ? [DIAG_1C(c.title), x.key] : null, c.title)));
       if (c.count > items.length) box.lastChild.append(el('div', 'tiny muted', 'Показаны первые ' + items.length + ' из ' + c.count + ' — остальные в 1С.'));
     });
     if (esf.length) {
@@ -6525,7 +6526,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     filters: [{ k: 'pay', all: 'Оплата: любая', values: ['Не оплачен', 'Оплачен частично', 'Оплачен'] }, { k: 'ship', all: 'Отгрузка: любая', values: ['Не отгружен', 'Отгружен частично', 'Отгружен'] }],
   };
   const POA_SPEC = {
-    onec: 'Документ.Доверенность', abbr: 'дов.', markAll: true, empty: 'Незакрытых доверенностей нет.', title: 'Незакрытые доверенности', fileWord: 'доверенности', dateLabel: 'Дата доверенности',
+    onec: 'Документ.Доверенность', abbr: 'дов.', bindWord: 'доверенность', markAll: true, empty: 'Незакрытых доверенностей нет.', title: 'Незакрытые доверенности', fileWord: 'доверенности', dateLabel: 'Дата доверенности',
     foot: 'Данные актуальны, если в 1С отражены все поступления от поставщиков.', hasSum: false,
     cols: [{ h: '№', k: 'number', cls: 'no' }, { h: 'Дата', k: 'date', fmt: 'date', cls: 'dt' }, { h: 'Действует до', k: 'until', fmt: 'date', cls: 'dt' },
       { h: 'По документу', k: 'basis' }, { h: 'Статус', k: 'status', cls: 'stw', tone: (v) => v === 'Просрочена' ? 'no' : 'part' }],
@@ -6625,6 +6626,29 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (!data || !data.ok) return { error: (data && data.error) || 'Не получилось записать в 1С' };
       return { results: data.results || [] };
     } catch (e) { return { error: (e && e.message) || 'нет связи' }; }
+  }
+  // «Привязать» у подсказки робота (04.12.2026): подсказка с полным совпадением (≥85 %) и связью, которую можно записать
+  // (доверенность → основание поступления ТМЗ, реализация → основание ЭАВР выданного). Запись — robot-1c, действие bind
+  // (общие функции _shared/onec_write.ts). Права — как у галочки «отработано». После записи — «✓ привязано», при следующей проверке строка уйдёт.
+  function bindBtn(ev, h, key, what) {
+    if (!h || !h.bind || !(h.p >= 85)) return null;
+    if (h.bound) { const sp = el('span', 'tiny ok-text', ' ✓ привязано'); sp.title = 'Связь записана в 1С ' + new Date(h.bound.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) + '; при следующей проверке строка уйдёт'; return sp; }
+    if (ev.superseded_at || !canMarkNow()) return null;
+    const w = el('span', 'bind-w'), b = el('button', 'btn ghost small bind-b', 'Привязать'); b.type = 'button';
+    b.title = 'Привязать ' + what + ' к ' + h.bind.t + ' — запись в 1С';
+    const er = el('span', 'og-err'); er.hidden = true; w.append(b, er);
+    b.onclick = async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (!confirm('Привязать ' + what + ' к ' + h.bind.t + '?\nКабинет запишет в 1С документ-основание. Проведённые документы не перепроводятся.')) return;
+      b.disabled = true; b.textContent = 'Записываю…'; er.hidden = true;
+      let r;
+      try { const { data, error } = await sb.functions.invoke('robot-1c', { body: { action: 'bind', event_id: ev.id, key } });
+        if (error) { let m = errText(error); try { const j = await error.context.json(); if (j && j.error) m = j.error; } catch (x) { /* текст по умолчанию */ } r = { error: m }; } else r = data || {}; }
+      catch (x) { r = { error: (x && x.message) || 'нет связи' }; }
+      if (r.ok) { h.bound = r.bound || { at: new Date().toISOString() }; const nw = bindBtn(ev, h, key, what); if (nw) w.replaceWith(nw); return; }
+      b.disabled = false; b.textContent = 'Привязать'; er.textContent = '⚠ ' + (r.error || 'Не получилось записать в 1С'); er.hidden = false;
+    };
+    return w;
   }
   const repState = {};
   const ogSelBy = {}, ogErrBy = {};   // «Оригинал есть»: выбранные строки и ошибки 1С по отчётам
@@ -6824,7 +6848,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           if (c.k === 'number' && OG && ogErr[x.key]) cell.append(el('span', 'og-err', '⚠ 1С: ' + String(ogErr[x.key]).replace(/^1С:\s*/, '')));
           // подсказка робота прямо под статусом: где оплата (под «Оплата»), где отгрузка (под «Отгрузка»), ЭСФ по доверенности (под «Статус»)
           const hn = x.hints && x.hints[c.k];
-          if (hn && hn.t) { cell.classList.add('has-hint'); cell.append(hintEl(hn)); }
+          if (hn && hn.t) { cell.classList.add('has-hint'); cell.append(hintEl(hn)); const bb = bindBtn(ev, hn, x.key, (S.bindWord || 'документ') + ' № ' + (x.number || '')); if (bb) cell.append(bb); }
           tr.append(cell);
         });
         { const td2 = el('td', 'nt'); td2.append(noteCell(ev, x.key)); tr.append(td2); }
@@ -6832,7 +6856,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         // подсказка робота (где может быть оплата / ЭСФ по доверенности) — серой строкой под документом
         if (x.hint && x.hint.t) {
           const hr = el('tr', 'hintr'); const hd = el('td'); hd.colSpan = S.cols.length + 2 + (flat ? 1 : 0) + (OG ? 1 : 0);
-          hd.append(hintEl(x.hint)); hr.append(hd); tb.append(hr);
+          hd.append(hintEl(x.hint)); { const bb = bindBtn(ev, x.hint, x.key, (S.bindWord || 'документ') + ' № ' + (x.number || '')); if (bb) hd.append(bb); } hr.append(hd); tb.append(hr);
         }
       });
       return t;

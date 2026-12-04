@@ -6,7 +6,7 @@
 // Логин/пароль 1С — секреты ONEC_USER, ONEC_PASSWORD (как у onec-check).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { robotOn } from '../_shared/robot_on.ts';
-import { origProps, origMark, onecReady } from '../_shared/onec_write.ts';
+import { origProps, origMark, onecReady, bindPoaToReceipt, bindEavrToSale } from '../_shared/onec_write.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const USER = Deno.env.get('ONEC_USER') || '';
@@ -272,7 +272,7 @@ async function poaReceiptHints(base: string, items: any[], docs: any[]) {
   // поступления, которые уже закрыли какую-то доверенность (через неё или через её счёт), не предлагаем
   const poaInv = new Set(docs.map((d: any) => String(d['ДокументОснование_Key'] || '')).filter((k) => !isEmptyKey(k)));
   const recs = rs.filter((r: any) => r['ДокументОснование_Type'] !== 'StandardODATA.Document_Доверенность' && !poaInv.has(String(r['СчетНаОплатуПоставщика_Key'] || '')))
-    .map((r: any) => ({ no: String(r.Number || '').replace(/^0+/, ''), date: String(r.Date).slice(0, 10), sum: Number(r['СуммаДокумента'] || 0), ck: String(r['Контрагент_Key'] || ''),
+    .map((r: any) => ({ key: String(r.Ref_Key), no: String(r.Number || '').replace(/^0+/, ''), date: String(r.Date).slice(0, 10), sum: Number(r['СуммаДокумента'] || 0), ck: String(r['Контрагент_Key'] || ''),
       goods: new Set<string>((r['Товары'] || []).map((g: any) => String(g['Номенклатура_Key'] || '')).filter((k: string) => !isEmptyKey(k))), used: false }))
     .sort((a: any, b: any) => a.date.localeCompare(b.date));
   if (!recs.length) return;
@@ -311,7 +311,9 @@ async function poaReceiptHints(base: string, items: any[], docs: any[]) {
     done.add(x); best.used = true;
     const what = [bestM.includes('c') ? 'поставщик' : '', bestM.includes('s') ? 'сумма счёта' : '', bestM.includes('g') ? 'все товары' : bestM.includes('h') ? 'часть товаров' : ''].filter(Boolean).join(', ');
     x.hints = { ...(x.hints || {}), basis: { k: bestM.includes('c') ? 'same' : 'other', p: bestP, m: bestM,
-      t: 'Поступление ТМЗ № ' + best.no + ' от ' + dm(best.date) + ' на ' + money2(best.sum) + ' — совпали: ' + what + '. Если это оно, укажите доверенность в поступлении' } };
+      t: 'Поступление ТМЗ № ' + best.no + ' от ' + dm(best.date) + ' на ' + money2(best.sum) + ' — совпали: ' + what + '. Если это оно, укажите доверенность в поступлении',
+      // полное совпадение (поставщик, сумма, все товары) — кнопка «Привязать» в кабинете: доверенность — документ-основание поступления
+      ...(bestM === 'csg' && best.key ? { bind: { kind: 'poa_rec', key: best.key, t: 'поступлению ТМЗ № ' + best.no + ' от ' + dm(best.date) } } : {}) } };
   }
 }
 
@@ -937,6 +939,8 @@ async function diagnostics(base: string, fromDate?: string) {
       if (same) used.add(r.Ref_Key);
       const no = String(r.Number || '').replace(/^0+/, '') || String(r.Number || '');
       (d as any).hint = { k: same ? 'same' : 'other', p: same ? (near(r) <= 7 ? 90 : 85) : 50,
+        // контрагент и сумма совпали — кнопка «Привязать» в кабинете: реализация — документ-основание ЭАВР (способ выписки реализации не меняем)
+        ...(same ? { bind: { kind: 'eavr_sale', key: String(r.Ref_Key), t: 'реализации № ' + no + ' от ' + dm(String(r.Date).slice(0, 10)) } } : {}),
         t: 'Реализация № ' + no + ' от ' + dm(String(r.Date).slice(0, 10)) + ' на ' + money2(Number(r['СуммаДокумента'] || 0)) + (paper ? ' — «в бумажном виде»' : '')
           + (same ? ': прикрепите ЭАВР к реализации № ' + no + (paper ? ' и смените способ выписки' : '') : ' — контрагент и дата рядом, сумма другая — проверьте') };
     });
@@ -1272,11 +1276,44 @@ async function origMarkAction(req: Request, p: any) {
   return json({ ok: true, results: res });
 }
 
+// bind { event_id, key } — «Привязать» у подсказки робота: записать в 1С связь, которую предлагает подсказка (реквизит «Документ-основание»).
+// Что и к чему привязывать, берём из отчёта робота в базе (подсказка с bind), а не из запроса. После записи подсказка помечается «привязано».
+//   доверенности (poa): hints.basis.bind.kind = 'poa_rec' — доверенность → основание поступления ТМЗ;
+//   диагностика (diag): hint.bind.kind = 'eavr_sale' — реализация → основание ЭАВР выданного.
+async function bindAction(req: Request, p: any) {
+  const me = await userOf(req); if (!me) return json({ ok: false, error: 'Войдите в кабинет' }, 401);
+  const id = String(p.event_id || ''), key = String(p.key || '');
+  const { data: e0 } = /^[0-9a-f-]{36}$/i.test(id) ? await db.from('events').select('details').eq('id', id).maybeSingle() : { data: null };
+  const kind = String(((e0 && e0.details) || {}).kind || '');
+  if (kind !== 'poa' && kind !== 'diag') return json({ ok: false, error: 'Отчёт не найден' }, 404);
+  let ctx; try { ctx = await eventFor(me.sbUser, id, kind); } catch (e) { return json({ ok: false, error: (e as Error).message }, 403); }
+  const find = (d: any) => {
+    if (kind === 'poa') { const x = (d.items || []).find((y: any) => String(y.key) === key); return x && x.hints && x.hints.basis ? { x, h: x.hints.basis } : null; }
+    for (const c of d.checks || []) { const x = (c.items || []).find((y: any) => String(y.key) === key && y.hint); if (x) return { x, h: x.hint }; }
+    return null;
+  };
+  const f0 = find(ctx.ev.details || {});
+  if (!f0 || !f0.h.bind) return json({ ok: false, error: 'У этой строки нет подсказки для привязки' }, 400);
+  if (f0.h.bound) return json({ ok: true, already: true });
+  const b = f0.h.bind;
+  const r = b.kind === 'poa_rec' ? await bindPoaToReceipt(ctx.base, String(f0.x.key), String(b.key))
+    : b.kind === 'eavr_sale' ? await bindEavrToSale(ctx.base, String(f0.x.key), String(b.key))
+    : { ok: false, error: 'Этот вид подсказки привязать нельзя' };
+  if (!r.ok) return json({ ok: false, error: r.error });
+  // отметка «привязано» в отчёте (перечитываем отчёт перед записью); при следующей проверке строка уйдёт сама
+  const { data: e2 } = await db.from('events').select('details').eq('id', ctx.ev.id).maybeSingle();
+  const d = (e2 && e2.details) || ctx.ev.details, f = find(d);
+  const bound = { at: new Date().toISOString(), by: String(me.user.email || '').split('@')[0] };
+  if (f) { f.h.bound = bound; await db.from('events').update({ details: d }).eq('id', ctx.ev.id); }
+  return json({ ok: true, bound });
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const p = await req.json().catch(() => ({} as any));
     if (p.action === 'orig_mark') return await origMarkAction(req, p);
+    if (p.action === 'bind') return await bindAction(req, p);
     const key = req.headers.get('x-server-key') || '';
     const { data: ok } = key ? await db.rpc('server_robot_key_ok', { p_key: key }) : { data: false };
     if (!ok) return json({ ok: false, error: 'Нет доступа' }, 401);

@@ -121,7 +121,7 @@ async function cpNew(base: string, bin: string, rawName: string, kbe: string, co
 }
 
 // объём по предоплате (ответ Жанны 21): строка выписки = 1; остаток оплаченной ступени месяца проверяется до записи в 1С (_shared/pay_volume.ts)
-Deno.serve(withVolume('vyp', (p) => p.action ? null : { company: String(p.company_id || ''), qty: 1 },
+Deno.serve(withVolume('vyp', (p) => p.action === 'fix_money' ? null : { company: String(p.company_id || ''), qty: 1 },
   async (u, c) => !!(await u.rpc('bank_can_write', { p_company: c })).data, (r) => !!r?.ok, async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -130,6 +130,8 @@ Deno.serve(withVolume('vyp', (p) => p.action ? null : { company: String(p.compan
     const p = await req.json().catch(() => ({} as any)), id = String(p.company_id || ''), row = p.row || {}, plan = p.plan || {}, fill = p.fill || {};
     const guid = (x: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(x || '')) ? String(x) : '';
     if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
+    // действия: без action — запись строки выписки (считается в объёме), fix_money — исправление суммы; другое — отказ (объём не обойти)
+    if (p.action != null && p.action !== 'fix_money') return j({ ok: false, error: 'Неизвестное действие' }, 400);
     const skey = req.headers.get('x-server-key') || ''; let who = 'сервер';
     if (skey) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); }
     if (!skey && await featureOff(sbSrv, 'bank_upload')) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });   // ключ проверен выше; без него — «Управление → Роботы и функции»

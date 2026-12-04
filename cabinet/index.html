@@ -5352,6 +5352,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       mk.disabled = true; mk.textContent = 'Создаю…';
       let data = null, err = ''; try { const x = await sb.functions.invoke('akt-1c', { body: { action: 'make', company_id: st.firmId, cp_key: d.cp.key, bin: d.cp.bin, from: d.from, to: d.to, fname: st.fname } }); data = x.data; if (x.error) err = errText(x.error); } catch (e) { err = (e && e.message) || 'нет связи'; }
       if (aktSt !== st) return;
+      if (data && data.code === 'volume') { msg($('akt-msg'), 'Акт не создан: оплаченный объём «Актов сверки» на этот месяц закончился.', 'err'); mk.disabled = false; mk.textContent = 'Создать акт сверки в 1С'; volStop(data.vol, st.firmId); return; }
       if (!data || !data.ok) { if (data && data.act_ex) d.act_ex = data.act_ex; msg($('akt-msg'), 'Акт не создан: ' + ((data && data.error) || err || 'сервер не ответил'), 'err'); aktDraw(); return; }
       st.made = data; msg($('akt-msg'), 'Акт сверки №' + data.number + ' создан в 1С.', 'ok'); aktDraw();
     };
@@ -8747,7 +8748,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-04.19';
+  const APP_VER = '2026-12-04.20';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

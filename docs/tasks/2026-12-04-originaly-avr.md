@@ -43,6 +43,9 @@
 
 ## Сделано
 - Ветка `dev/originaly-avr` от main eca870a. Коммиты: 44bc61e (robot-1c + `_shared/onec_write.ts`: «Оригинал есть», проверка ЭАВР), d31fc6c (кабинет: блоки, столбец 📄, печать/PDF/Excel, версия .4, GUIDE), 17bb75c (кнопка «Привязать», отдельным коммитом), + эта карточка.
+- + 69b87c6 (справка помощника: «Привязать» внутри описания «Диагностики»).
+- Выложено в test: слияние b8c9329 (временная ветка от origin/test 2cad554) + 50e4a0c (подтянут свежий test ecae84f), push без -f. Конфликты: APP_VER/version.json/changelog/GUIDE.
+- Отклонение от плана: на test уже была версия 2026-12-04.6 (другие доработки), поэтому в test версия **2026-12-04.7** (notes — наши 4 строки; changelog — наши строки сверху записи 04.12). В ветке dev/originaly-avr версия .4 — выпускающему поставить номер выше того, что будет в main на момент выпуска.
 - Файлы: `supabase/functions/_shared/onec_write.ts` (новый), `supabase/functions/robot-1c/index.ts`, `cabinet/index.html`, `cabinet/version.json`, `cabinet/changelog.json`, `supabase/functions/assistant/index.ts`.
 - Функции к выкладке в esep-test: `robot-1c` (новые действия `orig_mark`, `bind`; verify_jwt — оставить как сейчас: вызов из кабинета идёт с JWT пользователя, вызов базой — с x-server-key; если сейчас verify_jwt включён — тоже работает), `assistant` (GUIDE). Обе — загрузчиком по sha ветки. `_shared/onec_write.ts` подтягивается импортом из `robot-1c` (относительный путь — загрузчик по raw.githubusercontent того же sha его найдёт).
 - SQL: не нужен (права — существующие `firm_can`/`role_rights` 'mark'; нужен `SUPABASE_ANON_KEY` в окружении функции — есть по умолчанию).

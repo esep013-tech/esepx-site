@@ -24,6 +24,7 @@
 // v18: условные формы (328) — напоминание до срока «если был ввоз»
 // v17: месячные формы (328.00) и «условные» формы — без отчёта не ошибка
 // v16: tax_docs запоминает все формы фирмы (tax_form_seen → подсказки «добавить в профиль?»), учитывает несколько ОГД
+// v23: tax_form_seen.acc_* — последняя принятая сдача формы и коды ОГД в порядке «Мои документы» (коды УГД в «Реквизиты», kn_ugd)
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -80,7 +81,8 @@ function parseKnDoc(r: any) {
   const status = byKey(/^статус$/i) || byKey(/статус/i, /разнос/i) || byVal(/^(принят|не принят|отклон|в обработке|отозван)/i);
   const kind = byKey(/вид/i) || byVal(/^(первоначальная|очередная|дополнительная|ликвидационная|по уведомлению)/i);
   const reg = byKey(/рег/i);
-  const ogd = [...new Set((byKey(/огд/i).match(/\d{4}/g) ?? []))].sort();
+  const ogdOrd = [...new Set((byKey(/огд/i).match(/\d{4}/g) ?? []))];   // порядок как в КН: первый — по месту нахождения, второй у ИП — по месту жительства
+  const ogd = [...ogdOrd].sort();
   const dateS = byKey(/дата/i) || byVal(/^\d{2}\.\d{2}\.\d{4}/);
   const fm = name.match(/(\d{3}\.\d{2})/);
   let period_key = '';
@@ -97,7 +99,7 @@ function parseKnDoc(r: any) {
   const dm = dateS.match(/(\d{2})\.(\d{2})\.(\d{4})/);
   const accepted = /^принят/i.test(status) && /^(первоначальн|очередн)/i.test(kind);
   const title = name.replace(/^\s*\d{3}\.\d{2}\s*/, '').trim();
-  return { form: fm ? fm[1] : '', title, period_key, status, kind, accepted, reg, ogd, date: dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : null, raw: r };
+  return { form: fm ? fm[1] : '', title, period_key, status, kind, accepted, reg, ogd, ogdOrd, date: dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : null, raw: r };
 }
 
 // конец периода и предыдущий период по ключу '2026-Q3' / '2026-H1' / '2025-Y'
@@ -328,6 +330,18 @@ Deno.serve(async (req) => {
         updated_at: new Date().toISOString(),
       }));
       if (seen.length) await db.from('tax_form_seen').upsert(seen, { onConflict: 'company_id,form_code' });
+      // последняя принятая сдача формы: коды ОГД в порядке КН (kn_ugd → подсказка у кодов УГД в «Реквизитах»); нет принятой в таблице — прежнее не трогаем
+      const lastAcc: Record<string, any> = {};
+      for (const d of docs) {
+        if (!d.accepted) continue;
+        const cur = lastAcc[d.form], e = periodEnd(d.period_key) || d.date || '';
+        if (!cur || e > cur._e || (e === cur._e && (d.date ?? '') > (cur.date ?? ''))) lastAcc[d.form] = { ...d, _e: e };
+      }
+      const acc = Object.values(lastAcc).filter((d: any) => d.period_key).map((d: any) => ({
+        company_id: companyId, form_code: d.form, acc_period_key: d.period_key, acc_date: d.date,
+        acc_ogd: [...new Set(docs.filter((x: any) => x.form === d.form && x.period_key === d.period_key && x.accepted).flatMap((x: any) => x.ogdOrd))],
+      }));
+      if (acc.length) await db.from('tax_form_seen').upsert(acc, { onConflict: 'company_id,form_code' });
       const { data: plan } = await db.rpc('kn_plan', { p_company: companyId, p_force: false });
       const want: any[] = (plan as any)?.reports ?? [];
       const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);

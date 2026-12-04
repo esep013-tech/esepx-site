@@ -1239,7 +1239,9 @@ async function handleRun(runId: string, key = '', resume = false, tok = '') {
     return;
   }
   if (!run || run.status !== 'queued') return;
-  const { data: robot } = await db.from('robots').select('id,code,name,executor').eq('id', run.robot_id).maybeSingle();
+  const { data: robot } = await db.from('robots').select('id,code,name,executor,paused_at').eq('id', run.robot_id).maybeSingle();
+  // пауза администратора ESEP («Управление → Роботы и функции»): задание закрываем с пометкой, 1С не трогаем
+  if (robot && robot.paused_at) { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), note: 'Робот временно недоступен (пауза администратора ESEP)' }).eq('id', run.id).eq('status', 'queued'); return; }
   const h = robot && robot.executor === 'server' ? HANDLERS[robot.code] : null;
   // занять задание (только если всё ещё в очереди — защита от двойного запуска)
   const { data: took } = await db.from('robot_runs').update({ status: 'running', started_at: new Date().toISOString() }).eq('id', run.id).eq('status', 'queued').select('id');

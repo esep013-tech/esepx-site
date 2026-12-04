@@ -129,8 +129,12 @@ Deno.serve(async (req) => {
     let p: Record<string, unknown>;
     try { p = await req.json(); } catch { return json({ ok: false, error: 'Тело запроса должно быть JSON' }, 400); }
     const robotCode = String(p.robot ?? '');
-    const { data: robot } = await db.from('robots').select('id,name,executor').eq('code', robotCode).maybeSingle();
+    const { data: robot } = await db.from('robots').select('id,name,executor,paused_at').eq('code', robotCode).maybeSingle();
     if (!robot) return json({ ok: false, error: 'Неизвестный робот: ' + robotCode }, 400);
+    // пауза администратора ESEP («Управление → Роботы и функции»): заданий и фирм не отдаём, подключения фирм не трогаем
+    if (robot.paused_at && (p.action === 'run_take' || p.action === 'jobs' || p.action === 'firms')) {
+      return json({ ok: true, robot: robotCode, run_id: null, check_date: lastDayPrevMonth(), source: 'paused', count: 0, companies: [], jobs: [], firms: [], note: 'Робот временно недоступен (пауза администратора ESEP)' });
+    }
     console.log('robot-api', p.action, robotCode, p.run_id ?? '', p.company_id ?? p.bin ?? '');
 
     // робот переехал на сервер кабинета: UiPath больше не берёт его задания и не создаёт плановые

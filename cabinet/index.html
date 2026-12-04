@@ -2727,7 +2727,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // пробный период роботов: за 3 дня до конца и неделю после — строка в «Требует решения»
     const { data: trs } = await sb.from('robot_trials').select('company_id,started_at,ends_at,ended_at,paid_at,companies(name,archived_at)').not('started_at', 'is', null).is('paid_at', null).gte('ends_at', new Date(Date.now() - 7 * 864e5).toISOString()).lte('ends_at', new Date(Date.now() + 3 * 864e5).toISOString());
     await trialOfferLoad();
-    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at) }; homeDraw(); homeView();
+    // подписка на роботов: кончается в ближайшие 7 дней или кончилась за последнюю неделю (с «оплатите до» — последним рабочим днём)
+    const { data: pay } = await sb.rpc('my_pay_soon');
+    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [] }; homeDraw(); homeView();
   }
   function homeDraw() {
     const kb = $('home-kpi'), nb = $('home-need'); if (!kb || !user) return;
@@ -2816,6 +2818,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (trialLive(t)) row('Пробный', 'soon', t.companies.name + ': пробный период роботов закончится ' + trialDM(t.ends_at), trialText(t), 'Открыть', go, false);
       else if (trialOver(t)) row('Пробный', 'warn', t.companies.name + ': пробный период роботов закончился', 'роботы на паузе, отчёты сохранены', 'Открыть', go, false);
     });
+    // подписка на роботов: одна строка на дату «Оплачено до» — фирмы перечислены; «Открыть» — «Роботы и отчёты» первой фирмы
+    { const pg = new Map(); ((homeEv && homeEv.pay) || []).filter((p) => !G || G.has(p.company_id)).forEach((p) => { const over = p.paid_until < today, k = p.paid_until + (over ? '|o' : ''); if (!pg.has(k)) pg.set(k, { p, over, firms: [] }); pg.get(k).firms.push(p); });
+      pg.forEach(({ p, over, firms }) => {
+        const nf = firms.length, who = nf === 1 ? firms[0].firm + ': ' : nf + ' ' + plural(nf, 'фирма', 'фирмы', 'фирм') + ': ', go = () => { location.hash = '#f-' + firms[0].company_id + '/robots'; };
+        const sub = (nf > 1 ? names(firms.map((f) => ({ name: f.firm }))) + ' · ' : '') + (nf === 1 ? firms[0].robots : '');
+        if (over) row('Подписка', 'warn', who + 'подписка на роботов закончилась ' + dRu(p.paid_until), (sub ? sub + ' · ' : '') + (firms.some((f) => f.off) ? 'роботы на паузе, включатся после оплаты' : 'оплатите продление'), 'Открыть', go, false);
+        else row('Подписка', 'soon', who + 'подписка на роботов до ' + dRu(p.paid_until) + ' — оплатите до ' + dRu(p.pay_by), sub || 'последний рабочий день для оплаты — ' + dRu(p.pay_by), 'Открыть', go, false);
+      }); }
     const d3 = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE');
     au.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
       .forEach((x) => { const d = x.soon.map((i) => i.due).sort()[0]; row(d === today ? 'Сегодня' : 'Скоро', 'soon', x.a.title, (names(x.soon) || 'пунктов: ' + x.soon.length) + ' · срок ' + dRu(d), 'Открыть', openTask(x.a), false); });
@@ -7082,6 +7092,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const line = (t) => { const x = secs.filter((z) => z.title === t); if (!x.length) return null; const tot = x.reduce((a, z) => a + Number(z.total || 0), 0), n = x.reduce((a, z) => a + (z.rows || []).length, 0); return t + ' ' + m2(tot) + ' (контрагентов: ' + n + ')'; };
         const sm = el('div', 'b'); sm.textContent = [line('Нам должны'), line('Мы должны')].filter(Boolean).join('\n') || 'Задолженности нет'; c.append(sm);
       } else if (ev.body) c.append(el('div', 'b', ev.body));
+      // сообщение о подписке на роботов: переход во вкладку «Роботы и отчёты» фирмы, где видно «Оплачено до»
+      if (ev.details && ev.details.kind === 'pay_sub' && ev.company_id) { const a = el('a', 'btn ghost small', 'Роботы и отчёты →'); a.href = '#f-' + ev.company_id + '/robots'; a.style.justifySelf = 'start'; c.append(a); }
       if (isDebts || (ev.details && ['stat_reports', 'ls_balances', 'kn_check', 'invoices', 'poa', 'missing_docs'].includes(ev.details.kind) && ev.robot_id)) {
         // отчёт живёт в карточке робота: из сообщения переходим туда (и сообщение считается просмотренным)
         const go = el('button', 'btn small', ev.superseded_at ? 'Открыть свежий отчёт в роботе →' : 'Открыть отчёт в роботе →'); go.type = 'button'; go.style.justifySelf = 'start';
@@ -7210,7 +7222,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!robotsCatalog) { const { data } = await sb.from('robots').select('*').eq('is_active', true).order('sort_order'); robotsCatalog = data || []; }
     const firmId = currentFirm.id;
     const [{ data: on }, { data: acc }, { data: ov }, { data: marks }, { data: newEv }, { data: lastEv }, { data: trial }, , { data: ugd }] = await Promise.all([
-      sb.from('company_robots').select('robot_id,enabled,status,is_trial,trial_until,settings,gift').eq('company_id', firmId),
+      sb.from('company_robots').select('robot_id,enabled,status,is_trial,trial_until,settings,gift,paid_until,paid_off_at').eq('company_id', firmId),
       sb.from('company_accesses').select('kind').eq('company_id', firmId),
       sb.rpc('firm_robot_overview', { p_company: firmId }),
       sb.from('robot_status').select('robot_id,key,label,at').eq('company_id', firmId).order('at', { ascending: false }),
@@ -7387,6 +7399,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const badgeOf = (rb) => {
       const i = info[rb.id] || {};
       if (i.gift && i.enabled) return giftTag();
+      // «Оплачено до» (подписка, этап 1 оплаты): у настроенного робота с датой — дата; за 7 дней — «скоро конец»; после выключения — «подписка закончилась»
+      if (!i.gift && i.paid_until && i.status === 'active' && (i.enabled || i.paid_off_at)) {
+        const td = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' }), wk = new Date(Date.parse(td + 'T00:00:00Z') + 7 * 864e5).toISOString().slice(0, 10);
+        const p = el('span', 'tag ' + (i.paid_off_at || i.paid_until < td || i.paid_until <= wk ? 'wait' : 'ok'));
+        p.textContent = i.paid_off_at || i.paid_until < td ? 'Подписка закончилась ' + dRu(i.paid_until) : 'Оплачено до ' + dRu(i.paid_until) + (i.paid_until <= wk ? ' · скоро конец' : '');
+        p.title = i.paid_off_at ? 'Робот на паузе: подписка закончилась. Включится сразу после оплаты.' : 'Последний оплаченный день подписки на робота';
+        return p;
+      }
       // на вкладке «Роботы» у работающего робота метку не показываем — только «Ждёт настройки» и «Пробный»; в настройках фирмы — всегда
       if (!setup && i.status === 'active' && !(i.is_trial && i.trial_until)) return '';
       const b = el('span', 'tag ' + (i.status === 'active' ? 'ok' : 'wait'));

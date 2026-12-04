@@ -24,17 +24,20 @@ async function build(sel: Sel[], months: number, today: string) {
   const [cfg, rb, cr, co, gr, kp, ps] = await Promise.all([
     adm.from('billing_settings').select('calc').eq('id', 1).maybeSingle(),
     adm.from('robots').select('id,name,code,calc_key,needs_cloud_1c,gift_1c,sort_order'),
-    adm.from('company_robots').select('company_id,robot_id,status,enabled,is_trial,gift,paid_until,calc_tier,autorenew').in('company_id', ids),
+    adm.from('company_robots').select('company_id,robot_id,status,enabled,is_trial,gift,paid_until,calc_tier,autorenew,setup_paid').in('company_id', ids),
     adm.from('companies').select('id,name').in('id', ids),
-    adm.from('promotion_grants').select('id,company_id,pct,robot_ids,use_until').in('company_id', ids).is('cancelled_at', null).is('used_at', null),
-    adm.from('invoice_lines').select('company_id,calc_key,invoices!inner(status)').in('company_id', ids).eq('kind', 'sub').like('calc_key', 'kas%').eq('invoices.status', 'paid'),
+    adm.from('promotion_grants').select('id,company_id,pct,robot_ids,use_until').in('company_id', ids).is('cancelled_at', null).is('used_at', null).is('reserved_invoice_id', null),   // закреплённая за другим счётом — не даём второй раз
+    // подключение Kaspi уже оплачено или выставлено: строка «подключение» в оплаченном или открытом счёте
+    adm.from('invoice_lines').select('company_id,invoices!inner(status)').in('company_id', ids).eq('kind', 'setup').in('invoices.status', ['paid', 'issued', 'partly']),
     adm.from('pay_settings').select('short_days').eq('id', 1).maybeSingle(),
   ]);
   for (const r of [cfg, rb, cr, co, gr, kp, ps]) if (r.error) throw new Error(r.error.message);
   const R = new Map((rb.data || []).map((x: any) => [x.id, x]));
   const CR = new Map((cr.data || []).map((x: any) => [x.company_id + ':' + x.robot_id, x]));
   const name = new Map((co.data || []).map((x: any) => [x.id, x.name]));
+  // подключение не берём: уже в счёте, или робот работал до этапа 2 / подключение оплачено (company_robots.setup_paid)
   const kasPaid = new Set((kp.data || []).map((x: any) => x.company_id));
+  (cr.data || []).forEach((x: any) => { if (x.setup_paid && R.get(x.robot_id)?.code === 'kaspi_1c') kasPaid.add(x.company_id); });
   const P = (cfg.data && cfg.data.calc) || {};
   const errors: string[] = [];
   const firms = ids.map((cid) => {
@@ -92,12 +95,18 @@ async function renewAll(today: string) {
     try {
       const b = await build((g.lines || []).map((l: any) => ({ company_id: l.company_id, robot_id: l.robot_id, start: l.start })), g.months || 1, today);
       const lines = b.lines.filter((l: any) => l.kind !== 'setup');   // подключение Kaspi — только в первом счёте
+      // робот без цены выпадает из автосчёта — записываем в журнал оплат, чтобы администратор видел
+      if (b.errors.length) await adm.from('pay_log').insert({ action: 'renew_error', company_id: g.lines?.[0]?.company_id || null, after: { renew_of: g.renew_of, errors: b.errors } });
       const total = lines.reduce((t: number, l: any) => t + l.sum, 0);
-      if (!lines.length || total <= 0) { errors.push(String(g.renew_of) + ': нет строк с ценой'); continue; }
+      if (!lines.length || total <= 0) { errors.push(String(g.renew_of) + ': нет строк с ценой'); await adm.from('pay_log').insert({ action: 'renew_error', company_id: g.lines?.[0]?.company_id || null, after: { renew_of: g.renew_of, errors: ['нет строк с ценой'] } }); continue; }
       const { data: w, error: e } = await adm.rpc('pay_invoice_write', { p: { user_id: null, kind: 'renew', renew_of: g.renew_of, months: b.months,
         payer: g.payer, lines, subtotal: lines.reduce((t: number, l: any) => t + l.full, 0), discount: lines.reduce((t: number, l: any) => t + l.full - l.sum, 0), total, calc: b.calc } });
-      if (e) errors.push(String(g.renew_of) + ': ' + e.message); else done.push(w.number);
-    } catch (e) { errors.push(String(g.renew_of) + ': ' + String((e as Error).message || e)); }
+      if (e) { errors.push(String(g.renew_of) + ': ' + e.message); await adm.from('pay_log').insert({ action: 'renew_error', company_id: g.lines?.[0]?.company_id || null, after: { renew_of: g.renew_of, errors: [e.message] } }); }
+      else done.push(w.number);
+    } catch (e) {
+      const m = String((e as Error).message || e); errors.push(String(g.renew_of) + ': ' + m);
+      await adm.from('pay_log').insert({ action: 'renew_error', company_id: g.lines?.[0]?.company_id || null, after: { renew_of: g.renew_of, errors: [m] } });
+    }
   }
   return { ok: true, created: done, errors };
 }

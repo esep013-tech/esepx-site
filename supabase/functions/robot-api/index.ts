@@ -218,9 +218,14 @@ Deno.serve(async (req) => {
         details = shortDeep(p.table);
       }
       const quiet = p.quiet === true || p.quiet === 'true';
+      // «⚙️ Техническая информация» (время цикла, число запросов) — служебное: клиенту в отчёте и в Telegram не показываем, храним в details.tech (05.12.2026)
+      let body = p.body ? shortForms(String(p.body)) : '';
+      { const m = body.match(/\n*[ \t]*(?:⚙️|⚙)?\s*Техническая информация[\s\S]*$/u);
+        if (m && m.index !== undefined) { const tech = m[0].trim(); body = body.slice(0, m.index).trimEnd();
+          details = details && typeof details === 'object' && !Array.isArray(details) ? { ...(details as Record<string, unknown>), tech } : (details ?? { tech }); } }
       const { data: ev, error } = await db.from('events').insert({
         company_id: companyId, robot_id: robot.id, title: title.slice(0, 300),
-        body: p.body ? shortForms(String(p.body)).slice(0, 8000) : null, severity, file_url: fileUrl, status: quiet ? 'done' : 'new',
+        body: body ? body.slice(0, 8000) : null, severity, file_url: fileUrl, status: quiet ? 'done' : 'new',
         ...(quiet ? { done_at: new Date().toISOString() } : {}),
         run_id: p.run_id ? String(p.run_id) : null, details,
       }).select('id').single();

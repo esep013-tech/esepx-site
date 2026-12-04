@@ -7,6 +7,7 @@
 //           свёрнутые до «документ + приход/расход»; docs — банковские документы периода, в том числе непроведённые.
 // Сами строки выписки на сервер не передаются и нигде не сохраняются. Секреты: ONEC_USER, ONEC_PASSWORD (как у onec-check).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -87,6 +88,8 @@ Deno.serve(async (req) => {
     } else {
       const { data: u } = await sbUser.auth.getUser();
       if (!u || !u.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
+      // «Управление → Роботы и функции»: «Загрузить выписку» выключена — сверка выписки закрыта; ОСВ для печати и счета фирмы (osv, accounts) — нет
+      if (!osv && !accsOnly && await featureOff(createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } }), 'bank_upload')) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });
     }
     const { data: f } = await reader.from('companies').select('id,name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403);

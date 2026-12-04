@@ -16,6 +16,7 @@
 // Ничего из счёта в базе кабинета не хранится — после работы кабинет очищает экран.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { llmChat, serverSetting } from '../_shared/llm.ts';
+import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -145,6 +146,7 @@ Deno.serve(async (req) => {
     // служебный ключ сервера — только для проверки подбора (match, только чтение); всё остальное — от вошедшего администратора
     const skey = req.headers.get('x-server-key') || ''; let srv = false;
     if (skey && (act === 'match' || act === 'meta')) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); srv = true; }
+    if (!srv && await featureOff(sbSrv, 'inv_upload')) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });   // srv — только после проверки ключа; «Управление → Роботы и функции»
     const { data: u } = srv ? { data: { user: { email: 'сервер' } } } as any : await sbUser.auth.getUser(); if (!u || !u.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
     // доступ: администратор ESEP или роль хотя бы в одной фирме, которой положены «Счета от поставщиков»; по фирме — ниже
     if (!srv) { const { data: ok } = await sbUser.rpc('my_can_any', { p_action: 'inv_view' }); if (!ok) return j({ ok: false, error: 'У вашей роли нет доступа к «Счетам от поставщиков»' }, 403); }

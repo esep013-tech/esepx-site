@@ -13,6 +13,7 @@
 // (последний проведённый документ того же вида с этим контрагентом и видом операции) → POST → GET-проверка → по настройке Post.
 // Чего нет в 1С (контрагента, образца) — не выдумываем: возвращаем причину, строку решает пользователь.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -128,6 +129,7 @@ Deno.serve(async (req) => {
     if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
     const skey = req.headers.get('x-server-key') || ''; let who = 'сервер';
     if (skey) { const { data: ok } = await sbSrv.rpc('server_robot_key_ok', { p_key: skey }); if (!ok) return j({ ok: false, error: 'Нет доступа' }, 401); }
+    if (!skey && await featureOff(sbSrv, 'bank_upload')) return j({ ok: false, code: 'feature_off', error: FEATURE_OFF_TEXT });   // ключ проверен выше; без него — «Управление → Роботы и функции»
     else {
       const { data: u } = await sbUser.auth.getUser(); if (!u || !u.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
       const { data: can } = await sbUser.rpc('bank_can_write', { p_company: id }); if (!can) return j({ ok: false, error: 'Записывать в 1С могут владелец, главный бухгалтер и оператор 1С' }, 403);

@@ -382,10 +382,10 @@ Deno.serve(async (req) => {
       const late = result.filter((r) => !r.accepted && !r.conditional && r.days < 0);
       const soon = result.filter((r) => !r.accepted && r.days >= 0 && r.days <= 7);
       const must = result.filter((r) => !r.conditional || r.accepted);
-      const acc = must.filter((r) => r.accepted).length;
+      const accN = must.filter((r) => r.accepted).length;
       // отметка в карточке робота: заголовок + по строке на каждую ФНО (✓ принят · • к сдаче · ! срок прошёл)
       const pers = [...new Set(must.map((r) => r.period))];
-      const head = must.length ? `Налоговая отчётность${pers.length === 1 ? ' за ' + pers[0] : ''} — принято ${acc} из ${must.length}` : 'Налоговая отчётность: в этот срок проверять нечего';
+      const head = must.length ? `Налоговая отчётность${pers.length === 1 ? ' за ' + pers[0] : ''} — принято ${accN} из ${must.length}` : 'Налоговая отчётность: в этот срок проверять нечего';
       const formLine = (r: any) => {
         const t = `ФНО ${r.form}${pers.length > 1 ? ' за ' + r.period : ''}`;
         if (r.accepted) return `✓ ${t} — принят${r.acc_date ? ' ' + dRu(r.acc_date) : ''}${r.acc_kind ? ', ' + String(r.acc_kind).toLowerCase() : ''}`;
@@ -402,7 +402,7 @@ Deno.serve(async (req) => {
           body, details: { kind: 'tax_check', items: result } });
       }
       await db.rpc('kn_step', { p_company: companyId, p_step: 'reports', p_status: 'done', p_note: null });
-      return json({ ok: true, rows: rows.length, recognized: docs.length, checked: result.length, accepted: acc, late: late.length, soon: soon.length, result });
+      return json({ ok: true, rows: rows.length, recognized: docs.length, checked: result.length, accepted: accN, late: late.length, soon: soon.length, result });
     }
 
     return json({ ok: false, error: 'action: jobs, run_take, run_finish, event, status, eds, error, sync_done, kn_day, kn_plan, kn_step или tax_docs' }, 400);

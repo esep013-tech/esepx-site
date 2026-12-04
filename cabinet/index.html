@@ -4542,6 +4542,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let data = null, err = '';
     try { const x = await sb.functions.invoke('inv-1c', { body }); data = x.data; if (x.error) err = errText(x.error); } catch (e) { err = (e && e.message) || 'нет связи'; }
     st.busy = false;
+    if (data && data.code === 'volume') { msg($('inv-msg'), 'Не записано: оплаченный объём «Счетов от поставщиков» на этот месяц закончился.', 'err'); btn.disabled = false; invBtn(); volStop(data.vol, st.firmId); return; }
     if (!data || !data.ok) { msg($('inv-msg'), ((data && data.error) || err || '1С не ответила') + (data && data.made && data.made.length ? '. Уже сделано: ' + data.made.join(', ') : ''), 'err'); btn.disabled = false; invBtn(); return; }
     st.res = data; msg($('inv-msg'), 'Готово: ' + data.made.join(', ') + '.', 'ok'); invDraw();
   }
@@ -5078,6 +5079,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!nd.ok) { st.busy = false; st.need = nd.missing; aktDraw(); return; }
     const { data, error } = await sb.functions.invoke('akt-1c', { body: { action: 'data', company_id: st.firmId, bin: st.bin, name: st.name, from: st.from, to: st.to, cp_key: st.cpKey } });
     if (aktSt !== st) return; st.busy = false;
+    if (data && data.code === 'volume') { st.err = 'Оплаченный объём «Актов сверки» на этот месяц закончился.'; aktDraw(); volStop(data.vol, st.firmId); return; }
     if (error || !data || !data.ok) { st.err = (data && data.error) || errText(error) || '1С не ответила'; aktDraw(); return; }
     if (data.need_cp) { st.cands = data.cands || []; st.d1c = null;
       const one = st.cands.length === 1 && st.cands[0].d <= 2 ? st.cands[0] : null; if (one) { st.cpKey = one.key; st.cpNote = 'БИН в акте прочитался как ' + (st.bin || '—') + ', в 1С — ' + one.bin + ': взят контрагент «' + one.name + '».'; return aktLoad(); }
@@ -5711,6 +5713,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function bankWrite(btn) {
     const st = bankSt, firmId = currentFirm.id, rows = st.rows.filter((r) => r.sel && r.ms !== 'ok' && !bankRed(r).length); if (!rows.length) { alert('Нет отмеченных строк, которые можно записать: у отмеченных не выбран контрагент или договор.'); return; }
     if (!confirm('Записать в 1С документов: ' + rows.length + (bankCfg.post ? ' и провести их' : ', без проведения') + '?\nФирма: ' + currentFirm.name)) return;
+    if (!(await volCheck(firmId, 'vyp', rows.length))) return;   // объём по предоплате: вся выписка сразу — до записи
     btn.disabled = true; let ok = 0, bad = 0, rulesAdded = 0, korrN = 0, cardN = 0, payN = 0; const korrBad = [];
     for (const r of rows) {
       btn.textContent = 'Записываю ' + (ok + bad + 1) + ' из ' + rows.length + '…';
@@ -5719,6 +5722,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       try { const x = r.ms === 'dep' ? await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: 'ppi', op: 'ПрочееПоступлениеБезналичныхДенежныхСредств', name: 'вознаграждение по депозиту' }, fill: { dep_int: true, tax: r.tax || 0, contract: r.contract || st.contract || '', opened: r.opened || st.opened || '' } } }) : r.ms === 'pay' ? await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: 'ppo', op: 'ОплатаПоставщику', name: 'отметка «Оплачено»' }, fill: { pay_key: r.m.key } } }) : await sb.functions.invoke('bank-write', { body: { company_id: firmId, account: st.account, post: !!bankCfg.post, row: rw, plan: { doc: r.f.doc, op: r.f.op, name: r.f.edited ? 'выбрано в таблице' : r.plan ? r.plan.name : '' }, fill: { cp_key: r.f.cp, contract_key: r.f.contract, cf_key: r.f.cf, acc_key: r.f.acc, doc_key: r.f.pd, doc_type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === r.f.pd)) || {}).t || '', docs: bankPda(r.f).map((c) => ({ key: c.key, sum: c.sum, type: ((bankPdocs(r.f, bank1c || {}).find((x) => x.key === c.key)) || {}).t || '' })), own_key: r.f.own2 || '', rate: Number(r.f.rate) || 0, cur2: r.f.cur2 || '', korr_shop: r.f.qr && r.f.op === 'ОплатаПоставщику' && !r.f.korrOff ? r.f.qr : '', card: !!(r.f.sense && r.f.sense.ctr === 'acq' && r.f.op === 'ОплатаПокупателя') } } }); data = x.data; if (x.error) err = errText(x.error); }
       catch (e) { err = (e && e.message) || 'нет связи'; }
       if (bankSt !== st) return;
+      if (data && data.code === 'volume') { r.res = { ok: false, error: 'не записано: оплаченный объём месяца закончился' }; bad++; volStop(data.vol, firmId); break; }
       r.res = data && data.ok ? data : { ok: false, error: 'не записано: ' + ((data && data.error) || err || 'сервер не ответил') };
       if (r.res.ok && r.res.paid) payN++;
       if (r.res.ok && r.ms !== 'pay' && r.ms !== 'dep' && r.f && r.f.rule && r.bin) { const { error: re } = await sb.rpc('bank_rule_save', { p_id: null, p_company: firmId, p_rule: { name: (r.name || r.bin).slice(0, 80), dir: r.dir, knp: '', cp_bin: r.bin, word: '', doc: r.f.doc, op: r.f.op, cash_flow: '', enabled: true } }); if (!re) rulesAdded++; }
@@ -9030,7 +9034,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const payToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' });
   const payAddDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   const PAY_ACT = { tier_set: 'Ступень объёма изменена', balance_topup: 'Лицевой счёт: пополнение', balance_manual: 'Лицевой счёт: исправление', settings_edit: 'Настройки изменены', paid_until_edit: '«Оплачено до» изменена', remind7: 'Напоминание фирме за 7 дней', remind1: 'Напоминание фирме за 1 рабочий день', robot_off: 'Роботы на паузе — подписка закончилась',
-    invoice_create: 'Счёт выставлен', renew_error: 'Автосчёт: ошибка', invoice_renew: 'Автосчёт на продление', invoice_cancel: 'Счёт отменён', proof_upload: 'Прикреплена платёжка', confirm: 'Оплата подтверждена', reject: 'Платёжка отклонена', robot_on: 'Роботы оплачены', autorenew: '«Продлевать автоматически» изменено' };
+    invoice_create: 'Счёт выставлен', renew_error: 'Автосчёт: ошибка', invoice_renew: 'Автосчёт на продление', invoice_cancel: 'Счёт отменён', proof_upload: 'Прикреплена платёжка', confirm: 'Оплата подтверждена', reject: 'Платёжка отклонена', robot_on: 'Роботы оплачены', autorenew: '«Продлевать автоматически» изменено', invoice_upgrade: 'Счёт на доплату объёма', refund_diff: 'Возврат разницы по объёму' };
+  const PAY_FN = { vyp: 'Разноска выписок', inv: 'Счета от поставщиков', akt: 'Акты сверки' };
   document.querySelectorAll('#pay-filter button').forEach((b) => b.onclick = () => {
     payTab = b.dataset.f; document.querySelectorAll('#pay-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); msg($('pay-msg'), '', 'ok'); renderPay();
   });
@@ -9157,13 +9162,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const offL = el('label', 'row small'); offL.style.cssText = 'gap:8px;align-items:center';
     const off = el('input', 'sw'); off.type = 'checkbox'; off.checked = !!st.auto_off;
     offL.append(off, el('span', null, 'Выключать роботов на следующий день после конца подписки'));
+    // объём по предоплате (ответ Жанны 21): «Разноска выписок», «Счета от поставщиков», «Акты сверки» — загрузка сверх оплаченной ступени месяца не выполняется
+    const volL = el('label', 'row small'); volL.style.cssText = 'gap:8px;align-items:center';
+    const vol = el('input', 'sw'); vol.type = 'checkbox'; vol.checked = !!st.pay_volume_on;
+    volL.append(vol, el('span', null, 'Контроль объёма при загрузке: выписки, счета поставщиков, акты сверки — не больше оплаченной ступени месяца'));
+    c.append(volL, el('div', 'tiny muted', 'Выключено — загрузки работают как раньше, кабинет только считает объём по фирме и месяцу. Включено — сверх оплаченного остатка загрузка не выполняется: клиент видит, сколько осталось, и кнопку «Выставить счёт на доплату». Месяц без оплаченной ступени тоже не загружается — включайте, когда фирмы оплатят объём. 1-го числа неиспользованная разница ступеней возвращается на лицевой счёт плательщика (в любом положении выключателя).'));
     c.append(offL, el('div', 'tiny muted', 'Проверка — каждый день в 09:10. Робот встаёт на паузу на следующий день после «Оплачено до» (и в выходной тоже); отчёты остаются. Роботы без даты не выключаются. Сейчас с прошедшей датой: ' + past + ', без даты (платные): ' + none + '.'));
     const row = el('div', 'row'); row.style.gap = '8px';
     const sv = el('button', 'btn small', 'Сохранить'); sv.type = 'button';
     sv.onclick = async () => {
+      if (vol.checked && !st.pay_volume_on && !confirm('Включить контроль объёма?\n\nВыписки, счета поставщиков и акты сверки фирм без оплаченной ступени на этот месяц перестанут загружаться в 1С, пока фирма не оплатит объём на странице «Оплата».')) return;
       if (off.checked && !st.auto_off && !confirm('Включить выключение роботов после конца подписки?\n\nПри ближайшей проверке встанут на паузу роботы с прошедшей датой «Оплачено до»: ' + past + '. Роботы без даты продолжат работать.')) return;
       sv.disabled = true;
-      const { error: e } = await sb.rpc('admin_pay_settings_save', { p: { seller_company_id: sel.value || null, auto_off: off.checked, remind_days: Number(days.value), due_days: Number(due.value), short_days: Number(shortD.value), knp: knp.value.trim(), kaspi_link: link.value.trim(), kaspi_qr: qr || '' } });
+      const { error: e } = await sb.rpc('admin_pay_settings_save', { p: { seller_company_id: sel.value || null, auto_off: off.checked, remind_days: Number(days.value), due_days: Number(due.value), short_days: Number(shortD.value), pay_volume_on: vol.checked, knp: knp.value.trim(), kaspi_link: link.value.trim(), kaspi_qr: qr || '' } });
       sv.disabled = false;
       if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; }
       msg($('pay-msg'), 'Настройки оплаты сохранены.', 'ok'); payDrawSettings();
@@ -9191,8 +9202,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (error) { msg($('pay-msg'), errText(error), 'err'); return; }
     if (!data || !data.length) { box.append(el('div', 'card empty', 'Записей пока нет.')); return; }
     const c = el('div', 'card stack'); c.style.gap = '6px';
-    const val = (k, v, nm) => k === 'seller_company_id' ? (v ? '«' + (nm || 'фирма удалена') + '»' : '—') : k === 'auto_off' ? (v ? 'вкл.' : 'выкл.') : k === 'kaspi_qr' ? (v ? 'есть' : 'нет') : v == null ? '—' : String(v);
-    const KN = { seller_company_id: 'фирма-продавец', auto_off: 'выключение после конца подписки', remind_days: 'напоминание за дней', kaspi_qr: 'QR Kaspi Pay', kaspi_link: 'ссылка Kaspi Pay', knp: 'КНП', due_days: 'срок оплаты счёта, раб. дней', short_days: 'сразу следующий месяц, если дней осталось не больше' };
+    const val = (k, v, nm) => k === 'seller_company_id' ? (v ? '«' + (nm || 'фирма удалена') + '»' : '—') : k === 'auto_off' || k === 'pay_volume_on' ? (v ? 'вкл.' : 'выкл.') : k === 'kaspi_qr' ? (v ? 'есть' : 'нет') : v == null ? '—' : String(v);
+    const KN = { seller_company_id: 'фирма-продавец', auto_off: 'выключение после конца подписки', remind_days: 'напоминание за дней', kaspi_qr: 'QR Kaspi Pay', kaspi_link: 'ссылка Kaspi Pay', knp: 'КНП', due_days: 'срок оплаты счёта, раб. дней', short_days: 'сразу следующий месяц, если дней осталось не больше', pay_volume_on: 'контроль объёма при загрузке' };
     data.forEach((l) => {
       const A = l.after || {}, B = l.before || {};
       let d = '';
@@ -9204,7 +9215,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       else if (l.action === 'autorenew') d = A.autorenew ? 'продлевать' : 'не продлевать';
       else if (l.action === 'renew_error') d = (A.errors || []).join('; ');
       else if ('calc_key' in A) d = 'услуга «Калькулятора»: ' + (B.calc_key || '—') + ' → ' + (A.calc_key || '—');
-      else if ('calc_tier' in A) d = 'ступень объёма: ' + (Number(B.calc_tier) + 1) + ' → ' + (Number(A.calc_tier) + 1);
+      else if ('calc_tier' in A) d = (A.fn ? '«' + (PAY_FN[A.fn] || A.fn) + '», ' : '') + 'ступень объёма: ' + (Number(B.calc_tier) + 1) + ' → ' + (Number(A.calc_tier) + 1);
+      else if (l.action === 'refund_diff') d = '«' + (PAY_FN[A.fn] || A.fn) + '» за ' + payD(A.month).slice(3) + ': использовано ' + A.used + ', на лицевой счёт ' + payMoney(A.amount);
       c.append(el('div', 'small', fmt(l.at) + ' · ' + (l.who || 'кабинет (ежедневная проверка)') + ' · ' + (PAY_ACT[l.action] || l.action) + (l.firm ? ' — «' + l.firm + '»' : '') + (l.robot ? ', ' + l.robot : '') + (d ? ': ' + d : '')));
     });
     box.append(c);
@@ -9214,7 +9226,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   let payRows = null, paySel = null, payMonths = 1, payQuote = null, payQT = null, payQN = 0;
   const payMoney = (v) => Math.round(Number(v) || 0).toLocaleString('ru-RU').replace(/[  ,]/g, ' ') + ' ₸';
   const PAY_ST = { issued: 'Выставлен', partly: 'Оплачен частично', paid: 'Оплачен', expired: 'Срок оплаты прошёл', cancelled: 'Отменён' };
-  const payKey = (r) => r.company_id + ':' + r.robot_id;
+  const payKey = (r) => r.company_id + ':' + (r.fn ? 'fn:' + r.fn : r.robot_id);
+  // ключ строки → строка запроса к функции pay: робот фирмы или объём фирмы (fn: vyp, inv, akt)
+  const payLineOf = (k) => { const [company_id, b, c] = k.split(':'); return b === 'fn' ? { company_id, fn: c } : { company_id, robot_id: b }; };
   // вызов функции pay / registry: ответ { ok, … } или текст ошибки
   async function payFn(name, body) {
     const { data, error } = await sb.functions.invoke(name, { body });
@@ -9225,22 +9239,26 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   async function renderPayPage() {
     const box = fresh('pay-page'); msg($('pp-msg'), '', 'ok');
-    const { data, error } = await sb.rpc('my_pay_rows');
+    const [{ data, error }, { data: vols }] = await Promise.all([sb.rpc('my_pay_rows'), sb.rpc('my_pay_vol')]);
     if (error) { msg($('pp-msg'), errText(error), 'err'); return; }
-    payRows = data || [];
+    // «Разноска выписок», «Счета от поставщиков», «Акты сверки» — подписка фирмы со ступенью объёма (ответ Жанны 21): строки под роботами фирмы
+    payRows = [...(data || []), ...(vols || []).map((v) => ({ ...v, robot: v.name, calc_key: v.fn, calc_tier: v.tier, status: 'active', gift: false, vol: true }))];
+    payRows.sort((a, b) => String(a.firm).localeCompare(String(b.firm), 'ru') || (a.vol ? 1 : 0) - (b.vol ? 1 : 0));
     const today = payToday(), soon = payAddDays(today, 7);
     // по умолчанию отмечено неоплаченное и что кончается в ближайшие 7 дней; подарочные и уже выставленные — без галочки
     const payable = (r) => !r.gift && !!r.calc_key && !r.open_invoice;
-    if (!paySel) { paySel = new Set(); payRows.forEach((r) => { if (payable(r) && (!r.paid_until || r.paid_until <= soon)) paySel.add(payKey(r)); }); }
+    // объём без подписки сам не отмечается — только если подписка есть и кончается
+    if (!paySel) { paySel = new Set(); payRows.forEach((r) => { if (payable(r) && (r.vol ? r.paid_until && r.paid_until <= soon : !r.paid_until || r.paid_until <= soon)) paySel.add(payKey(r)); }); }
     [...paySel].forEach((k) => { if (!payRows.some((r) => payKey(r) === k && payable(r))) paySel.delete(k); });
     if (!payRows.length) {
-      const c = el('div', 'card empty'); c.append('Роботов для оплаты нет. Подключите роботов во вкладке фирмы «Роботы и отчёты» — ', Object.assign(el('a', null, '«Фирмы»'), { href: '#firms' }), '.');
+      const c = el('div', 'card empty'); c.append('Фирм для оплаты нет. Подключите роботов во вкладке фирмы «Роботы и отчёты» — ', Object.assign(el('a', null, '«Фирмы»'), { href: '#firms' }), '.');
       box.append(c); renderPayInvs(); renderPayBal(); return;
     }
     const per = el('div', 'row'); per.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
     const seg = el('div', 'sub');
     [[1, '1 месяц'], [6, '6 месяцев'], [12, '12 месяцев']].forEach(([m, t]) => { const b = el('button', null, t); b.type = 'button'; b.setAttribute('aria-pressed', payMonths === m); b.onclick = () => { payMonths = m; [...seg.children].forEach((x) => x.setAttribute('aria-pressed', x === b)); payRequote(); }; seg.append(b); });
     per.append(el('span', 'small muted', 'Срок оплаты:'), seg, el('span', 'tiny muted', 'за 6 и 12 месяцев — скидка за предоплату'));
+    const volTip = el('div', 'tiny muted', '«Разноска выписок», «Счета от поставщиков» и «Акты сверки» оплачиваются ступенью объёма на месяц по фирме. Если ожидаете большой объём в этом месяце — выберите ступень выше. Неиспользованное вернётся на лицевой счёт.');
     const wrap = el('div', 'bulk-wrap'), t = el('table', 'bulk-tbl');
     t.innerHTML = '<thead><tr><th></th><th>Робот</th><th>Сейчас</th><th>В счёте</th><th>Сумма</th><th>Продлевать автоматически</th></tr></thead>';
     const tb = el('tbody'); t.append(tb); wrap.append(t);
@@ -9264,6 +9282,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         else if (r.paid_until) { const sp = el('span', null, (r.paid_until < today ? 'Подписка закончилась ' : 'Оплачено до ') + payD(r.paid_until)); if (r.paid_until <= soon) { sp.style.color = r.paid_until < today ? 'var(--bad)' : 'var(--warn)'; sp.style.fontWeight = '600'; } now.append(sp); }
         else now.append(el('span', null, r.is_trial ? 'Пробный' + (r.trial_until ? ' до ' + dDate(r.trial_until) : '') : 'Не оплачен'));
         if (r.status !== 'active' && !r.gift) now.append(el('div', 'tiny muted', 'ждёт настройки ESEP'));
+        // объём этого месяца: сколько использовано из оплаченной ступени
+        if (r.vol && (r.paid_tier != null || r.used)) now.append(el('div', 'tiny muted', 'В этом месяце: ' + (r.used || 0) + (r.paid_limit ? ' из ' + r.paid_limit : '') + (r.paid_name ? ' · оплачена ступень «' + r.paid_name + '»' : ' · месяц не оплачен')));
         if (r.open_invoice) now.append(el('div', 'tiny muted', 'уже в счёте ' + r.open_invoice));
         if (!r.calc_key && !r.gift) now.append(el('div', 'tiny muted', 'цены нет — сообщите ESEP'));
         // ступень объёма (выписки, счета, акты, Kaspi) выбирает пользователь — по ней цена в счёте (ответ Жанны 19)
@@ -9271,23 +9291,24 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (it && it.r && !r.gift) {
           const ts = el('select'); ts.style.cssText = 'width:auto;margin-top:4px;padding:3px 8px'; ts.setAttribute('aria-label', 'Объём в месяц — ' + r.robot);
           it.r.forEach((x, k) => { const o = el('option', null, x[0] + ' в месяц'); o.value = String(k); ts.append(o); }); ts.value = String(Math.min(r.calc_tier || 0, it.r.length - 1));
-          ts.onchange = async () => { ts.disabled = true; const { error: e } = await sb.rpc('pay_tier_set', { p_company: r.company_id, p_robot: r.robot_id, p_tier: Number(ts.value) }); ts.disabled = false;
+          ts.onchange = async () => { ts.disabled = true; const { error: e } = r.vol ? await sb.rpc('pay_vol_tier_set', { p_company: r.company_id, p_fn: r.fn, p_tier: Number(ts.value) }) : await sb.rpc('pay_tier_set', { p_company: r.company_id, p_robot: r.robot_id, p_tier: Number(ts.value) }); ts.disabled = false;
             if (e) { ts.value = String(r.calc_tier || 0); msg($('pp-msg'), errText(e), 'err'); return; } r.calc_tier = Number(ts.value); payRequote(); };
           now.append(el('div', 'tiny muted', 'Объём:'), ts);
         }
         const inv = el('td', 'small'), sum = el('td', 'small');
         const ar = el('td'); const arl = el('label', 'row small'); arl.style.cssText = 'gap:6px;align-items:center';
-        const sw = el('input', 'sw'); sw.type = 'checkbox'; sw.checked = r.autorenew !== false; sw.disabled = r.gift;
+        const sw = el('input', 'sw'); sw.type = 'checkbox'; sw.checked = r.autorenew !== false; sw.disabled = r.gift; if (r.vol) arl.hidden = true;
         sw.onchange = async () => { sw.disabled = true; const { error: e } = await sb.rpc('pay_autorenew_set', { p_company: r.company_id, p_robot: r.robot_id, p_on: sw.checked }); sw.disabled = false;
           if (e) { sw.checked = !sw.checked; msg($('pp-msg'), errText(e), 'err'); return; } r.autorenew = sw.checked; swT.textContent = sw.checked ? 'да' : 'Не продлевать'; };
         const swT = el('span', null, r.gift ? '—' : sw.checked ? 'да' : 'Не продлевать'); arl.append(sw, swT); ar.append(arl);
+        if (r.vol) ar.append(el('span', 'small muted', '—'));
         tr2.append(c0, el('td', null, r.robot), now, inv, sum, ar); tb.append(tr2);
         cells.set(k, { cb, inv, sum });
       });
     });
     const tot = el('div', 'card stack'); tot.style.gap = '6px';
     const go = el('button', 'btn', 'Оплатить…'); go.type = 'button';
-    box.append(per, wrap, tot);
+    box.append(per, volTip, wrap, tot);
     // итог: запрос к функции pay (без записи); строки — сумма и период по каждой отмеченной
     function drawQuote() {
       cells.forEach((c) => { c.inv.replaceChildren(); c.sum.replaceChildren(); });
@@ -9298,7 +9319,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const q = payQuote, M = q.calc || {};
       // у робота может быть две строки: неполный месяц (пропорционально) и следующий месяц — показываем по строке на отрезок
       q.lines.forEach((l) => {
-        const c = l.robot_id && cells.get(l.company_id + ':' + l.robot_id); if (!c || !l.period_from) return;
+        const c = (l.robot_id || l.fn) && cells.get(l.company_id + ':' + (l.fn ? 'fn:' + l.fn : l.robot_id)); if (!c || !l.period_from) return;
         c.inv.append(el('div', null, l.title.replace(/^.* — оплата /, '') + (l.days && l.days < l.days_in_month ? ': ' + l.days + ' из ' + l.days_in_month + ' дн.' : '')));
         c.sum.append(el('div', null, l.gift ? 'в подарок, 0 ₸' : payMoney(l.sum) + (l.promo_pct ? ' (акция −' + l.promo_pct + '%)' : '') + (l.title.includes('в пакете') ? ' · в пакете «Все контролёры»' : '')));
       });
@@ -9319,7 +9340,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       payQuote = null; drawQuote(); clearTimeout(payQT); if (!paySel.size) return;
       const n = ++payQN;
       payQT = setTimeout(async () => {
-        const lines = [...paySel].map((k) => { const [company_id, robot_id] = k.split(':'); return { company_id, robot_id }; });
+        const lines = [...paySel].map(payLineOf);
         try { const r = await payFn('pay', { quote: true, lines, months: payMonths }); if (n === payQN) payQuote = r; }
         catch (e) { if (n === payQN) payQuote = { error: e.message }; }
         if (n === payQN) drawQuote();
@@ -9327,6 +9348,36 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     go.onclick = () => payOpenDialog();
     payRequote(); renderPayInvs(); renderPayBal();
+  }
+  // объём по предоплате (ответ Жанны 21): оплаченный остаток месяца закончился — загрузка не выполнена.
+  // Окно: текст сервера («В выписке N строк, оплачено и осталось M. Нужно доплатить до ступени «…» — X ₸»), «Выставить счёт на доплату» (тому же плательщику) или переход в «Оплату».
+  async function volCheck(company, fn, qty) {
+    const { data, error } = await sb.rpc('pay_volume_check', { p_company: company, p_fn: fn, p_qty: qty });
+    if (error || !data || data.ok !== false) return true;   // проверка не ответила — решит сервер при записи
+    volStop(data, company); return false;
+  }
+  function volStop(v, company) {
+    if (!v) return;
+    const d = el('dialog'); d.style.width = 'min(520px,calc(100vw - 24px))'; document.body.append(d);
+    const f = el('div', 'stack'); f.style.gap = '10px'; d.append(f);
+    f.append(el('h2', null, 'Оплаченный объём закончился'), el('p', 'small', v.text || ''));
+    const m = el('div', 'msg'); m.hidden = true; f.append(m);
+    const row = el('div', 'row'); row.style.cssText = 'gap:8px;flex-wrap:wrap'; f.append(row);
+    const close = () => { d.close(); d.remove(); };
+    const toPay = el('button', 'btn ghost', 'Открыть «Оплату»'); toPay.type = 'button'; toPay.onclick = () => { close(); location.hash = '#pay'; };
+    if (v.paid && v.need_tier != null && !v.open_invoice && myRoles[company] && can(myRoles[company], 'pay')) {
+      const go = el('button', 'btn', 'Выставить счёт на доплату'); go.type = 'button';
+      go.onclick = async () => {
+        go.disabled = true; msg(m, 'Выставляю счёт…', 'ok');
+        const { data, error } = await sb.rpc('pay_volume_upgrade', { p_company: company, p_fn: v.fn, p_tier: v.need_tier });
+        if (error || !data) { msg(m, errText(error), 'err'); go.disabled = false; return; }
+        go.remove();
+        msg(m, data.auto_paid ? 'Доплата зачтена с лицевого счёта — ступень уже повышена, повторите загрузку.' : 'Счёт ' + data.number + ' на ' + payMoney(data.total) + ' выставлен тому же плательщику — оплатите до ' + payD(data.due_on) + '. После подтверждения оплаты ступень повысится, загрузку можно повторить.', 'ok');
+      };
+      row.append(go);
+    }
+    const no = el('button', 'btn ghost', 'Закрыть'); no.type = 'button'; no.onclick = close;
+    row.append(toPay, no); d.showModal();
   }
   // окно «Оплатить»: плательщик — по умолчанию сама фирма (первая из отмеченных), можно другой БИН/ИИН. Оферта здесь не спрашивается.
   let payDlg = null;
@@ -9367,7 +9418,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const ok = el('button', 'btn', 'Выставить счёт'); ok.type = 'button';
     const no = el('button', 'btn ghost', 'Отмена'); no.type = 'button'; no.onclick = () => d.close();
     ok.onclick = async () => {
-      const body = { create: true, months: payMonths, lines: [...paySel].map((k) => { const [company_id, robot_id] = k.split(':'); return { company_id, robot_id }; }) };
+      const body = { create: true, months: payMonths, lines: [...paySel].map(payLineOf) };
       if (who === 'other') body.payer = { bin: bin.value, name: nm.value, address: ad.value }; else body.payer_company_id = who;
       ok.disabled = true; msg(m, 'Выставляю счёт…', 'ok');
       try {
@@ -9401,7 +9452,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       }
       const stt = el('td', 'small', (PAY_ST[i.status] || i.status) + (i.status === 'partly' ? ': оплачено ' + payMoney(i.paid_sum) + ', доплатить ' + payMoney(i.total - i.paid_sum) : ''));
       if (i.proofs) stt.append(el('div', 'tiny muted', 'платёжек: ' + i.proofs + (i.proof_new ? ', на проверке: ' + i.proof_new : '')));
-      const n = el('td'); n.append(el('b', null, i.number), el('div', 'tiny muted', payD(i.issued_on) + (i.kind === 'renew' ? ' · продление' : '') + (i.period_from ? ' · за ' + payD(i.period_from) + ' – ' + payD(i.period_to) : '')));
+      const n = el('td'); n.append(el('b', null, i.number), el('div', 'tiny muted', payD(i.issued_on) + (i.kind === 'renew' ? ' · продление' : i.kind === 'upgrade' ? ' · доплата за объём' : '') + (i.period_from ? ' · за ' + payD(i.period_from) + ' – ' + payD(i.period_to) : '')));
       tr.append(n, el('td', 'small', (i.payer_name || '') + (i.payer_bin ? ' · ' + i.payer_bin : '')), el('td', 'small', (i.firms || []).join(', ')), el('td', null, (i.partial ? 'ваши фирмы: ' + payMoney(i.part_total) + ' (весь счёт ' + payMoney(i.total) + ')' : payMoney(i.total)) + (Number(i.credit) > 0 ? (['expired', 'cancelled'].includes(i.status) ? ' · зачёт ' + payMoney(i.credit) + ' вернулся на лицевой счёт' : ' · зачтено с лицевого счёта ' + payMoney(i.credit)) : '')),
         el('td', 'small', ['issued', 'partly'].includes(i.status) ? payD(i.due_on) : ''), stt, act);
       tb.append(tr);

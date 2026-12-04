@@ -9029,7 +9029,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const payD = (d) => d ? String(d).slice(0, 10).split('-').reverse().join('.') : '';
   const payToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' });
   const payAddDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-  const PAY_ACT = { balance_topup: 'Лицевой счёт: пополнение', balance_manual: 'Лицевой счёт: исправление', settings_edit: 'Настройки изменены', paid_until_edit: '«Оплачено до» изменена', remind7: 'Напоминание фирме за 7 дней', remind1: 'Напоминание фирме за 1 рабочий день', robot_off: 'Роботы на паузе — подписка закончилась',
+  const PAY_ACT = { tier_set: 'Ступень объёма изменена', balance_topup: 'Лицевой счёт: пополнение', balance_manual: 'Лицевой счёт: исправление', settings_edit: 'Настройки изменены', paid_until_edit: '«Оплачено до» изменена', remind7: 'Напоминание фирме за 7 дней', remind1: 'Напоминание фирме за 1 рабочий день', robot_off: 'Роботы на паузе — подписка закончилась',
     invoice_create: 'Счёт выставлен', renew_error: 'Автосчёт: ошибка', invoice_renew: 'Автосчёт на продление', invoice_cancel: 'Счёт отменён', proof_upload: 'Прикреплена платёжка', confirm: 'Оплата подтверждена', reject: 'Платёжка отклонена', robot_on: 'Роботы оплачены', autorenew: '«Продлевать автоматически» изменено' };
   document.querySelectorAll('#pay-filter button').forEach((b) => b.onclick = () => {
     payTab = b.dataset.f; document.querySelectorAll('#pay-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); msg($('pay-msg'), '', 'ok'); renderPay();
@@ -9402,7 +9402,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const stt = el('td', 'small', (PAY_ST[i.status] || i.status) + (i.status === 'partly' ? ': оплачено ' + payMoney(i.paid_sum) + ', доплатить ' + payMoney(i.total - i.paid_sum) : ''));
       if (i.proofs) stt.append(el('div', 'tiny muted', 'платёжек: ' + i.proofs + (i.proof_new ? ', на проверке: ' + i.proof_new : '')));
       const n = el('td'); n.append(el('b', null, i.number), el('div', 'tiny muted', payD(i.issued_on) + (i.kind === 'renew' ? ' · продление' : '') + (i.period_from ? ' · за ' + payD(i.period_from) + ' – ' + payD(i.period_to) : '')));
-      tr.append(n, el('td', 'small', (i.payer_name || '') + (i.payer_bin ? ' · ' + i.payer_bin : '')), el('td', 'small', (i.firms || []).join(', ')), el('td', null, (i.partial ? 'ваши фирмы: ' + payMoney(i.part_total) + ' (весь счёт ' + payMoney(i.total) + ')' : payMoney(i.total)) + (Number(i.credit) > 0 ? ' · зачтено с лицевого счёта ' + payMoney(i.credit) : '')),
+      tr.append(n, el('td', 'small', (i.payer_name || '') + (i.payer_bin ? ' · ' + i.payer_bin : '')), el('td', 'small', (i.firms || []).join(', ')), el('td', null, (i.partial ? 'ваши фирмы: ' + payMoney(i.part_total) + ' (весь счёт ' + payMoney(i.total) + ')' : payMoney(i.total)) + (Number(i.credit) > 0 ? (['expired', 'cancelled'].includes(i.status) ? ' · зачёт ' + payMoney(i.credit) + ' вернулся на лицевой счёт' : ' · зачтено с лицевого счёта ' + payMoney(i.credit)) : '')),
         el('td', 'small', ['issued', 'partly'].includes(i.status) ? payD(i.due_on) : ''), stt, act);
       tb.append(tr);
     });

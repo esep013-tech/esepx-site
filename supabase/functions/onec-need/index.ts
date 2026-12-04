@@ -1,5 +1,5 @@
 // «Нужен доступ к 1С»: перед работой автоматизация проверяет, открыты ли в OData базы фирмы нужные ей объекты 1С.
-// Нет — пользователь видит «администратор получил сообщение», администраторам ESEP уходит сообщение в Telegram,
+// Нет — пользователь видит «администратор получил сообщение», администраторам ESEP уходит сообщение в Telegram (без названия фирмы — «Фирма №N», _shared/tg_admin.ts),
 // в «Управлении» появляется строка; после «✓ Отработано» (с повторной проверкой базы) фирме приходит сообщение «Готово».
 // verify_jwt выключен: доступ проверяется внутри.
 //   check  { company_id, feature }          — участник фирмы (или администратор): { ok, missing: [{set, label}], issue_id? }
@@ -8,10 +8,11 @@
 //   scan   { company_id }                    — администратор или сервер (новая фирма, смена адреса 1С): всё общее + подключённые роботы
 // Сервер (x-server-key): check / robots — так же, без «кто ждёт»; dry: true — только проверить, без заявки и сообщений.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-const USER = Deno.env.get('ONEC_USER') || '', PASS = Deno.env.get('ONEC_PASSWORD') || '', TOKEN = Deno.env.get('TELEGRAM_BOT_TOKEN') || '';
+const USER = Deno.env.get('ONEC_USER') || '', PASS = Deno.env.get('ONEC_PASSWORD') || '';
 const SITE = 'https://esepx.kz/cabinet/';
 function basic() { const b = new TextEncoder().encode(USER + ':' + PASS); let s = ''; b.forEach((x) => (s += String.fromCharCode(x))); return 'Basic ' + btoa(s); }
 
@@ -104,13 +105,8 @@ Deno.serve(async (req) => {
       return m;
     };
     const missingOf = (sets: string[], need: Need) => { const S = new Set(sets), m = need.sets.filter((x) => !S.has(x)); (need.any || []).forEach((g) => { if (!g.some((x) => S.has(x))) m.push(g[0]); }); return m; };
-    const tgAdmins = async (text: string) => {
-      if (!TOKEN) return;
-      const { data: ads } = await db.from('platform_admins').select('user_id'); const ids = (ads || []).map((a: any) => a.user_id); if (!ids.length) return;
-      const { data: ps } = await db.from('profiles').select('telegram_chat_id').in('id', ids).not('telegram_chat_id', 'is', null);
-      for (const pr of ps || []) { const c = String(pr.telegram_chat_id || '').trim(); if (!c) continue;
-        await fetch('https://api.telegram.org/bot' + TOKEN + '/sendMessage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: c, text: text.slice(0, 3900) + '\n\n' + SITE + '#admin', disable_web_page_preview: true }) }).catch(() => null); }
-    };
+    // служебное администраторам — через общий модуль: без названия фирмы и людей («Фирма №12»), ссылка на «Доступ к 1С» (решение Жанны 04.12.2026)
+    const tgAdmins = async (text: string) => { try { await tgAdminSend(db, text, 'admin/onec'); } catch { /* Telegram не мешает заявке */ } };
     // принцип журнала оригиналов у фирмы → какие объекты 1С ему нужны
     const mdFeat = async (cid: string) => {
       const { data: l } = await db.from('company_robots').select('settings,robots!inner(code)').eq('company_id', cid).eq('robots.code', 'missing_docs').maybeSingle();
@@ -167,7 +163,7 @@ Deno.serve(async (req) => {
     const flush = async (b: Buf) => {
       if (!b.items.length) return;
       const upd = b.items.every((x) => x.upd);
-      await tgAdmins('🔑 Нужен доступ к 1С' + (upd ? ' (обновлено)' : '') + '\nФирма: ' + b.f.name + (b.who ? '\nЖдёт: ' + b.who : '') + '\n' + PATH + ':\n'
+      await tgAdmins('🔑 Нужен доступ к 1С' + (upd ? ' (обновлено)' : '') + '\n' + (await firmRef(db, b.f.id)) + (b.who ? '\nЖдёт пользователь' : '') + '\n' + PATH + ':\n'
         + b.items.map((x) => '\n«' + x.name + '»:\n' + vis(x.missing).map((m) => '• ' + label(m)).join('\n')).join('\n') + '\n\nКогда откроете — отметьте «Отработано» в «Управлении».');
     };
     const report = async (f: any, feature: string, missing: string[], buf?: Buf) => {
@@ -177,7 +173,7 @@ Deno.serve(async (req) => {
         const waiting = uid && !adm && !ex.waiting.includes(uid) ? [...ex.waiting, uid] : ex.waiting, changed = missing.join('|') !== (ex.missing || []).join('|');
         await db.from('onec_issues').update({ missing, waiting, updated_at: new Date().toISOString() }).eq('id', ex.id);
         if (changed) { try { await taskAdd(f, need, missing); } catch { /* не критично */ } }
-        if (changed) { if (buf) buf.items.push({ name: need.name, missing, upd: true }); else await tgAdmins('🔑 Нужен доступ к 1С (обновлено)\nФирма: ' + f.name + '\nАвтоматизация: ' + need.name + '\nОткрыть в «Настройке стандартного интерфейса OData»:\n' + vis(missing).map((x) => '• ' + label(x)).join('\n')); }
+        if (changed) { if (buf) buf.items.push({ name: need.name, missing, upd: true }); else await tgAdmins('🔑 Нужен доступ к 1С (обновлено)\n' + (await firmRef(db, f.id)) + '\nАвтоматизация: ' + need.name + '\nОткрыть в «Настройке стандартного интерфейса OData»:\n' + vis(missing).map((x) => '• ' + label(x)).join('\n')); }
         return ex.id;
       }
       const { data: ins } = await db.from('onec_issues').insert({ company_id: f.id, feature, feature_name: need.name, missing, waiting: uid && !adm ? [uid] : [] }).select('id').single();
@@ -185,7 +181,7 @@ Deno.serve(async (req) => {
       try { const tids = await taskAdd(f, need, missing); if (ins?.id && tids.length) await db.from('onec_issues').update({ task_ids: tids }).eq('id', ins.id); } catch { /* задача не создалась — заявка и Telegram остаются */ }
       let who = ''; if (uid) { const { data: pr } = await db.from('profiles').select('full_name').eq('id', uid).maybeSingle(); who = pr?.full_name || ''; }
       if (buf) { buf.items.push({ name: need.name, missing, upd: false }); if (who && !adm) buf.who = who; return ins?.id || null; }
-      await tgAdmins('🔑 Нужен доступ к 1С\nФирма: ' + f.name + '\nАвтоматизация: ' + need.name + (who ? '\nЖдёт: ' + who : '') + '\nОткрыть в 1С: Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав»:\n' + vis(missing).map((x) => '• ' + label(x)).join('\n') + '\nКогда откроете — отметьте «Отработано» в «Управлении».');
+      await tgAdmins('🔑 Нужен доступ к 1С\n' + (await firmRef(db, f.id)) + '\nАвтоматизация: ' + need.name + (who ? '\nЖдёт пользователь' : '') + '\nОткрыть в 1С: Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав»:\n' + vis(missing).map((x) => '• ' + label(x)).join('\n') + '\nКогда откроете — отметьте «Отработано» в «Управлении».');
       return ins?.id || null;
     };
     const firmOf = async (id: string) => {

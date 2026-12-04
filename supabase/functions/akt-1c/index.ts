@@ -10,6 +10,7 @@
 //   Сам акт кабинет в базе не хранит.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
+import { withVolume } from '../_shared/pay_volume.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -40,7 +41,11 @@ const KIND: Record<string, string> = {
 };
 const kindOf = (t: string) => { const n = String(t || '').replace(/^.*Document_/, ''); return KIND[n] || n.replace(/([а-я])([А-Я])/g, '$1 $2'); };
 
-Deno.serve(async (req) => {
+// объём по предоплате (ответ Жанны 21): сверенный акт = 1 — считается при «data» (сверка с 1С), один раз на контрагента и период в месяц;
+// «make» (создание акта после сверки) отдельно не считается. Остаток проверяется до обращения к 1С (_shared/pay_volume.ts)
+Deno.serve(withVolume('akt', (p) => p.action === 'data' ? { company: String(p.company_id || ''), qty: 1,
+    key: 'akt:' + String(p.from || '') + ':' + String(p.to || '') + ':' + (String(p.bin || '').replace(/\D/g, '') || String(p.name || '').trim().toLowerCase()).slice(0, 200) } : null,
+  async (u, c) => !!(await u.rpc('firm_can', { p_company: c, p_action: 'akt_view' })).data, (r) => !!r?.ok && !r.need_cp, async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
     const url = Deno.env.get('SUPABASE_URL')!, sbSrv = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -147,4 +152,4 @@ Deno.serve(async (req) => {
     }
     return j({ ok: false, error: 'Неизвестное действие' }, 400);
   } catch (e) { return j({ ok: false, error: (e as Error).message || 'Ошибка' }); }
-});
+}));

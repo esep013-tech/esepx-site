@@ -149,6 +149,36 @@ echo "$BRANCH" > /opt/esep-db/.sync-branch
 echo '*/2 * * * * root /usr/local/bin/esep-sync >> /var/log/esep-sync.log 2>&1' > /etc/cron.d/esep-sync
 echo "раз в 2 минуты сервер берёт из GitHub ($BRANCH) серверные функции и новые SQL-миграции" | tee -a "$LOG"
 
+if [ "$WHICH" = prod ]; then
+  say "Почта для писем кабинета (info@esepx.kz через hoster.kz, как в облаке)"
+  printf 'Пароль почтового ящика info@esepx.kz, затем Enter (Enter без пароля — пропустить): '
+  read -rs SMTPPW < /dev/tty; echo
+  if [ -n "$SMTPPW" ]; then
+    setenv(){ if grep -q "^$1=" .env; then sed -i "s|^$1=.*$|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
+    setenv SMTP_ADMIN_EMAIL info@esepx.kz; setenv SMTP_HOST apkz1.hoster.kz; setenv SMTP_PORT 465
+    setenv SMTP_USER info@esepx.kz; setenv SMTP_SENDER_NAME ESEP
+    grep -v '^SMTP_PASS=' .env > .env.tmp && printf 'SMTP_PASS=%s\n' "$SMTPPW" >> .env.tmp && mv .env.tmp .env && chmod 600 .env
+    unset SMTPPW
+    E="https://raw.githubusercontent.com/esep013-tech/esepx-site/main/supabase/email"
+    grep -q 'GOTRUE_MAILER_TEMPLATES_INVITE' docker-compose.esep.yml || cat >> docker-compose.esep.yml <<YML
+  auth:
+    environment:
+      GOTRUE_MAILER_TEMPLATES_INVITE: $E/invite.html
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: $E/confirmation.html
+      GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: $E/magic_link.html
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: $E/recovery.html
+      GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE: $E/email_change.html
+      GOTRUE_MAILER_SUBJECTS_INVITE: "Приглашение в кабинет ESEP"
+      GOTRUE_MAILER_SUBJECTS_CONFIRMATION: "Подтвердите почту — ESEP"
+      GOTRUE_MAILER_SUBJECTS_MAGIC_LINK: "Вход в кабинет ESEP"
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: "Восстановление доступа — ESEP"
+      GOTRUE_MAILER_SUBJECTS_EMAIL_CHANGE: "Подтвердите смену почты — ESEP"
+YML
+    sh run.sh recreate auth >>"$LOG" 2>&1 || true
+    echo "почта настроена" | tee -a "$LOG"
+  fi
+fi
+
 say "8/8 Проверка"
 ERR=$(grep -c -E '^(psql:|ERROR)' "$LOG" || true)
 echo "таблиц: $(pgq "select count(*) from pg_tables where schemaname in ('public','private')"), пользователей: $(pgq 'select count(*) from auth.users'), фирм: $(pgq 'select count(*) from public.companies' 2>/dev/null || echo '?')" | tee -a "$LOG"

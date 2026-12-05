@@ -25,9 +25,14 @@
 // v17: месячные формы (328.00) и «условные» формы — без отчёта не ошибка
 // v16: tax_docs запоминает все формы фирмы (tax_form_seen → подсказки «добавить в профиль?»), учитывает несколько ОГД
 // v23: tax_form_seen.acc_* — последняя принятая сдача формы и коды ОГД в порядке «Мои документы» (коды УГД в «Реквизиты», kn_ugd)
+// v24: запуск из фирмы («↻ Обновить сейчас», заявка uipath_queue started с company_id) — робот работает только с этой фирмой:
+//      firms / jobs — только фирма заявки (у «Статистики» — фирмы задания robot_runs из ref_id, оно переводится в running);
+//      run_take без run_id — сначала задание заявки; kn_plan по другой фирме — «делать нечего»; sync_done — только фирма заявки.
+//      Плановая заявка без фирмы (company_id null) и без заявки — как раньше, все фирмы.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
+import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
@@ -47,6 +52,27 @@ async function activeCompanies(robotId: string, only?: string[]) {
   return (data ?? [])
     .filter((r: any) => robotOn(r, now))
     .map((r: any) => ({ company_id: r.company_id, name: r.companies?.name, full_name: r.companies?.full_name, bin: r.companies?.bin, is_trial: r.is_trial, trial_until: r.trial_until }));
+}
+
+// v24: заявка очереди «↻ Обновить сейчас» по фирме, которая сейчас на компьютере ESEP (status started); плановая без фирмы — null.
+// Заявка действует только для своего задания UiPath: started не старше 3 ч и задание сейчас активно (Pending / Running / Resumed);
+// номера задания ещё нет — активна первые 2 мин; заглушка теста (UIPATH_FAKE) — активна, пока заявка started.
+// Не удалось спросить UiPath — заявку не учитываем: плановый запуск по всем фирмам важнее.
+const JOB_ON = ['Pending', 'Running', 'Resumed'];
+async function manualQueue(robotCode: string): Promise<{ company_id: string; ref_id: string | null } | null> {
+  const { data } = await db.from('uipath_queue').select('company_id,ref_id,job_id,started_at,fake').eq('robot_code', robotCode).eq('status', 'started')
+    .not('company_id', 'is', null).order('started_at', { ascending: false }).limit(1);
+  const q: any = data && data[0];
+  if (!q || !q.started_at) return null;
+  const age = Date.now() - new Date(q.started_at).getTime();
+  if (!(age < 3 * 3600e3)) return null;
+  const mq = { company_id: q.company_id, ref_id: q.ref_id };
+  if (uipathFake() || q.fake) return mq;
+  if (!q.job_id) return age < 2 * 60e3 ? mq : null;
+  try {
+    const j = await uipathJob(Number(q.job_id), await uipathToken());
+    return JOB_ON.includes(j.state) ? mq : null;
+  } catch { return null; }
 }
 
 // действующие фирмы по БИН; если их несколько — оставляем те, где подключён этот робот
@@ -146,7 +172,22 @@ Deno.serve(async (req) => {
     // робот берёт только ЭЦП и пароль ЭЦП (по БИН), наименование и адрес 1С — отсюда (решение Жанны 02.12.2026).
     // Chat ID клиента роботу больше не отдаётся: UiPath в Telegram не пишет, уведомления отправляет только сайт — по согласию клиента (решение Жанны 04.12.2026)
     if (p.action === 'firms') {
-      const act = await activeCompanies(robot.id);
+      // v24: «↻ Обновить сейчас» по одной фирме — процесс UiPath берёт фирмы через firms, а не run_take:
+      // заявка очереди на компьютере (started) → только её фирма; у «Статистики» — фирмы задания robot_runs (ref_id), оно → running (05.12.2026)
+      let only: string[] | undefined;
+      const mq = await manualQueue(robotCode);
+      if (mq) {
+        only = [mq.company_id];
+        if (robotCode === 'statistics' && mq.ref_id) {
+          const { data: run } = await db.from('robot_runs').select('id,company_ids,started_at').eq('id', mq.ref_id).eq('robot_id', robot.id)
+            .in('status', ['queued', 'running']).maybeSingle();
+          if (run && Array.isArray(run.company_ids) && run.company_ids.length) {
+            only = run.company_ids;
+            await db.from('robot_runs').update({ status: 'running', started_at: run.started_at ?? new Date().toISOString() }).eq('id', run.id);
+          }
+        }
+      }
+      const act = await activeCompanies(robot.id, only);
       const ids = act.map((c: any) => c.company_id);
       const { data: cs } = ids.length ? await db.from('companies').select('id,name,bin,onec_url').in('id', ids) : { data: [] as any[] };
       const firms = (cs ?? []).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()), onec_url: c.onec_url ?? '' }))
@@ -155,7 +196,9 @@ Deno.serve(async (req) => {
     }
 
     if (p.action === 'jobs') {
-      const jobs = await activeCompanies(robot.id);
+      // v24: запуск из фирмы — только фирма заявки
+      const mq = await manualQueue(robotCode);
+      const jobs = await activeCompanies(robot.id, mq ? [mq.company_id] : undefined);
       return json({ ok: true, robot: robotCode, count: jobs.length, jobs });
     }
 
@@ -171,8 +214,16 @@ Deno.serve(async (req) => {
         if (!data) return json({ ok: false, error: 'Задание не найдено' }, 404);
         run = data;
       } else {
-        const { data } = await db.from('robot_runs').select('*').eq('robot_id', robot.id).eq('status', 'queued').order('created_at').limit(1);
-        run = data && data[0];
+        // v24: на компьютере заявка «↻ Обновить сейчас» — сначала её задание, а не самое старое в очереди
+        const mq = await manualQueue(robotCode);
+        if (mq && mq.ref_id) {
+          const { data } = await db.from('robot_runs').select('*').eq('id', mq.ref_id).eq('robot_id', robot.id).in('status', ['queued', 'running']).maybeSingle();
+          run = data;
+        }
+        if (!run) {
+          const { data } = await db.from('robot_runs').select('*').eq('robot_id', robot.id).eq('status', 'queued').order('created_at').limit(1);
+          run = data && data[0];
+        }
       }
       if (!run) {
         const all = await activeCompanies(robot.id);
@@ -285,6 +336,9 @@ Deno.serve(async (req) => {
         ids = (all ?? []).filter((c: any) => norm(c.onec_url) === norm(p.onec_url)).map((c: any) => c.id);
       } else ids = await firmIds(p, robot.id);
       if (ids === null) return json({ ok: false, error: 'Нужен onec_url, bin (12 цифр) или company_id' }, 400);
+      // v24: синхронизация по кнопке из фирмы — проверка только этой фирмы (у других фирм может быть та же база 1С)
+      const mq = await manualQueue(robotCode);
+      if (mq && ids.includes(mq.company_id)) ids = [mq.company_id];
       if (!ids.length) return json({ ok: true, run_id: null, note: 'Фирмы с такой базой 1С / БИН нет в кабинете' });
       const act = await activeCompanies(robot.id, ids);
       if (!act.length) return json({ ok: true, run_id: null, note: 'Робот у фирмы не подключён или не готов к работе' });
@@ -305,12 +359,25 @@ Deno.serve(async (req) => {
     }
     if (p.action === 'kn_plan' || p.action === 'kn_step' || p.action === 'tax_docs') {
       const ids = await firmIds(p, robot.id);
+      // v24: на компьютере заявка «↻ Обновить сейчас» — план только по её фирме; другая фирма или фирмы нет в кабинете —
+      // в этот запуск делать нечего (плановый проход возьмёт её позже)
+      let mqFirm: string | null = null;
+      if (p.action === 'kn_plan') {
+        const mq = await manualQueue(robotCode);
+        if (mq) {
+          if (!ids || !ids.includes(mq.company_id)) {
+            return json({ ok: true, known: !!(ids && ids.length), ls_request: false, ls_process: false, kn: false, reports: [], done: true,
+              note: 'сейчас обновляется другая фирма по кнопке — эта фирма в следующий проход' });
+          }
+          mqFirm = mq.company_id;
+        }
+      }
       if (!ids || !ids.length) {
         // фирмы нет в кабинете — робот делает всё как раньше, без отчётности
         if (p.action === 'kn_plan') return json({ ok: true, known: false, ls_request: true, ls_process: true, kn: true, reports: [], done: false });
         return json({ ok: true, known: false, note: 'Этой фирмы нет в кабинете — пропущено' });
       }
-      const companyId = ids[0];
+      const companyId = mqFirm ?? ids[0];
       if (p.action === 'kn_plan') {
         const { data, error } = await db.rpc('kn_plan', { p_company: companyId, p_force: p.force === true || p.force === 'true' });
         if (error) return json({ ok: false, error: error.message }, 500);

@@ -8364,7 +8364,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     box.append(head, g);
     const NM = { oked: 'ОКЭД', reg_date: 'дата регистрации', addr_legal: 'юридический адрес', dir_name: 'руководитель' };
     const filled = (Array.isArray(S.filled) ? S.filled : []).map((k) => NM[k]).filter(Boolean);
-    if (filled.length) box.append(el('div', 'tiny muted', 'Были пустыми и заполнились сами в «Реквизитах»: ' + filled.join(', ') + ' — сверьте.'));
+    if (filled.length) { const n = el('div', 'tiny muted', 'Были пустыми и заполнились сами в «Реквизитах»: ' + filled.join(', ') + ' — сверьте. ');
+      // «Сверено» (и любое сохранение «Реквизитов») снимает надпись — stat_seen, право req_edit
+      if (can(f.role, 'req_edit')) { const b = el('button', 'linkbtn', 'Сверено'); b.type = 'button';
+        b.onclick = async () => { b.disabled = true; const { error } = await sb.rpc('stat_seen', { p_company: f.id }); if (error) { b.disabled = false; alert(errText(error)); return; } S.filled = []; n.remove(); };
+        n.append(b); }
+      box.append(n); }
     if (can(f.role, 'req_edit') && statDiff(f, f.registry).length) box.append(el('div', 'rq-flags', '⚠ В статистике (' + statAt(f) + ') другие данные, чем в «Реквизитах» — нажмите «⟳ Сверить с госпорталами» и отметьте, что принять.'));
   }
   // «Из госреестров»: что приходит из КГД и реестра юрлиц (data.egov.kz) — только чтение; меняется кнопкой «Сверить с госпорталами»
@@ -8475,6 +8480,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     btn.disabled = false;
     if (error) { msg($('rq-msg'), errText(error), 'err'); return; }
     rqFirm.requisites = q; rqFirm.tags = [...rqTags];
+    // человек сохранил «Реквизиты» — значит, видел заполненное из статистики: снять «заполнились сами — сверьте»
+    if (rqFirm.stat_card && (rqFirm.stat_card.filled || []).length && rqCanEdit()) { const { error: e3 } = await sb.rpc('stat_seen', { p_company: rqFirm.id }); if (!e3) { rqFirm.stat_card.filled = []; rqGov(rqFirm); } }
     const ff = fgFirms.find((x) => x.id === rqFirm.id); if (ff) ff.tags = [...rqTags];
     msg($('rq-msg'), 'Сохранено', 'ok');
     if (rqAll.includes(rqFirm)) rqPageDraw();

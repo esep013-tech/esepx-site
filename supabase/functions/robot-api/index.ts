@@ -388,6 +388,11 @@ Deno.serve(async (req) => {
       // кабинет статистики открыт не той фирмы — не пишем
       const { data: own } = await db.from('companies').select('id,bin').in('id', ids0);
       const binOf = (id: string) => String((own ?? []).find((x: any) => x.id === id)?.bin ?? '').replace(/\D/g, '');
+      // ИП: подпись БИН/ИИН организации не узнана (отброшены «физ.», «учредитель»…), но среди значений профиля есть ровно 12 цифр
+      // БИН/ИИН этой фирмы — это он (совпадает с фирмой, чужую не запишем)
+      if (!card.bin) { const mine = [...new Set(ids0.map(binOf))].filter((b) => b.length === 12);
+        const hit = mine.find((b) => pairs.some(([, v]) => (v.match(/(?<!\d)\d{12}(?!\d)/g) ?? []).includes(b)));
+        if (hit) card.bin = hit; }
       // нет БИН/ИИН организации в профиле — не знаем, чей кабинет открыт: ничего не пишем
       if (!card.bin) return json({ ok: true, updated: 0, note: 'В профиле не найден БИН/ИИН организации — пропущено' });
       if (ids0.some((id) => binOf(id) !== card.bin)) {

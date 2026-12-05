@@ -121,6 +121,20 @@ end $function$;
 revoke all on function public.stat_apply(uuid, jsonb) from public, anon;
 grant execute on function public.stat_apply(uuid, jsonb) to authenticated, service_role;
 
+-- «Сверено»: снять отметку «заполнились сами — сверьте» (stat_card.filled). Кабинет зовёт после сохранения «Реквизитов» и по кнопке
+-- «Сверено» рядом с надписью. Права — req_edit (владелец, главный бухгалтер, сопровождение) или администратор ESEP.
+create or replace function public.stat_seen(p_company uuid) returns void
+language plpgsql volatile security definer set search_path to '' as $function$
+begin
+  if not (private.is_admin() or public.firm_can(p_company, 'req_edit')) then
+    raise exception 'Отметить сверку могут владелец, главный бухгалтер и сопровождение';
+  end if;
+  update public.companies c set stat_card = c.stat_card || jsonb_build_object('filled', '[]'::jsonb)
+   where c.id = p_company and c.stat_card is not null and jsonb_array_length(coalesce(c.stat_card -> 'filled', '[]'::jsonb)) > 0;
+end $function$;
+revoke all on function public.stat_seen(uuid) from public, anon;
+grant execute on function public.stat_seen(uuid) to authenticated, service_role;
+
 -- Проверка после применения (esep-test):
 --   select private.stat_oked_clean('[["47.19.0","Прочая розничная"],["47190","дубль"],["abc","x"],["62010",""]]');  -- [["47190","Прочая розничная"],["62010",""]]
 --   select private.stat_oked_empty('[["",""]]'), private.stat_oked_empty('[["47190",""]]');                         -- true, false

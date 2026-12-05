@@ -22,11 +22,11 @@ import { ACTIVE, busyUser, jobsOf, orch, titleOf, uipathActive, uipathFake, uipa
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-const RETRY_MIN = 5;   // за компьютером человек — повтор через 5 мин
+const RETRY_MIN = 5;   // на компьютере ESEP нажали «Отмена» в предупреждении — повтор через 5 мин
 const FAKE_MS = 2 * 60e3;   // заглушка теста: «робот работает» 2 мин
 
 // Очередь «↻ Обновить сейчас» (cron раз в минуту, private.uipath_queue_kick → x-server-key):
-// 1) заявки «на компьютере» — по состоянию задания: идёт → ждём; закончилось → done/error; busy_user → снова в очередь через 5 мин;
+// 1) заявки «на компьютере» — по состоянию задания: идёт → ждём; закончилось → done/error; busy_user («Отмена» в предупреждении) → снова в очередь через 5 мин;
 // 2) пауза в «Управлении» или компьютер занят (любое активное задание в папке / робот не подключён) → ничего не делаем;
 // 3) свободен → берём первую заявку (uipath_queue_take), готовим данные (uipath_queue_prepare) и запускаем робота.
 async function queueKick(db: any) {
@@ -40,7 +40,7 @@ async function queueKick(db: any) {
     const age = Date.now() - new Date(s.started_at).getTime();
     if (s.fake) {
       if (age < FAKE_MS) { open++; continue; }
-      if (cfg.fake_user) await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'queued', p_note: 'за компьютером ESEP работает человек — повтор через ' + RETRY_MIN + ' мин. (тест)', p_retry_min: RETRY_MIN });
+      if (cfg.fake_user) await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'queued', p_note: 'работу отложили на компьютере ESEP — повтор через ' + RETRY_MIN + ' мин. (тест)', p_retry_min: RETRY_MIN });
       else await db.rpc('uipath_queue_fake_done', { p_id: s.id });
       continue;
     }
@@ -53,7 +53,7 @@ async function queueKick(db: any) {
     try {
       const x = await uipathJob(Number(s.job_id), tk);
       if (!x.over) { open++; continue; }
-      if (busyUser(x)) await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'queued', p_note: 'за компьютером ESEP работает человек — повтор через ' + RETRY_MIN + ' мин.', p_retry_min: RETRY_MIN });
+      if (busyUser(x)) await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'queued', p_note: 'работу отложили на компьютере ESEP — повтор через ' + RETRY_MIN + ' мин.', p_retry_min: RETRY_MIN });
       else if (x.state === 'Successful') await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'done' });
       else await db.rpc('uipath_queue_mark', { p_id: s.id, p_status: 'error', p_note: 'робот закончил с ошибкой' + (x.info ? ': ' + x.info.slice(0, 200) : '') });
     } catch (e) { open++; console.error('queue_kick job', s.job_id, String((e as Error).message ?? e)); }

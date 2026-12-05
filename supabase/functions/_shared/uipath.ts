@@ -130,7 +130,7 @@ export async function uipathStart(code: string, args: Record<string, unknown>, t
   return { ...(await uipathStartKey(rel.Key, args, tk)), name: rel.Name };
 }
 
-// «за компьютером работает человек»: процесс сам проверил простой мыши и клавиатуры (< 5 мин) и вернул busy_user
+// «работу отложили»: на компьютере ESEP в предупреждении за 30 секунд нажали «Отмена» — процесс вернул busy_user
 export function busyUser(j: { state: string; info: string; out: any }) {
   const o = j.out || {};
   const v = o.busy_user ?? o.BusyUser ?? o.busyUser ?? o['ЗанятЧеловеком'];

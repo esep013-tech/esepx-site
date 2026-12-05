@@ -14,12 +14,15 @@ case "$WHICH" in
 esac
 DIR=/opt/esep-db; cd "$DIR"
 LOG=/opt/esep-backup/move-$WHICH-$(date +%F-%H%M).log; mkdir -p /opt/esep-backup; : > "$LOG"
-REPO_SHA="${REPO_SHA:-main}"
+BRANCH=main; [ "$WHICH" = test ] && BRANCH=test
+REPO_SHA="${REPO_SHA:-$BRANCH}"
 NEW_URL="https://db.esepx.kz"
 OLD_URL="https://$REF.supabase.co"
 say(){ printf '\n\033[1;35m== %s\033[0m\n' "$*" | tee -a "$LOG"; }
 export LPW="$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)"
 PG="docker exec -i -e PGPASSWORD=$LPW supabase-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=0 -q"
+PGP="docker exec -i -e PGPASSWORD=$LPW supabase-db psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=0 -q"
+pgp(){ docker exec -e PGPASSWORD="$LPW" supabase-db psql -h 127.0.0.1 -U postgres -d postgres -At -c "$1"; }
 pgq(){ docker exec -e PGPASSWORD="$LPW" supabase-db psql -h 127.0.0.1 -U supabase_admin -d postgres -At -c "$1"; }
 # ночная копия — тем же способом входа
 cat > /usr/local/bin/esep-backup <<'SH'
@@ -69,13 +72,37 @@ grant all on schema public to postgres, service_role;
 alter default privileges in schema public grant all on tables to postgres, anon, authenticated, service_role;
 alter default privileges in schema public grant all on functions to postgres, anon, authenticated, service_role;
 alter default privileges in schema public grant all on sequences to postgres, anon, authenticated, service_role;
-delete from storage.objects; delete from storage.buckets;
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
 delete from auth.identities; delete from auth.users;
 SQL
 
 say "5/8 Загрузка схемы и данных"
 grep -v -E '^(CREATE SCHEMA public;|COMMENT ON SCHEMA public )' "$W/schema.sql" | $PG >>"$LOG" 2>&1
 { echo "set session_replication_role = replica;"; cat "$W/auth.sql" "$W/data.sql"; echo "set session_replication_role = origin;"; } | $PG >>"$LOG" 2>&1
+# владелец объектов — postgres, как в облаке
+$PG >>"$LOG" 2>&1 <<'SQL'
+alter schema private owner to postgres;
+do $$ declare r record; begin
+  for r in select n.nspname s, c.relname t from pg_class c join pg_namespace n on n.oid=c.relnamespace
+           where n.nspname in ('public','private') and c.relowner='supabase_admin'::regrole and c.relkind in ('r','v','S','m','p')
+             and not exists (select 1 from pg_depend d where d.classid='pg_class'::regclass and d.objid=c.oid and d.deptype in ('e','a','i'))
+           order by case c.relkind when 'p' then 0 when 'm' then 1 when 'r' then 2 when 'v' then 3 else 4 end loop
+    execute format('alter table %I.%I owner to postgres', r.s, r.t);
+  end loop;
+  for r in select n.nspname s, p.proname f, pg_get_function_identity_arguments(p.oid) a from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+           where n.nspname in ('public','private') and p.proowner='supabase_admin'::regrole
+             and not exists (select 1 from pg_depend d where d.classid='pg_proc'::regclass and d.objid=p.oid and d.deptype='e') loop
+    execute format('alter routine %I.%I(%s) owner to postgres', r.s, r.f, r.a);
+  end loop;
+  for r in select n.nspname s, t.typname y from pg_type t join pg_namespace n on n.oid=t.typnamespace
+           where n.nspname in ('public','private') and t.typowner='supabase_admin'::regrole and t.typrelid=0
+             and not exists (select 1 from pg_type el where el.oid=t.typelem and el.typarray=t.oid)
+             and not exists (select 1 from pg_depend d where d.classid='pg_type'::regclass and d.objid=t.oid and d.deptype='e') loop
+    execute format('alter type %I.%I owner to postgres', r.s, r.y);
+  end loop;
+end $$;
+SQL
 while read -r t; do [ -n "$t" ] && pgq "alter publication supabase_realtime add table $t" >/dev/null 2>>"$LOG"; done < "$W/realtime.txt"
 # адрес функций и прямые ссылки на облако -> db.esepx.kz
 $PG >>"$LOG" 2>&1 <<SQL
@@ -90,7 +117,7 @@ SQL
 say "6/8 Расписания (cron)"
 while IFS=$'\t' read -r name sched cmd; do
   [ -n "$name" ] || continue
-  pgq "select cron.schedule(\$n\$$name\$n\$, \$s\$$sched\$s\$, \$c\$$cmd\$c\$)" >/dev/null 2>>"$LOG"
+  { pgp "select cron.schedule(\$n\$$name\$n\$, \$s\$$sched\$s\$, \$c\$$cmd\$c\$)" || pgq "select cron.schedule(\$n\$$name\$n\$, \$s\$$sched\$s\$, \$c\$$cmd\$c\$)"; } >/dev/null 2>>"$LOG"
 done < "$W/cron.tsv"
 echo "заданий на сервере: $(pgq 'select count(*) from cron.job')" | tee -a "$LOG"
 
@@ -113,6 +140,14 @@ grep -q 'env_file' docker-compose.esep.yml || cat >> docker-compose.esep.yml <<'
     env_file: [.env.functions]
 YML
 sh run.sh recreate functions >>"$LOG" 2>&1 || true
+
+say "Синхронизация с GitHub (ветка $BRANCH)"
+curl -fsSL "https://raw.githubusercontent.com/esep013-tech/esepx-site/$BRANCH/ops/kz/sync.sh" -o /usr/local/bin/esep-sync 2>>"$LOG" || curl -fsSL "https://raw.githubusercontent.com/esep013-tech/esepx-site/dev/kz-server/ops/kz/sync.sh" -o /usr/local/bin/esep-sync
+chmod 700 /usr/local/bin/esep-sync
+echo "$BRANCH" > /opt/esep-db/.sync-branch
+/usr/local/bin/esep-sync --seed >>"$LOG" 2>&1
+echo '*/2 * * * * root /usr/local/bin/esep-sync >> /var/log/esep-sync.log 2>&1' > /etc/cron.d/esep-sync
+echo "раз в 2 минуты сервер берёт из GitHub ($BRANCH) серверные функции и новые SQL-миграции" | tee -a "$LOG"
 
 say "8/8 Проверка"
 ERR=$(grep -c -E '^(psql:|ERROR)' "$LOG" || true)

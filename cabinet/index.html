@@ -2942,7 +2942,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // реквизиты из статистики: заполнилось само или отличается от «Реквизитов» — тем, кто может менять реквизиты (решение Жанны 05.12.2026)
     ((homeEv && homeEv.statReq) || []).filter((f) => !G || G.has(f.id)).forEach((f) => {
       const m = (f.memberships || []).find((x) => x.user_id === me); if (!m || !can(m.role, 'req_edit')) return;
-      const fl = Array.isArray(f.stat_card.filled) ? f.stat_card.filled.filter((k) => ['oked', 'reg_date', 'dir_name'].includes(k)) : [], df = statDiff(f, f.registry), n = fl.length + df.length;
+      // после «Сверено» (stat_card.seen_at) отличия не показываем, пока робот не принесёт другие данные
+      const fl = Array.isArray(f.stat_card.filled) ? f.stat_card.filled.filter((k) => ['oked', 'reg_date', 'dir_name'].includes(k)) : [], df = f.stat_card.seen_at ? [] : statDiff(f, f.registry), n = fl.length + df.length;
       if (!n) return;
       row('Реквизиты', 'soon', f.name + ': реквизиты из статистики — ' + n + ' ' + plural(n, 'поле', 'поля', 'полей') + ' — проверить и принять',
         (fl.length ? 'заполнились сами — сверьте' : 'в статистике другие данные') + ' · ' + statAt(f), 'Проверить', () => { location.hash = '#f-' + f.id + '/team'; }, false);
@@ -8397,13 +8398,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     box.append(head, g);
     const NM = { oked: 'ОКЭД', reg_date: 'дата регистрации', addr_legal: 'юридический адрес', dir_name: 'руководитель' };
     const filled = (Array.isArray(S.filled) ? S.filled : []).map((k) => NM[k]).filter(Boolean);
+    // «Сверено» — проверил, принимать не нужно: снимает «заполнились сами» и «⚠», запоминает снимок (seen_at), закрывает задачу «Реквизиты из статистики».
+    // Новый снимок с другими данными — снова предложение проверить. Только у req_edit.
+    const ed = can(f.role, 'req_edit'), dif = ed && !S.seen_at && statDiff(f, f.registry).length > 0, notes = [];
+    const seenBtn = () => { const b = el('button', 'linkbtn', 'Сверено'); b.type = 'button'; b.title = 'Проверил(а): отметка и строка на «Главной» уберутся до следующих новых данных из статистики';
+      b.onclick = async () => { b.disabled = true; const { error } = await sb.rpc('stat_seen', { p_company: f.id }); if (error) { b.disabled = false; alert(errText(error)); return; } S.filled = []; S.seen_at = new Date().toISOString(); notes.forEach((x) => x.remove()); };
+      return b; };
     if (filled.length) { const n = el('div', 'tiny muted', 'Были пустыми и заполнились сами в «Реквизитах»: ' + filled.join(', ') + ' — сверьте. ');
-      // «Сверено» (и любое сохранение «Реквизитов») снимает надпись — stat_seen, право req_edit
-      if (can(f.role, 'req_edit')) { const b = el('button', 'linkbtn', 'Сверено'); b.type = 'button';
-        b.onclick = async () => { b.disabled = true; const { error } = await sb.rpc('stat_seen', { p_company: f.id }); if (error) { b.disabled = false; alert(errText(error)); return; } S.filled = []; n.remove(); };
-        n.append(b); }
-      box.append(n); }
-    if (can(f.role, 'req_edit') && statDiff(f, f.registry).length) box.append(el('div', 'rq-flags', '⚠ В статистике (' + statAt(f) + ') другие данные, чем в «Реквизитах» — нажмите «⟳ Сверить с госпорталами» и отметьте, что принять.'));
+      if (ed) n.append(seenBtn()); notes.push(n); box.append(n); }
+    if (dif) { const n = el('div', 'rq-flags', '⚠ В статистике (' + statAt(f) + ') другие данные, чем в «Реквизитах» — нажмите «⟳ Сверить с госпорталами» и отметьте, что принять; не нужно — ');
+      n.append(seenBtn()); notes.push(n); box.append(n); }
   }
   // «Из госреестров»: что приходит из КГД и реестра юрлиц (data.egov.kz) — только чтение; меняется кнопкой «Сверить с госпорталами»
   function rqGov(f) {
@@ -8514,7 +8518,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (error) { msg($('rq-msg'), errText(error), 'err'); return; }
     rqFirm.requisites = q; rqFirm.tags = [...rqTags];
     // человек сохранил «Реквизиты» — значит, видел заполненное из статистики: снять «заполнились сами — сверьте»
-    if (rqFirm.stat_card && (rqFirm.stat_card.filled || []).length && rqCanEdit()) { const { error: e3 } = await sb.rpc('stat_seen', { p_company: rqFirm.id }); if (!e3) { rqFirm.stat_card.filled = []; rqGov(rqFirm); } }
+    if (rqFirm.stat_card && (rqFirm.stat_card.filled || []).length && rqCanEdit()) { const { error: e3 } = await sb.rpc('stat_seen', { p_company: rqFirm.id }); if (!e3) { rqFirm.stat_card.filled = []; rqFirm.stat_card.seen_at = new Date().toISOString(); rqGov(rqFirm); } }
     const ff = fgFirms.find((x) => x.id === rqFirm.id); if (ff) ff.tags = [...rqTags];
     msg($('rq-msg'), 'Сохранено', 'ok');
     if (rqAll.includes(rqFirm)) rqPageDraw();
@@ -8874,7 +8878,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (st.length) {
         const { data: q2, error } = await sb.rpc('stat_apply', { p_company: r.f.id, p_fields: Object.assign({}, ...st.map((x) => x.c.fields)) });
         if (error) errs.push(r.f.name + ' (статистика): ' + errText(error));
-        else { okAny = true; r.f.requisites = q2 || r.f.requisites; if (r.f.stat_card) r.f.stat_card.filled = [];
+        else { okAny = true; r.f.requisites = q2 || r.f.requisites; if (r.f.stat_card) { r.f.stat_card.filled = []; r.f.stat_card.seen_at = new Date().toISOString(); }
           st.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); }); }
       }
       if (okAny) done++;

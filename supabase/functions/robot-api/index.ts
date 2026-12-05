@@ -25,6 +25,8 @@
 // v17: месячные формы (328.00) и «условные» формы — без отчёта не ошибка
 // v16: tax_docs запоминает все формы фирмы (tax_form_seen → подсказки «добавить в профиль?»), учитывает несколько ОГД
 // v23: tax_form_seen.acc_* — последняя принятая сдача формы и коды ОГД в порядке «Мои документы» (коды УГД в «Реквизиты», kn_ugd)
+// v24: firms — если на компьютере идёт заявка очереди «↻ Обновить сейчас» (uipath_queue started, ref_id → robot_runs queued/running),
+//      отдаём только фирмы этого задания и переводим его в running; плановая заявка без фирмы и без заявки — все фирмы, как раньше
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -146,7 +148,21 @@ Deno.serve(async (req) => {
     // робот берёт только ЭЦП и пароль ЭЦП (по БИН), наименование и адрес 1С — отсюда (решение Жанны 02.12.2026).
     // Chat ID клиента роботу больше не отдаётся: UiPath в Telegram не пишет, уведомления отправляет только сайт — по согласию клиента (решение Жанны 04.12.2026)
     if (p.action === 'firms') {
-      const act = await activeCompanies(robot.id);
+      // v24: «↻ Обновить сейчас» по одной фирме — процесс UiPath берёт фирмы через firms, а не run_take:
+      // заявка очереди на компьютере (started) с заданием robot_runs → только фирмы этого задания (05.12.2026)
+      let only: string[] | undefined;
+      const { data: qs } = await db.from('uipath_queue').select('ref_id').eq('robot_code', robotCode).eq('status', 'started')
+        .not('company_id', 'is', null).not('ref_id', 'is', null).order('started_at', { ascending: false }).limit(1);
+      const refId = qs && qs[0]?.ref_id;
+      if (refId) {
+        const { data: run } = await db.from('robot_runs').select('id,company_ids,started_at').eq('id', refId).eq('robot_id', robot.id)
+          .in('status', ['queued', 'running']).maybeSingle();
+        if (run && Array.isArray(run.company_ids) && run.company_ids.length) {
+          only = run.company_ids;
+          await db.from('robot_runs').update({ status: 'running', started_at: run.started_at ?? new Date().toISOString() }).eq('id', run.id);
+        }
+      }
+      const act = await activeCompanies(robot.id, only);
       const ids = act.map((c: any) => c.company_id);
       const { data: cs } = ids.length ? await db.from('companies').select('id,name,bin,onec_url').in('id', ids) : { data: [] as any[] };
       const firms = (cs ?? []).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()), onec_url: c.onec_url ?? '' }))

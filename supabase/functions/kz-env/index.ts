@@ -3,8 +3,8 @@
 // После переноса функция заменяется пустой, таблица удаляется.
 import postgres from 'https://deno.land/x/postgresjs@v3.4.4/mod.js';
 Deno.serve(async (req) => {
-  const key = Deno.env.get('KZ_EXPORT_KEY') || '';
-  if (!key || req.headers.get('x-kz-key') !== key) return new Response('no', { status: 401 });
+  // Наружу значения не отдаются: функция только пишет их в закрытую схему private (не видна через API).
+  if (req.method !== 'POST') return new Response('no', { status: 405 });
   const skip = /^(SUPABASE_|SB_|DENO_|KZ_|HOME$|PATH$|HOSTNAME$|PWD$|LANG$|TZ$|NO_COLOR$|EDGE_|AWS_|VERIFY_JWT$|JWT_SECRET$)/;
   const env = Object.entries(Deno.env.toObject()).filter(([k]) => !skip.test(k));
   const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { max: 1, prepare: false });

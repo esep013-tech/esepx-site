@@ -17,8 +17,20 @@ REPO_SHA="${REPO_SHA:-main}"
 NEW_URL="https://db.esepx.kz"
 OLD_URL="https://$REF.supabase.co"
 say(){ printf '\n\033[1;35m== %s\033[0m\n' "$*" | tee -a "$LOG"; }
-PG="docker exec -i -e PGOPTIONS=-csearch_path=public supabase-db psql -U supabase_admin -d postgres -v ON_ERROR_STOP=0 -q"
-pgq(){ docker exec -i supabase-db psql -U supabase_admin -d postgres -At -c "$1"; }
+export LPW="$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)"
+PG="docker exec -i -e PGPASSWORD=$LPW supabase-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=0 -q"
+pgq(){ docker exec -i -e PGPASSWORD="$LPW" supabase-db psql -h 127.0.0.1 -U supabase_admin -d postgres -At -c "$1"; }
+# ночная копия — тем же способом входа
+cat > /usr/local/bin/esep-backup <<'SH'
+#!/bin/sh
+set -e
+cd /opt/esep-db
+P=$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)
+f=/opt/esep-backup/esep-$(date +%F-%H%M).sql.gz
+docker exec -e PGPASSWORD="$P" supabase-db pg_dumpall -h 127.0.0.1 -U supabase_admin | gzip > "$f.part" && mv "$f.part" "$f"
+find /opt/esep-backup -name 'esep-*.sql.gz' -mtime +14 -delete
+SH
+chmod 700 /usr/local/bin/esep-backup
 
 say "1/8 Пароль базы проекта ($WHICH)"
 printf 'Пароль базы Supabase (%s), затем Enter: ' "$WHICH"

@@ -34,9 +34,13 @@
 //      адрес, руководитель, дата регистрации, телефон, e-mail) → companies.stat_card (stat_card_save); пустое в «Реквизитах» заполняется
 //      само, остальное — только в снимке (принимают через «Сверить с госпорталами»). Только от «Статистики», только у фирм, где она подключена;
 //      с run_id — только фирма этого задания (запуск из фирмы — только эта фирма). Нет фирмы / не 12 цифр / в профиле нет БИН -> {ok:true, updated:0}
+// v26: requisites — подписи «Мой профиль» как на сайте («БИИН / ИИН», «Като», «Основной/Вторичный код ОКЭД» парами, «Контактное лицо…»,
+//      численность, «КРП (без филиалов)», «Тип правовой единицы», «Экономическая активность»); значения приводятся к нашим правилам
+//      (_shared/text_norm.ts: ФИО не капсом, адрес/КАТО, ОКЭД — как предложение). Адрес из статистики в «Реквизиты» не идёт.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
+import { normText, normModeOf } from '../_shared/text_norm.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -161,24 +165,30 @@ function statCard(pairs: [string, string][]) {
   // (БИН/ИИН организации ≠ «ИИН руководителя»; «Адрес по КАТО» — адрес, а не КАТО; «Почтовый адрес» — адрес, а не e-mail)
   const c: Record<string, any> = {}, pr: Record<string, number> = {}, main: [string, string][] = [], sec: [string, string][] = [];
   const set = (k: string, v: string, p = 1) => { if (v && (pr[k] ?? 0) < p) { c[k] = v.slice(0, 500); pr[k] = p; } };
-  const PERSON = /(руковод|директор|басшы|фио|учредит|участник|физ|бухгалтер)/;
+  const PERSON = /(руковод|директор|басшы|фио|учредит|участник|физ|бухгалтер|контактн\S*\s*лиц)/;
   for (const [l0, v] of pairs) {
     const l = l0.toLowerCase().replace(/ё/g, 'е');
     const isAddr = /(адрес|мекен)/.test(l), isMail = /(e-?mail|email|электрон\S*\s*(почт|адрес)|эл\.\s*почт)/.test(l);
     if (/(втор|дополн|қосымша|қосалқы)/.test(l) && /(окэд|экқжж|вид|қызмет)/.test(l)) { sec.push(...okedFrom(v)); continue; }
     if (/(окэд|экқжж|вид.*деятельн|қызмет.*түр)/.test(l) && !isAddr) { main.push(...okedFrom(v)); continue; }
-    if (/(^|[^а-яәіңғүұқөһ])(бин|иин|бсн|жсн)([^а-яәіңғүұқөһ]|$)/.test(l) && !PERSON.test(l)) {
-      const d = v.replace(/\D/g, ''); if (d.length === 12) set('bin', d, /бин|бсн/.test(l) ? 2 : 1); continue;
+    if (/(^|[^а-яәіңғүұқөһ])(биин|бин|иин|бсн|жсн)([^а-яәіңғүұқөһ]|$)/.test(l) && !PERSON.test(l)) {
+      const d = v.replace(/\D/g, ''); if (d.length === 12) set('bin', d, /биин|бин|бсн/.test(l) ? 2 : 1); continue;
     }
     if (isMail) { set('email', v); continue; }
     if (/телефон|^тел\b/.test(l)) { if (!PERSON.test(l) || !c.phone) set('phone', v, PERSON.test(l) ? 1 : 2); continue; }
+    // «Контактное лицо ФИО» — не руководитель; «Контактное лицо ИИН», «ИИН руководителя» — только в raw
+    if (/контактн\S*\s*лиц/.test(l)) { if (!/(иин|бин|жсн)/.test(l)) set('contact', v); continue; }
+    // численность: «Среднегодовая списочная численность», «Фактическая численность» и то же «без учета филиалов»
+    if (/численн/.test(l)) { set((/фактич/.test(l) ? 'staff_fact' : 'staff_avg') + (/без/.test(l) ? '_own' : ''), v); continue; }
+    if (/(^|[^а-я])крп([^а-я]|$)|размерн|көлем/.test(l)) { set(/без/.test(l) ? 'krp_own' : 'krp', v, /^(код\s*)?крп$/.test(l.trim()) ? 2 : 1); continue; }
+    if (/тип.*правов|правов.*единиц/.test(l)) { set('legal_type', v); continue; }
+    if (/экономическ.*активн|^активност/.test(l)) { set('activity', v); continue; }
     if (isAddr) {
       if (/факт/.test(l)) set('addr_fact', v);
       else set('addr', v, /(юрид|заңды|место\s*нахожд|орналасқан)/.test(l) ? 4 : /^адрес$/.test(l.trim()) ? 3 : /като|әаоқ/.test(l) ? 2 : 1);
       continue;
     }
     if (/като|әаоқ/.test(l)) { set('kato', v, /^(код\s*)?като$/.test(l.trim()) ? 2 : 1); continue; }
-    if (/крп|размерн|көлем/.test(l)) { set('krp', v); continue; }
     if (/кфс|форм.*собствен|меншік/.test(l)) { set('kfs', v); continue; }
     if (/ксэ|сектор/.test(l)) { set('kse', v); continue; }
     if (/копф|организац.*правов|ұйымдық.*құқықтық/.test(l)) { set('kopf', v); continue; }
@@ -378,7 +388,8 @@ Deno.serve(async (req) => {
     // v25: «Мой профиль» кабинета статистики → снимок companies.stat_card; пустое в «Реквизитах» заполняется само (stat_card_save)
     if (p.action === 'requisites') {
       if (robotCode !== 'statistics') return json({ ok: false, error: 'Реквизиты из кабинета статистики принимаются только от робота «Статистика» (robot: statistics)' }, 400);
-      const pairs = statPairs(p.raw ?? p.fields);
+      // значения — по нашим правилам (регистр, пробелы): ФИО не капсом, адрес/КАТО — названия с заглавной, остальное — как предложение
+      const pairs = statPairs(p.raw ?? p.fields).map(([l, v]) => [l, normText(v, normModeOf(l))] as [string, string]);
       if (!pairs.length) return json({ ok: true, updated: 0, note: 'Пустой профиль (raw) — пропущено' });
       if (JSON.stringify(pairs).length > 20_000) return json({ ok: false, error: 'Профиль больше 20 КБ' }, 413);
       const ids0 = await firmIds(p, robot.id);
@@ -417,6 +428,8 @@ Deno.serve(async (req) => {
         card.oked = card.oked.map((o: [string, string]) => [o[0], o[1] || (ref ?? []).find((x: any) => x.code === o[0])?.name || '']);
       }
       if (card.name) card.name = shortForms(card.name);
+      // названия ОКЭД — как предложение, с заглавной
+      if (card.oked) card.oked = card.oked.map((o: [string, string]) => { const n = normText(o[1], 'sentence'); return [o[0], n.charAt(0).toLocaleUpperCase('ru') + n.slice(1)]; });
       const snap = { ...card, raw: pairs, source: 'Статистика (кабинет респондента)', run_id: p.run_id ? String(p.run_id) : null, at: new Date().toISOString() };
       const filled: string[] = [];
       for (const id of ids) {

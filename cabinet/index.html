@@ -333,7 +333,7 @@ label.f{align-content:start}
 #ai-fab.peek{right:0;bottom:110px}
 /* окно разговора — не посреди экрана, а рядом с роботом, как реплика; страница под ним остаётся рабочей */
 #ai-dialog{position:fixed;inset:auto 108px 84px auto;margin:0;width:min(400px,calc(100vw - 124px));padding:14px;z-index:61;border-radius:18px 18px 4px 18px;box-shadow:0 18px 44px rgba(20,10,45,.45);background:color-mix(in srgb,var(--violet) 22%,var(--bg-2));border:1.5px solid var(--violet);box-shadow:0 18px 44px rgba(10,5,25,.5),0 0 0 4px color-mix(in srgb,var(--violet) 22%,transparent)}#ai-dialog .ai-m.a{background:var(--bg);border-color:color-mix(in srgb,var(--violet) 40%,var(--line))}#ai-dialog .ai-m.u{background:color-mix(in srgb,var(--violet) 38%,var(--bg-2));border-color:var(--violet)}#ai-dialog textarea{background:var(--bg)}
-#v-firm.rb-page>*:not(#firm-robots):not(#rb-page-head){display:none!important}#v-firm.rb-page #firm-robots>*:not(#robots):not(#robots-msg){display:none!important}#v-firm.rb-page #robots .sec-h,#v-firm.rb-page .rb-tog,#v-firm.rb-page .res-tog::after,#v-firm.rb-page .rb-grp{display:none}#v-firm.rb-page .res-tog,#v-firm.rb-page .robot div.t{cursor:default!important}
+#v-firm.rb-page>*:not(#firm-robots):not(#rb-page-head){display:none!important}#v-firm.rb-page #firm-robots>*:not(#robots):not(#robots-msg){display:none!important}#v-firm.rb-page #robots .sec-h,#v-firm.rb-page .rb-tog,#v-firm.rb-page .res-tog::after,#v-firm.rb-page .rb-grp{display:none}#v-firm.rb-page .res-tog,#v-firm.rb-page .robot div.t{cursor:default!important}#v-firm.rb-page .robot div.t .rb-name{display:none}#v-firm.rb-page .robot div.t:not(:has(.tag)){display:none}
 #v-firm.bank-page>*:not(#firm-robots):not(#bank-page-head){display:none!important}#v-firm.bank-page #firm-robots>*:not(#firm-bank){display:none!important}
 #v-firm.inv-page>*:not(#firm-robots):not(#inv-page-head){display:none!important}#v-firm.inv-page #firm-robots>*:not(#firm-inv){display:none!important}#v-firm:not(.inv-page) #inv-out{display:none}
 #v-firm.akt-page>*:not(#firm-robots):not(#akt-page-head){display:none!important}#v-firm.akt-page #firm-robots>*:not(#firm-akt){display:none!important}#v-firm:not(.akt-page) #akt-out{display:none}
@@ -2840,7 +2840,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     await trialOfferLoad();
     // подписка на роботов: кончается в ближайшие 7 дней или кончилась за последнюю неделю (с «оплатите до» — последним рабочим днём)
     const { data: pay } = await sb.rpc('my_pay_soon');
-    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [] }; homeDraw(); homeView();
+    // реквизиты из кабинета статистики: мои фирмы со снимком робота «Статистика» — строка «проверить и принять» в «Требует решения»
+    const { data: srq } = await sb.from('companies').select('id,name,requisites,registry,stat_card,stat_card_at,memberships!inner(role,user_id)').eq('memberships.user_id', user.id).not('stat_card', 'is', null).is('archived_at', null);
+    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [] }; homeDraw(); homeView();
   }
   function homeDraw() {
     const kb = $('home-kpi'), nb = $('home-need'); if (!kb || !user) return;
@@ -2937,6 +2939,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (over) row('Подписка', 'warn', who + 'подписка на роботов закончилась ' + dRu(p.paid_until), (sub ? sub + ' · ' : '') + (firms.some((f) => f.off) ? 'роботы на паузе, включатся после оплаты' : 'оплатите продление'), 'Оплатить', goPay, false);
         else row('Подписка', 'soon', who + 'подписка на роботов до ' + dRu(p.paid_until) + ' — оплатите до ' + dRu(p.pay_by), sub || 'последний рабочий день для оплаты — ' + dRu(p.pay_by), 'Оплатить', goPay, false);
       }); }
+    // реквизиты из статистики: заполнилось само или отличается от «Реквизитов» — тем, кто может менять реквизиты (решение Жанны 05.12.2026)
+    ((homeEv && homeEv.statReq) || []).filter((f) => !G || G.has(f.id)).forEach((f) => {
+      const m = (f.memberships || []).find((x) => x.user_id === me); if (!m || !can(m.role, 'req_edit')) return;
+      // после «Сверено» (stat_card.seen_at) отличия не показываем, пока робот не принесёт другие данные
+      const fl = Array.isArray(f.stat_card.filled) ? f.stat_card.filled.filter((k) => ['oked', 'reg_date', 'dir_name'].includes(k)) : [], df = f.stat_card.seen_at ? [] : statDiff(f, f.registry), n = fl.length + df.length;
+      if (!n) return;
+      row('Реквизиты', 'soon', f.name + ': реквизиты из статистики — ' + n + ' ' + plural(n, 'поле', 'поля', 'полей') + ' — проверить и принять',
+        (fl.length ? 'заполнились сами — сверьте' : 'в статистике другие данные') + ' · ' + statAt(f), 'Проверить', () => { location.hash = '#f-' + f.id + '/team'; }, false);
+    });
     const d3 = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE');
     au.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
       .forEach((x) => { const d = x.soon.map((i) => i.due).sort()[0]; row(d === today ? 'Сегодня' : 'Скоро', 'soon', x.a.title, (names(x.soon) || 'пунктов: ' + x.soon.length) + ' · срок ' + dRu(d), 'Открыть', openTask(x.a), false); });
@@ -7394,10 +7405,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         else s = st.busy || st.position > 1 ? '⏳ В очереди №' + (st.position || 1) + ' — начнётся после текущей работы робота' : '⏳ В очереди: робот начнёт в течение минуты';
       } else if (st && st.status === 'started') s = '▶ Робот обновляет данные фирмы…';
       else if (st && (st.status === 'error' || st.status === 'cancelled')) { s = '⚠ Обновление не получилось: ' + (st.note || 'робот не ответил'); cls = 'small err-text'; }
-      else if (st && st.status === 'done' && st.finished_at) s = '✓ Обновлено ' + fmt(st.finished_at);
+      else if (st && st.status === 'done' && st.finished_at && !opt.quietDone) s = '✓ Обновлено ' + fmt(st.finished_at);
       if (st && st.error) { s = st.error; cls = 'small err-text'; }
       if (st && st.info) s = st.info + (s ? ' · ' + s : '');
       if (left > 0 && !isOpen()) s += (s ? ' · ' : '') + 'Нажать снова можно через ' + left + ' мин.';
+      if (!s && opt.hint) s = opt.hint;   // ничего не происходит — подсказка в той же строке
       t.className = cls; t.textContent = s;
       // обратный отсчёт раз в 30 с, пока кнопка на странице
       if (left > 0 && !tick) tick = setInterval(() => { if (!w.isConnected) { clearInterval(tick); tick = null; return; } draw(); }, 30000);
@@ -7583,13 +7595,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const monLine = (list, sched, code) => {
       // у «Мониторинга КН» свои отметки (ЛС, проверка КН), у «Статистики» — своя
       const MON_KEYS = code === 'statistics' ? ['stat_check'] : code === 'kn_monitoring' ? ['ls_request', 'kn_check'] : [];
-      const word = code === 'statistics' ? 'Статистика' : 'Мониторинг';
+      // название робота — только в заголовке страницы (решение Жанны 05.12.2026): здесь «Проверено на …» без повтора
       const today = kzDay(new Date());
       const done = MON_KEYS.filter((k) => list.some((m) => m.key === k && kzDay(m.at) === today));
       if (!done.length) return null;
       const all = done.length === MON_KEYS.length;
       const d = el('div', 'mon ' + (all ? 'mon-done' : 'mon-run'));
-      d.append(el('div', null, (all ? '✓ ' + word + ' на ' + today + (code === 'statistics' ? ': проверено' : ' выполнен') : '⏳ ' + word + ' на ' + today + ' идёт: готово ' + done.length + ' из ' + MON_KEYS.length) + (sched ? ' · по расписанию' : '')));
+      if (MON_KEYS.length === 1) { const m = list.find((x) => x.key === MON_KEYS[0]); d.append(el('div', null, '✓ Проверено ' + today + ' в ' + kzTime(m.at) + (sched ? ' · по расписанию' : ''))); return d; }
+      d.append(el('div', null, (all ? '✓ Проверено на ' + today : '⏳ Проверка на ' + today + ' идёт: готово ' + done.length + ' из ' + MON_KEYS.length) + (sched ? ' · по расписанию' : '')));
       // по каждой проверке — одна короткая отметка: время сегодня или «ждём» (итоги уже в плашке сверху)
       const chips = el('div', 'mon-chips');
       MON_KEYS.forEach((k) => {
@@ -7768,7 +7781,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (robotsEdit) c.append(checkbox(rb, false));
       const body = el('div');
       if (robotsEdit) setTimeout(() => pickCard(c));
-      const t = el('div', 't', rb.name); t.append(badgeOf(rb)); body.append(t);
+      // на странице робота (#f-…/rb/…) название уже в заголовке страницы — в карточке его не повторяем (CSS .rb-name)
+      const t = el('div', 't'); t.append(el('span', 'rb-name', rb.name), badgeOf(rb)); body.append(t);
       const o = over[rb.id] || {}; const i = info[rb.id] || {};
       if (setup) {
         body.append(el('div', 'muted small', rb.description || ''));
@@ -7777,11 +7791,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         body.append(el('div', 'small muted', 'Робот настраивается. Когда всё будет готово, здесь появится отметка «Готов к работе» и кнопка запуска.'));
       } else {
         const res = resultOf(rb); if (res) { res.dataset.rbres = rb.id; body.append(res); }
-        const ml = monLine(markBy[rb.id] || [], rb.run_mode === 'schedule', rb.code); if (ml) body.append(ml);
+        // одно время последней проверки: у «Статистики» оно в плашке итога (строку мониторинга не дублируем);
+        // у «Мониторинга КН» — по каждой проверке в строке мониторинга, тогда в плашке время не повторяем
+        const ml = res && rb.code === 'statistics' ? null : monLine(markBy[rb.id] || [], rb.run_mode === 'schedule', rb.code); if (ml) body.append(ml);
+        if (res && ml) { const ra = res.querySelector('.res-at'); if (ra) ra.remove(); }
+        if (res && !ml && rb.code === 'statistics' && rb.run_mode === 'schedule') { const ra = res.querySelector('.res-at'); if (ra) ra.append(' · по расписанию'); }
         const lastSlot = el('div'); body.append(lastSlot);
         const runTop = el('div', 'stack runtop'); body.append(runTop);   // кнопка запуска и замечание — сразу под главной строкой
         // отметки «Счета/Доверенности» уже показаны в цветной плашке сверху — повторно не выводим
-        (markBy[rb.id] || []).filter((m) => !(res && ['invoices', 'poa', 'kaspi_sync', 'missing_docs'].includes(m.key)) && !(ml && MON_KEYS.includes(m.key)) && !(rb.code === 'esf_diagnostics' && m.key === 'diag')).forEach((m) => body.append(markLine(m)));
+        (markBy[rb.id] || []).filter((m) => !(res && ['invoices', 'poa', 'kaspi_sync', 'missing_docs'].includes(m.key)) && !(res && rb.code === 'statistics' && m.key === 'stat_check') && !(ml && MON_KEYS.includes(m.key)) && !(rb.code === 'esf_diagnostics' && m.key === 'diag')).forEach((m) => body.append(markLine(m)));
         // свежие отчёты прямо в карточке, под отметками: Проверка КН (галочки) → Лицевой счёт → Статистика
         const inline = el('div', 'stack'); inline.style.gap = '12px'; inline.style.marginTop = '8px'; body.append(inline);
         if (rb.code === 'kaspi_1c' && o.event && o.event.body) {
@@ -7794,9 +7812,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             const { data: e } = await sb.from('events').select('id,task,title,details,items_total,superseded_at,created_at').eq('company_id', firmId).eq('robot_id', rb.id).eq('task', 'diag').is('superseded_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle();
             if (!e) return;
             const [{ data: ms }] = await Promise.all([sb.from('event_marks').select('item_key').eq('event_id', e.id), loadNotes([e.id])]); evMarks[e.id] = new Set((ms || []).map((m) => m.item_key));
-            const per = (e.details || {}).from ? 'Диагностика с ' + invD(e.details.from) : 'Диагностика';
+            const per = (e.details || {}).from ? ' (с ' + invD(e.details.from) + ')' : '';
             const w = el('div', 'stack'); w.style.gap = '6px';
-            const h = el('div', 'small'); h.append(el('b', null, per + ' — что сделать'), ' ', el('span', 'tiny muted', fmt(e.created_at))); w.append(h, diagBlock(e));
+            // название робота — в заголовке страницы, время — в плашке итога: здесь только «Что сделать»
+            const h = el('div', 'small'); h.append(el('b', null, 'Что сделать' + per)); if (!res) h.append(' ', el('span', 'tiny muted', fmt(e.created_at))); w.append(h, diagBlock(e));
             inline.append(w);
           })());
         }
@@ -7828,8 +7847,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             const sec = (e, block) => {
               const w = el('div', 'stack'); w.style.gap = '6px'; w.append(el('div', 'small', ''));
               const isToday = kzDay(e.created_at) === kzDay(new Date());
-              // дата уже в строке мониторинга — в заголовке её не повторяем
-              w.lastChild.append(el('b', null, isToday ? String(e.title || '').replace(/\s+на\s+\d{2}\.\d{2}\.\d{4}\s*$/, '') : e.title), ' ', el('span', 'tiny muted', isToday ? kzTime(e.created_at) : fmt(e.created_at)));
+              // дата и время уже в плашке итога / строке мониторинга — в заголовке их не повторяем
+              w.lastChild.append(el('b', null, isToday || res ? String(e.title || '').replace(/\s+на\s+\d{2}\.\d{2}\.\d{4}\s*$/, '') : e.title));
+              if (!res && !ml) w.lastChild.append(' ', el('span', 'tiny muted', isToday ? kzTime(e.created_at) : fmt(e.created_at)));
               w.append(block); inline.append(w);
             };
             if (pick.kn_check) sec(pick.kn_check, knBlock(pick.kn_check.details || {}, pick.kn_check));
@@ -7849,6 +7869,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const rTime = r && (r.finished_at || r.created_at);
         if (lastAct && (!r || (r.status === 'error' && new Date(lastAct) > new Date(rTime)))) r = { status: 'done', check_date: lastAct.slice(0, 10), finished_at: lastAct };
         if (r && (r.status === 'queued' || r.status === 'running')) pending = true;
+        const lastShown = !((ml || res) && r && r.status === 'done') && !!(r && r.finished_at);   // время последней проверки уже в строке «Последняя проверка»
         if ((ml || res) && r && r.status === 'done') lastSlot.remove();
         else lastSlot.replaceWith(el('div', 'tiny gapb ' + (r && r.status === 'error' ? 'err-text' : 'muted'), r
           ? (rb.executor === 'apps_script' ? 'Последний запуск · ' : 'Последняя проверка: на ' + dDate(r.check_date) + ' · ') + (RUN_TXT[r.status] || r.status) + (r.finished_at ? ', ' + fmt(r.finished_at)
@@ -7858,12 +7879,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (o.event && !hasInline) {
           // итог уже в цветной плашке — тогда здесь только кнопка «Открыть отчёт», без повтора текста
           const last = el('div', res ? 'row' : 'last');
-          if (!res) { last.append(el('div', 'lt', o.event.title), el('div', 'muted small', fmt(o.event.created_at))); if (o.event.body) last.append(el('div', 'lb', o.event.body)); }
+          // без повторов: название робота уже в заголовке карточки/страницы, время — в строке «Последняя проверка»
+          if (!res) { let tt = String(o.event.title || ''); if (tt.startsWith(rb.name)) tt = tt.slice(rb.name.length).replace(/^\s*[:·—–-]\s*/, '') || tt;
+            last.append(el('div', 'lt', tt)); if (!lastShown) last.append(el('div', 'muted small', fmt(o.event.created_at))); if (o.event.body) last.append(el('div', 'lb', o.event.body)); }
           const op = el('button', 'btn ghost small', o.event.has_table ? 'Открыть отчёт' : 'Открыть в сообщениях'); op.type = 'button'; op.style.justifySelf = 'start';
           op.onclick = () => { focusEvent = o.event.id; feedFilter = 'all'; document.querySelectorAll('#feed-filter button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.f === 'all')); $('feed-period').value = ''; location.hash = '#f-' + firmId + '/feed'; };
           last.append(op); body.append(last);
         }
-        const notes = [];
+        const notes = []; let esfNote = false;
         if (rb.prep_note && !robotsEdit) {
           const pn = el('div', 'prep'); pn.append(el('div', null, '⚠ ' + rb.prep_note));
           if (rb.code === 'powers_of_attorney') {
@@ -7885,7 +7908,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           }
           notes.push(pn);
         }
-        if (rb.run_mode === 'schedule' && !robotsEdit && !ml) notes.push(el('div', 'tiny muted', 'Работает по расписанию — запуск по кнопке для этого робота не предусмотрен.'));
+        const uqHere = UQ_CODES.includes(rb.code) && !robotsEdit && uqCan(currentFirm, rb.code);   // есть «↻ Обновить сейчас» — про «запуск не предусмотрен» не пишем
+        if (rb.run_mode === 'schedule' && !robotsEdit && !ml && !uqHere) notes.push(el('div', 'tiny muted', 'Работает по расписанию — запуск по кнопке для этого робота не предусмотрен.'));
         if (rb.paused_at) notes.push(el('div', 'small muted', '⏸ Робот временно недоступен: проверки приостановлены, подключение, настройки и отчёты сохранены.'));
         else if (!robotOn(i)) notes.push(el('div', 'small muted', 'Пробный период закончился — робот на паузе, отчёты сохранены.'));
         else if (canRun && !robotsEdit && rb.run_mode !== 'schedule') {
@@ -7924,6 +7948,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           // диагностика: «Проверить сейчас» сверяет только то, что уже есть в 1С; синхронизацию 1С с ИС ЭСФ делает робот на компьютере ESEP —
           // по рабочим дням в 7:00 или по кнопке «↻ Обновить сейчас» ниже (очередь робота, раз в час; решение Жанны 03.12.2026)
           if (rb.code === 'esf_diagnostics') {
+            esfNote = true;
             const sw = el('div', 'small muted'); sw.style.marginTop = '6px';
             sw.append('«Проверить сейчас» — быстро (обычно до минуты): сверяет то, что уже есть в 1С. «↻ Синхронизировать с ИС ЭСФ» — дольше (обычно 5–15 минут, если робот свободен): сначала подтягивает в 1С свежие ЭСФ, СНТ и ЭАВР из ИС ЭСФ, потом делает новый отчёт; не чаще раза в час на фирму. По рабочим дням синхронизацию робот делает сам.');
             notes.push(sw);
@@ -7966,11 +7991,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         }
         runTop.append(...notes);
         // роботы на компьютере ESEP: «↻ Обновить сейчас» — очередь робота, раз в час на фирму (у руководителя кнопки нет)
-        if (UQ_CODES.includes(rb.code) && !robotsEdit && uqCan(currentFirm, rb.code)) {
-          const uw = el('div', 'stack'); uw.style.gap = '4px';
-          uw.append(uqBox(firmId, rb.code, { onDone: () => { if (currentFirm && currentFirm.id === firmId) renderRobots(); } }),
-            el('div', 'tiny muted', (rb.code === 'kn_monitoring' ? UQ_HINT.kn_monitoring + ' ' : '') + (rb.code === 'esf_diagnostics' ? 'Робот синхронизирует фирму с ИС ЭСФ, когда освободится, и сделает новый отчёт. Не чаще раза в час.' : 'Робот обновит данные этой фирмы, когда освободится. Не чаще раза в час.')));
-          runTop.append(uw);
+        // одна строка рядом с кнопкой: подсказка, пока ничего не происходит; очередь / «Нажать снова через …» — вместо неё.
+        // «✓ Обновлено …» не пишем, если время проверки уже видно в плашке или строке мониторинга (решение Жанны 05.12.2026)
+        if (uqHere) {
+          const hint = rb.code === 'esf_diagnostics' ? (esfNote ? '' : 'Синхронизирует фирму с ИС ЭСФ, когда освободится, и сделает новый отчёт. Не чаще раза в час.')
+            : (rb.code === 'kn_monitoring' ? 'Проверка КН и «Мои документы»; лицевой счёт — по расписанию. ' : '') + 'Не чаще раза в час.';
+          runTop.append(uqBox(firmId, rb.code, { hint, quietDone: !!(res || ml), onDone: () => { if (currentFirm && currentFirm.id === firmId) renderRobots(); } }));
         }
         if (!runTop.childNodes.length) runTop.remove();
       }
@@ -8332,10 +8358,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const okedCodes = (L) => (Array.isArray(L) ? L : []).map((o) => String((o || [])[0] || '').replace(/\D/g, '')).filter(Boolean);
   const okedText = (L) => (Array.isArray(L) ? L : []).filter((o) => o && (o[0] || o[1])).map((o) => [o[0], o[1]].filter(Boolean).join(' — ')).join('\n');
   // ОКЭД в статистике другие: другой основной или другой набор дополнительных
-  // основной ОКЭД из госреестра (у ТОО): тогда статистика предлагает только дополнительные, основной не трогает
+  // основной ОКЭД из госреестра (у ТОО): тогда статистика предлагает только дополнительные, основной не трогает.
+  // Статистика — самый низкий приоритет: что дали КГД и госреестр, она не меняет и не предлагает (решение Жанны 05.12.2026)
   const statRegMain = (d) => d && d.kind !== 'IP' && /^\d{5}$/.test(String(d.oked_code || '')) ? String(d.oked_code) : '';
   const statExtra = (f, d) => { const m = statRegMain(d), L = Array.isArray((f.stat_card || {}).oked) ? f.stat_card.oked : [];
-    return L.slice(1).filter((o) => String((o || [])[0] || '').replace(/\D/g, '') !== m); };
+    return L.filter((o) => String((o || [])[0] || '').replace(/\D/g, '') !== m); };   // все коды статистики, кроме основного из реестра (реестр главнее)
   const statOkedDiff = (f, d) => { const S = okedCodes((f.stat_card || {}).oked), Q = okedCodes((f.requisites || {}).oked);
     if (!S.length) return false;
     if (statRegMain(d)) return okedCodes(statExtra(f, d)).sort().join(',') !== Q.slice(1).filter((c) => c !== statRegMain(d)).sort().join(',');
@@ -8347,15 +8374,22 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (on) box.append(el('div', 'small muted', '📊 ОКЭД и коды статистики (КАТО, КРП, КФС, КСЭ, КОПФ) робот «Статистика» принесёт из кабинета статистики при следующей проверке.'));
       return;
     }
-    const head = el('div', 'gov-h'); head.append(el('b', null, '📊 Из кабинета статистики'), el('span', 'tiny muted', 'только чтение · Статистика, ' + statAt(f) + ' · робот «Статистика»'));
+    const head = el('div', 'gov-h'); head.append(el('b', null, '📊 Из кабинета статистики'), el('span', 'tiny muted', 'только чтение · ' + statAt(f)));
     const ok = Array.isArray(S.oked) ? S.oked : [];
     const rows = [
       ['Основной ОКЭД', okedText(ok.slice(0, 1)), 'span2'],
       ok.length > 1 ? ['Дополнительные ОКЭД', okedText(ok.slice(1)), 'span2'] : null,
       ...STAT_CODES.map(([k, t]) => S[k] ? [t, S[k], 'span2'] : null),
+      S.krp_own && S.krp_own !== S.krp ? ['КРП без филиалов', S.krp_own, 'span2'] : null,
+      S.legal_type ? ['Тип правовой единицы', S.legal_type] : null,
+      S.activity ? ['Экономическая активность', S.activity] : null,
+      S.staff_avg || S.staff_fact ? ['Численность', [S.staff_avg ? 'среднегодовая списочная ' + S.staff_avg + (S.staff_avg_own && S.staff_avg_own !== S.staff_avg ? ' (без филиалов ' + S.staff_avg_own + ')' : '') : '',
+        S.staff_fact ? 'фактическая ' + S.staff_fact + (S.staff_fact_own && S.staff_fact_own !== S.staff_fact ? ' (без филиалов ' + S.staff_fact_own + ')' : '') : ''].filter(Boolean).join(' · '), 'span2'] : null,
       S.reg_date ? ['Дата регистрации', rqDmy(S.reg_date)] : null,
-      S.addr ? ['Адрес', S.addr, 'span2'] : null,
+      // адрес из статистики в «Реквизиты» не переносится — юридический адрес только из КГД и госреестра (решение Жанны 05.12.2026)
+      S.addr ? ['Адрес (в «Реквизиты» не переносится)', S.addr, 'span2'] : null,
       S.director ? ['Руководитель', S.director] : null,
+      S.contact ? ['Контактное лицо', S.contact] : null,
       S.phone ? ['Телефон', S.phone] : null,
       S.email ? ['E-mail', S.email] : null,
     ].filter(Boolean);
@@ -8364,13 +8398,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     box.append(head, g);
     const NM = { oked: 'ОКЭД', reg_date: 'дата регистрации', addr_legal: 'юридический адрес', dir_name: 'руководитель' };
     const filled = (Array.isArray(S.filled) ? S.filled : []).map((k) => NM[k]).filter(Boolean);
+    // «Сверено» — проверил, принимать не нужно: снимает «заполнились сами» и «⚠», запоминает снимок (seen_at), закрывает задачу «Реквизиты из статистики».
+    // Новый снимок с другими данными — снова предложение проверить. Только у req_edit.
+    const ed = can(f.role, 'req_edit'), dif = ed && !S.seen_at && statDiff(f, f.registry).length > 0, notes = [];
+    const seenBtn = () => { const b = el('button', 'linkbtn', 'Сверено'); b.type = 'button'; b.title = 'Проверил(а): отметка и строка на «Главной» уберутся до следующих новых данных из статистики';
+      b.onclick = async () => { b.disabled = true; const { error } = await sb.rpc('stat_seen', { p_company: f.id }); if (error) { b.disabled = false; alert(errText(error)); return; } S.filled = []; S.seen_at = new Date().toISOString(); notes.forEach((x) => x.remove()); };
+      return b; };
     if (filled.length) { const n = el('div', 'tiny muted', 'Были пустыми и заполнились сами в «Реквизитах»: ' + filled.join(', ') + ' — сверьте. ');
-      // «Сверено» (и любое сохранение «Реквизитов») снимает надпись — stat_seen, право req_edit
-      if (can(f.role, 'req_edit')) { const b = el('button', 'linkbtn', 'Сверено'); b.type = 'button';
-        b.onclick = async () => { b.disabled = true; const { error } = await sb.rpc('stat_seen', { p_company: f.id }); if (error) { b.disabled = false; alert(errText(error)); return; } S.filled = []; n.remove(); };
-        n.append(b); }
-      box.append(n); }
-    if (can(f.role, 'req_edit') && statDiff(f, f.registry).length) box.append(el('div', 'rq-flags', '⚠ В статистике (' + statAt(f) + ') другие данные, чем в «Реквизитах» — нажмите «⟳ Сверить с госпорталами» и отметьте, что принять.'));
+      if (ed) n.append(seenBtn()); notes.push(n); box.append(n); }
+    if (dif) { const n = el('div', 'rq-flags', '⚠ В статистике (' + statAt(f) + ') другие данные, чем в «Реквизитах» — нажмите «⟳ Сверить с госпорталами» и отметьте, что принять; не нужно — ');
+      n.append(seenBtn()); notes.push(n); box.append(n); }
   }
   // «Из госреестров»: что приходит из КГД и реестра юрлиц (data.egov.kz) — только чтение; меняется кнопкой «Сверить с госпорталами»
   function rqGov(f) {
@@ -8481,7 +8518,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (error) { msg($('rq-msg'), errText(error), 'err'); return; }
     rqFirm.requisites = q; rqFirm.tags = [...rqTags];
     // человек сохранил «Реквизиты» — значит, видел заполненное из статистики: снять «заполнились сами — сверьте»
-    if (rqFirm.stat_card && (rqFirm.stat_card.filled || []).length && rqCanEdit()) { const { error: e3 } = await sb.rpc('stat_seen', { p_company: rqFirm.id }); if (!e3) { rqFirm.stat_card.filled = []; rqGov(rqFirm); } }
+    if (rqFirm.stat_card && (rqFirm.stat_card.filled || []).length && rqCanEdit()) { const { error: e3 } = await sb.rpc('stat_seen', { p_company: rqFirm.id }); if (!e3) { rqFirm.stat_card.filled = []; rqFirm.stat_card.seen_at = new Date().toISOString(); rqGov(rqFirm); } }
     const ff = fgFirms.find((x) => x.id === rqFirm.id); if (ff) ff.tags = [...rqTags];
     msg($('rq-msg'), 'Сохранено', 'ok');
     if (rqAll.includes(rqFirm)) rqPageDraw();
@@ -8770,8 +8807,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     return C;
   }
-  // пункты из кабинета статистики (снимок робота «Статистика»): весь список ОКЭД; дата регистрации, адрес, руководитель — только если
-  // госреестр их не дал (у ТОО главнее реестр). Принимаются через stat_apply (права те же, что у registry_apply)
+  // пункты из кабинета статистики (снимок робота «Статистика»): весь список ОКЭД; дата регистрации и руководитель — только если
+  // госреестр их не дал (КГД и реестр главнее). Адрес из статистики не предлагается. Принимаются через stat_apply (права те же, что у registry_apply)
   function statDiff(f, d) {
     const S = f.stat_card, C = []; if (!S) return C;
     const v = (f.requisites || {}).f || {}, src = 'Статистика, ' + statAt(f);
@@ -8783,7 +8820,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       else C.push({ label: 'ОКЭД (первый — основной, дальше дополнительные)', src, stat: true, old: okedText(Q).replace(/\n/g, '; '), neu: okedText(S.oked).replace(/\n/g, '; '), fields: { oked_list: S.oked } });
     }
     if (!(d && d.reg_date)) add('Дата регистрации', v.reg_date || '', S.reg_date, { reg_date: S.reg_date }, rqDmy(S.reg_date), rqDmy(v.reg_date));
-    if (!(d && d.addr)) add('Юридический адрес', v.addr_legal || '', S.addr, { addr_legal: S.addr });
     if (!(d && d.director)) add('Руководитель', v.dir_name || '', S.director, { dir_name: S.director });
     return C;
   }
@@ -8807,7 +8843,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         row.flags = rgFlags(d); row.flags.forEach((t) => card.append(el('div', 'rg-flag', '⚠ ' + t.charAt(0).toUpperCase() + t.slice(1))));
         const C = rgDiff(f, d);
         C.forEach(check);
-        if (!C.length && !S.length && !row.flags.length) card.append(el('div', 'small muted', 'Без изменений' + (d.kind === 'IP' ? ' (по ИП сверяются наименование, дата регистрации и НДС' + (f.stat_card ? ', а из кабинета статистики — ОКЭД, адрес и руководитель' : '') + ')' : '')));
+        if (!C.length && !S.length && !row.flags.length) card.append(el('div', 'small muted', 'Без изменений' + (d.kind === 'IP' ? ' (по ИП сверяются наименование, дата регистрации и НДС' + (f.stat_card ? ', а из кабинета статистики — ОКЭД и руководитель' : '') + ')' : '')));
         (d.errors || []).forEach((t) => card.append(el('div', 'small muted', 'Не получено: ' + t)));
       }
       S.forEach(check);
@@ -8842,7 +8878,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (st.length) {
         const { data: q2, error } = await sb.rpc('stat_apply', { p_company: r.f.id, p_fields: Object.assign({}, ...st.map((x) => x.c.fields)) });
         if (error) errs.push(r.f.name + ' (статистика): ' + errText(error));
-        else { okAny = true; r.f.requisites = q2 || r.f.requisites; if (r.f.stat_card) r.f.stat_card.filled = [];
+        else { okAny = true; r.f.requisites = q2 || r.f.requisites; if (r.f.stat_card) { r.f.stat_card.filled = []; r.f.stat_card.seen_at = new Date().toISOString(); }
           st.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); }); }
       }
       if (okAny) done++;
@@ -8873,7 +8909,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-05.9';
+  const APP_VER = '2026-12-05.10';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

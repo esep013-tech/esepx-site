@@ -8332,8 +8332,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const okedCodes = (L) => (Array.isArray(L) ? L : []).map((o) => String((o || [])[0] || '').replace(/\D/g, '')).filter(Boolean);
   const okedText = (L) => (Array.isArray(L) ? L : []).filter((o) => o && (o[0] || o[1])).map((o) => [o[0], o[1]].filter(Boolean).join(' — ')).join('\n');
   // ОКЭД в статистике другие: другой основной или другой набор дополнительных
-  const statOkedDiff = (f) => { const S = okedCodes((f.stat_card || {}).oked), Q = okedCodes((f.requisites || {}).oked);
-    return !!S.length && (S[0] !== Q[0] || S.slice(1).sort().join(',') !== Q.slice(1).sort().join(',')); };
+  // основной ОКЭД из госреестра (у ТОО): тогда статистика предлагает только дополнительные, основной не трогает
+  const statRegMain = (d) => d && d.kind !== 'IP' && /^\d{5}$/.test(String(d.oked_code || '')) ? String(d.oked_code) : '';
+  const statExtra = (f, d) => { const m = statRegMain(d), L = Array.isArray((f.stat_card || {}).oked) ? f.stat_card.oked : [];
+    return L.slice(1).filter((o) => String((o || [])[0] || '').replace(/\D/g, '') !== m); };
+  const statOkedDiff = (f, d) => { const S = okedCodes((f.stat_card || {}).oked), Q = okedCodes((f.requisites || {}).oked);
+    if (!S.length) return false;
+    if (statRegMain(d)) return okedCodes(statExtra(f, d)).sort().join(',') !== Q.slice(1).filter((c) => c !== statRegMain(d)).sort().join(',');
+    return S[0] !== Q[0] || S.slice(1).sort().join(',') !== Q.slice(1).sort().join(','); };
   function rqStatPart(f, box) {
     const S = f.stat_card;
     if (!S) {
@@ -8763,7 +8769,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const S = f.stat_card, C = []; if (!S) return C;
     const v = (f.requisites || {}).f || {}, src = 'Статистика, ' + statAt(f);
     const add = (label, old, neu, fields, show, oldShow) => { if (neu && rgNorm(old) !== rgNorm(neu)) C.push({ label, src, stat: true, old: oldShow != null ? oldShow : (old || ''), neu: show || neu, fields }); };
-    if (statOkedDiff(f)) C.push({ label: 'ОКЭД (первый — основной, дальше дополнительные)', src, stat: true, old: okedText((f.requisites || {}).oked).replace(/\n/g, '; '), neu: okedText(S.oked).replace(/\n/g, '; '), fields: { oked_list: S.oked } });
+    if (statOkedDiff(f, d)) {
+      const Q = (f.requisites || {}).oked || [];
+      if (statRegMain(d)) { const ex = statExtra(f, d);   // у ТОО основной — из реестра; здесь только дополнительные
+        C.push({ label: 'Дополнительные ОКЭД', src, stat: true, old: okedText(Q.slice(1)).replace(/\n/g, '; '), neu: ex.length ? okedText(ex).replace(/\n/g, '; ') : 'нет дополнительных', fields: { oked_extra: ex } }); }
+      else C.push({ label: 'ОКЭД (первый — основной, дальше дополнительные)', src, stat: true, old: okedText(Q).replace(/\n/g, '; '), neu: okedText(S.oked).replace(/\n/g, '; '), fields: { oked_list: S.oked } });
+    }
     if (!(d && d.reg_date)) add('Дата регистрации', v.reg_date || '', S.reg_date, { reg_date: S.reg_date }, rqDmy(S.reg_date), rqDmy(v.reg_date));
     if (!(d && d.addr)) add('Юридический адрес', v.addr_legal || '', S.addr, { addr_legal: S.addr });
     if (!(d && d.director)) add('Руководитель', v.dir_name || '', S.director, { dir_name: S.director });
@@ -8806,23 +8817,28 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const btn = $('rg-apply'); btn.disabled = true; const errs = [], taskRows = []; let done = 0;
     for (const r of rgRows) {
       const all = r.checks.filter((x) => x.cb.checked && !x.cb.disabled), subs = [];
-      // пункты из кабинета статистики — stat_apply (весь список ОКЭД и пустые у реестра поля), остальное — как прежде registry_apply
-      const st = all.filter((x) => x.c.stat), on = all.filter((x) => !x.c.stat);
-      if (st.length) {
-        const { data: q2, error } = await sb.rpc('stat_apply', { p_company: r.f.id, p_fields: Object.assign({}, ...st.map((x) => x.c.fields)) });
-        if (error) errs.push(r.f.name + ' (статистика): ' + errText(error));
-        else { if (!on.length) done++; r.f.requisites = q2 || r.f.requisites; st.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); }); }
-      }
+      // сначала реестр (registry_apply, как прежде: основной ОКЭД, адрес…), потом пункты статистики (stat_apply: дополнительные ОКЭД
+      // или весь список, пустые у реестра поля). Ошибка одной части не отменяет другую — принятое в любом случае идёт в задачу
+      const st = all.filter((x) => x.c.stat), on = all.filter((x) => !x.c.stat); let okAny = false;
       if (on.length) {
         const fields = Object.assign({}, ...on.map((x) => x.c.fields));
         const { error } = await sb.rpc('registry_apply', { p_company: r.f.id, p_fields: fields });
-        if (error) { errs.push(r.f.name + ': ' + errText(error)); continue; }
-        done++; on.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); });
-        if (fields.full_name) r.f.full_name = fields.full_name; if ('vat_payer' in fields) r.f.vat_payer = fields.vat_payer;
-        const rq = r.f.requisites = r.f.requisites || {}; rq.f = rq.f || {};
-        ['reg_date', 'addr_legal', 'dir_name', 'vat_date', 'kgd'].forEach((k) => { if (fields[k]) rq.f[k] = fields[k]; }); if (fields.vat_payer === false) delete rq.f.vat_date;
-        if (fields.oked_name) { rq.oked = rq.oked && rq.oked.length ? rq.oked : [['', '']]; rq.oked[0][1] = fields.oked_name; rq.oked[0][0] = fields.oked_code || ''; }
+        if (error) errs.push(r.f.name + ': ' + errText(error));
+        else {
+          okAny = true; on.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); });
+          if (fields.full_name) r.f.full_name = fields.full_name; if ('vat_payer' in fields) r.f.vat_payer = fields.vat_payer;
+          const rq = r.f.requisites = r.f.requisites || {}; rq.f = rq.f || {};
+          ['reg_date', 'addr_legal', 'dir_name', 'vat_date', 'kgd'].forEach((k) => { if (fields[k]) rq.f[k] = fields[k]; }); if (fields.vat_payer === false) delete rq.f.vat_date;
+          if (fields.oked_name) { rq.oked = rq.oked && rq.oked.length ? rq.oked : [['', '']]; rq.oked[0][1] = fields.oked_name; rq.oked[0][0] = fields.oked_code || ''; }
+        }
       }
+      if (st.length) {
+        const { data: q2, error } = await sb.rpc('stat_apply', { p_company: r.f.id, p_fields: Object.assign({}, ...st.map((x) => x.c.fields)) });
+        if (error) errs.push(r.f.name + ' (статистика): ' + errText(error));
+        else { okAny = true; r.f.requisites = q2 || r.f.requisites; if (r.f.stat_card) r.f.stat_card.filled = [];
+          st.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); }); }
+      }
+      if (okAny) done++;
       if (!r.flagsDone) r.flags.forEach((t) => subs.push('Сверить в 1С — ' + t));
       if (subs.length) { taskRows.push({ company_id: r.f.id, subs }); r.flagsDone = true; }
     }

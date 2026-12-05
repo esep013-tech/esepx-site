@@ -41,14 +41,14 @@ $function$;
 revoke all on function private.stat_oked_clean(jsonb) from public, anon, authenticated;
 
 -- снимок от робота + автозаполнение пустых полей «Реквизитов». Только service_role (robot-api).
--- Возвращает {filled:[ключи, которые заполнились сами]}.
+-- Возвращает {filled:[ключи, которые заполнились сами]}. В снимке filled копится (прежние + новые), пока не сверят: сбрасывает stat_apply.
 create or replace function public.stat_card_save(p_company uuid, p_card jsonb) returns jsonb
 language plpgsql volatile security definer set search_path to '' as $function$
-declare req jsonb; f jsonb; ok jsonb; filled text[] := '{}'; k text; src text;
+declare req jsonb; f jsonb; ok jsonb; filled text[] := '{}'; was jsonb; k text; src text;
 begin
   if p_card is null or jsonb_typeof(p_card) <> 'object' then raise exception 'Нужен снимок (объект)'; end if;
   if length(p_card::text) > 60000 then raise exception 'Снимок больше 60 КБ'; end if;
-  select coalesce(c.requisites, '{}'::jsonb) into req from public.companies c where c.id = p_company for update;
+  select coalesce(c.requisites, '{}'::jsonb), c.stat_card -> 'filled' into req, was from public.companies c where c.id = p_company for update;
   if not found then raise exception 'Фирма не найдена'; end if;
   f := case when jsonb_typeof(req -> 'f') = 'object' then req -> 'f' else '{}'::jsonb end;
   ok := private.stat_oked_clean(p_card -> 'oked');
@@ -65,7 +65,10 @@ begin
   end loop;
   if cardinality(filled) > 0 then req := req || jsonb_build_object('f', f); end if;
   update public.companies c
-     set stat_card = (p_card - 'oked') || jsonb_build_object('oked', ok, 'filled', to_jsonb(filled)),
+     set stat_card = (p_card - 'oked' - 'filled') || jsonb_build_object('oked', ok, 'filled',
+           (select coalesce(jsonb_agg(distinct x), '[]'::jsonb) from (
+              select jsonb_array_elements_text(case when jsonb_typeof(was) = 'array' then was else '[]'::jsonb end) x
+              union select unnest(filled)) u)),
          stat_card_at = now(),
          requisites = case when cardinality(filled) > 0 then req else c.requisites end
    where c.id = p_company;
@@ -74,20 +77,29 @@ end $function$;
 revoke all on function public.stat_card_save(uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.stat_card_save(uuid, jsonb) to service_role;
 
--- принять пункты статистики из «⟳ Сверить с госпорталами»: oked_list (весь список, первый — основной), reg_date, addr_legal, dir_name.
+-- принять пункты статистики из «⟳ Сверить с госпорталами»: oked_list (весь список, первый — основной) или oked_extra (только
+-- дополнительные: основной остаётся из «Реквизитов», а если там пусто — из госреестра companies.registry), reg_date, addr_legal, dir_name.
+-- После принятия отметка «заполнились сами — сверьте» (stat_card.filled) снимается.
 -- Права — как у registry_apply: req_edit (владелец, главный бухгалтер, сопровождение) или администратор ESEP. Возвращает requisites.
 create or replace function public.stat_apply(p_company uuid, p_fields jsonb) returns jsonb
 language plpgsql volatile security definer set search_path to '' as $function$
-declare req jsonb; f jsonb; ok jsonb; v text; k text;
+declare req jsonb; f jsonb; ok jsonb; v text; k text; reg jsonb; first jsonb;
 begin
   if not (private.is_admin() or public.firm_can(p_company, 'req_edit')) then
     raise exception 'Менять реквизиты могут владелец, главный бухгалтер и сопровождение';
   end if;
   if p_fields is null or jsonb_typeof(p_fields) <> 'object' then raise exception 'Нечего принимать'; end if;
-  select coalesce(c.requisites, '{}'::jsonb) into req from public.companies c where c.id = p_company for update;
+  select coalesce(c.requisites, '{}'::jsonb), c.registry into req, reg from public.companies c where c.id = p_company for update;
   if not found then raise exception 'Фирма не найдена'; end if;
   f := case when jsonb_typeof(req -> 'f') = 'object' then req -> 'f' else '{}'::jsonb end;
-  if p_fields ? 'oked_list' then
+  if p_fields ? 'oked_extra' then
+    first := private.stat_oked_clean(jsonb_build_array(req -> 'oked' -> 0)) -> 0;
+    if first is null and coalesce(reg ->> 'oked_code', '') ~ '^\d{5}$' then first := jsonb_build_array(reg ->> 'oked_code', coalesce(reg ->> 'oked', '')); end if;
+    ok := private.stat_oked_clean(case when first is null then '[]'::jsonb else jsonb_build_array(first) end
+                                  || case when jsonb_typeof(p_fields -> 'oked_extra') = 'array' then p_fields -> 'oked_extra' else '[]'::jsonb end);
+    if jsonb_array_length(ok) = 0 then raise exception 'Список ОКЭД пуст или коды не из 5 цифр'; end if;
+    req := req || jsonb_build_object('oked', ok);
+  elsif p_fields ? 'oked_list' then
     ok := private.stat_oked_clean(p_fields -> 'oked_list');
     if jsonb_array_length(ok) = 0 then raise exception 'Список ОКЭД пуст или коды не из 5 цифр'; end if;
     req := req || jsonb_build_object('oked', ok);
@@ -101,7 +113,9 @@ begin
     end if;
   end loop;
   req := req || jsonb_build_object('f', f);
-  update public.companies c set requisites = req where c.id = p_company;
+  update public.companies c set requisites = req,
+         stat_card = case when c.stat_card is null then null else c.stat_card || jsonb_build_object('filled', '[]'::jsonb) end
+   where c.id = p_company;
   return req;
 end $function$;
 revoke all on function public.stat_apply(uuid, jsonb) from public, anon;

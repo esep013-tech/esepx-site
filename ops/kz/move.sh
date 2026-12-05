@@ -187,7 +187,8 @@ chmod 700 /usr/local/bin/esep-sync.new && mv -f /usr/local/bin/esep-sync.new /us
 rm -rf "$T"
 # секреты функций (только prod): из временной таблицы private.kz_env, однострочные значения
 if [ "$WHICH" = prod ] && [ "$(pgq "select to_regclass('private.kz_env') is not null")" = t ]; then
-  pgq "select k||'='||v from private.kz_env where position(chr(10) in v)=0 order by k" > .env.functions; chmod 600 .env.functions
+  # знак $ в значениях docker compose читает как переменную — удваиваем (05.12.2026: ломал секрет UiPath)
+  pgq "select k||'='||replace(v,'\$','\$\$') from private.kz_env where position(chr(10) in v)=0 order by k" > .env.functions; chmod 600 .env.functions
   ML=$(pgq "select string_agg(k, ', ') from private.kz_env where position(chr(10) in v)>0")
   pgq "drop table private.kz_env" >/dev/null
   echo "секретов функций перенесено: $(wc -l < .env.functions)${ML:+; многострочные пропущены: $ML}" | tee -a "$LOG"

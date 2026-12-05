@@ -5,6 +5,7 @@
 # Спрашивает пароль базы проекта Supabase (вводится вслепую, никуда не сохраняется).
 # Старая база на сервере перед загрузкой сохраняется в /opt/esep-backup.
 set -uo pipefail
+main(){
 WHICH="${1:-}"
 case "$WHICH" in
   test) REF=ovupvwfxkueisrdputys; ANON_SRC='test' ;;
@@ -19,7 +20,7 @@ OLD_URL="https://$REF.supabase.co"
 say(){ printf '\n\033[1;35m== %s\033[0m\n' "$*" | tee -a "$LOG"; }
 export LPW="$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)"
 PG="docker exec -i -e PGPASSWORD=$LPW supabase-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=0 -q"
-pgq(){ docker exec -i -e PGPASSWORD="$LPW" supabase-db psql -h 127.0.0.1 -U supabase_admin -d postgres -At -c "$1"; }
+pgq(){ docker exec -e PGPASSWORD="$LPW" supabase-db psql -h 127.0.0.1 -U supabase_admin -d postgres -At -c "$1"; }
 # ночная копия — тем же способом входа
 cat > /usr/local/bin/esep-backup <<'SH'
 #!/bin/sh
@@ -124,3 +125,6 @@ curl -fsS -m 20 "https://ovupvwfxkueisrdputys.supabase.co/rest/v1/kz_report" \
   -H "apikey: sb_publishable_ACSbHhbubnccDcdCrPjQPg_HtOd-cgp" -H "Content-Type: application/json" -H "Prefer: return=minimal" \
   -d "$(jq -Rs '{txt: .}' <<<"$REPORT")" >/dev/null 2>&1 && echo "Отчёт отправлен Claude." || echo "Отчёт не отправился — пришлите фото экрана."
 echo "ГОТОВО ($WHICH)."
+
+}
+main "$@" < /dev/null

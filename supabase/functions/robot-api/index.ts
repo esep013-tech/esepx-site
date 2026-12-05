@@ -29,6 +29,11 @@
 //      firms / jobs — только фирма заявки (у «Статистики» — фирмы задания robot_runs из ref_id, оно переводится в running);
 //      run_take без run_id — сначала задание заявки; kn_plan по другой фирме — «делать нечего»; sync_done — только фирма заявки.
 //      Плановая заявка без фирмы (company_id null) и без заявки — как раньше, все фирмы.
+// v25: requisites {robot:'statistics', bin|company_id, run_id?, raw:[{label,value}] | {подпись:значение} | JSON-строка}
+//      — «Мой профиль» кабинета статистики: сервер раскладывает подписи по полям (ОКЭД основной/вторичные, КАТО, КРП, КФС, КСЭ, КОПФ,
+//      адрес, руководитель, дата регистрации, телефон, e-mail) → companies.stat_card (stat_card_save); пустое в «Реквизитах» заполняется
+//      само, остальное — только в снимке (принимают через «Сверить с госпорталами»). Только от «Статистики», только у фирм, где она подключена;
+//      с run_id — только фирма этого задания (запуск из фирмы — только эта фирма). Нет фирмы / не 12 цифр / в профиле нет БИН -> {ok:true, updated:0}
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -126,6 +131,66 @@ function parseKnDoc(r: any) {
   const accepted = /^принят/i.test(status) && /^(первоначальн|очередн)/i.test(kind);
   const title = name.replace(/^\s*\d{3}\.\d{2}\s*/, '').trim();
   return { form: fm ? fm[1] : '', title, period_key, status, kind, accepted, reg, ogd, ogdOrd, date: dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : null, raw: r };
+}
+
+// v25: «Мой профиль» кабинета статистики → снимок. Робот шлёт как видит (подпись → значение); новые подписи не требуют правки робота —
+// неизвестные остаются в raw. Подписи — по-русски или по-казахски.
+function statPairs(raw: unknown): [string, string][] {
+  let r: any = raw;
+  if (typeof r === 'string') { try { r = JSON.parse(r); } catch { r = r.split(/\r?\n/).map((s: string) => s.match(/^\s*([^:]{2,120}):\s*(.*)$/)).filter(Boolean).map((m: any) => [m[1], m[2]]); } }
+  const out: [string, string][] = [];
+  const put = (l: unknown, v: unknown) => {
+    const label = String(l ?? '').replace(/\s+/g, ' ').replace(/[:*]+\s*$/, '').trim().slice(0, 200);
+    const value = (Array.isArray(v) ? v.map((x) => String(x ?? '')).join('\n') : String(v ?? '')).replace(/[ \t ]+/g, ' ').trim().slice(0, 2000);
+    if (label && value) out.push([label, value]);
+  };
+  if (Array.isArray(r)) r.forEach((x: any) => Array.isArray(x) ? put(x[0], x[1]) : x && typeof x === 'object' ? put(x.label ?? x.name ?? x.key, x.value ?? x.text) : null);
+  else if (r && typeof r === 'object') Object.entries(r).forEach(([k, v]) => put(k, v));
+  return out.slice(0, 150);
+}
+// коды ОКЭД из текста: «47190 Прочая розничная…», «47.19.0 - …», несколько через ; или с новой строки → [[код, название], …]
+function okedFrom(t: string): [string, string][] {
+  const re = /(?<![\d.])(\d{2})\.?(\d)\.?(\d)\.?(\d)(?!\d)/g, hits: { code: string; at: number; end: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t))) hits.push({ code: m[1] + m[2] + m[3] + m[4], at: m.index, end: m.index + m[0].length });
+  return hits.map((h, i) => [h.code, t.slice(h.end, i + 1 < hits.length ? hits[i + 1].at : undefined).replace(/^[\s.\-—–:)]+|[\s;,]+$/g, '').replace(/\s+/g, ' ').trim()]);
+}
+const statDate = (v: string) => { const d = v.match(/(\d{2})\.(\d{2})\.(\d{4})/); if (d) return `${d[3]}-${d[2]}-${d[1]}`; const i = v.match(/(\d{4})-(\d{2})-(\d{2})/); return i ? i[0] : ''; };
+function statCard(pairs: [string, string][]) {
+  // разбор не зависит от порядка подписей: у каждого поля — приоритет подписи, берётся значение с самым высоким
+  // (БИН/ИИН организации ≠ «ИИН руководителя»; «Адрес по КАТО» — адрес, а не КАТО; «Почтовый адрес» — адрес, а не e-mail)
+  const c: Record<string, any> = {}, pr: Record<string, number> = {}, main: [string, string][] = [], sec: [string, string][] = [];
+  const set = (k: string, v: string, p = 1) => { if (v && (pr[k] ?? 0) < p) { c[k] = v.slice(0, 500); pr[k] = p; } };
+  const PERSON = /(руковод|директор|басшы|фио|учредит|участник|физ|бухгалтер)/;
+  for (const [l0, v] of pairs) {
+    const l = l0.toLowerCase().replace(/ё/g, 'е');
+    const isAddr = /(адрес|мекен)/.test(l), isMail = /(e-?mail|email|электрон\S*\s*(почт|адрес)|эл\.\s*почт)/.test(l);
+    if (/(втор|дополн|қосымша|қосалқы)/.test(l) && /(окэд|экқжж|вид|қызмет)/.test(l)) { sec.push(...okedFrom(v)); continue; }
+    if (/(окэд|экқжж|вид.*деятельн|қызмет.*түр)/.test(l) && !isAddr) { main.push(...okedFrom(v)); continue; }
+    if (/(^|[^а-яәіңғүұқөһ])(бин|иин|бсн|жсн)([^а-яәіңғүұқөһ]|$)/.test(l) && !PERSON.test(l)) {
+      const d = v.replace(/\D/g, ''); if (d.length === 12) set('bin', d, /бин|бсн/.test(l) ? 2 : 1); continue;
+    }
+    if (isMail) { set('email', v); continue; }
+    if (/телефон|^тел\b/.test(l)) { if (!PERSON.test(l) || !c.phone) set('phone', v, PERSON.test(l) ? 1 : 2); continue; }
+    if (isAddr) {
+      if (/факт/.test(l)) set('addr_fact', v);
+      else set('addr', v, /(юрид|заңды|место\s*нахожд|орналасқан)/.test(l) ? 4 : /^адрес$/.test(l.trim()) ? 3 : /като|әаоқ/.test(l) ? 2 : 1);
+      continue;
+    }
+    if (/като|әаоқ/.test(l)) { set('kato', v, /^(код\s*)?като$/.test(l.trim()) ? 2 : 1); continue; }
+    if (/крп|размерн|көлем/.test(l)) { set('krp', v); continue; }
+    if (/кфс|форм.*собствен|меншік/.test(l)) { set('kfs', v); continue; }
+    if (/ксэ|сектор/.test(l)) { set('kse', v); continue; }
+    if (/копф|организац.*правов|ұйымдық.*құқықтық/.test(l)) { set('kopf', v); continue; }
+    if (/дата.*регистр|тіркел.*күні/.test(l)) { set('reg_date', statDate(v), /перерегистр|қайта/.test(l) ? 1 : 2); continue; }
+    if (/руковод|басшы|директор|фио/.test(l)) { if (!/(иин|бин|жсн)/.test(l)) set('director', v, /фио|аты/.test(l) || /^руководител/.test(l) ? 2 : 1); continue; }
+    if (/наимен|атау/.test(l)) set(/каз|қаз/.test(l) ? 'name_kz' : 'name', v, /полн|толық/.test(l) ? 2 : 1);
+  }
+  // первый — основной; вторичные без повторов основного
+  const seen = new Set<string>(), oked: [string, string][] = [];
+  for (const o of [...main, ...sec]) if (!seen.has(o[0])) { seen.add(o[0]); oked.push(o); }
+  if (oked.length) c.oked = oked.slice(0, 60);
+  return c;
 }
 
 // конец периода и предыдущий период по ключу '2026-Q3' / '2026-H1' / '2025-Y'
@@ -310,6 +375,58 @@ Deno.serve(async (req) => {
       return json({ ok: true, updated: ids.length });
     }
 
+    // v25: «Мой профиль» кабинета статистики → снимок companies.stat_card; пустое в «Реквизитах» заполняется само (stat_card_save)
+    if (p.action === 'requisites') {
+      if (robotCode !== 'statistics') return json({ ok: false, error: 'Реквизиты из кабинета статистики принимаются только от робота «Статистика» (robot: statistics)' }, 400);
+      const pairs = statPairs(p.raw ?? p.fields);
+      if (!pairs.length) return json({ ok: true, updated: 0, note: 'Пустой профиль (raw) — пропущено' });
+      if (JSON.stringify(pairs).length > 20_000) return json({ ok: false, error: 'Профиль больше 20 КБ' }, 413);
+      const ids0 = await firmIds(p, robot.id);
+      if (ids0 === null) return json({ ok: true, updated: 0, note: 'БИН/ИИН не из 12 цифр — пропущено' });
+      if (!ids0.length) return json({ ok: true, updated: 0, note: 'Этой фирмы нет в кабинете — пропущено' });
+      const card = statCard(pairs);
+      // кабинет статистики открыт не той фирмы — не пишем
+      const { data: own } = await db.from('companies').select('id,bin').in('id', ids0);
+      const binOf = (id: string) => String((own ?? []).find((x: any) => x.id === id)?.bin ?? '').replace(/\D/g, '');
+      // ИП: подпись БИН/ИИН организации не узнана (отброшены «физ.», «учредитель»…), но среди значений профиля есть ровно 12 цифр
+      // БИН/ИИН этой фирмы — это он (совпадает с фирмой, чужую не запишем)
+      if (!card.bin) { const mine = [...new Set(ids0.map(binOf))].filter((b) => b.length === 12);
+        const hit = mine.find((b) => pairs.some(([, v]) => (v.match(/(?<!\d)\d{12}(?!\d)/g) ?? []).includes(b)));
+        if (hit) card.bin = hit; }
+      // нет БИН/ИИН организации в профиле — не знаем, чей кабинет открыт: ничего не пишем
+      if (!card.bin) return json({ ok: true, updated: 0, note: 'В профиле не найден БИН/ИИН организации — пропущено' });
+      if (ids0.some((id) => binOf(id) !== card.bin)) {
+        return json({ ok: false, error: 'БИН/ИИН в профиле статистики (' + card.bin + ') не совпадает с фирмой — не записано' }, 409);
+      }
+      let ids = (await activeCompanies(robot.id, ids0)).map((c) => c.company_id);
+      if (!ids.length) return json({ ok: true, updated: 0, note: 'Робот «Статистика» у этой фирмы не подключён или не готов к работе — пропущено' });
+      // запуск из фирмы — только эта фирма: с run_id пишем только в фирмы этого задания
+      if (p.run_id) {
+        const { data: run } = await db.from('robot_runs').select('company_ids').eq('id', String(p.run_id)).eq('robot_id', robot.id).maybeSingle();
+        if (!run) return json({ ok: false, error: 'Задание не найдено — не записано' }, 404);
+        ids = ids.filter((id) => (run.company_ids ?? []).includes(id));
+        if (!ids.length) return json({ ok: false, error: 'Фирма не из этого задания (запуск из фирмы — только эта фирма) — не записано' }, 409);
+      } else {
+        // без run_id, но на компьютере идёт «↻ Обновить сейчас» по фирме (как в v24) — пишем только в неё
+        const mq = await manualQueue(robotCode);
+        if (mq) { ids = ids.filter((id) => id === mq.company_id); if (!ids.length) return json({ ok: false, error: 'Сейчас идёт обновление другой фирмы (запуск из фирмы — только эта фирма) — не записано' }, 409); }
+      }
+      // названия ОКЭД без названия — по справочнику public.oked
+      if (card.oked?.some((o: [string, string]) => !o[1])) {
+        const { data: ref } = await db.from('oked').select('code,name').in('code', card.oked.map((o: [string, string]) => o[0]));
+        card.oked = card.oked.map((o: [string, string]) => [o[0], o[1] || (ref ?? []).find((x: any) => x.code === o[0])?.name || '']);
+      }
+      if (card.name) card.name = shortForms(card.name);
+      const snap = { ...card, raw: pairs, source: 'Статистика (кабинет респондента)', run_id: p.run_id ? String(p.run_id) : null, at: new Date().toISOString() };
+      const filled: string[] = [];
+      for (const id of ids) {
+        const { data, error } = await db.rpc('stat_card_save', { p_company: id, p_card: snap });
+        if (error) return json({ ok: false, error: error.message }, 500);
+        ((data as any)?.filled ?? []).forEach((k: string) => { if (!filled.includes(k)) filled.push(k); });
+      }
+      return json({ ok: true, updated: ids.length, filled, recognized: Object.keys(card).filter((k) => k !== 'bin'), oked: (card.oked ?? []).length });
+    }
+
     if (p.action === 'error') {
       const text = String(p.text ?? '').trim();
       if (!text) return json({ ok: false, error: 'Нужен text' }, 400);
@@ -473,7 +590,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, rows: rows.length, recognized: docs.length, checked: result.length, accepted: accN, late: late.length, soon: soon.length, result });
     }
 
-    return json({ ok: false, error: 'action: jobs, run_take, run_finish, event, status, eds, error, sync_done, kn_day, kn_plan, kn_step или tax_docs' }, 400);
+    return json({ ok: false, error: 'action: jobs, run_take, run_finish, event, status, eds, requisites, error, sync_done, kn_day, kn_plan, kn_step или tax_docs' }, 400);
   } catch (e) {
     return json({ ok: false, error: String((e as Error).message ?? e) }, 500);
   }

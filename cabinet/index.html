@@ -3683,7 +3683,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const row = el('div', 'row'), go = el('button', 'btn small', 'Сверить сейчас'), no = el('button', 'btn ghost small', 'Позже'); go.type = no.type = 'button'; row.style.gap = '8px';
     row.append(go, no); d.append(row); document.body.append(d);
     no.onclick = () => { d.close(); d.remove(); };
-    go.onclick = async () => { go.disabled = true; const { data } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,requisites,registry,registry_at').in('id', ids).order('name');
+    go.onclick = async () => { go.disabled = true; const { data } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,requisites,registry,registry_at,stat_card,stat_card_at').in('id', ids).order('name');
       d.close(); d.remove(); if (data && data.length) rgRun(data); };
     d.showModal();
   }
@@ -4210,7 +4210,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const recentAdd = (id) => { try { localStorage.setItem(recentKey(), JSON.stringify([id, ...recentGet().filter((x) => x !== id)].slice(0, 5))); } catch (e) { /* без памяти — не страшно */ } };
   async function openFirm(id, tab) {
     if (!currentFirm || currentFirm.id !== id || tab !== 'team') robotsEdit = false;
-    const { data: f } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,onec_check,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,tags,archived_at,vat_turnover,vat_turnover_at,vat_turnover_err,vat_turnover_year,snr_income,snr_income_at,snr_income_err,snr_income_year,memberships(role,user_id)').eq('id', id).maybeSingle();
+    const { data: f } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,onec_check,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,stat_card,stat_card_at,tags,archived_at,vat_turnover,vat_turnover_at,vat_turnover_err,vat_turnover_year,snr_income,snr_income_at,snr_income_err,snr_income_year,memberships(role,user_id),company_robots(status,enabled,robots(code,name))').eq('id', id).maybeSingle();
     if (!f) { location.hash = '#firms'; return; }
     if (f.archived_at) { location.hash = '#firms'; setTimeout(() => { $('firms-arch').open = true; msg($('arch-msg'), 'Фирма «' + f.name + '» в архиве. Чтобы открыть её, нажмите «Восстановить».', 'tip'); }, 400); return; }
     const my = (f.memberships || []).find((m) => m.user_id === user.id);
@@ -8325,6 +8325,53 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     rqUgdHint(f, body, can);
     if (!can) msg($('rq-msg'), 'Менять реквизиты могут владелец, главный бухгалтер и сопровождение. Свои группы можно менять всем.', 'tip');
   }
+  // снимок «Мой профиль» кабинета статистики (робот «Статистика», companies.stat_card): видят все пользователи фирмы, только чтение;
+  // пустое в «Реквизитах» робот заполняет сам, отличающееся — принимают через «⟳ Сверить с госпорталами» (решение Жанны 05.12.2026)
+  const STAT_CODES = [['kato', 'КАТО'], ['krp', 'Размерность (КРП)'], ['kfs', 'Форма собственности (КФС)'], ['kse', 'Сектор экономики (КСЭ)'], ['kopf', 'Организационно-правовая форма (КОПФ)']];
+  const statAt = (f) => f.stat_card_at ? rqDmy(String(f.stat_card_at).slice(0, 10)) : '';
+  const okedCodes = (L) => (Array.isArray(L) ? L : []).map((o) => String((o || [])[0] || '').replace(/\D/g, '')).filter(Boolean);
+  const okedText = (L) => (Array.isArray(L) ? L : []).filter((o) => o && (o[0] || o[1])).map((o) => [o[0], o[1]].filter(Boolean).join(' — ')).join('\n');
+  // ОКЭД в статистике другие: другой основной или другой набор дополнительных
+  // основной ОКЭД из госреестра (у ТОО): тогда статистика предлагает только дополнительные, основной не трогает
+  const statRegMain = (d) => d && d.kind !== 'IP' && /^\d{5}$/.test(String(d.oked_code || '')) ? String(d.oked_code) : '';
+  const statExtra = (f, d) => { const m = statRegMain(d), L = Array.isArray((f.stat_card || {}).oked) ? f.stat_card.oked : [];
+    return L.slice(1).filter((o) => String((o || [])[0] || '').replace(/\D/g, '') !== m); };
+  const statOkedDiff = (f, d) => { const S = okedCodes((f.stat_card || {}).oked), Q = okedCodes((f.requisites || {}).oked);
+    if (!S.length) return false;
+    if (statRegMain(d)) return okedCodes(statExtra(f, d)).sort().join(',') !== Q.slice(1).filter((c) => c !== statRegMain(d)).sort().join(',');
+    return S[0] !== Q[0] || S.slice(1).sort().join(',') !== Q.slice(1).sort().join(','); };
+  function rqStatPart(f, box) {
+    const S = f.stat_card;
+    if (!S) {
+      const on = (f.company_robots || []).some((x) => x.status === 'active' && x.robots && x.robots.code === 'statistics');
+      if (on) box.append(el('div', 'small muted', '📊 ОКЭД и коды статистики (КАТО, КРП, КФС, КСЭ, КОПФ) робот «Статистика» принесёт из кабинета статистики при следующей проверке.'));
+      return;
+    }
+    const head = el('div', 'gov-h'); head.append(el('b', null, '📊 Из кабинета статистики'), el('span', 'tiny muted', 'только чтение · Статистика, ' + statAt(f) + ' · робот «Статистика»'));
+    const ok = Array.isArray(S.oked) ? S.oked : [];
+    const rows = [
+      ['Основной ОКЭД', okedText(ok.slice(0, 1)), 'span2'],
+      ok.length > 1 ? ['Дополнительные ОКЭД', okedText(ok.slice(1)), 'span2'] : null,
+      ...STAT_CODES.map(([k, t]) => S[k] ? [t, S[k], 'span2'] : null),
+      S.reg_date ? ['Дата регистрации', rqDmy(S.reg_date)] : null,
+      S.addr ? ['Адрес', S.addr, 'span2'] : null,
+      S.director ? ['Руководитель', S.director] : null,
+      S.phone ? ['Телефон', S.phone] : null,
+      S.email ? ['E-mail', S.email] : null,
+    ].filter(Boolean);
+    const g = el('dl', 'gov-g');
+    rows.forEach(([k, val, cls]) => { const d = el('div', cls || null), dd = el('dd', null, val || '—'); dd.style.whiteSpace = 'pre-line'; d.append(el('dt', null, k), dd); g.append(d); });
+    box.append(head, g);
+    const NM = { oked: 'ОКЭД', reg_date: 'дата регистрации', addr_legal: 'юридический адрес', dir_name: 'руководитель' };
+    const filled = (Array.isArray(S.filled) ? S.filled : []).map((k) => NM[k]).filter(Boolean);
+    if (filled.length) { const n = el('div', 'tiny muted', 'Были пустыми и заполнились сами в «Реквизитах»: ' + filled.join(', ') + ' — сверьте. ');
+      // «Сверено» (и любое сохранение «Реквизитов») снимает надпись — stat_seen, право req_edit
+      if (can(f.role, 'req_edit')) { const b = el('button', 'linkbtn', 'Сверено'); b.type = 'button';
+        b.onclick = async () => { b.disabled = true; const { error } = await sb.rpc('stat_seen', { p_company: f.id }); if (error) { b.disabled = false; alert(errText(error)); return; } S.filled = []; n.remove(); };
+        n.append(b); }
+      box.append(n); }
+    if (can(f.role, 'req_edit') && statDiff(f, f.registry).length) box.append(el('div', 'rq-flags', '⚠ В статистике (' + statAt(f) + ') другие данные, чем в «Реквизитах» — нажмите «⟳ Сверить с госпорталами» и отметьте, что принять.'));
+  }
   // «Из госреестров»: что приходит из КГД и реестра юрлиц (data.egov.kz) — только чтение; меняется кнопкой «Сверить с госпорталами»
   function rqGov(f) {
     const box = $('fp-gov'), onFirm = rqOnFirmPage(), R = f.registry || null, q = f.requisites || {}, v = q.f || {};
@@ -8345,7 +8392,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const eds = f.eds_valid_until ? 'ЭЦП действует до ' + dmy0(f.eds_valid_until) + ' (записал робот)' : 'Срок ЭЦП робот запишет при входе в кабинет статистики';
     const head = el('div', 'gov-h'); head.append(el('b', null, '🏛 Из госреестров и от роботов'), el('span', 'tiny muted', done ? 'только чтение · сверено ' + rqDmy(String(f.registry_at).slice(0, 10)) + ' · ' + ((R.sources || []).join(', ') || 'КГД') : 'ещё не сверялось'));
     box.append(head);
-    if (!done) { box.append(el('div', 'small muted', 'Заполните БИН и нажмите внизу «Сверить с госпорталами» — полное наименование, дата регистрации, НДС и налоговый режим, а у ТОО ещё адрес, руководитель и вид деятельности заполнятся сами. Остальное заполните ниже.'), el('div', 'small', '🤖 ' + eds)); return; }
+    if (!done) { box.append(el('div', 'small muted', 'Заполните БИН и нажмите внизу «Сверить с госпорталами» — полное наименование, дата регистрации, НДС и налоговый режим, а у ТОО ещё адрес, руководитель и вид деятельности заполнятся сами. Остальное заполните ниже.'), el('div', 'small', '🤖 ' + eds)); rqStatPart(f, box); return; }
     const dmy = (d) => d ? String(d).slice(0, 10).split('-').reverse().join('.') : '';
     const ok = (q.oked || [])[0];
     const rows = [
@@ -8365,6 +8412,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     box.append(g);
     const fl = rgFlags(R); if (fl.length) box.append(el('div', 'rq-flags', '⚠ ' + fl.join(' · ')));
     box.append(el('div', 'tiny muted', 'Эти данные не правятся вручную: изменились в госреестре — нажмите «Сверить с госпорталами».' + (ul ? '' : ' У ИП адрес и руководителя заполняете сами — в реестре юрлиц их нет.')));
+    rqStatPart(f, box);
   }
   // личные группы: фирму можно добавить в группу или убрать прямо отсюда; сохраняется сразу
   function rqGroups() {
@@ -8432,6 +8480,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     btn.disabled = false;
     if (error) { msg($('rq-msg'), errText(error), 'err'); return; }
     rqFirm.requisites = q; rqFirm.tags = [...rqTags];
+    // человек сохранил «Реквизиты» — значит, видел заполненное из статистики: снять «заполнились сами — сверьте»
+    if (rqFirm.stat_card && (rqFirm.stat_card.filled || []).length && rqCanEdit()) { const { error: e3 } = await sb.rpc('stat_seen', { p_company: rqFirm.id }); if (!e3) { rqFirm.stat_card.filled = []; rqGov(rqFirm); } }
     const ff = fgFirms.find((x) => x.id === rqFirm.id); if (ff) ff.tags = [...rqTags];
     msg($('rq-msg'), 'Сохранено', 'ok');
     if (rqAll.includes(rqFirm)) rqPageDraw();
@@ -8517,7 +8567,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // ---------- общая страница «Реквизиты»: все мои фирмы одной таблицей, поиск, изменение в окне ----------
   let rqAll = [], rqShownList = [];
   async function rqPageLoad() {
-    const { data } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,tags,memberships!inner(role,user_id),company_tax_forms(form_code,off),company_robots(status,enabled,robots(name,sort_order))').eq('memberships.user_id', user.id).is('archived_at', null).order('name');
+    const { data } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,stat_card,stat_card_at,tags,memberships!inner(role,user_id),company_tax_forms(form_code,off),company_robots(status,enabled,robots(code,name,sort_order))').eq('memberships.user_id', user.id).is('archived_at', null).order('name');
     rqAll = (data || []).map((f) => ({ ...f, role: ((f.memberships || []).find((m) => m.user_id === user.id) || {}).role || null }));
     if (rqAll.some((f) => f.tax_regime === 'simplified')) await snrBanLoad();
     rqPageDraw();
@@ -8551,6 +8601,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       add(n + ': логин', n, (x) => { const m = ports(x).find((y) => low(y[0]) === low(n)); return m ? (m[1] || 'доступ есть, логин не указан') : ''; }); }));
     rqAll.forEach((f) => (R(f).extra || []).forEach((r) => { const n = (r[0] || '').trim(); if (!n || seen.has('e' + low(n))) return; seen.add('e' + low(n));
       add(n, (r[2] || '').trim() || 'Свои поля', (x) => { const m = (R(x).extra || []).find((y) => low(y[0]) === low(n)); return m ? m[1] : ''; }); }));
+    // коды из кабинета статистики (снимок робота «Статистика») — по тегу «Коды статистики», только чтение
+    STAT_CODES.forEach(([k, t]) => add(t, 'Коды статистики', (f) => (f.stat_card || {})[k] || ''));
+    add('ОКЭД в статистике', 'Коды статистики', (f) => f.stat_card ? okedText(f.stat_card.oked) + (statAt(f) ? '\n(Статистика, ' + statAt(f) + ')' : '') : '');
     add('Сверено с госпорталами', 'Регистрация', (f) => [f.registry_at ? rqDmy(String(f.registry_at).slice(0, 10)) : '', ...rgFlags(f.registry).map((x) => '⚠ ' + x)].filter(Boolean).join('\n'), true);
     add('Примечания', 'Примечания', (f) => (R(f).f || {}).notes);
     // теги без учёта регистра: «енбек» в своём поле попадёт к стандартному «Енбек»
@@ -8717,6 +8770,23 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     return C;
   }
+  // пункты из кабинета статистики (снимок робота «Статистика»): весь список ОКЭД; дата регистрации, адрес, руководитель — только если
+  // госреестр их не дал (у ТОО главнее реестр). Принимаются через stat_apply (права те же, что у registry_apply)
+  function statDiff(f, d) {
+    const S = f.stat_card, C = []; if (!S) return C;
+    const v = (f.requisites || {}).f || {}, src = 'Статистика, ' + statAt(f);
+    const add = (label, old, neu, fields, show, oldShow) => { if (neu && rgNorm(old) !== rgNorm(neu)) C.push({ label, src, stat: true, old: oldShow != null ? oldShow : (old || ''), neu: show || neu, fields }); };
+    if (statOkedDiff(f, d)) {
+      const Q = (f.requisites || {}).oked || [];
+      if (statRegMain(d)) { const ex = statExtra(f, d);   // у ТОО основной — из реестра; здесь только дополнительные
+        C.push({ label: 'Дополнительные ОКЭД', src, stat: true, old: okedText(Q.slice(1)).replace(/\n/g, '; '), neu: ex.length ? okedText(ex).replace(/\n/g, '; ') : 'нет дополнительных', fields: { oked_extra: ex } }); }
+      else C.push({ label: 'ОКЭД (первый — основной, дальше дополнительные)', src, stat: true, old: okedText(Q).replace(/\n/g, '; '), neu: okedText(S.oked).replace(/\n/g, '; '), fields: { oked_list: S.oked } });
+    }
+    if (!(d && d.reg_date)) add('Дата регистрации', v.reg_date || '', S.reg_date, { reg_date: S.reg_date }, rqDmy(S.reg_date), rqDmy(v.reg_date));
+    if (!(d && d.addr)) add('Юридический адрес', v.addr_legal || '', S.addr, { addr_legal: S.addr });
+    if (!(d && d.director)) add('Руководитель', v.dir_name || '', S.director, { dir_name: S.director });
+    return C;
+  }
   let rgRows = [], rgBusy = false;
   async function rgRun(firms) {
     if (rgBusy || !firms.length) return; rgBusy = true; rgRows = [];
@@ -8727,16 +8797,20 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       try { const { data, error } = await sb.functions.invoke('registry', { body: { company_id: f.id } }); if (error) err = error.message || 'нет связи с сервером'; else if (!data || !data.ok) err = (data && data.error) || 'нет ответа'; else d = data.data; }
       catch (e) { err = e.message || String(e); }
       const card = el('div', 'rg-f'); card.append(el('h3', null, f.name)); const row = { f, d, checks: [], flags: [] };
+      const check = (c) => { const l = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = true; const t = el('span');
+        t.append(el('b', null, c.label + ': '), c.old ? el('span', 'was', c.old) : el('span', 'muted', 'пусто'), document.createTextNode(' → ' + c.neu));
+        if (c.src) t.append(el('span', 'tiny muted', ' · ' + c.src)); l.append(cb, t); card.append(l); row.checks.push({ cb, c }); };
+      const S = statDiff(f, err ? null : d);
       if (err) card.append(el('div', 'small', 'Не удалось сверить: ' + err));
       else {
         f.registry = d; if ((d.sources || []).length) f.registry_at = d.at;
         row.flags = rgFlags(d); row.flags.forEach((t) => card.append(el('div', 'rg-flag', '⚠ ' + t.charAt(0).toUpperCase() + t.slice(1))));
         const C = rgDiff(f, d);
-        C.forEach((c) => { const l = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = true; const t = el('span');
-          t.append(el('b', null, c.label + ': '), c.old ? el('span', 'was', c.old) : el('span', 'muted', 'пусто'), document.createTextNode(' → ' + c.neu)); l.append(cb, t); card.append(l); row.checks.push({ cb, c }); });
-        if (!C.length && !row.flags.length) card.append(el('div', 'small muted', 'Без изменений' + (d.kind === 'IP' ? ' (по ИП сверяются наименование, дата регистрации и НДС)' : '')));
+        C.forEach(check);
+        if (!C.length && !S.length && !row.flags.length) card.append(el('div', 'small muted', 'Без изменений' + (d.kind === 'IP' ? ' (по ИП сверяются наименование, дата регистрации и НДС' + (f.stat_card ? ', а из кабинета статистики — ОКЭД, адрес и руководитель' : '') + ')' : '')));
         (d.errors || []).forEach((t) => card.append(el('div', 'small muted', 'Не получено: ' + t)));
       }
+      S.forEach(check);
       box.append(card); rgRows.push(row);
       if (i < firms.length - 1) await new Promise((r) => setTimeout(r, 1600));   // не больше 40 запросов в минуту к порталу открытых данных
     }
@@ -8749,17 +8823,29 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('rg-apply').onclick = async () => {
     const btn = $('rg-apply'); btn.disabled = true; const errs = [], taskRows = []; let done = 0;
     for (const r of rgRows) {
-      const on = r.checks.filter((x) => x.cb.checked && !x.cb.disabled); const subs = [];
+      const all = r.checks.filter((x) => x.cb.checked && !x.cb.disabled), subs = [];
+      // сначала реестр (registry_apply, как прежде: основной ОКЭД, адрес…), потом пункты статистики (stat_apply: дополнительные ОКЭД
+      // или весь список, пустые у реестра поля). Ошибка одной части не отменяет другую — принятое в любом случае идёт в задачу
+      const st = all.filter((x) => x.c.stat), on = all.filter((x) => !x.c.stat); let okAny = false;
       if (on.length) {
         const fields = Object.assign({}, ...on.map((x) => x.c.fields));
         const { error } = await sb.rpc('registry_apply', { p_company: r.f.id, p_fields: fields });
-        if (error) { errs.push(r.f.name + ': ' + errText(error)); continue; }
-        done++; on.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); });
-        if (fields.full_name) r.f.full_name = fields.full_name; if ('vat_payer' in fields) r.f.vat_payer = fields.vat_payer;
-        const rq = r.f.requisites = r.f.requisites || {}; rq.f = rq.f || {};
-        ['reg_date', 'addr_legal', 'dir_name', 'vat_date', 'kgd'].forEach((k) => { if (fields[k]) rq.f[k] = fields[k]; }); if (fields.vat_payer === false) delete rq.f.vat_date;
-        if (fields.oked_name) { rq.oked = rq.oked && rq.oked.length ? rq.oked : [['', '']]; rq.oked[0][1] = fields.oked_name; rq.oked[0][0] = fields.oked_code || ''; }
+        if (error) errs.push(r.f.name + ': ' + errText(error));
+        else {
+          okAny = true; on.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); });
+          if (fields.full_name) r.f.full_name = fields.full_name; if ('vat_payer' in fields) r.f.vat_payer = fields.vat_payer;
+          const rq = r.f.requisites = r.f.requisites || {}; rq.f = rq.f || {};
+          ['reg_date', 'addr_legal', 'dir_name', 'vat_date', 'kgd'].forEach((k) => { if (fields[k]) rq.f[k] = fields[k]; }); if (fields.vat_payer === false) delete rq.f.vat_date;
+          if (fields.oked_name) { rq.oked = rq.oked && rq.oked.length ? rq.oked : [['', '']]; rq.oked[0][1] = fields.oked_name; rq.oked[0][0] = fields.oked_code || ''; }
+        }
       }
+      if (st.length) {
+        const { data: q2, error } = await sb.rpc('stat_apply', { p_company: r.f.id, p_fields: Object.assign({}, ...st.map((x) => x.c.fields)) });
+        if (error) errs.push(r.f.name + ' (статистика): ' + errText(error));
+        else { okAny = true; r.f.requisites = q2 || r.f.requisites; if (r.f.stat_card) r.f.stat_card.filled = [];
+          st.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); }); }
+      }
+      if (okAny) done++;
       if (!r.flagsDone) r.flags.forEach((t) => subs.push('Сверить в 1С — ' + t));
       if (subs.length) { taskRows.push({ company_id: r.f.id, subs }); r.flagsDone = true; }
     }
@@ -8787,7 +8873,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-05.8';
+  const APP_VER = '2026-12-05.9';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

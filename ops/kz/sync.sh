@@ -14,10 +14,16 @@ SHA=$(curl -fsS "https://api.github.com/repos/esep013-tech/esepx-site/commits/$B
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 curl -fsSL "https://codeload.github.com/esep013-tech/esepx-site/tar.gz/$SHA" | tar -xz -C "$T" || exit 1
 R=$(ls -d "$T"/*)
+# сам скрипт синхронизации: новая версия из репозитория заменяет эту (со следующего запуска)
+NEW="$R/ops/kz/sync.sh"; [ -f "$NEW" ] && ! cmp -s "$NEW" "$0" && cp "$NEW" "$0" && chmod 700 "$0" && echo "$(date -Is) esep-sync обновлён"
+# общие файлы из корня репозитория, которые импортируют функции (../../../calc-core.js) -> functions/_root
+mkdir -p volumes/functions/_root; for g in calc-core.js; do [ -f "$R/$g" ] && cp "$R/$g" "volumes/functions/_root/$g"; done
 # функции
 for f in "$R"/supabase/functions/*; do n=$(basename "$f")
-  case "$n" in schema-export|test-bootstrap|test-odata|main) continue;; esac
-  if ! diff -rq "$f" "volumes/functions/$n" >/dev/null 2>&1; then rm -rf "volumes/functions/$n"; cp -r "$f" "volumes/functions/$n"; echo "$(date -Is) функция $n обновлена ($SHA)"; fi
+  case "$n" in schema-export|test-bootstrap|test-odata|main|kz-env) continue;; esac
+  W="$T/fn-$n"; cp -r "$f" "$W"
+  grep -rl "\.\./\.\./\.\./" "$W" 2>/dev/null | xargs -r sed -i "s#'\.\./\.\./\.\./#'../_root/#g"
+  if ! diff -rq "$W" "volumes/functions/$n" >/dev/null 2>&1; then rm -rf "volumes/functions/$n"; cp -r "$W" "volumes/functions/$n"; echo "$(date -Is) функция $n обновлена ($SHA)"; fi
 done
 # миграции
 pgq "create table if not exists private.kz_migrations(name text primary key, at timestamptz default now())" >/dev/null

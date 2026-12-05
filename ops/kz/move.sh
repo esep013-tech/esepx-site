@@ -124,8 +124,10 @@ echo "заданий на сервере: $(pgq 'select count(*) from cron.job')
 say "7/8 Серверные функции из репозитория ($REPO_SHA)"
 T=$(mktemp -d); curl -fsSL "https://codeload.github.com/esep013-tech/esepx-site/tar.gz/$REPO_SHA" | tar -xz -C "$T"
 SRCF=$(ls -d "$T"/*/supabase/functions)
-for f in "$SRCF"/*; do n=$(basename "$f"); case "$n" in schema-export|test-bootstrap|test-odata) continue;; esac
-  rm -rf "volumes/functions/$n"; cp -r "$f" "volumes/functions/$n"; done
+for f in "$SRCF"/*; do n=$(basename "$f"); case "$n" in schema-export|test-bootstrap|test-odata|main|kz-env) continue;; esac
+  rm -rf "volumes/functions/$n"; cp -r "$f" "volumes/functions/$n"
+  grep -rl "\.\./\.\./\.\./" "volumes/functions/$n" 2>/dev/null | xargs -r sed -i "s#'\.\./\.\./\.\./#'../_root/#g"; done
+mkdir -p volumes/functions/_root; cp "$(dirname "$SRCF")/../calc-core.js" volumes/functions/_root/ 2>/dev/null || true
 rm -rf "$T"
 # секреты функций: только на основной базе, из временной таблицы private.kz_env
 if [ "$WHICH" = prod ] && [ "$(pgq "select to_regclass('private.kz_env') is not null")" = t ]; then

@@ -8,6 +8,9 @@
 --  3. Предложение «сверьте»: когда робот прислал отличающееся или заполнил пустое — задача владельцу, главному бухгалтеру и сопровождению
 --     фирмы (как у госреестра, oked_change_task): «Реквизиты из статистики: N полей — проверить и принять» со ссылкой на «Реквизиты» фирмы.
 --     Пока такая задача по фирме открыта — новую не ставим; одинаковый снимок повторно задачу не ставит.
+--  3а. «Сверено» (stat_seen) и «Принять» (stat_apply) запоминают снимок: stat_card.seen_at; строка на Главной и «⚠» больше не показываются,
+--     пока робот не принесёт снимок с другими данными (stat_card_save сбрасывает seen_at только при новых ОКЭД / дате / руководителе).
+--     Открытые задачи «Реквизиты из статистики» фирмы при этом закрываются (private.stat_task_close).
 --  4. Исправление уже записанного: addr_legal, заполненный из статистики, убираем из «Реквизитов»; руководитель КАПСОМ — в обычный регистр.
 
 -- ФИО КАПСОМ → «Утебаева Жанна Ивановна» (оглы/кызы/улы — строчными); набранное в обычном регистре не меняем
@@ -85,6 +88,24 @@ begin
 end $function$;
 revoke all on function private.stat_change_task(uuid, text[]) from public, anon, authenticated;
 
+-- закрыть открытые задачи «Реквизиты из статистики» фирмы (после «Сверено» / «Принять отмеченное»)
+create or replace function private.stat_task_close(p_company uuid) returns void
+language sql security definer set search_path to '' as $function$
+  update public.user_tasks t set status = 'done', done_at = now()
+   where t.auto_key like 'stat:' || p_company || ':%' and t.status <> 'done';
+$function$;
+revoke all on function private.stat_task_close(uuid) from public, anon, authenticated;
+
+-- те же ли данные в снимке (ОКЭД, дата регистрации, руководитель) — для seen_at и повторной задачи
+create or replace function private.stat_same(p_prev jsonb, p_card jsonb) returns boolean
+language sql immutable set search_path to '' as $function$
+  select p_prev is not null
+     and private.stat_oked_clean(p_prev -> 'oked') = private.stat_oked_clean(p_card -> 'oked')
+     and coalesce(p_prev ->> 'reg_date', '') = coalesce(p_card ->> 'reg_date', '')
+     and private.stat_norm(p_prev ->> 'director') = private.stat_norm(p_card ->> 'director');
+$function$;
+revoke all on function private.stat_same(jsonb, jsonb) from public, anon, authenticated;
+
 -- снимок от робота + автозаполнение пустых полей «Реквизитов» (ОКЭД, дата регистрации, руководитель — не адрес) с самым низким приоритетом:
 -- что дал госреестр, статистика не заполняет. Только service_role (robot-api). Возвращает {filled:[…], diff:[…], tasks:N}.
 create or replace function public.stat_card_save(p_company uuid, p_card jsonb) returns jsonb
@@ -117,7 +138,10 @@ begin
   end loop;
   if cardinality(filled) > 0 then req := req || jsonb_build_object('f', f); end if;
   update public.companies c
-     set stat_card = (p_card - 'oked' - 'filled') || jsonb_build_object('oked', ok, 'filled',
+     set stat_card = (p_card - 'oked' - 'filled' - 'seen_at')
+           -- «Сверено» остаётся в силе, пока данные те же; новые данные — снова предложение проверить
+           || case when private.stat_same(prev, p_card || jsonb_build_object('oked', ok)) and prev ? 'seen_at' then jsonb_build_object('seen_at', prev -> 'seen_at') else '{}'::jsonb end
+           || jsonb_build_object('oked', ok, 'filled',
            (select coalesce(jsonb_agg(distinct x), '[]'::jsonb) from (
               select jsonb_array_elements_text(case when jsonb_typeof(was) = 'array' then was else '[]'::jsonb end) x
               union select unnest(filled)) u)),
@@ -127,10 +151,7 @@ begin
   -- предложение «сверьте»: заполнилось само или отличается; одинаковый с прошлым снимок без заполнения задачу не ставит
   diff := private.stat_diff_keys(req, reg, p_card || jsonb_build_object('oked', ok));
   if cardinality(filled) > 0
-     or (cardinality(diff) > 0 and (prev is null
-         or private.stat_oked_clean(prev -> 'oked') is distinct from ok
-         or coalesce(prev ->> 'reg_date', '') is distinct from coalesce(p_card ->> 'reg_date', '')
-         or private.stat_norm(prev ->> 'director') is distinct from private.stat_norm(p_card ->> 'director'))) then
+     or (cardinality(diff) > 0 and not private.stat_same(prev, p_card || jsonb_build_object('oked', ok))) then
     tn := private.stat_change_task(p_company, array(select distinct x from unnest(filled || diff) x order by 1));
   end if;
   return jsonb_build_object('filled', to_jsonb(filled), 'diff', to_jsonb(diff), 'tasks', tn);
@@ -174,12 +195,28 @@ begin
   end loop;
   req := req || jsonb_build_object('f', f);
   update public.companies c set requisites = req,
-         stat_card = case when c.stat_card is null then null else c.stat_card || jsonb_build_object('filled', '[]'::jsonb) end
+         stat_card = case when c.stat_card is null then null else c.stat_card || jsonb_build_object('filled', '[]'::jsonb, 'seen_at', now()) end
    where c.id = p_company;
+  perform private.stat_task_close(p_company);
   return req;
 end $function$;
 revoke all on function public.stat_apply(uuid, jsonb) from public, anon;
 grant execute on function public.stat_apply(uuid, jsonb) to authenticated, service_role;
+
+-- «Сверено»: проверил, принимать не нужно — снимает «заполнились сами — сверьте», запоминает снимок (seen_at) и закрывает задачи
+-- «Реквизиты из статистики». Права — req_edit (владелец, главный бухгалтер, сопровождение) или администратор ESEP.
+create or replace function public.stat_seen(p_company uuid) returns void
+language plpgsql volatile security definer set search_path to '' as $function$
+begin
+  if not (private.is_admin() or public.firm_can(p_company, 'req_edit')) then
+    raise exception 'Отметить сверку могут владелец, главный бухгалтер и сопровождение';
+  end if;
+  update public.companies c set stat_card = c.stat_card || jsonb_build_object('filled', '[]'::jsonb, 'seen_at', now())
+   where c.id = p_company and c.stat_card is not null;
+  perform private.stat_task_close(p_company);
+end $function$;
+revoke all on function public.stat_seen(uuid) from public, anon;
+grant execute on function public.stat_seen(uuid) to authenticated, service_role;
 
 -- 4. Исправление уже записанного (фирма 35c9d71f-… и любые другие): повторяемо
 --   а) адрес, заполненный из статистики (filled содержит addr_legal и в «Реквизитах» ровно адрес из снимка) — убрать из «Реквизитов» и из filled;

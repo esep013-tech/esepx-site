@@ -165,7 +165,7 @@ function statCard(pairs: [string, string][]) {
   // (БИН/ИИН организации ≠ «ИИН руководителя»; «Адрес по КАТО» — адрес, а не КАТО; «Почтовый адрес» — адрес, а не e-mail)
   const c: Record<string, any> = {}, pr: Record<string, number> = {}, main: [string, string][] = [], sec: [string, string][] = [];
   const set = (k: string, v: string, p = 1) => { if (v && (pr[k] ?? 0) < p) { c[k] = v.slice(0, 500); pr[k] = p; } };
-  const PERSON = /(руковод|директор|басшы|фио|учредит|участник|физ|бухгалтер|контакт|лиц[оа])/;
+  const PERSON = /(руковод|директор|басшы|фио|учредит|участник|физ|бухгалтер|контактн\S*\s*лиц)/;
   for (const [l0, v] of pairs) {
     const l = l0.toLowerCase().replace(/ё/g, 'е');
     const isAddr = /(адрес|мекен)/.test(l), isMail = /(e-?mail|email|электрон\S*\s*(почт|адрес)|эл\.\s*почт)/.test(l);
@@ -177,7 +177,7 @@ function statCard(pairs: [string, string][]) {
     if (isMail) { set('email', v); continue; }
     if (/телефон|^тел\b/.test(l)) { if (!PERSON.test(l) || !c.phone) set('phone', v, PERSON.test(l) ? 1 : 2); continue; }
     // «Контактное лицо ФИО» — не руководитель; «Контактное лицо ИИН», «ИИН руководителя» — только в raw
-    if (/контакт/.test(l)) { if (!/(иин|бин|жсн)/.test(l)) set('contact', v); continue; }
+    if (/контактн\S*\s*лиц/.test(l)) { if (!/(иин|бин|жсн)/.test(l)) set('contact', v); continue; }
     // численность: «Среднегодовая списочная численность», «Фактическая численность» и то же «без учета филиалов»
     if (/численн/.test(l)) { set((/фактич/.test(l) ? 'staff_fact' : 'staff_avg') + (/без/.test(l) ? '_own' : ''), v); continue; }
     if (/(^|[^а-я])крп([^а-я]|$)|размерн|көлем/.test(l)) { set(/без/.test(l) ? 'krp_own' : 'krp', v, /^(код\s*)?крп$/.test(l.trim()) ? 2 : 1); continue; }

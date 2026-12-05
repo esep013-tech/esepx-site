@@ -33,7 +33,7 @@
 //      — «Мой профиль» кабинета статистики: сервер раскладывает подписи по полям (ОКЭД основной/вторичные, КАТО, КРП, КФС, КСЭ, КОПФ,
 //      адрес, руководитель, дата регистрации, телефон, e-mail) → companies.stat_card (stat_card_save); пустое в «Реквизитах» заполняется
 //      само, остальное — только в снимке (принимают через «Сверить с госпорталами»). Только от «Статистики», только у фирм, где она подключена;
-//      с run_id — только фирма этого задания (запуск из фирмы — только эта фирма). Нет фирмы / не 12 цифр -> {ok:true, updated:0}
+//      с run_id — только фирма этого задания (запуск из фирмы — только эта фирма). Нет фирмы / не 12 цифр / в профиле нет БИН -> {ok:true, updated:0}
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -133,7 +133,7 @@ function parseKnDoc(r: any) {
   return { form: fm ? fm[1] : '', title, period_key, status, kind, accepted, reg, ogd, ogdOrd, date: dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : null, raw: r };
 }
 
-// v24: «Мой профиль» кабинета статистики → снимок. Робот шлёт как видит (подпись → значение); новые подписи не требуют правки робота —
+// v25: «Мой профиль» кабинета статистики → снимок. Робот шлёт как видит (подпись → значение); новые подписи не требуют правки робота —
 // неизвестные остаются в raw. Подписи — по-русски или по-казахски.
 function statPairs(raw: unknown): [string, string][] {
   let r: any = raw;
@@ -157,25 +157,34 @@ function okedFrom(t: string): [string, string][] {
 }
 const statDate = (v: string) => { const d = v.match(/(\d{2})\.(\d{2})\.(\d{4})/); if (d) return `${d[3]}-${d[2]}-${d[1]}`; const i = v.match(/(\d{4})-(\d{2})-(\d{2})/); return i ? i[0] : ''; };
 function statCard(pairs: [string, string][]) {
-  const c: Record<string, any> = {}, main: [string, string][] = [], sec: [string, string][] = [];
-  const set = (k: string, v: string) => { if (!c[k]) c[k] = v.slice(0, 500); };
+  // разбор не зависит от порядка подписей: у каждого поля — приоритет подписи, берётся значение с самым высоким
+  // (БИН/ИИН организации ≠ «ИИН руководителя»; «Адрес по КАТО» — адрес, а не КАТО; «Почтовый адрес» — адрес, а не e-mail)
+  const c: Record<string, any> = {}, pr: Record<string, number> = {}, main: [string, string][] = [], sec: [string, string][] = [];
+  const set = (k: string, v: string, p = 1) => { if (v && (pr[k] ?? 0) < p) { c[k] = v.slice(0, 500); pr[k] = p; } };
+  const PERSON = /(руковод|директор|басшы|фио|учредит|участник|физ|бухгалтер)/;
   for (const [l0, v] of pairs) {
     const l = l0.toLowerCase().replace(/ё/g, 'е');
-    if (/(втор|дополн|қосымша|қосалқы)/.test(l) && /(окэд|экқжж|вид|қызмет)/.test(l)) sec.push(...okedFrom(v));
-    else if (/(окэд|экқжж|вид.*деятельн|қызмет.*түр)/.test(l)) main.push(...okedFrom(v));
-    else if (/(^|[^а-я])(бин|иин|бсн|жсн)([^а-я]|$)/.test(l)) set('bin', v.replace(/\D/g, ''));
-    else if (/като|әаоқ/.test(l)) set('kato', v);
-    else if (/крп|размерн|көлем/.test(l)) set('krp', v);
-    else if (/кфс|форм.*собствен|меншік/.test(l)) set('kfs', v);
-    else if (/ксэ|сектор|сектор.*эконом/.test(l)) set('kse', v);
-    else if (/копф|организац.*правов|ұйымдық.*құқықтық/.test(l)) set('kopf', v);
-    else if (/дата.*регистр|тіркел.*күні/.test(l)) { const d = statDate(v); if (d) set('reg_date', d); }
-    else if (/факт/.test(l) && /адрес|мекен/.test(l)) set('addr_fact', v);
-    else if (/адрес|мекен/.test(l) && !/(e-?mail|почт|электрон)/.test(l)) set('addr', v);
-    else if (/руковод|басшы|директор|фио/.test(l)) set('director', v);
-    else if (/телефон/.test(l)) set('phone', v);
-    else if (/e-?mail|почт|электрон/.test(l)) set('email', v);
-    else if (/наимен|атау/.test(l)) set(/каз|қаз/.test(l) ? 'name_kz' : 'name', v);
+    const isAddr = /(адрес|мекен)/.test(l), isMail = /(e-?mail|email|электрон\S*\s*(почт|адрес)|эл\.\s*почт)/.test(l);
+    if (/(втор|дополн|қосымша|қосалқы)/.test(l) && /(окэд|экқжж|вид|қызмет)/.test(l)) { sec.push(...okedFrom(v)); continue; }
+    if (/(окэд|экқжж|вид.*деятельн|қызмет.*түр)/.test(l) && !isAddr) { main.push(...okedFrom(v)); continue; }
+    if (/(^|[^а-яәіңғүұқөһ])(бин|иин|бсн|жсн)([^а-яәіңғүұқөһ]|$)/.test(l) && !PERSON.test(l)) {
+      const d = v.replace(/\D/g, ''); if (d.length === 12) set('bin', d, /бин|бсн/.test(l) ? 2 : 1); continue;
+    }
+    if (isMail) { set('email', v); continue; }
+    if (/телефон|^тел\b/.test(l)) { if (!PERSON.test(l) || !c.phone) set('phone', v, PERSON.test(l) ? 1 : 2); continue; }
+    if (isAddr) {
+      if (/факт/.test(l)) set('addr_fact', v);
+      else set('addr', v, /(юрид|заңды|место\s*нахожд|орналасқан)/.test(l) ? 4 : /^адрес$/.test(l.trim()) ? 3 : /като|әаоқ/.test(l) ? 2 : 1);
+      continue;
+    }
+    if (/като|әаоқ/.test(l)) { set('kato', v, /^(код\s*)?като$/.test(l.trim()) ? 2 : 1); continue; }
+    if (/крп|размерн|көлем/.test(l)) { set('krp', v); continue; }
+    if (/кфс|форм.*собствен|меншік/.test(l)) { set('kfs', v); continue; }
+    if (/ксэ|сектор/.test(l)) { set('kse', v); continue; }
+    if (/копф|организац.*правов|ұйымдық.*құқықтық/.test(l)) { set('kopf', v); continue; }
+    if (/дата.*регистр|тіркел.*күні/.test(l)) { set('reg_date', statDate(v), /перерегистр|қайта/.test(l) ? 1 : 2); continue; }
+    if (/руковод|басшы|директор|фио/.test(l)) { if (!/(иин|бин|жсн)/.test(l)) set('director', v, /фио|аты/.test(l) || /^руководител/.test(l) ? 2 : 1); continue; }
+    if (/наимен|атау/.test(l)) set(/каз|қаз/.test(l) ? 'name_kz' : 'name', v, /полн|толық/.test(l) ? 2 : 1);
   }
   // первый — основной; вторичные без повторов основного
   const seen = new Set<string>(), oked: [string, string][] = [];
@@ -366,7 +375,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, updated: ids.length });
     }
 
-    // v24: «Мой профиль» кабинета статистики → снимок companies.stat_card; пустое в «Реквизитах» заполняется само (stat_card_save)
+    // v25: «Мой профиль» кабинета статистики → снимок companies.stat_card; пустое в «Реквизитах» заполняется само (stat_card_save)
     if (p.action === 'requisites') {
       if (robotCode !== 'statistics') return json({ ok: false, error: 'Реквизиты из кабинета статистики принимаются только от робота «Статистика» (robot: statistics)' }, 400);
       const pairs = statPairs(p.raw ?? p.fields);
@@ -379,7 +388,9 @@ Deno.serve(async (req) => {
       // кабинет статистики открыт не той фирмы — не пишем
       const { data: own } = await db.from('companies').select('id,bin').in('id', ids0);
       const binOf = (id: string) => String((own ?? []).find((x: any) => x.id === id)?.bin ?? '').replace(/\D/g, '');
-      if (card.bin && card.bin.length === 12 && ids0.some((id) => binOf(id) !== card.bin)) {
+      // нет БИН/ИИН организации в профиле — не знаем, чей кабинет открыт: ничего не пишем
+      if (!card.bin) return json({ ok: true, updated: 0, note: 'В профиле не найден БИН/ИИН организации — пропущено' });
+      if (ids0.some((id) => binOf(id) !== card.bin)) {
         return json({ ok: false, error: 'БИН/ИИН в профиле статистики (' + card.bin + ') не совпадает с фирмой — не записано' }, 409);
       }
       let ids = (await activeCompanies(robot.id, ids0)).map((c) => c.company_id);
@@ -391,7 +402,7 @@ Deno.serve(async (req) => {
         ids = ids.filter((id) => (run.company_ids ?? []).includes(id));
         if (!ids.length) return json({ ok: false, error: 'Фирма не из этого задания (запуск из фирмы — только эта фирма) — не записано' }, 409);
       } else {
-        // без run_id, но на компьютере идёт «↻ Обновить сейчас» по фирме (v24) — пишем только в неё
+        // без run_id, но на компьютере идёт «↻ Обновить сейчас» по фирме (как в v24) — пишем только в неё
         const mq = await manualQueue(robotCode);
         if (mq) { ids = ids.filter((id) => id === mq.company_id); if (!ids.length) return json({ ok: false, error: 'Сейчас идёт обновление другой фирмы (запуск из фирмы — только эта фирма) — не записано' }, 409); }
       }

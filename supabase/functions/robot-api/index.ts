@@ -42,6 +42,8 @@
 //      (kgd_card_save: пустое в «Реквизитах» заполняется само, изменения адреса, УГД, статуса, НДС, ККМ — задача). Только от «Мониторинга КН»
 //      у фирм, где он подключён; ИИН/БИН в профиле = фирма; запуск из фирмы — только эта фирма. kn_plan отдаёт requisites:true при каждой
 //      проверке КН (kn) и по «↻ Обновить сейчас»; старый процесс флаг не читает. Адрес — полный (в «Реквизиты»), короткий addr_short — для показа (_shared/addr.ts).
+// v28: заявка очереди с mode = 'requisites' («⟳ Сверить с госпорталами» в фирме): kn_plan по фирме заявки — только requisites:true
+//      (done/kn/ls/reports — false/пусто), kn_day — run:true; uipath_queue_prepare цикл КН не сбрасывает.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -74,14 +76,14 @@ async function activeCompanies(robotId: string, only?: string[]) {
 // номера задания ещё нет — активна первые 2 мин; заглушка теста (UIPATH_FAKE) — активна, пока заявка started.
 // Не удалось спросить UiPath — заявку не учитываем: плановый запуск по всем фирмам важнее.
 const JOB_ON = ['Pending', 'Running', 'Resumed'];
-async function manualQueue(robotCode: string): Promise<{ company_id: string; ref_id: string | null } | null> {
-  const { data } = await db.from('uipath_queue').select('company_id,ref_id,job_id,started_at,fake').eq('robot_code', robotCode).eq('status', 'started')
+async function manualQueue(robotCode: string): Promise<{ company_id: string; ref_id: string | null; mode: string | null } | null> {
+  const { data } = await db.from('uipath_queue').select('company_id,ref_id,mode,job_id,started_at,fake').eq('robot_code', robotCode).eq('status', 'started')
     .not('company_id', 'is', null).order('started_at', { ascending: false }).limit(1);
   const q: any = data && data[0];
   if (!q || !q.started_at) return null;
   const age = Date.now() - new Date(q.started_at).getTime();
   if (!(age < 3 * 3600e3)) return null;
-  const mq = { company_id: q.company_id, ref_id: q.ref_id };
+  const mq = { company_id: q.company_id, ref_id: q.ref_id, mode: q.mode ?? null };
   if (uipathFake() || q.fake) return mq;
   if (!q.job_id) return age < 2 * 60e3 ? mq : null;
   try {
@@ -525,16 +527,20 @@ Deno.serve(async (req) => {
     if (p.action === 'kn_day') {
       const { data, error } = await db.rpc('kn_day', { p_robot: robot.id });
       if (error) return json({ ok: false, error: error.message }, 500);
+      // v28: заявка «только реквизиты» («⟳ Сверить с госпорталами») — работа есть, даже если цикл КН фирмы закрыт
+      const mq = await manualQueue(robotCode);
+      if (mq && mq.mode === 'requisites') return json({ ok: true, ...(data as Record<string, unknown>), run: true, firms_left: 1 });
       return json({ ok: true, ...(data as Record<string, unknown>) });
     }
     if (p.action === 'kn_plan' || p.action === 'kn_step' || p.action === 'tax_docs') {
       const ids = await firmIds(p, robot.id);
       // v24: на компьютере заявка «↻ Обновить сейчас» — план только по её фирме; другая фирма или фирмы нет в кабинете —
       // в этот запуск делать нечего (плановый проход возьмёт её позже)
-      let mqFirm: string | null = null;
+      let mqFirm: string | null = null, mqReq = false;
       if (p.action === 'kn_plan') {
         const mq = await manualQueue(robotCode);
         if (mq) {
+          mqReq = mq.mode === 'requisites';
           if (!ids || !ids.includes(mq.company_id)) {
             return json({ ok: true, known: !!(ids && ids.length), ls_request: false, ls_process: false, kn: false, requisites: false, reports: [], done: true,
               note: 'сейчас обновляется другая фирма по кнопке — эта фирма в следующий проход' });
@@ -548,6 +554,12 @@ Deno.serve(async (req) => {
         return json({ ok: true, known: false, note: 'Этой фирмы нет в кабинете — пропущено' });
       }
       const companyId = mqFirm ?? ids[0];
+      if (p.action === 'kn_plan' && mqFirm && mqReq) {
+        // v28: «⟳ Сверить с госпорталами» — только реквизиты из профиля КНП: процесс (Main.xaml 1.0.10) по плану «|РЕКВИЗИТЫ|»
+        // входит в КН, читает профиль и пропускает проверку КН, «Мои документы» и ЛС; цикл КН фирмы не трогаем
+        return json({ ok: true, known: true, company_id: companyId, done: false, ls_request: false, ls_process: false, kn: false, reports: [],
+          requisites: true, note: 'только реквизиты из профиля КНП (сверка с госпорталами)' });
+      }
       if (p.action === 'kn_plan') {
         const force = p.force === true || p.force === 'true';
         const { data, error } = await db.rpc('kn_plan', { p_company: companyId, p_force: force });

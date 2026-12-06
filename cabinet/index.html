@@ -8548,7 +8548,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const addrLegalFull = (a, s) => { a = String(a || '').trim(); s = addrSfx(s);
     if (!a || !s || addrHasRoom(a) || a.split(',').some((p) => rgNorm(p) === rgNorm(s))) return a; return a + ', ' + s; };
   // юр. адрес поправлен вручную (решение Жанны 06.12.2026 18:31): requisites.f.addr_legal_manual — госадрес на момент правки.
-  // Пока госадрес тот же — сверка и «⚠ в КНП» адрес не предлагают; изменился — снова предлагают с пометкой. Принят адрес сверкой — отметка снимается (SQL)
+  // Пока госадрес тот же — сверка и «⚠ в КНП» адрес не предлагают; изменился — снова предлагают с пометкой. Принят адрес сверкой — отметка снимается (addrManDrop при «Принять отмеченное»)
   const addrMan = (f) => String((((f && f.requisites) || {}).f || {}).addr_legal_manual || '').trim();
   const addrHold = (f) => { const m = addrMan(f); if (!m) return false; const g = govVal(f, 'addr_legal'); return !g || rgNorm(g.v) === rgNorm(m); };
   const addrLbl = (f) => addrMan(f) ? 'Юридический адрес (в госданных адрес изменился)' : 'Юридический адрес';
@@ -9524,6 +9524,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     rgFreshDraw();
     if (opt.fresh && rgFresh && rgFresh.f === firms[0] && rgFresh.items.some(rgOpen)) { clearTimeout(rgFresh.timer); rgFresh.timer = setTimeout(rgFreshPoll, rgPollIn(rgFresh)); }
   }
+  // снять addr_legal_manual после принятого сверкой адреса: свежие реквизиты и теги из базы, сохранить тем же путём, что «Сохранить» (firm_requisites_save, права те же)
+  async function addrManDrop(f) {
+    const { data, error } = await sb.from('companies').select('requisites,tags').eq('id', f.id).maybeSingle();
+    if (error || !data) return error ? errText(error) : 'фирма не найдена';
+    const q = data.requisites || {};
+    if (q.f && q.f.addr_legal_manual) { delete q.f.addr_legal_manual;
+      const { error: e2 } = await sb.rpc('firm_requisites_save', { p_company: f.id, p_req: q, p_tags: data.tags || [] }); if (e2) return errText(e2); }
+    f.requisites = q; return '';
+  }
   $('rg-close').onclick = () => $('rg-dialog').close();
   $('rg-dialog').addEventListener('close', () => { if (rgFresh) clearTimeout(rgFresh.timer); clearTimeout(rgLiveT); });
   $('rg-apply').onclick = async () => {
@@ -9532,7 +9541,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const all = r.checks.filter((x) => x.cb.checked && !x.cb.disabled), subs = [];
       // сначала реестр (registry_apply, как прежде: основной ОКЭД, адрес…), потом пункты статистики (stat_apply: дополнительные ОКЭД
       // или весь список, пустые у реестра поля). Ошибка одной части не отменяет другую — принятое в любом случае идёт в задачу
-      const st = all.filter((x) => x.c.stat), kn = all.filter((x) => x.c.knp), on = all.filter((x) => !x.c.stat && !x.c.knp); let okAny = false;
+      const st = all.filter((x) => x.c.stat), kn = all.filter((x) => x.c.knp), on = all.filter((x) => !x.c.stat && !x.c.knp); let okAny = false, addrOk = false;
       if (on.length) {
         const fields = Object.assign({}, ...on.map((x) => x.c.fields));
         const { error } = await sb.rpc('registry_apply', { p_company: r.f.id, p_fields: fields });
@@ -9542,7 +9551,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           if (fields.full_name) r.f.full_name = fields.full_name; if ('vat_payer' in fields) r.f.vat_payer = fields.vat_payer; if (fields.tax_regime) r.f.tax_regime = fields.tax_regime;
           const rq = r.f.requisites = r.f.requisites || {}; rq.f = rq.f || {};
           ['reg_date', 'addr_legal', 'dir_name', 'vat_date', 'kgd'].forEach((k) => { if (fields[k]) rq.f[k] = fields[k]; }); if (fields.vat_payer === false) delete rq.f.vat_date;
-          if (fields.addr_legal) delete rq.f.addr_legal_manual;   // принят госадрес — отметки «введено вручную» больше нет (так же в registry_apply)
+          if (fields.addr_legal) addrOk = true;
           if (fields.oked_name) { rq.oked = rq.oked && rq.oked.length ? rq.oked : [['', '']]; rq.oked[0][1] = fields.oked_name; rq.oked[0][0] = fields.oked_code || ''; }
         }
       }
@@ -9552,6 +9561,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const { data: q3, error } = await sb.rpc('kgd_apply', { p_company: r.f.id, p_fields: fk });
         if (error) errs.push(r.f.name + ' (кабинет налогоплательщика): ' + errText(error));
         else { okAny = true; r.f.requisites = q3 || r.f.requisites; if ('vat_payer' in fk) r.f.vat_payer = fk.vat_payer; if (r.f.kgd_card) { r.f.kgd_card.filled = []; r.f.kgd_card.seen_at = new Date().toISOString(); }
+          if (fk.addr_legal) addrOk = true;
           kn.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); }); }
       }
       if (st.length) {
@@ -9560,6 +9570,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         else { okAny = true; r.f.requisites = q2 || r.f.requisites; if (r.f.stat_card) { r.f.stat_card.filled = []; r.f.stat_card.seen_at = new Date().toISOString(); }
           st.forEach((x) => { x.cb.disabled = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + x.c.neu); }); }
       }
+      // принят госадрес — отметки «введено вручную» (addr_legal_manual) больше нет: снимаем здесь, registry_apply / kgd_apply её не трогают
+      if (addrOk) { const e7 = await addrManDrop(r.f); if (e7) errs.push(r.f.name + ' (отметка «юр. адрес введён вручную» не снята): ' + e7); }
       if (okAny) { done++;
         // страница этой фирмы открыта: тот же объект и скрытые поля профиля — иначе «Сохранить» вернёт старое наименование, режим, НДС
         if (currentFirm && currentFirm.id === r.f.id) { if (currentFirm !== r.f) ['full_name', 'tax_regime', 'vat_payer', 'requisites'].forEach((k) => { currentFirm[k] = r.f[k]; }); fpGovFill(currentFirm); } }

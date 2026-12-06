@@ -15,7 +15,9 @@
 ## План
 - `cabinet/index.html`: rgFreshDraw / rgStateLine / rgRun (одна фирма — строка состояния в `#rg-prog`, `#rg-src` скрыт, без rgSnapLine в блоке фирмы); govFilledText без даты; addrMan / addrHold / addrLbl, фильтр в rgDiff и knpDiff, метка в mark(), «✎ изменить» у адреса (pen) со скрытым полем `addr_legal_manual`.
 - `supabase/functions/_shared/addr.ts` + тест — robot-api.
-- SQL `20261206_adres_vruchnuyu.sql`: registry_apply и kgd_apply снимают `addr_legal_manual`, когда принимают адрес.
+- Без SQL: `addr_legal_manual` снимает кабинет (addrManDrop) — см. «Отклонение от плана».
+
+Отклонение от плана (06.12.2026, решение координатора): миграцию `20261206_adres_vruchnuyu.sql` (замена registry_apply и kgd_apply) убрали — тела боевой registry_apply в репозитории нет, сверить нельзя. Отметку снимает кабинет: при «Принять отмеченное», если принят пункт юр. адреса и registry_apply / kgd_apply прошли, — свежие requisites и tags из базы без `addr_legal_manual` сохраняются через firm_requisites_save (тот же путь, что «Сохранить», те же права).
 
 ## Критерии приёмки
 - [ ] Фирма → «Настройки фирмы» → «⟳ Сверить с госпорталами»: пока робот работает — название фирмы и одна строка «⏳ Робот собирает свежие данные (…) …»; после — «Данные: КГД — сейчас · КНП — дд.мм чч:мм · статистика — дд.мм чч:мм» и «Отметьте, что принять.» / «Изменений нет.»; нет строк «Запрошены…», «✓ пришли…», «Сверено фирм 1 из 1», «Сверка по данным», «Данные:» в блоке фирмы и «Источники:» внизу.
@@ -28,14 +30,14 @@
 - [ ] Рядом не сломалось: «✎ квартира/офис», «Совпадает с юридическим адресом», «Скопировать реквизиты».
 
 ## Риски
-- registry_apply в миграциях раньше не было — тело взято из esep-test (считаем, что в бою то же). Перед выпуском выпускающему сверить тело в боевой базе (только чтение) с файлом.
+- Снятие отметки — второй вызов после registry_apply / kgd_apply: если он не прошёл, адрес принят, а отметка осталась — в окне ошибка «отметка … не снята»; сверка тогда может снова показать адрес с пометкой «в госданных адрес изменился», пока не сохранить реквизиты.
 - Снимок госадреса — главный источник (govVal: у ТОО реестр, у ИП КНП). Если у ТОО меняется только адрес в КНП, а реестр тот же — сверка его не предложит (реестр главнее, как и раньше).
 
 ## Сделано
 (программист, 06.12.2026)
-- Ветка `dev/sverka-adres` от main 3d7c4d7. Коммиты: a00e0bd (addr.ts + тест), 10cefda (окно сверки, «Заполнено автоматически»), 00a94f4 (юр. адрес вручную + SQL), 4ad9b1d (версия, GUIDE, CLAUDE.md, карточка). Слито в test: 315bfce.
+- Ветка `dev/sverka-adres` от main 3d7c4d7. Коммиты: a00e0bd (addr.ts + тест), 10cefda (окно сверки, «Заполнено автоматически»), 00a94f4 (юр. адрес вручную + SQL, SQL потом убран), 4ad9b1d (версия, GUIDE, CLAUDE.md, карточка). Слито в test: 315bfce.
 - Файлы: `cabinet/index.html`, `cabinet/version.json`, `cabinet/changelog.json`, `supabase/functions/_shared/addr.ts`, `supabase/functions/_shared/addr_test.ts`, `supabase/functions/assistant/index.ts` (GUIDE — одно предложение в двух местах, где «✎ квартира/офис»), `supabase/migrations/20261206_adres_vruchnuyu.sql`, `CLAUDE.md`.
-- SQL применён в esep-test (миграция `adres_vruchnuyu`); проверка в транзакции с откатом от имени владельца демо-фирмы: registry_apply и kgd_apply с `addr_legal` пишут адрес и убирают `addr_legal_manual`; права (GRANT) не изменились.
+- SQL: миграция `adres_vruchnuyu` была применена в esep-test, затем откачена миграцией `adres_vruchnuyu_otkat` — прежние тела registry_apply (из pg_get_functiondef esep-test, снятого до правки) и kgd_apply (то же снятие; совпадает с 20261206_kgd_card.sql без комментариев). Проверено: в телах нет `addr_legal_manual`, права и security definer прежние. Файла миграции в ветке нет.
 - kgd_card_save: юр. адрес заполняет только пустой — проверено по телу функции в esep-test; stat_card_save адрес не берёт. Отдельная правка роботов не нужна.
 - Проверил сам: `deno test supabase/functions/_shared/addr_test.ts` — 7 из 7 (новый тест «офис 48, 48»); `deno test supabase/functions/robot-api/` — 3 из 3; `deno check` robot-api, registry, assistant; `node --check` скрипта кабинета.
 - Функции в esep-test загрузчиком с test 315bfce: robot-api v22 (verify_jwt false), registry v11 (false; тоже берёт addr.ts), assistant v77 (true).

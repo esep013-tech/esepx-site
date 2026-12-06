@@ -2970,7 +2970,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const fl = govFilled(f), df = govPending(f), n = fl.length + df.length;
       if (!n) return;
       row('Реквизиты', 'soon', f.name + ': реквизиты от роботов — ' + n + ' ' + plural(n, 'поле', 'поля', 'полей') + ' — проверить и принять',
-        (df.length ? 'есть отличия' : 'заполнились сами — сверьте') + ' · ' + [f.kgd_card ? 'кабинет налогоплательщика · ' + knpAt(f) : '', f.stat_card ? 'статистика · ' + statAt(f) : ''].filter(Boolean).join(' / '), 'Проверить', () => { location.hash = '#f-' + f.id + '/team'; }, false);
+        (df.length ? 'есть отличия' : 'заполнились сами — сверьте') + ' · ' + [f.kgd_card ? 'кабинет налогоплательщика · ' + knpAt(f) : '', f.stat_card ? 'статистика · ' + statAt(f) : ''].filter(Boolean).join(' / '), 'Проверить', () => rgHomeOpen(f, m.role), false);
     });
     const d3 = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE');
     au.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
@@ -9496,8 +9496,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const check = (c) => { const l = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !c.off; const t = el('span');
         // один и тот же реквизит из двух источников (реестр и КНП разошлись) — отмечается только один
         if (c.key) cb.addEventListener('change', () => { if (cb.checked) row.checks.forEach((x) => { if (x.cb !== cb && x.c.key === c.key) x.cb.checked = false; }); });
-        t.append(el('b', null, c.label + ': '), c.old ? el('span', 'was', c.old) : el('span', 'muted', 'пусто'), document.createTextNode(' → ' + c.neu));
-        if (c.src) t.append(el('span', 'tiny muted', ' · ' + c.src)); l.append(cb, t); card.append(l); row.checks.push({ cb, c }); };
+        const nv = el('span', null, c.neu); t.append(el('b', null, c.label + ': '), c.old ? el('span', 'was', c.old) : el('span', 'muted', 'пусто'), document.createTextNode(' → '), nv);
+        if (c.src) t.append(el('span', 'tiny muted', ' · ' + c.src)); l.append(cb, t);
+        // «✎ изменить» у юр. адреса и руководителя (задача Жанны 06.12.2026 18:55): предложенное значение — в поле, правка ставит галочку сама
+        if (rgCanEdit(f, c)) { const b = el('button', 'linkbtn', '✎ изменить'); b.type = 'button';
+          b.onclick = (e) => { e.preventDefault(); const inp = el('input'); inp.type = 'text'; inp.value = c.neu; inp.style.width = '100%'; inp.setAttribute('aria-label', c.label + ' — исправить');
+            inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.preventDefault(); });
+            const on = () => { if (!cb.checked && !cb.disabled) { cb.checked = true; cb.dispatchEvent(new Event('change')); } };
+            inp.addEventListener('input', on); c.edit = inp; nv.replaceWith(inp); b.remove();
+            t.append(el('div', 'tiny muted', c.key === 'addr_legal' ? 'исправленный адрес — сверка не предложит этот госадрес снова, только если он изменится' : 'исправленное значение запишется в реквизиты'));
+            on(); inp.focus(); };
+          t.append(document.createTextNode(' '), b); }
+        card.append(l); row.checks.push({ cb, c }); };
       if (!err) { f.registry = d; if ((d.sources || []).length) f.registry_at = d.at; }
       const { C, K: K2, S } = govDiff(f, err ? null : d);
       if (err) card.append(el('div', 'small', 'Не удалось сверить: ' + err));
@@ -9524,6 +9534,30 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     rgFreshDraw();
     if (opt.fresh && rgFresh && rgFresh.f === firms[0] && rgFresh.items.some(rgOpen)) { clearTimeout(rgFresh.timer); rgFresh.timer = setTimeout(rgFreshPoll, rgPollIn(rgFresh)); }
   }
+  // «Требует решения» → «реквизиты от роботов — проверить и принять»: сразу окно сверки этой фирмы, без перехода в её настройки (задача Жанны 06.12.2026 18:55).
+  // Фирма — свежая из базы (снимки, роботы — для строки «Данные»); закрыли окно — Главная пересчитывается
+  async function rgHomeOpen(f0, role) {
+    const { data, error } = await sb.from('companies').select('id,name,bin,' + RG_SNAP + ',memberships(role,user_id),company_robots(status,enabled,robots(code,name))').eq('id', f0.id).maybeSingle();
+    if (error || !data) { location.hash = '#f-' + f0.id + '/team'; return; }
+    data.role = role; rgHome = true; rgRun([data]);   // по уже пришедшим данным роботов — без новой заявки и ожидания
+  }
+  let rgHome = false;
+  $('rg-dialog').addEventListener('close', () => { if (rgHome) { rgHome = false; homeLoad(); } });
+  // какие пункты сверки можно исправить перед принятием: текстовые юр. адрес и руководитель, только у кого право менять реквизиты (req_edit)
+  const RG_EDIT = ['addr_legal', 'dir_name'];
+  const rgSp = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+  const rgCanEdit = (f, c) => RG_EDIT.includes(c.key || rgKey(c.fields)) && !c.stat && can(f.role || ((f.memberships || []).find((m) => m.user_id === (user && user.id)) || {}).role, 'req_edit');
+  // исправленное в окне сверки значение: то же, что «✎ изменить» на карточке — firm_requisites_save со свежими реквизитами и тегами из базы;
+  // юр. адрес — вместе со снимком госадреса (addr_legal_manual), чтобы сверка не предлагала тот же госадрес снова
+  async function rgManSave(f, vals, gov) {
+    const { data, error } = await sb.from('companies').select('requisites,tags').eq('id', f.id).maybeSingle();
+    if (error || !data) return error ? errText(error) : 'фирма не найдена';
+    const q = data.requisites || {}; q.f = q.f || {};
+    Object.entries(vals).forEach(([k, v]) => { q.f[k] = v; });
+    if (vals.addr_legal) { if (gov) q.f.addr_legal_manual = gov; else delete q.f.addr_legal_manual; }
+    const { error: e2 } = await sb.rpc('firm_requisites_save', { p_company: f.id, p_req: q, p_tags: data.tags || [] }); if (e2) return errText(e2);
+    f.requisites = q; return '';
+  }
   // снять addr_legal_manual после принятого сверкой адреса: свежие реквизиты и теги из базы, сохранить тем же путём, что «Сохранить» (firm_requisites_save, права те же)
   async function addrManDrop(f) {
     const { data, error } = await sb.from('companies').select('requisites,tags').eq('id', f.id).maybeSingle();
@@ -9538,7 +9572,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('rg-apply').onclick = async () => {
     const btn = $('rg-apply'); btn.disabled = true; rgApplying = true; const errs = [], taskRows = []; let done = 0;
     for (const r of rgRows) {
-      const all = r.checks.filter((x) => x.cb.checked && !x.cb.disabled), subs = [];
+      const all0 = r.checks.filter((x) => x.cb.checked && !x.cb.disabled), subs = [];
+      // исправленные пункты (значение отличается от предложенного) — не через registry_apply / kgd_apply, а записью в реквизиты после остальных
+      const empty = all0.filter((x) => x.c.edit && !x.c.edit.value.trim()), man = all0.filter((x) => x.c.edit && x.c.edit.value.trim() && rgSp(x.c.edit.value) !== rgSp(x.c.neu));
+      const all = all0.filter((x) => !man.includes(x) && !empty.includes(x)); empty.forEach((x) => errs.push(r.f.name + ': ' + x.c.label + ' — поле пустое, впишите значение'));
       // сначала реестр (registry_apply, как прежде: основной ОКЭД, адрес…), потом пункты статистики (stat_apply: дополнительные ОКЭД
       // или весь список, пустые у реестра поля). Ошибка одной части не отменяет другую — принятое в любом случае идёт в задачу
       const st = all.filter((x) => x.c.stat), kn = all.filter((x) => x.c.knp), on = all.filter((x) => !x.c.stat && !x.c.knp); let okAny = false, addrOk = false;
@@ -9572,6 +9609,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       }
       // принят госадрес — отметки «введено вручную» (addr_legal_manual) больше нет: снимаем здесь, registry_apply / kgd_apply её не трогают
       if (addrOk) { const e7 = await addrManDrop(r.f); if (e7) errs.push(r.f.name + ' (отметка «юр. адрес введён вручную» не снята): ' + e7); }
+      if (man.length) {
+        const vals = {}; man.forEach((x) => { vals[rgKey(x.c.fields)] = rgSp(x.c.edit.value); });
+        const ga = man.find((x) => rgKey(x.c.fields) === 'addr_legal'), gov = ga ? ((govVal(r.f, 'addr_legal') || {}).v || ga.c.fields.addr_legal || '') : '';
+        const e8 = await rgManSave(r.f, vals, gov);
+        if (e8) errs.push(r.f.name + ' (исправленное): ' + e8);
+        else { okAny = true; man.forEach((x) => { x.cb.disabled = true; x.c.edit.readOnly = true; subs.push('Внести в 1С — ' + x.c.label + ': ' + vals[rgKey(x.c.fields)]); }); }
+      }
       if (okAny) { done++;
         // страница этой фирмы открыта: тот же объект и скрытые поля профиля — иначе «Сохранить» вернёт старое наименование, режим, НДС
         if (currentFirm && currentFirm.id === r.f.id) { if (currentFirm !== r.f) ['full_name', 'tax_regime', 'vat_payer', 'requisites'].forEach((k) => { currentFirm[k] = r.f[k]; }); fpGovFill(currentFirm); } }
@@ -9602,7 +9646,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.21';
+  const APP_VER = '2026-12-06.22';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

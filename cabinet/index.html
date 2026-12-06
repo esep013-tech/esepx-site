@@ -1210,7 +1210,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         
         <div class="actbar"><div id="rq-msg" class="msg" hidden></div>
           <div class="row" id="rq-actions"><button class="btn small" type="submit" id="rq-save">Сохранить</button><button class="btn ghost small" type="button" id="rq-cancel">Отмена</button><button class="btn ghost small" type="button" id="rq-close" hidden>Закрыть</button><span style="flex:1"></span>
-            <button class="btn ghost small" type="button" id="rq-sync" title="Сверить наименование, дату регистрации, НДС, адрес, вид деятельности, руководителя и код УГД с КГД и реестром юридических лиц, кабинетом налогоплательщика и статистики. Сверка — сразу по последним данным; заодно роботы «Мониторинг КН» и «Статистика» принесут свежие данные этой фирмы. Изменения вы подтверждаете сами">⟳ Сверить с госпорталами</button>
+            <button class="btn ghost small" type="button" id="rq-sync" title="Сверить наименование, дату регистрации, НДС, адрес, вид деятельности, руководителя и код УГД с КГД и реестром юридических лиц, кабинетом налогоплательщика и статистики. Роботы «Мониторинг КН» и «Статистика» принесут свежие данные этой фирмы — если они запущены, сверка покажется, когда они закончат (не дольше 15 минут); иначе сразу по последним данным. Изменения вы подтверждаете сами">⟳ Сверить с госпорталами</button>
             <button class="btn ghost small" type="button" id="rq-copy">Скопировать реквизиты</button>
             <button class="btn ghost small danger" type="button" id="fp-archive">Убрать в архив</button></div>
         </div>
@@ -9340,13 +9340,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return C;
   }
   // ---------- «⟳ Сверить с госпорталами» в фирме: свежие данные от роботов (замечание Жанны 06.12.2026) ----------
-  // Сверка — сразу по тому, что уже есть (дата каждого снимка — в карточке фирмы); заодно в очередь робота, как «↻ Обновить сейчас»
-  // (uipath_ask / uipath_ask_mode: права, «робот подключён», раз в час, без второй заявки) — только эта фирма: «Мониторинг КН» — только реквизиты
+  // Сначала заявка роботу, как «↻ Обновить сейчас» (uipath_ask / uipath_ask_mode: права, «робот подключён», раз в час, без второй заявки) — только эта фирма: «Мониторинг КН» — только реквизиты
   // из профиля кабинета налогоплательщика (p_mode requisites), «Статистика» — проверка фирмы (профиль она читает сама).
+  // Заявка поставлена — пункты не показываем, пока роботы не закончат (или не пришли снимки от всех), но не дольше 15 мин от создания заявки;
+  // не поставлена (лимит, права, не подключён) — сверка сразу по последним данным (дата каждого снимка — в окне).
   // Снимок обновился (живая связь по companies, опрос очереди раз в 30 с или повторное открытие) — сверка пересчитывается.
   const RG_ROBOTS = [['kn_monitoring', 'Мониторинг КН', 'requisites', 'kgd_card_at'], ['statistics', 'Статистика', null, 'stat_card_at']];
   const RG_SNAP = 'full_name,tax_regime,vat_payer,requisites,registry,registry_at,stat_card,stat_card_at,kgd_card,kgd_card_at';
-  let rgFresh = null, rgApplying = false, rgLiveT = null;   // rgFresh: { f, items: [{ code, name, atKey, at, st, note, got, limit, err }], timer }
+  let rgFresh = null, rgApplying = false, rgLiveT = null;   // rgFresh: { f, items: [{ code, name, atKey, at, st, note, got, limit, err, since }], timer, wait }
   async function rgSnap(f) { const { data } = await sb.from('companies').select(RG_SNAP).eq('id', f.id).maybeSingle(); if (data) Object.assign(f, data); return !!data; }
   async function rgFreshAsk(f) {
     const items = [];
@@ -9356,17 +9357,24 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const { data, error } = mode ? await sb.rpc('uipath_ask_mode', { p_company: f.id, p_robot: code, p_mode: mode }) : await sb.rpc('uipath_ask', { p_company: f.id, p_robot: code });
       if (error) { if (/не подключ|настраивается/i.test(error.message || '')) continue; it.err = errText(error); }
       else if (!data || !data.ok) { if (data && data.limit) { it.limit = data.error; it.until = data.wait_until || null; } else it.err = (data && data.error) || 'не получилось поставить в очередь'; }
-      else it.st = data.status || 'queued';
+      else { it.st = data.status || 'queued'; it.since = Date.now(); }
       items.push(it);
     }
     delete uqCache[f.id];
+    // время создания заявки — от него предел ожидания (и при повторном открытии окна, когда заявка уже стоит)
+    if (items.some(rgOpen)) rgSince(items, await uqLoad(f.id, true));
     return items;
   }
   const rgOpen = (x) => x.st === 'queued' || x.st === 'started';
+  const RG_MAX = 15 * 60000;   // дольше 15 минут робота не ждём — сверка по последним данным (замечание контролёра 06.12.2026)
+  const rgLate = (x) => rgOpen(x) && !x.got && !!x.since && Date.now() - x.since > RG_MAX;
+  function rgSince(items, m) { items.forEach((x) => { const q = m[x.code], t = q && q.created_at ? new Date(q.created_at).getTime() : NaN; if (x.st && !isNaN(t)) x.since = t; }); }
+  // следующий опрос: раз в 30 с, но к концу 15 минут — сразу
+  const rgPollIn = (F) => { const ends = F.items.filter((x) => rgOpen(x) && !x.got && x.since && !rgLate(x)).map((x) => x.since + RG_MAX - Date.now() + 500); return Math.max(1000, Math.min(30000, ...ends)); };
   // время снимка: ДД.ММ ЧЧ:ММ (местное)
   const rgDm = (t) => { const d = new Date(t); return !t || isNaN(d) ? '' : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
   // робот ещё работает и снимок от него не пришёл — пункты по старым данным не показываем (замечание Жанны 06.12.2026)
-  const rgWait = (F) => !!F && F.items.some((x) => rgOpen(x) && !x.got);
+  const rgWait = (F) => !!F && F.items.some((x) => rgOpen(x) && !x.got && !rgLate(x));
   function rgWaitShow(on) { $('rg-apply').hidden = on; $('rg-task').parentElement.hidden = on; }
   function rgFreshDraw() {
     const box = $('rg-fresh'), F = rgFresh; box.replaceChildren();
@@ -9375,8 +9383,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const asked = F.items.filter((x) => x.st);
     if (asked.length && !F.wait) box.append(el('div', null, '🔄 Запрошены свежие данные: ' + asked.map((x) => x.name).join(', ') + (asked.some(rgOpen) ? ' — придут через несколько минут (на компьютере ESEP выскочит предупреждение; если за 30 секунд не ответить — робот начнёт сам)' : '')));
     // у каждого робота — на какое время данные, по которым сверка (замечание Жанны 06.12.2026)
-    const by = (x) => F.f[x.atKey] ? 'сверка по данным от ' + rgDm(F.f[x.atKey]) : 'данных ещё нет';
-    asked.forEach((x) => box.append(el('div', 'tiny muted', x.name + ': ' + (x.got ? '✓ пришли данные от ' + rgDm(F.f[x.atKey] || x.at) + ' — сверка пересчитана' : x.st === 'queued' ? '⏳ в очереди' : x.st === 'started' ? '▶ робот работает'
+    // пока ждём другого робота, пунктов нет — «сверка пересчитана / по данным от» не пишем, только время данных
+    const by = (x) => F.f[x.atKey] ? (F.wait ? 'данные от ' : 'сверка по данным от ') + rgDm(F.f[x.atKey]) : 'данных ещё нет';
+    asked.forEach((x) => box.append(el('div', 'tiny muted', x.name + ': ' + (x.got ? '✓ пришли данные от ' + rgDm(F.f[x.atKey] || x.at) + (F.wait ? '' : ' — сверка пересчитана') : rgLate(x) ? '⏳ робот не закончил за 15 минут — ' + by(x)
+      : x.st === 'queued' ? '⏳ в очереди' : x.st === 'started' ? '▶ робот работает'
       : x.st === 'done' ? '✓ робот закончил, новых данных нет — ' + by(x) : '⚠ не получилось' + (x.note ? ': ' + x.note : '') + ' — ' + by(x)))));
     // лимит «раз в час» — обычным шрифтом сразу под заголовком: по каким данным сверка и когда можно снова (замечание Жанны 06.12.2026)
     const hm = (t) => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
@@ -9388,7 +9398,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function rgFreshCheck() {
     const F = rgFresh; if (!F || !$('rg-dialog').open) return;
     if (rgBusy || rgApplying) { clearTimeout(rgLiveT); rgLiveT = setTimeout(rgFreshCheck, 3000); return; }
-    if (!(await rgSnap(F.f)) || rgFresh !== F) return;
+    if (!(await rgSnap(F.f)) || rgFresh !== F || !$('rg-dialog').open) return;
     const got = F.items.filter((x) => F.f[x.atKey] && F.f[x.atKey] !== x.at);
     // ждём робота: пункты — когда все заявки закончились (готово/ошибка) или от каждой пришёл снимок
     if (!got.length) { if (F.wait && !rgWait(F)) await rgRun([F.f], { recalc: true }); return; }
@@ -9405,10 +9415,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const m = await uqLoad(F.f.id, true); let fin = false;
     F.items.forEach((x) => { const q = m[x.code]; if (!x.st || !q) return; const was = rgOpen(x);
       x.st = q.status === 'cancelled' ? 'error' : q.status; x.note = q.note || ''; if (was && !rgOpen(x)) fin = true; });
+    rgSince(F.items, m);
     if (rgFresh !== F) return;
     rgFreshDraw();
-    if (fin) await rgFreshCheck();
-    if (rgFresh === F && F.items.some(rgOpen) && $('rg-dialog').open) F.timer = setTimeout(rgFreshPoll, 30000);
+    if (fin || (F.wait && !rgWait(F))) await rgFreshCheck();   // закончили или истекли 15 минут — показать пункты
+    if (rgFresh === F && F.items.some(rgOpen) && $('rg-dialog').open) { clearTimeout(F.timer); F.timer = setTimeout(rgFreshPoll, rgPollIn(F)); }
   }
   // даты снимков, по которым идёт сверка
   function rgSnapLine(f, err) {
@@ -9428,7 +9439,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       F.items = await rgFreshAsk(firms[0]); if (rgFresh !== F) { rgBusy = false; return; }
       if (rgWait(F)) { F.wait = true; rgWaitShow(true); $('rg-prog').textContent = firms[0].name;
         box.append(el('div', 'small', '⏳ Робот собирает свежие данные (' + F.items.filter(rgOpen).map((x) => x.name).join(', ') + ') — пункты для проверки появятся здесь, когда он закончит. Окно можно закрыть: в «Требует решения» тоже появится.'));
-        rgFreshDraw(); F.timer = setTimeout(rgFreshPoll, 30000); rgBusy = false; return; } }
+        rgFreshDraw(); F.timer = setTimeout(rgFreshPoll, rgPollIn(F)); rgBusy = false; return; } }
     else if (!opt.recalc) { if (rgFresh) clearTimeout(rgFresh.timer); rgFresh = null; }
     if (rgFresh) rgFresh.wait = false;
     rgFreshDraw();
@@ -9458,7 +9469,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (i < firms.length - 1) await new Promise((r) => setTimeout(r, 1600));   // не больше 40 запросов в минуту к порталу открытых данных
     }
     const ch = rgRows.filter((r) => r.checks.length).length, fl = rgRows.filter((r) => r.flags.length).length;
-    $('rg-prog').textContent = (opt.recalc ? (rgFresh && rgFresh.items.some((x) => x.got) ? 'Пришли свежие данные — сверка пересчитана. ' : 'Робот закончил, новых данных нет — сверка по последним данным. ') : '') + 'Сверено фирм: ' + rgRows.filter((r) => r.d).length + ' из ' + firms.length + '. С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + '. Отметьте, что принять.';
+    const R = rgFresh && rgFresh.f === firms[0] ? rgFresh.items : [];
+    $('rg-prog').textContent = (opt.recalc && R.some((x) => x.got) ? 'Пришли свежие данные — сверка пересчитана. ' : R.some(rgLate) ? 'Робот не закончил за 15 минут — сверка по последним данным; придут свежие — пересчитается сама. '
+      : opt.recalc ? (R.some((x) => x.st === 'error') ? '⚠ Не получилось получить свежие данные — сверка по последним данным. ' : 'Робот закончил, новых данных нет — сверка по последним данным. ') : '') + 'Сверено фирм: ' + rgRows.filter((r) => r.d).length + ' из ' + firms.length + '. С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + '. Отметьте, что принять.';
     // из фирмы — вверху одной строкой, на какое время данные каждого источника (замечание Жанны 06.12.2026)
     if (rgFresh && firms.length === 1 && rgFresh.f === firms[0]) { const f = firms[0], src = [];
       if (f.kgd_card_at) src.push('КНП — ' + rgDm(f.kgd_card_at)); if (f.stat_card_at) src.push('статистика — ' + rgDm(f.stat_card_at)); if (f.registry_at) src.push('реестр — ' + rgDm(f.registry_at));
@@ -9466,7 +9479,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('rg-apply').disabled = !rgRows.some((r) => r.checks.length || r.flags.length); rgBusy = false;
     if (rqFirm && firms.includes(rqFirm)) renderReq(rqFirm); if (!$('rq-page').hidden) rqPageDraw();
     rgFreshDraw();
-    if (opt.fresh && rgFresh && rgFresh.f === firms[0] && rgFresh.items.some(rgOpen)) { clearTimeout(rgFresh.timer); rgFresh.timer = setTimeout(rgFreshPoll, 30000); }
+    if (opt.fresh && rgFresh && rgFresh.f === firms[0] && rgFresh.items.some(rgOpen)) { clearTimeout(rgFresh.timer); rgFresh.timer = setTimeout(rgFreshPoll, rgPollIn(rgFresh)); }
   }
   $('rg-close').onclick = () => $('rg-dialog').close();
   $('rg-dialog').addEventListener('close', () => { if (rgFresh) clearTimeout(rgFresh.timer); clearTimeout(rgLiveT); });

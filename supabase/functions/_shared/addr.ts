@@ -105,22 +105,36 @@ export function addrShort(s: unknown): string {
 const STREET_TYPE = new RegExp('^(?:' + [W('улица|микрорайон|мкрн\\.?|мкр\\.?|проспект|пр-т\\.?|пр-кт\\.?|переулок|бульвар|б-р\\.?|шоссе|площадь|квартал|кв-л\\.?|жилой массив'),
   A('ул\\.|мкр\\.|мкрн\\.|пр\\.|пер\\.|ш\\.|пл\\.|ж\\.\\s?м\\.')].join('|') + ')', 'iu');
 
-/** адрес из частей формы КНП (Место нахождения, Улица, Номер дома, Корпус, Номер квартиры): чего нет в «Месте нахождения» — дописываем */
-export function addrJoin(base: string, street?: string, house?: string, corp?: string, flat?: string): string {
+/** полный адрес из частей формы КНП (Место нахождения, Улица, Номер дома, Корпус, Номер квартиры): чего нет в «Месте нахождения» — дописываем
+ *  полными словами («улица», «дом», «квартира»), почтовый индекс убираем, остальное — как в источнике. Он идёт в «Реквизиты» и документы
+ *  (единое правило для всех источников, решение Жанны 06.12.2026); короткий вид — addrShort, только для показа. */
+export function addrJoinFull(base: string, street?: string, house?: string, corp?: string, flat?: string): string {
   const norm = (t: string) => t.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\d]+/gu, ' ').trim();
-  const b = String(base ?? '').trim(), nb = ' ' + norm(b) + ' ';
+  const b = String(base ?? '').replace(/[\r\n\t ]+/g, ' ').trim(), nb = ' ' + norm(b) + ' ';
   const add: string[] = [];
-  const st = String(street ?? '').trim();
+  const st = String(street ?? '').replace(/\s+/g, ' ').trim();
   // в поле «Улица» тип — только уличный (ул., пр., мкр…); «Г. ИЛЯЕВА» — инициал, а не город
   const stType = st.match(STREET_TYPE)?.[0] ?? '';
-  if (st && !nb.includes(' ' + norm(st.slice(stType.length)) + ' ')) add.push(stType ? st : 'ул. ' + st);
-  for (const [v, t] of [[house, 'д.'], [corp, 'корп.'], [flat, 'кв.']] as [string | undefined, string][]) {
+  if (st && !nb.includes(' ' + norm(st.slice(stType.length)) + ' ')) add.push(stType ? st : 'улица ' + st);
+  for (const [v, t] of [[house, 'дом'], [corp, 'корпус'], [flat, 'квартира']] as [string | undefined, string][]) {
     const x = String(v ?? '').trim();
     if (!x) continue;
     // уже есть в «Месте нахождения» («дом 2», «д. 2») — не дублируем
-    const re = new RegExp('(^|,)\\s*(' + (t === 'д.' ? 'дом|д\\.|номер дома' : t === 'кв.' ? 'квартира|кв\\.|номер квартиры' : 'корпус|корп\\.') + ')\\s*' + x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\s*(,|$)', 'iu');
+    const re = new RegExp('(^|,)\\s*(' + (t === 'дом' ? 'дом|д\\.|номер дома' : t === 'квартира' ? 'квартира|кв\\.|номер квартиры' : 'корпус|корп\\.') + ')\\s*' + x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\s*(,|$)', 'iu');
     if (re.test(b)) continue;
     add.push(PRE.some(([r]) => r.test(x)) ? x : t + ' ' + x);
   }
-  return addrShort([b, ...add].filter(Boolean).join(', '));
+  return [b, ...add].filter(Boolean).join(', ').split(/\s*,\s*/)
+    .filter((x) => x && !/^(?:(?:почтовый\s+)?индекс\s*:?\s*)?\d{6}$/iu.test(x)).join(', ');
+}
+
+/** то же коротко: «РК, г. Шымкент, р-н Тұран, ул. Г. Иляева, д. 2, кв. 48» — только для показа */
+export function addrJoin(base: string, street?: string, house?: string, corp?: string, flat?: string): string {
+  return addrShort(addrJoinFull(base, street, house, corp, flat));
+}
+
+/** полный адрес без почтового индекса (адрес ККМ и т. п.) */
+export function addrNoIndex(s: unknown): string {
+  return String(s ?? '').replace(/[\r\n\t ]+/g, ' ').trim().split(/\s*,\s*/)
+    .filter((x) => x && !/^(?:(?:почтовый\s+)?индекс\s*:?\s*)?\d{6}$/iu.test(x)).join(', ');
 }

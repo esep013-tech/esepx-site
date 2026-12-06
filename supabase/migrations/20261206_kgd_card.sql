@@ -231,7 +231,9 @@ begin
               from jsonb_array_elements(card -> 'status') x(v) where coalesce(x.v ->> 'name', '') ~* 'статус');
       tn := tn + private.knp_task(p_company, 'status', nw, 'В кабинете налогоплательщика изменился статус фирмы: ' || left(coalesce(v, 'нет статуса'), 120),
         'Робот «Мониторинг КН» увидел в профиле кабинета налогоплательщика («Дополнительные сведения») новый статус: ' || coalesce(v, 'нет статуса') || '.' || E'\n'
-        || 'Проверьте, что это ожидаемо (приостановление, возобновление деятельности и т. п.), и сверьте сдачу отчётности. Сведения — в ' || lnk || ', блок «🧾 Из кабинета налогоплательщика».');
+        || 'Проверьте, что это ожидаемо (приостановление, возобновление деятельности, ликвидация и т. п.). На странице фирмы ' || '[«Настройки фирмы»](#f-' || p_company || '/team)'
+        || ' — подсказка: отметить или снять «Сдача отчётности приостановлена» одним нажатием (с отметкой сроки ФНО не показываются и повторяющиеся задачи не создаются). '
+        || 'Роботы «Мониторинг КН» и «Статистика» работают всегда; остальные роботы при необходимости выключите у фирмы сами.');
     end if;
     -- постановка / снятие с учёта по НДС
     if jsonb_typeof(prev -> 'vat' -> 'payer') = 'boolean' and jsonb_typeof(card -> 'vat' -> 'payer') = 'boolean'
@@ -352,6 +354,21 @@ begin
 end $function$;
 revoke all on function public.kgd_seen(uuid) from public, anon;
 grant execute on function public.kgd_seen(uuid) to authenticated, service_role;
+
+-- Подсказка «В КНП: приостановлена — отметить «Сдача отчётности приостановлена»?» (решение Жанны 06.12.2026 12:04): одним нажатием ставит
+-- или снимает отметку (reports_suspended, срок «до» — пусто). Молча не ставится — только по нажатию. Права — req_edit (владелец, главный
+-- бухгалтер, сопровождение) или администратор ESEP; профиль фирмы целиком по-прежнему меняет только владелец.
+create or replace function public.firm_susp_set(p_company uuid, p_on boolean) returns void
+language plpgsql volatile security definer set search_path to '' as $function$
+begin
+  if not (private.is_admin() or public.firm_can(p_company, 'req_edit')) then
+    raise exception 'Отметку могут ставить владелец, главный бухгалтер и сопровождение';
+  end if;
+  if p_on is null then raise exception 'Нужно да или нет'; end if;
+  update public.companies set reports_suspended = p_on, reports_suspended_until = null where id = p_company and archived_at is null;
+end $function$;
+revoke all on function public.firm_susp_set(uuid, boolean) from public, anon;
+grant execute on function public.firm_susp_set(uuid, boolean) to authenticated, service_role;
 
 -- Проверка после применения (esep-test):
 --   select private.knp_kkm_key('[{"reg_no":"b 2"},{"reg_no":"A1"}]'), private.knp_kkm_key('null');          -- 'A1|B2', null

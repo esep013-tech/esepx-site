@@ -41,12 +41,11 @@
 //      — профиль кабинета налогоплательщика (knp.kgd.gov.kz/profile, скрипт ops/uipath/knp_profile.js): разбор в knp.ts → companies.kgd_card
 //      (kgd_card_save: пустое в «Реквизитах» заполняется само, изменения адреса, УГД, статуса, НДС, ККМ — задача). Только от «Мониторинга КН»
 //      у фирм, где он подключён; ИИН/БИН в профиле = фирма; запуск из фирмы — только эта фирма. kn_plan отдаёт requisites:true при каждой
-//      проверке КН (kn) и по «↻ Обновить сейчас»; старый процесс флаг не читает. Адреса — коротко (_shared/addr.ts), и у статистики тоже.
+//      проверке КН (kn) и по «↻ Обновить сейчас»; старый процесс флаг не читает. Адрес — полный (в «Реквизиты»), короткий addr_short — для показа (_shared/addr.ts).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
 import { normText, normModeOf } from '../_shared/text_norm.ts';
-import { addrShort } from '../_shared/addr.ts';
 import { kgdCard } from './knp.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
 
@@ -469,8 +468,6 @@ Deno.serve(async (req) => {
         card.oked = card.oked.map((o: [string, string]) => [o[0], o[1] || (ref ?? []).find((x: any) => x.code === o[0])?.name || '']);
       }
       if (card.name) card.name = shortForms(card.name);
-      if (card.addr) card.addr = addrShort(card.addr);
-      if (card.addr_fact) card.addr_fact = addrShort(card.addr_fact);
       // названия ОКЭД — как предложение, с заглавной
       if (card.oked) card.oked = card.oked.map((o: [string, string]) => { const n = normText(o[1], 'sentence'); return [o[0], n.charAt(0).toLocaleUpperCase('ru') + n.slice(1)]; });
       const snap = { ...card, raw: pairs, source: 'Статистика (кабинет респондента)', run_id: p.run_id ? String(p.run_id) : null, at: new Date().toISOString() };

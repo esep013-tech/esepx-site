@@ -2,14 +2,14 @@
 // Робот шлёт то, что собрал скрипт ops/uipath/knp_profile.js:
 //   items: [{section, group?, label, value}, …, {table, head:[…], rows:[[…]]}, …]
 // Разбор — по названиям разделов и столбцов, а не по порядку. Решения Жанны 05–06.12.2026 (карточка docs/tasks/2026-12-05-rekvizity-iz-knp.md):
-//   берём: ИИН и ФИО (только у ИП — руководитель), наименование, дату регистрации, адрес регистрации (коротко, _shared/addr.ts), e-mail и телефон
+//   берём: ИИН и ФИО (только у ИП — руководитель), наименование, дату регистрации, адрес регистрации (полный — в «Реквизиты», короткий — для показа, _shared/addr.ts), e-mail и телефон
 //   (в снимок, помощнику не передаются), ККМ, текущие «Дополнительные сведения» (статус), НДС, текущие ОКЭД и коды УГД; банковские счета — только
 //   у ТОО и только открытые (банк + ИИК);
 //   НЕ берём вообще (выбрасываем, даже из raw): документ, удостоверяющий личность, дату и место рождения, адреса физлица, РКА, ИИН руководителя
 //   и учредителей, факс, почтовый индекс, строки истории (с датой прекращения/закрытия/снятия). Любые 12 цифр, кроме БИН/ИИН фирмы, маскируются.
 import { shortForms } from './short.ts';
 import { normSpaces, normText } from '../_shared/text_norm.ts';
-import { addrJoin, addrShort } from '../_shared/addr.ts';
+import { addrJoinFull, addrNoIndex, addrShort } from '../_shared/addr.ts';
 
 export type KnpItem = { section?: string; group?: string; label?: string; value?: string; table?: string; head?: string[]; rows?: unknown[] };
 
@@ -97,8 +97,9 @@ export function kgdCard(items0: unknown, firmBin: string) {
   const ad = firm.filter((p) => /адрес/.test(low(p.group)) || /адрес|место\s*нахожд/.test(low(p.label)));
   const base = pick(ad, /место\s*нахожд|^адрес/) , street = pick(ad, /^улица/), house = pick(ad, /номер\s*дома|^дом$/), corp = pick(ad, /корпус/), flat = pick(ad, /квартир/);
   const loc = pick(ad, /населенн/);
-  const addr = addrJoin(base || loc, street, house, corp, flat);
-  if (addr && addr !== 'РК') c.addr_legal = addr;
+  // полный адрес — в «Реквизиты» и документы; короткий — только для показа (единое правило для всех источников, решение Жанны 06.12.2026)
+  const addr = addrJoinFull(base || loc, street, house, corp, flat);
+  if (addr) { c.addr_legal = addr; c.addr_short = addrShort(addr); }
   const em = pick(firm, /почт|e-?mail/); if (em) c.email = em.replace(/\s+/g, '').toLowerCase().slice(0, 200);
   const ph = pick(firm, /телефон/); if (ph) c.phone = ph.slice(0, 60);
   // руководитель: у ИП — ФИО физлица; у ТОО — подпись «Руководитель» в разделе юрлица (без ИИН)
@@ -120,7 +121,7 @@ export function kgdCard(items0: unknown, firmBin: string) {
     const i = { reg: col(tk, /регистрац/), model: col(tk, /марка|модель/), serial: col(tk, /заводск/), year: col(tk, /год/), date: col(tk, /дата/), addr: col(tk, /адрес/), ofd: col(tk, /офд|оператор/) };
     c.kkm = tk.rows.map((r) => ({
       reg_no: at(r, i.reg), model: at(r, i.model), serial: at(r, i.serial), year: at(r, i.year).replace(/\D/g, '').slice(0, 4),
-      reg_date: dt(at(r, i.date)), addr: addrShort(at(r, i.addr)), ofd: shortForms(normText(at(r, i.ofd), 'sentence')),
+      reg_date: dt(at(r, i.date)), addr: addrNoIndex(at(r, i.addr)), addr_short: addrShort(at(r, i.addr)), ofd: shortForms(normText(at(r, i.ofd), 'sentence')),
     })).filter((k) => k.reg_no || k.serial || k.model).slice(0, 50);
   }
   // «Дополнительные сведения»: текущие строки (статус налогоплательщика и т. п.)

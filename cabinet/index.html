@@ -1066,6 +1066,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <span class="muted small" id="firm-meta"></span>
       <div class="eds-alert" id="firm-eds" hidden></div>
       <div class="susp-note" id="firm-susp" hidden></div>
+      <div class="msg tip" id="firm-knp-hint" hidden></div>
       <div class="vat-note" id="firm-vat" hidden></div>
       <div class="msg tip" id="firm-adm" hidden>👁 Фирма клиента: вы смотрите её как администратор ESEP — только просмотр, ничего не меняется и не отмечается у клиента.</div>
     </div>
@@ -2841,7 +2842,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // подписка на роботов: кончается в ближайшие 7 дней или кончилась за последнюю неделю (с «оплатите до» — последним рабочим днём)
     const { data: pay } = await sb.rpc('my_pay_soon');
     // реквизиты из кабинета статистики: мои фирмы со снимком робота «Статистика» — строка «проверить и принять» в «Требует решения»
-    const { data: srq } = await sb.from('companies').select('id,name,full_name,bin,vat_payer,requisites,registry,stat_card,stat_card_at,kgd_card,kgd_card_at,memberships!inner(role,user_id)').eq('memberships.user_id', user.id).or('stat_card.not.is.null,kgd_card.not.is.null').is('archived_at', null);
+    const { data: srq } = await sb.from('companies').select('id,name,full_name,bin,vat_payer,reports_suspended,reports_suspended_until,requisites,registry,stat_card,stat_card_at,kgd_card,kgd_card_at,memberships!inner(role,user_id)').eq('memberships.user_id', user.id).or('stat_card.not.is.null,kgd_card.not.is.null').is('archived_at', null);
     homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [] }; homeDraw(); homeView();
   }
   function homeDraw() {
@@ -2940,6 +2941,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         else row('Подписка', 'soon', who + 'подписка на роботов до ' + dRu(p.paid_until) + ' — оплатите до ' + dRu(p.pay_by), sub || 'последний рабочий день для оплаты — ' + dRu(p.pay_by), 'Оплатить', goPay, false);
       }); }
     // реквизиты из статистики: заполнилось само или отличается от «Реквизитов» — тем, кто может менять реквизиты (решение Жанны 05.12.2026)
+    // статус из КНП: «приостановлена / закрывается — отметить «Сдача отчётности приостановлена»?» или «снова действующая — снять отметку?»
+    ((homeEv && homeEv.statReq) || []).filter((f) => f.kgd_card && (!G || G.has(f.id))).forEach((f) => {
+      const m = (f.memberships || []).find((x) => x.user_id === me); if (!m || !can(m.role, 'req_edit')) return;
+      const h = knpSuspHint(f); if (!h) return;
+      row('Статус', h.on ? 'warn' : 'soon', f.name + ': ' + h.short + ' — ' + (h.on ? 'отметить' : 'снять отметку') + ' «Сдача отчётности приостановлена»?',
+        'подсказка в карточке фирмы · ' + knpAt(f), 'Открыть', () => { location.hash = '#f-' + f.id; }, false);
+    });
     // реквизиты из кабинета налогоплательщика (робот «Мониторинг КН»): так же — заполнилось само или отличается
     ((homeEv && homeEv.statReq) || []).filter((f) => f.kgd_card && (!G || G.has(f.id))).forEach((f) => {
       const m = (f.memberships || []).find((x) => x.user_id === me); if (!m || !can(m.role, 'req_edit')) return;
@@ -3772,6 +3780,40 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (p) return { k: 'pause', text: '⏸ Приостановлена' + d(p) };
     return null;
   }
+  // подсказка по статусу из КНП (решение Жанны 06.12.2026 12:04): отметку «Сдача отчётности приостановлена» не ставим молча —
+  // предлагаем одним нажатием; в КНП снова «Действующий», а отметка стоит — предлагаем снять. «Не сейчас» — до следующей смены статуса.
+  function knpSuspHint(f) {
+    const L = ((f.kgd_card && f.kgd_card.status) || f.knp_status || []).filter((x) => x && /статус/i.test(x.name || ''));
+    if (!L.length) return null;
+    const ks = knpState(f), key = L.map((x) => x.value + '|' + (x.from || '')).sort().join(';') + '|' + (f.reports_suspended ? 1 : 0);
+    if (((prefGet('knpHintSkip', {}) || {})[f.id]) === key) return null;
+    if (ks && !f.reports_suspended) return { on: true, key, short: ks.k === 'close' ? 'в КНП фирма на стадии закрытия' : 'в КНП приостановлена' + (ks.text.match(/ с [\d.]+/) || [''])[0],
+      text: (ks.k === 'close' ? 'В КНП: фирма на стадии закрытия (' + ks.text.replace(/^⛔ Закрывается \(|\)$/g, '') + ')' : 'В КНП: приостановлена' + (ks.text.match(/ с [\d.]+/) || [''])[0]) + ' — отметить «Сдача отчётности приостановлена»?' };
+    if (!ks && f.reports_suspended && L.some((x) => /действующ/i.test(x.value || ''))) return { on: false, key, short: 'в КНП снова действующая', text: 'В КНП фирма снова действующая — снять отметку «Сдача отчётности приостановлена»?' };
+    return null;
+  }
+  // подсказка в шапке фирмы: тем, кто меняет реквизиты, — «Отметить» / «Не сейчас»; при отметке тем, кто подключает роботов, — что остальные роботы работают
+  function knpHintDraw(f) {
+    const box = $('firm-knp-hint'); if (!box) return; box.replaceChildren(); box.hidden = true;
+    if (!currentFirm || currentFirm.id !== f.id) return;
+    const h = can(f.role, 'req_edit') ? knpSuspHint(f) : null;
+    if (h) {
+      const yes = el('button', 'btn small', h.on ? 'Отметить' : 'Снять отметку'), no = el('button', 'btn ghost small', 'Не сейчас'); yes.type = no.type = 'button';
+      yes.onclick = async () => { yes.disabled = true; const { error } = await sb.rpc('firm_susp_set', { p_company: f.id, p_on: h.on }); if (error) { yes.disabled = false; alert(errText(error)); return; }
+        f.reports_suspended = h.on; f.reports_suspended_until = null; if ($('fp-susp')) { $('fp-susp').checked = h.on; $('fp-susp-until').value = ''; }
+        const sn = suspNote(f); $('firm-susp').hidden = !sn; $('firm-susp').textContent = sn || ''; const ff = (fgFirms || []).find((x) => x.id === f.id); if (ff) { ff.reports_suspended = h.on; ff.reports_suspended_until = null; }
+        knpHintDraw(f); };
+      no.onclick = () => { prefSet('knpHintSkip', { ...(prefGet('knpHintSkip', {}) || {}), [f.id]: h.key }); knpHintDraw(f); };
+      const row1 = el('div', 'row'); row1.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center'; row1.append(el('span', null, h.text), yes, no); box.append(row1);
+    }
+    const other = (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled !== false && x.robots && !['kn_monitoring', 'statistics'].includes(x.robots.code));
+    if (f.reports_suspended && other.length && can(f.role, 'robot_pick')) {
+      const r2 = el('div', 'small'); const a = el('a', null, 'Роботы фирмы →'); a.href = '#f-' + f.id + '/robots';
+      r2.append(document.createTextNode('Фирма приостановлена — остальные роботы продолжают работать (' + other.map((x) => x.robots.name).join(', ') + '). Если не нужны — выключите их у фирмы. '), a);
+      box.append(r2);
+    }
+    box.hidden = !box.children.length;
+  }
   function c1Show(c) {
     const st = $('fp-1c-st'), det = $('fp-1c-det');
     if (!c) { st.className = 'c1-st'; st.textContent = currentFirm.onec_url ? 'Связь ещё не проверялась' : ''; det.textContent = ''; return; }
@@ -4251,6 +4293,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('firm-title').textContent = f.name; $('firm-nav-name').textContent = f.name;
     const ea = edsAlert(f.eds_valid_until); $('firm-eds').hidden = !ea; $('firm-eds').textContent = ea || '';
     const sn = suspNote(f); $('firm-susp').hidden = !sn; $('firm-susp').textContent = sn || '';
+    knpHintDraw(currentFirm);
     vatNote(f);
     $('firm-adm').hidden = !!my || !isAdmin;
     $('firm-meta').textContent = [f.full_name && f.full_name !== f.name ? f.full_name : null, f.bin ? binLbl(f) + ' ' + f.bin : null, my ? 'Ваша роль: ' + ROLE[my.role] : null].filter(Boolean).join(' · ');
@@ -8452,7 +8495,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       ['Дата регистрации', dmy(v.reg_date || R.reg_date)],
       R.regime ? ['Налоговый режим', R.regime.name + (R.regime.since ? ' · с ' + dmy(R.regime.since) : ''), 'span2'] : null,
       ['НДС', f.vat_payer == null ? '' : f.vat_payer ? 'плательщик' + (v.vat_date ? ' с ' + dmy(v.vat_date) : '') : 'не плательщик'],
-      ul ? ['Юридический адрес', v.addr_legal || R.addr_short || R.addr, 'span2'] : null,
+      // на карточке — коротко (адрес реестра addr_short), в «Реквизитах» и документах — полный (решение Жанны 06.12.2026)
+      ul ? ['Юридический адрес', (!v.addr_legal || rgNorm(v.addr_legal) === rgNorm(R.addr)) ? (R.addr_short || R.addr) : v.addr_legal, 'span2'] : null,
       ul ? ['Руководитель', v.dir_name || R.director] : null,
       ul ? ['Основной вид деятельности', ok ? ok[0] + (ok[1] ? ' — ' + ok[1] : '') : R.oked, 'span2'] : null,
       R.status ? ['Статус', R.status] : null,
@@ -8830,7 +8874,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const knpMain = (k) => govOrder(f, k)[0] === 'knp';
     const K = K0.filter((k) => { const c = C.find((x) => x.key === k.key); if (!c) return true;
       // адрес: в реестре полный, в КНП короткий — одно и то же, если совпал с коротким видом адреса реестра (registry.addr_short)
-      if (rgNorm(c.neu) === rgNorm(k.neu) || (k.key === 'addr_legal' && d && d.addr_short && rgNorm(d.addr_short) === rgNorm(k.neu))) { c.src = (c.src ? c.src + ', ' : '') + k.src; return false; }
+      const K1 = f.kgd_card || {};
+      if (rgNorm(c.neu) === rgNorm(k.neu) || (k.key === 'addr_legal' && d && d.addr_short && K1.addr_short && rgNorm(d.addr_short) === rgNorm(K1.addr_short))) { c.src = (c.src ? c.src + ', ' : '') + k.src; return false; }
       if (knpMain(k.key)) c.off = true; else k.off = true; return true; });
     const S = statDiff(f, d).filter((x) => !C.some((c) => c.key === x.key) && !K.some((k) => k.key === x.key));
     return { C, K, S };
@@ -8879,7 +8924,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const knpOked = (f) => (Array.isArray((f.kgd_card || {}).oked) ? f.kgd_card.oked : []).filter((o) => o && /^\d{5}$/.test(String(o[0] || '')));
   const knpUgd = (u) => u && u.code ? ugdLabel(u.code) !== u.code ? ugdLabel(u.code) : u.code + (u.name ? ' — ' + u.name : '') : '';
   const knpKkmRow = (k) => [k.model || '', k.reg_no || '', k.serial || '', k.ofd || '', k.addr || '', k.reg_date || '', k.year || ''];
-  const knpKkmText = (k) => [k.model, k.reg_no ? 'рег. № ' + k.reg_no : '', k.reg_date ? 'поставлена ' + rqDmy(k.reg_date) : '', k.year ? k.year + ' г. в.' : '', k.ofd ? 'ОФД ' + k.ofd : '', k.addr].filter(Boolean).join(', ');
+  const knpKkmText = (k) => [k.model, k.reg_no ? 'рег. № ' + k.reg_no : '', k.reg_date ? 'поставлена ' + rqDmy(k.reg_date) : '', k.year ? k.year + ' г. в.' : '', k.ofd ? 'ОФД ' + k.ofd : '', k.addr_short || k.addr].filter(Boolean).join(', ');
   const kkmKey = (L, i) => (L || []).map((r) => String((r || [])[i] || '').replace(/\s/g, '').toUpperCase()).filter(Boolean).sort().join('|');
   // пункты сверки из КНП: [{ label, src, knp, key, old, neu, fields }]
   function knpDiff(f, d) {
@@ -8937,7 +8982,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       !shownAbove && K.name ? ['Наименование', K.name, 'span2'] : null,
       !shownAbove && K.reg_date ? ['Дата регистрации', rqDmy(K.reg_date)] : null,
       !shownAbove && K.vat ? ['НДС', K.vat.payer ? 'плательщик' + (K.vat.date ? ' с ' + rqDmy(K.vat.date) : '') : 'не плательщик'] : null,
-      (ip || !shownAbove) && K.addr_legal ? ['Адрес регистрации', K.addr_legal, 'span2'] : null,
+      (ip || !shownAbove) && K.addr_legal ? ['Адрес регистрации', K.addr_short || K.addr_legal, 'span2'] : null,
       ip && K.director ? ['Руководитель (ИП)', K.director] : null,
       rm ? (KO.filter((o) => o[0] !== rm).length ? ['Дополнительные ОКЭД', KO.filter((o) => o[0] !== rm).map(okLine).join('\n'), 'span2'] : null)
         : KO.length ? ['ОКЭД (первый — основной)', KO.map(okLine).join('\n'), 'span2'] : null,
@@ -9423,6 +9468,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     Object.assign(currentFirm, upd);
     $('firm-title').textContent = upd.name; $('firm-nav-name').textContent = upd.name;
     const sn = suspNote(currentFirm); $('firm-susp').hidden = !sn; $('firm-susp').textContent = sn || '';
+    knpHintDraw(currentFirm);
     c1Show(currentFirm.onec_check);
     msg($('fp-msg'), '', 'ok');
     return true;

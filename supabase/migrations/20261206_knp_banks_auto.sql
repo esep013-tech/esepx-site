@@ -181,9 +181,13 @@ end $function$;
 revoke all on function public.kgd_card_save(uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.kgd_card_save(uuid, jsonb) to service_role;
 
--- разово: открытые счета из уже записанных снимков КНП (только ТОО); повторный запуск ничего не меняет
+-- разово: открытые счета из уже записанных снимков КНП (только ТОО) — с отметкой «banks» в kgd_card.filled, чтобы в карточке было видно
+-- «Роботы заполнили пустое: банковские счета — сверьте» (не молча); повторный запуск ничего не меняет
 update public.companies c
-   set requisites = coalesce(c.requisites, '{}'::jsonb) || jsonb_build_object('banks', private.knp_banks_merge(c.requisites -> 'banks', c.kgd_card -> 'banks'))
+   set requisites = coalesce(c.requisites, '{}'::jsonb) || jsonb_build_object('banks', private.knp_banks_merge(c.requisites -> 'banks', c.kgd_card -> 'banks')),
+       kgd_card = jsonb_set(c.kgd_card, '{filled}', (select coalesce(jsonb_agg(distinct x), '[]'::jsonb) from (
+                    select jsonb_array_elements_text(case when jsonb_typeof(c.kgd_card -> 'filled') = 'array' then c.kgd_card -> 'filled' else '[]'::jsonb end) x
+                    union select 'banks') u))
  where coalesce(c.kgd_card ->> 'kind', '') = 'UL'
    and jsonb_typeof(c.kgd_card -> 'banks') = 'array'
    and jsonb_array_length(private.knp_banks_merge(c.requisites -> 'banks', c.kgd_card -> 'banks'))

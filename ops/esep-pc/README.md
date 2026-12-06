@@ -18,6 +18,16 @@
 2. Скопировать в `C:\ESEP\vault` четыре файла `*.ps1` из этой папки репозитория (Claude может прислать архивом).
 3. Ключи ЭЦП: папка `C:\ESEP\ЭЦП\<БИН>\` (**не** внутри Яндекс.Диска, OneDrive и других синхронизируемых папок).
    Полный путь к файлу ключа — в поле «Путь к ЭЦП» записи фирмы; сам файл ключа — ещё и вложением в ту же запись (копия).
+4. Закрыть папки от других пользователей Windows (иначе чужой может подменить `vault-read.ps1` и получить все пароли).
+   Командная строка (`cmd`) **под пользователем User, «Запуск от имени администратора»**:
+   ```
+   icacls C:\ESEP /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+   icacls C:\ESEP\ЭЦП /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+   icacls C:\ESEP
+   ```
+   (`*S-1-5-18` — SYSTEM, `*S-1-5-32-544` — «Администраторы», так команда работает в русской и английской Windows.)
+   Последняя команда — проверка: в списке только User, SYSTEM и Администраторы, без «Пользователи» и «Прошедшие проверку».
+   Если UiPath Robot работает от другой учётки Windows — добавить и её тем же `/grant:r "<имя>:(OI)(CI)F"`.
 
 ## Шаг 2. bw CLI (программа для работы с хранилищем)
 Версия **2026.11.0** (под Vaultwarden 1.37.5 на сервере; обновлять вместе).
@@ -73,6 +83,26 @@ Register-ScheduledTask -TaskName 'ESEP Хранилище - новые фирм�
 Журнал: `C:\ESEP\vault\logs\vault-sync-ГГГГ-ММ.log` (пишет только когда что-то создал или ошибся).
 Ошибка (нет связи, неверный пароль) → кабинет, «Управление» → «Ошибки», строка «Хранилище ЭЦП: …» (одинаковая — не чаще раза в 6 часов).
 
+## Проверка на тесте (тестировщик)
+Скрипты по умолчанию работают с боевым кабинетом. Для теста — те же файлы, другие настройки через переменные окружения
+(только в этом окне PowerShell):
+1. В хранилище своей учёткой: организация ESEP → новая коллекция **«ЭЦП фирм (тест)»**, служебной учётке — доступ «Может редактировать».
+2. Ключ робота тестового кабинета (test.esepx.kz, «Управление») — в Диспетчер учётных данных отдельной записью:
+   `cmdkey /generic:ESEP-RobotKey-TEST /user:robot /pass`
+3. PowerShell:
+   ```
+   $env:ESEP_VAULT_API = 'https://ovupvwfxkueisrdputys.supabase.co/functions/v1/robot-api'
+   $env:ESEP_VAULT_COLLECTION = 'ЭЦП фирм (тест)'
+   $env:ESEP_VAULT_ROBOTKEY = 'ESEP-RobotKey-TEST'
+   $env:ESEP_VAULT_LOGS = 'C:\ESEP\vault\logs-test'
+   powershell -NoProfile -ExecutionPolicy Bypass -File C:\ESEP\vault\vault-sync.ps1 -DryRun
+   powershell -NoProfile -ExecutionPolicy Bypass -File C:\ESEP\vault\vault-sync.ps1
+   ```
+   Дочерний `powershell` переменные окна наследует. Ошибки теста уходят в «Ошибки» тестового кабинета.
+4. Проверить в приложении Bitwarden: записи появились в «ЭЦП фирм (тест)», у записи поля — по одному на строку (БИН, Путь к ЭЦП…),
+   а не одно поле с `{"value":…}`. Повторный запуск дублей не создаёт.
+Также есть `ESEP_VAULT_SERVER`, `ESEP_VAULT_ORG`, `ESEP_VAULT_BWDATA` (другой сервер хранилища — с отдельной папкой bw-data).
+
 ## Роботы UiPath (следующий этап — правка в Studio)
 Общий шаг `ops/uipath/Хранилище ЭЦП.xaml` скопировать в проект робота. Он вызывает `vault-read.ps1` и отдаёт DataTable
 **с теми же столбцами, что Access**: «Наименование компании», «БИН/ИИН», «Путь к эцп», «Пароль ЭЦП», «URL», «Chat ID» (пусто), «ТооИп».
@@ -81,7 +111,10 @@ Register-ScheduledTask -TaskName 'ESEP Хранилище - новые фирм�
 - В роботе заменить «Connect to Database» + «Execute Query `SELECT * FROM [Список партнеров]`» на «Invoke Workflow File» этого шага.
   Остальное (поиск строки по БИН, «нет пути» → ошибка в кабинет, фильтр по «Путь к эцп») — как было; в текстах ошибок
   «в файле паролей» → «в хранилище ЭЦП». Фирма без пароля → ошибка «нет пароля ЭЦП в хранилище» действием `error` своего робота.
-- Пароль ЭЦП не выводить в Log Message, не класть в аргументы Invoke Process и в файлы.
+- Пароль ЭЦП не выводить в Log Message, не класть в аргументы Invoke Process и в файлы. У всех действий робота, где есть
+  пароль или таблица ЭЦП (Invoke Workflow File этого шага, Assign, Type Into пароля и т. п.), поставить галочку **Private** —
+  иначе при уровне журнала Verbose UiPath отправит значения в Orchestrator (облако за рубежом). В самом шаге она стоит
+  у Invoke Power Shell; у Assign — поставить в Studio, если там есть такая галочка.
 - Если xaml не открывается в Studio (другая версия пакетов) — собрать вручную из трёх действий:
   1) **Invoke Power Shell**, TypeArgument = `DataTable`, IsScript = ✔, CommandText:
      `"Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; & 'C:\ESEP\vault\vault-read.ps1' -Bin ('" + If(in_БИН, "").Replace("'", "") + "' -split ',')"`,

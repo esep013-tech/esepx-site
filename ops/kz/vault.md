@@ -49,6 +49,15 @@
 7. Приложение **Bitwarden** на телефоне и компьютере: при входе — «Регион / сервер» → **Собственный (self-hosted)** →
    `https://vault.esepx.kz` → своя почта и мастер-пароль. Входить лучше через приложения, а не через сайт.
 
+## Шаг 4. Закрыть страницу админки (1 минута, после шага 3)
+Админка нужна только для приглашений. После настройки — в VNC-консоли:
+```
+curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz/vault.sh | bash -s -- --close-admin
+```
+Теперь https://vault.esepx.kz/admin отвечает «не найдено» (вход в хранилище и приложения работают как раньше).
+Снова понадобилась (пригласить Азизу и т. п.) — та же команда с `--open-admin`, после — снова `--close-admin`.
+Выбор запоминается: обычный повторный запуск скрипта его не меняет.
+
 ## Что дальше
 - Перенос паролей из Access и задание «новые фирмы» — `ops/esep-pc/README.md`.
 - Раз в месяц: своя учётка → **Инструменты → Экспорт** → формат **.json (Зашифрованный)**, тип «Защищён паролем» →
@@ -57,7 +66,9 @@
 
 ## Для Claude (обслуживание)
 - Контейнер `vaultwarden` (`/opt/vault/docker-compose.yml`, создаёт скрипт), данные `/opt/vault/data`, хэш токена `/opt/vault/vault.env`.
-- Caddy базы: `/opt/esep-db/volumes/proxy/caddy/vault.caddy` + строка `import` в `Caddyfile` (копия до правки — `Caddyfile.before-vault`).
+- Сеть `esep-vault`: только `vaultwarden` и `supabase-caddy` (caddy подключён через `/opt/esep-db/docker-compose.vault.yml` в `COMPOSE_FILE`).
+- Caddy базы: `/opt/esep-db/volumes/proxy/caddy/vault.caddy` + строка `import` в `Caddyfile`; перед каждой правкой — копии
+  `Caddyfile.bak-<время>`, `vault.caddy.bak-<время>` (30 дней). /admin открыт или закрыт — `/opt/vault/admin-state`.
 - Копии: `/usr/local/bin/vault-backup`, cron 03:40, `/opt/vault-backup/vault-ГГГГ-ММ-ДД.tar.gz`, 30 дней, журнал `/var/log/vault-backup.log`.
   Вторая копия вне сервера — следующий этап (карточка).
 - fail2ban: `fail2ban-client status vaultwarden`; снять бан — `fail2ban-client set vaultwarden unbanip <IP>`.

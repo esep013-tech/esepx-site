@@ -81,14 +81,15 @@ Write-EsepVaultLog $log ("Access: строк {0}, фирм (разных БИН)
 Write-EsepVaultLog $log ("Доп. столбцы → поля записи: " + $(if ($extraCols.Count) { $extraCols -join ', ' } else { 'нет' }))
 
 # 2) в хранилище
-$created = @(); $filled = @(); $same = 0; $failed = @()
+$created = @(); $filled = @(); $same = 0; $failed = @(); $inTrash = @()
 $lock = $null; $vault = $null; $code = 0
 try {
   if (-not $DryRun) {
     $lock = Enter-EsepVaultLock
     $vault = Open-EsepVault
     $items = @{}
-    foreach ($it in (Get-EsepVaultItems $vault)) { $b = Get-EsepItemBin $it; if ($b -and -not $items.ContainsKey($b)) { $items[$b] = $it } }
+    # с корзиной: фирму, удалённую вручную, заново не создаём (запись в корзине не дописываем)
+    foreach ($it in (Get-EsepVaultItems $vault -WithTrash)) { $b = Get-EsepItemBin $it; if ($b -and -not $items.ContainsKey($b)) { $items[$b] = $it } }
   }
   foreach ($bin in $byBin.Keys) {
     $e = $byBin[$bin]
@@ -102,8 +103,9 @@ try {
         $created += $bin
         continue
       }
-      # запись есть — дописываем только пустое
+      # запись есть — дописываем только пустое; в корзине — не трогаем
       $it = $items[$bin]; $changed = $false
+      if ($it.PSObject.Properties['deletedDate'] -and $it.deletedDate) { $inTrash += $bin; continue }
       if ($e.values['Пароль ЭЦП'] -and -not (Get-EsepItemPassword $it)) { $it.login.password = $e.values['Пароль ЭЦП']; $changed = $true }
       $list = @(); if ($it.PSObject.Properties['fields'] -and $it.fields) { $list = @($it.fields) }
       $want = [ordered]@{}
@@ -140,6 +142,7 @@ if ($DryRun) {
 } elseif ($code -eq 0) {
   Write-EsepVaultLog $log ("Хранилище: создано {0}, дописано {1}, без изменений {2}, ошибок {3}; записей в коллекции теперь {4}" -f $created.Count, $filled.Count, $same, $failed.Count, $after)
   foreach ($f in $failed) { Write-EsepVaultLog $log ('  не перенесено: ' + $f) }
+  if ($inTrash.Count) { Write-EsepVaultLog $log ('В корзине хранилища, не тронуто: ' + ($inTrash -join ', ')) }
 }
 Write-EsepVaultLog $log ("Без пароля ЭЦП в Access ({0}): {1}" -f $noPass.Count, ($noPass -join ', '))
 Write-EsepVaultLog $log ("Без пути к ЭЦП в Access ({0}): {1}" -f $noPath.Count, ($noPath -join ', '))

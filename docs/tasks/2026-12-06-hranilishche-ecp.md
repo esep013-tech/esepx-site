@@ -193,6 +193,20 @@ xaml — корректный XML (в Studio не открывался); esep-te
 - PowerShell ни разу не запускался: тестировщику — `vault-sync.ps1 -DryRun` и импорт одной фирмы в Windows PowerShell 5.1 и в UiPath (PowerShell 7),
   проверить в приложении, что поля записи — массивом, а не `{"value":…,"Count":…}`.
 
+Программист, 06.12.2026, круг 2 по замечаниям контролёра:
+1. fail2ban — `protocol="all"` (бан и по UDP/HTTP3).
+2. README, шаг 1.4 — `icacls` на `C:\ESEP` и `C:\ESEP\ЭЦП`: без наследования, только User, SYSTEM, Администраторы (по SID — для русской Windows).
+3. `vault-common.ps1` — адрес robot-api, сервер, организация, коллекция, папки, имя записи ключа робота — из переменных окружения `ESEP_VAULT_*`
+   (по умолчанию боевые); в README — раздел «Проверка на тесте» (коллекция «ЭЦП фирм (тест)», ключ `ESEP-RobotKey-TEST`).
+4. `vault.sh` — копия `Caddyfile` и `vault.caddy` с отметкой времени в каждом запуске перед правкой; при ошибке reload возвращается копия этого запуска
+   (если `vault.caddy` раньше не было — удаляется); копии старше 30 дней удаляются.
+5. Своя сеть `esep-vault`: в ней только vaultwarden и supabase-caddy. Отклонение: caddy подключается не через `docker-compose.esep.yml`, а отдельным
+   `/opt/esep-db/docker-compose.vault.yml` в `COMPOSE_FILE` (move.sh дописывает в esep.yml блоки сервисов в конец — верхний ключ `networks:` там
+   сломал бы его повторный запуск); проверка `docker compose config -q`, при ошибке файл убирается из `COMPOSE_FILE`; сразу — `docker network connect`.
+Мелочи: `Private="True"` у Invoke Power Shell (у системного Assign такого атрибута в xaml нет — в README: поставить в Studio, если есть галочка);
+`vault-import` учитывает корзину (запись в корзине не дописывает, БИН печатает); `vault.sh --close-admin` / `--open-admin` (в Caddy `respond /admin* 404`,
+выбор запоминается) и шаг 4 в `ops/kz/vault.md`. Проверил: `bash -n`, `shellcheck` — чисто; xaml — корректный XML; PowerShell — только баланс скобок.
+
 ## Тест
 
 ## Жанна

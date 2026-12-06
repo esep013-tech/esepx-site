@@ -5,10 +5,14 @@
 #   curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz/vault.sh | bash
 # Новый токен админки (старый перестанет действовать):
 #   curl -fsSL .../ops/kz/vault.sh | bash -s -- --new-admin-token
+# Закрыть страницу /admin после настройки (открыть снова — --open-admin; выбор запоминается):
+#   curl -fsSL .../ops/kz/vault.sh | bash -s -- --close-admin
 #
 # Что делает:
 #  - контейнер vaultwarden/server (версия закреплена), данные — /opt/vault/data; наружу порт не открывается,
 #    запросы идут только через Caddy базы кабинета (контейнер supabase-caddy) на vault.esepx.kz;
+#  - своя docker-сеть esep-vault: в ней только vaultwarden и supabase-caddy (службы Supabase к хранилищу мимо Caddy не ходят,
+#    хранилище не видит базу); caddy подключается к ней через /opt/esep-db/docker-compose.vault.yml — переживает пересоздание;
 #  - регистрация закрыта (SIGNUPS_ALLOWED=false), вход новых — только по приглашению;
 #  - токен админки генерируется здесь, на сервере, показывается один раз; на диске — только его argon2-хэш (/opt/vault/vault.env, 600);
 #  - fail2ban: 5 неудачных входов (пароль, код 2FA, токен админки) за 15 мин — IP закрыт на 4 часа;
@@ -23,8 +27,16 @@ DIR="/opt/vault"
 BAK="/opt/vault-backup"
 SB="/opt/esep-db"
 CADDY_DIR="$SB/volumes/proxy/caddy"
-NEW_TOKEN=0
-[ "${1:-}" = "--new-admin-token" ] && NEW_TOKEN=1
+VNET="esep-vault"
+NEW_TOKEN=0; ADMIN_SET=""
+for a in "$@"; do
+  case "$a" in
+    --new-admin-token) NEW_TOKEN=1;;
+    --close-admin) ADMIN_SET=closed;;
+    --open-admin) ADMIN_SET=open;;
+    *) echo "Неизвестный ключ: $a"; exit 1;;
+  esac
+done
 
 say(){ printf '\n\033[1;35m== %s\033[0m\n' "$*"; }
 die(){ printf '\n\033[1;31mОШИБКА: %s\033[0m\n' "$*"; exit 1; }
@@ -59,8 +71,7 @@ else
 fi
 
 say "4/7 Контейнер $IMAGE"
-NET=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' supabase-caddy | awk '{print $1}')
-[ -n "$NET" ] || die "Не нашёл сеть контейнера supabase-caddy"
+docker network inspect "$VNET" >/dev/null 2>&1 || docker network create "$VNET" >/dev/null
 cat > "$DIR/docker-compose.yml" <<YML
 # создан ops/kz/vault.sh — правки вносить в скрипт в репозитории
 name: vault
@@ -89,10 +100,10 @@ services:
     volumes:
       - ./data:/data
     mem_limit: 256m
-    networks: [esep]
+    networks: [vault]
 networks:
-  esep:
-    name: $NET
+  vault:
+    name: $VNET
     external: true
 YML
 chmod 600 "$DIR/docker-compose.yml"
@@ -107,6 +118,37 @@ docker exec vaultwarden sh -c 'case "$ADMIN_TOKEN" in "\$argon2id\$v="*) exit 0;
   || die "ADMIN_TOKEN в контейнере не похож на argon2-хэш — проверьте $DIR/vault.env"
 
 say "5/7 Адрес $DOMAIN в Caddy"
+# caddy — в сеть хранилища: сразу (без перезапуска) и в настройках compose базы (чтобы пережило пересоздание caddy)
+cat > "$SB/docker-compose.vault.yml" <<YML
+# создан ops/kz/vault.sh — Caddy видит хранилище в сети $VNET (там больше никого из Supabase)
+services:
+  caddy:
+    networks: [default, vault]
+networks:
+  vault:
+    name: $VNET
+    external: true
+YML
+if ! grep -q 'docker-compose.vault.yml' "$SB/.env"; then
+  cp -p "$SB/.env" "$SB/.env.before-vault-$(date +%Y%m%d-%H%M%S)"
+  sed -i 's|^COMPOSE_FILE=\(.*\)$|COMPOSE_FILE=\1:docker-compose.vault.yml|' "$SB/.env"
+fi
+grep -q 'docker-compose.vault.yml' "$SB/.env" || echo "ВНИМАНИЕ: в $SB/.env нет COMPOSE_FILE — после пересоздания caddy подключить заново: docker network connect $VNET supabase-caddy"
+( cd "$SB" && docker compose config -q ) || {
+  sed -i 's|:docker-compose.vault.yml||' "$SB/.env"
+  die "Настройки compose базы не сошлись — убрал docker-compose.vault.yml из COMPOSE_FILE, кабинет не тронут. Пришлите Claude вывод выше."
+}
+docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' supabase-caddy | grep -qw "$VNET" \
+  || docker network connect "$VNET" supabase-caddy
+
+[ -n "$ADMIN_SET" ] && echo "$ADMIN_SET" > "$DIR/admin-state"
+ADMIN_STATE=$(cat "$DIR/admin-state" 2>/dev/null || echo open)
+ADMIN_BLOCK=""
+[ "$ADMIN_STATE" = closed ] && ADMIN_BLOCK=$'    # страница админки закрыта (vault.sh --close-admin); открыть — vault.sh --open-admin\n    respond /admin* 404\n'
+STAMP=$(date +%Y%m%d-%H%M%S)
+# копия перед правкой — в каждом запуске; при ошибке возвращаем именно её (чужие правки не откатываются)
+cp -p "$CADDY_DIR/Caddyfile" "$CADDY_DIR/Caddyfile.bak-$STAMP"
+HAD_VC=0; [ -f "$CADDY_DIR/vault.caddy" ] && { cp -p "$CADDY_DIR/vault.caddy" "$CADDY_DIR/vault.caddy.bak-$STAMP"; HAD_VC=1; }
 cat > "$CADDY_DIR/vault.caddy" <<CADDY
 # создан ops/kz/vault.sh — хранилище паролей ЭЦП
 $DOMAIN {
@@ -118,20 +160,21 @@ $DOMAIN {
         X-Robots-Tag "noindex, nofollow"
         -Server
     }
-    reverse_proxy vaultwarden:80 {
+${ADMIN_BLOCK}    reverse_proxy vaultwarden:80 {
         header_up X-Real-IP {remote_host}
     }
 }
 CADDY
-if ! grep -q 'import /etc/caddy/vault.caddy' "$CADDY_DIR/Caddyfile"; then
-  cp -p "$CADDY_DIR/Caddyfile" "$CADDY_DIR/Caddyfile.before-vault"
-  printf '\nimport /etc/caddy/vault.caddy\n' >> "$CADDY_DIR/Caddyfile"
-fi
+grep -q 'import /etc/caddy/vault.caddy' "$CADDY_DIR/Caddyfile" || printf '\nimport /etc/caddy/vault.caddy\n' >> "$CADDY_DIR/Caddyfile"
 if ! docker exec supabase-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile; then
-  [ -f "$CADDY_DIR/Caddyfile.before-vault" ] && cp -p "$CADDY_DIR/Caddyfile.before-vault" "$CADDY_DIR/Caddyfile"
+  cp -p "$CADDY_DIR/Caddyfile.bak-$STAMP" "$CADDY_DIR/Caddyfile"
+  if [ "$HAD_VC" = 1 ]; then cp -p "$CADDY_DIR/vault.caddy.bak-$STAMP" "$CADDY_DIR/vault.caddy"; else rm -f "$CADDY_DIR/vault.caddy"; fi
   docker exec supabase-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || true
-  die "Caddy не принял настройку — вернул прежнюю, кабинет работает как раньше. Пришлите Claude вывод выше."
+  die "Caddy не принял настройку — вернул копию $STAMP, кабинет работает как раньше. Пришлите Claude вывод выше."
 fi
+echo "Страница /admin: $([ "$ADMIN_STATE" = closed ] && echo закрыта || echo 'открыта (после настройки: --close-admin)')"
+# старые копии Caddyfile и vault.caddy — храним 30 дней
+find "$CADDY_DIR" -maxdepth 1 \( -name 'Caddyfile.bak-*' -o -name 'vault.caddy.bak-*' \) -mtime +30 -delete || true
 
 say "6/7 Защита от подбора (fail2ban) и журнал"
 cat > /etc/fail2ban/filter.d/vaultwarden.conf <<'F2B'
@@ -141,13 +184,13 @@ failregex = ^.*Username or password is incorrect\. Try again\. IP: <ADDR>\. User
             ^.*Invalid TOTP code! Server time: .* IP: <ADDR>$
 ignoreregex =
 F2B
-# трафик к контейнерам идёт мимо INPUT — закрываем в цепочке DOCKER-USER
+# трафик к контейнерам идёт мимо INPUT — закрываем в цепочке DOCKER-USER; protocol=all — и TCP, и UDP (HTTP/3 на 443/udp)
 cat > /etc/fail2ban/jail.d/vaultwarden.local <<F2B
 [vaultwarden]
 enabled = true
 filter = vaultwarden
 logpath = $DIR/data/vaultwarden.log
-banaction = iptables-allports[chain="DOCKER-USER"]
+banaction = iptables-allports[chain="DOCKER-USER", protocol="all"]
 maxretry = 5
 findtime = 15m
 bantime = 4h

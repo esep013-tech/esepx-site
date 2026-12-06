@@ -9294,7 +9294,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const it = { code, name, atKey, at: f[atKey] || null };
       const { data, error } = mode ? await sb.rpc('uipath_ask_mode', { p_company: f.id, p_robot: code, p_mode: mode }) : await sb.rpc('uipath_ask', { p_company: f.id, p_robot: code });
       if (error) { if (/не подключ|настраивается/i.test(error.message || '')) continue; it.err = errText(error); }
-      else if (!data || !data.ok) { if (data && data.limit) it.limit = data.error; else it.err = (data && data.error) || 'не получилось поставить в очередь'; }
+      else if (!data || !data.ok) { if (data && data.limit) { it.limit = data.error; it.until = data.wait_until || null; } else it.err = (data && data.error) || 'не получилось поставить в очередь'; }
       else it.st = data.status || 'queued';
       items.push(it);
     }
@@ -9310,7 +9310,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (asked.length) box.append(el('div', null, '🔄 Запрошены свежие данные: ' + asked.map((x) => x.name).join(', ') + (asked.some(rgOpen) ? ' — придут через несколько минут (на компьютере ESEP выскочит предупреждение; если за 30 секунд не ответить — робот начнёт сам)' : '')));
     asked.forEach((x) => box.append(el('div', 'tiny muted', x.name + ': ' + (x.got && rgOpen(x) ? '✓ пришли — сверка пересчитана' : x.st === 'queued' ? '⏳ в очереди' : x.st === 'started' ? '▶ робот работает'
       : x.st === 'done' ? (x.got ? '✓ пришли — сверка пересчитана' : '✓ робот закончил, новых данных нет') : '⚠ не получилось' + (x.note ? ': ' + x.note : '')))));
-    F.items.filter((x) => x.limit).forEach((x) => box.append(el('div', 'tiny muted', x.name + ': свежие данные уже запрашивались. ' + x.limit)));
+    // лимит «раз в час» — обычным шрифтом сразу под заголовком: по каким данным сверка и когда можно снова (замечание Жанны 06.12.2026)
+    const hm = (t) => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
+    F.items.filter((x) => x.limit).forEach((x) => { const at = x.at ? hm(x.at) : '', un = x.until ? hm(x.until) : '';
+      box.append(el('div', null, '⏸ ' + x.name + ': свежие данные запрашивались меньше часа назад — сверка по данным' + (at ? ' от ' + at : ' последней проверки') + (un ? ', снова можно в ' + un : '. ' + x.limit))); });
     F.items.filter((x) => x.err).forEach((x) => box.append(el('div', 'tiny err-text', x.name + ': ' + x.err)));
   }
   // новый снимок пришёл — пересчитать сверку (не во время сверки и не во время «Принять отмеченное»)
@@ -9451,7 +9454,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.12';
+  const APP_VER = '2026-12-06.13';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

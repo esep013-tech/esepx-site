@@ -6,6 +6,7 @@
 // Условия data.egov.kz: не больше 40 запросов в минуту, данные не изменять, источник указывать. Всю базу не копируем — только поля своих фирм.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { unzipSync, strFromU8 } from 'npm:fflate@0.8.2';
+import { addrShort } from '../_shared/addr.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -41,6 +42,9 @@ async function egovUL(bin: string, out: any) {
     const row = Array.isArray(g.body) ? g.body.find((x: any) => String(x.bin) === bin) : null;
     if (g.status === 200 && row) {
       out.addr = String(row.addressru || '').replace(/,?\s*тел\.?\s*[:+\d(].*$/i, '').trim() || null;
+      // полный адрес (addr) — как в реестре: идёт в «Реквизиты», счёт ESEP («Другой плательщик») и документы; короткий (addr_short) — только
+      // для показа на карточке фирмы и сравнения с кабинетом налогоплательщика («РК, г. Шымкент, р-н …», _shared/addr.ts)
+      out.addr_short = out.addr ? addrShort(out.addr) || null : null;
       out.oked = row.okedru ? sentence(String(row.okedru)) : null;
       // код ОКЭД по справочнику (public.oked): название сравниваем без регистра, пробелов и знаков («какойлибо» = «какой-либо»); берём, только если код один
       if (out.oked) { const nk = (t: string) => t.toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]/g, ''); const want = nk(out.oked);

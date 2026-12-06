@@ -7,17 +7,23 @@
 
 Set-StrictMode -Version 2
 
+# Настройки по умолчанию — боевые. Для проверки на тесте их меняют переменные окружения (README.md, «Проверка на тесте»):
+# ESEP_VAULT_API, ESEP_VAULT_SERVER, ESEP_VAULT_ORG, ESEP_VAULT_COLLECTION, ESEP_VAULT_BWDATA, ESEP_VAULT_LOGS, ESEP_VAULT_ROBOTKEY.
+function Get-EsepVaultSetting([string]$Name, [string]$Default) {
+  $v = [Environment]::GetEnvironmentVariable($Name)
+  if ($v) { return $v } else { return $Default }
+}
 $script:EsepVault = [ordered]@{
-  Server       = 'https://vault.esepx.kz'
-  Org          = 'ESEP'
-  Collection   = 'ЭЦП фирм'
+  Server       = (Get-EsepVaultSetting 'ESEP_VAULT_SERVER' 'https://vault.esepx.kz').TrimEnd('/')
+  Org          = Get-EsepVaultSetting 'ESEP_VAULT_ORG' 'ESEP'
+  Collection   = Get-EsepVaultSetting 'ESEP_VAULT_COLLECTION' 'ЭЦП фирм'
   Bw           = 'C:\ESEP\bw\bw.exe'                          # bw CLI, версия — в README.md
-  BwData       = 'C:\ESEP\vault\bw-data'                      # папка bw (данные в ней зашифрованы)
-  Logs         = 'C:\ESEP\vault\logs'
+  BwData       = Get-EsepVaultSetting 'ESEP_VAULT_BWDATA' 'C:\ESEP\vault\bw-data'   # папка bw (данные в ней зашифрованы)
+  Logs         = Get-EsepVaultSetting 'ESEP_VAULT_LOGS' 'C:\ESEP\vault\logs'
   CredApi      = 'ESEP-Vault-API'      # Диспетчер учётных данных: пользователь = client_id, пароль = client_secret служебной учётки
   CredMaster   = 'ESEP-Vault-Master'   # пользователь = почта служебной учётки, пароль = её мастер-пароль
-  CredRobotKey = 'ESEP-RobotKey'       # пользователь = robot, пароль = ключ robot-api (esep_…)
-  Api          = 'https://db.esepx.kz/functions/v1/robot-api'
+  CredRobotKey = Get-EsepVaultSetting 'ESEP_VAULT_ROBOTKEY' 'ESEP-RobotKey'   # пользователь = robot, пароль = ключ robot-api (esep_…)
+  Api          = Get-EsepVaultSetting 'ESEP_VAULT_API' 'https://db.esepx.kz/functions/v1/robot-api'
   Mutex        = 'Global\ESEP-Vault-bw' # bw не любит, когда его запускают двое сразу (задание и робот)
 }
 

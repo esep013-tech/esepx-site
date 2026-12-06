@@ -157,6 +157,55 @@ xaml — корректный XML (в Studio не открывался); esep-te
 с настоящим ключом робота (временный ключ в тесте создавать не стал) — проверить тестировщику с ключом из «Управления».
 
 ## Проверка кода
+Контролёр, 06.12.2026, ветка `dev/hranilishche-ecp` (278b6a5) против `main`. **Вердикт: Доработать** (мелкие правки, основа надёжная).
+
+Что в порядке: порт Vaultwarden наружу не открыт (без `ports:`, только сеть supabase-caddy); регистрация закрыта; ADMIN_TOKEN — argon2id,
+в файл пишется только хэш (`vault.env` 600), сам токен идёт в argon2 через stdin и печатается один раз; версия образа закреплена;
+`/opt/vault`, `/opt/vault-backup` — 700, копии с umask 077; Caddy монтируется папкой (`./volumes/proxy/caddy:/etc/caddy`), `import` сработает,
+`/config/dashboard-auth` при reload не ломается. robot-api `vault_firms`: после проверки ключа, только `{bin,name}`, неверный ключ — 401 до любых данных,
+в журнал — только число, тест есть. PowerShell: секреты только из Диспетчера учётных данных, в bw — через окружение дочернего процесса и stdin
+(`--passwordenv`, `login --apikey` из env, `create/edit item` из stdin), CSV нет, `lock` в finally, существующее не перезаписывается, удалённые в корзину
+не создаются заново. xaml пароль не логирует. Работа кабинета и роботов не меняется (новое действие стоит отдельно, остальное не тронуто).
+Боевой адрес `tmmzufjavpczqgyxbgeh` — только в тексте карточки. Версия/changelog не менялись — верно (внутреннее).
+
+Важное:
+1. `ops/kz/vault.sh:150` → `iptables-allports` по умолчанию `protocol=tcp`, а Caddy слушает HTTP/3 (443/udp открыт) — после бана подбор можно
+   продолжить по QUIC → `banaction = iptables-allports[chain="DOCKER-USER", protocol="all"]`.
+2. `ops/esep-pc/README.md`, шаг 1 → папки прямо в `C:\` наследуют «Прошедшие проверку: Изменение»: любой другой пользователь Windows может
+   подменить `vault-read.ps1` (робот сам отдаст ему все пароли) и читать `bw-data` → добавить шаг: `icacls C:\ESEP /inheritance:r /grant:r
+   "User:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Администраторы:(OI)(CI)F"` (и для папки ключей `C:\ESEP\ЭЦП`).
+3. `ops/esep-pc/vault-common.ps1:11–20` → адрес robot-api (боевой db.esepx.kz), сервер и коллекция зашиты — критерий «на тесте: фирма в test.esepx.kz →
+   запись в тестовой коллекции» выполнить нельзя без правки файла → параметры/переменные окружения `ESEP_VAULT_API`, `ESEP_VAULT_COLLECTION`
+   (по умолчанию — боевые), в README — как запустить на esep-test и коллекции «ЭЦП фирм (тест)».
+4. `ops/kz/vault.sh:131` → при ошибке reload восстанавливается `Caddyfile.before-vault` даже если его сделал прошлый запуск — откатит чужие
+   правки Caddyfile, сделанные позже → копию делать в каждом запуске перед правкой (или откатывать только если правка была в этом запуске,
+   иначе только убрать `vault.caddy`).
+5. `ops/kz/vault.sh:92–96` → Vaultwarden в общей сети Supabase: оттуда без пароля доступны внутренние службы (pg-meta → вся база), а функции
+   могут ходить к Vaultwarden мимо Caddy, подставляя `X-Real-IP` → своя сеть `vault` и подключить к ней только supabase-caddy
+   (через `docker-compose.esep.yml`, чтобы пережило пересоздание caddy).
+
+Мелочи:
+- `ops/uipath/Хранилище ЭЦП.xaml` → у Invoke Power Shell и Assign поставить `Private="True"` (при уровне журнала Verbose UiPath пишет значения
+  переменных в Orchestrator — облако за рубежом); то же — в README для действий роботов с паролем.
+- `ops/esep-pc/vault-import.ps1:91` → записи из корзины не учитываются — для удалённой вручную фирмы импорт создаст запись заново (взять `-WithTrash`, как в sync).
+- `ops/kz/vault.md`, шаг 3 → после настройки закрыть `/admin` (в Caddy `respond /admin* 404` или не держать токен) — токен знает только Жанна, но страница открыта всем.
+- `supabase/functions/robot-api/index.ts:45` → конфликт с `main` только в шапке-комментарии (v28 из main + строка vault_firms) — выпускающему оставить обе.
+- PowerShell ни разу не запускался: тестировщику — `vault-sync.ps1 -DryRun` и импорт одной фирмы в Windows PowerShell 5.1 и в UiPath (PowerShell 7),
+  проверить в приложении, что поля записи — массивом, а не `{"value":…,"Count":…}`.
+
+Программист, 06.12.2026, круг 2 по замечаниям контролёра:
+1. fail2ban — `protocol="all"` (бан и по UDP/HTTP3).
+2. README, шаг 1.4 — `icacls` на `C:\ESEP` и `C:\ESEP\ЭЦП`: без наследования, только User, SYSTEM, Администраторы (по SID — для русской Windows).
+3. `vault-common.ps1` — адрес robot-api, сервер, организация, коллекция, папки, имя записи ключа робота — из переменных окружения `ESEP_VAULT_*`
+   (по умолчанию боевые); в README — раздел «Проверка на тесте» (коллекция «ЭЦП фирм (тест)», ключ `ESEP-RobotKey-TEST`).
+4. `vault.sh` — копия `Caddyfile` и `vault.caddy` с отметкой времени в каждом запуске перед правкой; при ошибке reload возвращается копия этого запуска
+   (если `vault.caddy` раньше не было — удаляется); копии старше 30 дней удаляются.
+5. Своя сеть `esep-vault`: в ней только vaultwarden и supabase-caddy. Отклонение: caddy подключается не через `docker-compose.esep.yml`, а отдельным
+   `/opt/esep-db/docker-compose.vault.yml` в `COMPOSE_FILE` (move.sh дописывает в esep.yml блоки сервисов в конец — верхний ключ `networks:` там
+   сломал бы его повторный запуск); проверка `docker compose config -q`, при ошибке файл убирается из `COMPOSE_FILE`; сразу — `docker network connect`.
+Мелочи: `Private="True"` у Invoke Power Shell (у системного Assign такого атрибута в xaml нет — в README: поставить в Studio, если есть галочка);
+`vault-import` учитывает корзину (запись в корзине не дописывает, БИН печатает); `vault.sh --close-admin` / `--open-admin` (в Caddy `respond /admin* 404`,
+выбор запоминается) и шаг 4 в `ops/kz/vault.md`. Проверил: `bash -n`, `shellcheck` — чисто; xaml — корректный XML; PowerShell — только баланс скобок.
 
 ## Тест
 

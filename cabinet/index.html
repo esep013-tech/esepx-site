@@ -1191,7 +1191,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         
         <div class="actbar"><div id="rq-msg" class="msg" hidden></div>
           <div class="row" id="rq-actions"><button class="btn small" type="submit" id="rq-save">Сохранить</button><button class="btn ghost small" type="button" id="rq-cancel">Отмена</button><button class="btn ghost small" type="button" id="rq-close" hidden>Закрыть</button><span style="flex:1"></span>
-            <button class="btn ghost small" type="button" id="rq-sync" title="Сверить наименование, дату регистрации, НДС, адрес, вид деятельности, руководителя и код УГД с КГД и реестром юридических лиц. Изменения вы подтверждаете сами">⟳ Сверить с госпорталами</button>
+            <button class="btn ghost small" type="button" id="rq-sync" title="Сверить наименование, дату регистрации, НДС, адрес, вид деятельности, руководителя и код УГД с КГД и реестром юридических лиц, кабинетом налогоплательщика и статистики. Сверка — сразу по последним данным; заодно роботы «Мониторинг КН» и «Статистика» принесут свежие данные этой фирмы. Изменения вы подтверждаете сами">⟳ Сверить с госпорталами</button>
             <button class="btn ghost small" type="button" id="rq-copy">Скопировать реквизиты</button>
             <button class="btn ghost small danger" type="button" id="fp-archive">Убрать в архив</button></div>
         </div>
@@ -1712,6 +1712,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 <dialog id="rg-dialog" style="width:min(820px,calc(100vw - 24px));max-height:92vh;overflow:auto">
   <h2 style="margin:0 0 6px">Сверка с госпорталами</h2>
   <div class="small muted" id="rg-prog"></div>
+  <div class="small" id="rg-fresh" hidden style="margin-top:6px"></div>
   <div id="rg-list" class="stack" style="margin-top:10px"></div>
   <div class="small muted" style="margin-top:10px">Источники: реестр юрлиц, кабинет налогоплательщика (робот «Мониторинг КН») и кабинет статистики (робот «Статистика»).</div>
   <div class="actbar"><div id="rg-msg" class="msg" hidden></div>
@@ -7455,9 +7456,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (st && st.status === 'queued') {
         if (st.not_before && new Date(st.not_before) > new Date()) s = '⏳ В очереди: ' + String(st.note || 'робот сейчас занят').replace(/\s*—\s*повтор через.*$/, '') + ' — робот попробует снова в ' + new Date(st.not_before).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
         else s = st.busy || st.position > 1 ? '⏳ В очереди №' + (st.position || 1) + ' — начнётся после текущей работы робота' : '⏳ В очереди: робот начнёт в течение минуты';
-      } else if (st && st.status === 'started') s = '▶ Робот обновляет данные фирмы…';
+      } else if (st && st.status === 'started') s = st.mode === 'requisites' ? '▶ Робот берёт реквизиты из кабинета налогоплательщика…' : '▶ Робот обновляет данные фирмы…';
       else if (st && (st.status === 'error' || st.status === 'cancelled')) { s = '⚠ Обновление не получилось: ' + (st.note || 'робот не ответил'); cls = 'small err-text'; }
-      else if (st && st.status === 'done' && st.finished_at && !opt.quietDone) s = '✓ Обновлено ' + fmt(st.finished_at);
+      else if (st && st.status === 'done' && st.finished_at && !opt.quietDone) s = (st.mode === 'requisites' ? '✓ Реквизиты из кабинета налогоплательщика обновлены ' : '✓ Обновлено ') + fmt(st.finished_at);
+      // заявка «только реквизиты» от «⟳ Сверить с госпорталами» — так и пишем, чтобы не путать с проверкой КН
+      if (st && st.mode === 'requisites' && st.status === 'queued') s += ' (только реквизиты для сверки с госпорталами)';
       if (st && st.error) { s = st.error; cls = 'small err-text'; }
       if (st && st.info) s = st.info + (s ? ' · ' + s : '');
       if (left > 0 && !isOpen()) s += (s ? ' · ' : '') + 'Нажать снова можно через ' + left + ' мин.';
@@ -9038,16 +9041,87 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
     return C;
   }
+  // ---------- «⟳ Сверить с госпорталами» в фирме: свежие данные от роботов (замечание Жанны 06.12.2026) ----------
+  // Сверка — сразу по тому, что уже есть (дата каждого снимка — в карточке фирмы); заодно в очередь робота, как «↻ Обновить сейчас»
+  // (uipath_ask / uipath_ask_mode: права, «робот подключён», раз в час, без второй заявки) — только эта фирма: «Мониторинг КН» — только реквизиты
+  // из профиля кабинета налогоплательщика (p_mode requisites), «Статистика» — проверка фирмы (профиль она читает сама).
+  // Снимок обновился (живая связь по companies, опрос очереди раз в 30 с или повторное открытие) — сверка пересчитывается.
+  const RG_ROBOTS = [['kn_monitoring', 'Мониторинг КН', 'requisites', 'kgd_card_at'], ['statistics', 'Статистика', null, 'stat_card_at']];
+  const RG_SNAP = 'full_name,tax_regime,vat_payer,requisites,registry,registry_at,stat_card,stat_card_at,kgd_card,kgd_card_at';
+  let rgFresh = null, rgApplying = false, rgLiveT = null;   // rgFresh: { f, items: [{ code, name, atKey, at, st, note, got, limit, err }], timer }
+  async function rgSnap(f) { const { data } = await sb.from('companies').select(RG_SNAP).eq('id', f.id).maybeSingle(); if (data) Object.assign(f, data); return !!data; }
+  async function rgFreshAsk(f) {
+    const items = [];
+    for (const [code, name, mode, atKey] of RG_ROBOTS) {
+      if (!uqCan(f, code)) continue;   // нет права запускать или робот у фирмы не работает — не просим
+      const it = { code, name, atKey, at: f[atKey] || null };
+      const { data, error } = mode ? await sb.rpc('uipath_ask_mode', { p_company: f.id, p_robot: code, p_mode: mode }) : await sb.rpc('uipath_ask', { p_company: f.id, p_robot: code });
+      if (error) { if (/не подключ|настраивается/i.test(error.message || '')) continue; it.err = errText(error); }
+      else if (!data || !data.ok) { if (data && data.limit) it.limit = data.error; else it.err = (data && data.error) || 'не получилось поставить в очередь'; }
+      else it.st = data.status || 'queued';
+      items.push(it);
+    }
+    delete uqCache[f.id];
+    return items;
+  }
+  const rgOpen = (x) => x.st === 'queued' || x.st === 'started';
+  function rgFreshDraw() {
+    const box = $('rg-fresh'), F = rgFresh; box.replaceChildren();
+    if (!F || !F.items.length) { box.hidden = true; return; }
+    box.hidden = false;
+    const asked = F.items.filter((x) => x.st);
+    if (asked.length) box.append(el('div', null, '🔄 Запрошены свежие данные: ' + asked.map((x) => x.name).join(', ') + (asked.some(rgOpen) ? ' — придут через несколько минут (на компьютере ESEP предупреждение за 30 секунд)' : '')));
+    asked.forEach((x) => box.append(el('div', 'tiny muted', x.name + ': ' + (x.st === 'queued' ? '⏳ в очереди' : x.st === 'started' ? '▶ робот работает'
+      : x.st === 'done' ? (x.got ? '✓ пришли — сверка пересчитана' : '✓ робот закончил, новых данных нет') : '⚠ не получилось' + (x.note ? ': ' + x.note : '')))));
+    F.items.filter((x) => x.limit).forEach((x) => box.append(el('div', 'tiny muted', x.name + ': свежие данные уже запрашивались. ' + x.limit)));
+    F.items.filter((x) => x.err).forEach((x) => box.append(el('div', 'tiny err-text', x.name + ': ' + x.err)));
+  }
+  // новый снимок пришёл — пересчитать сверку (не во время сверки и не во время «Принять отмеченное»)
+  async function rgFreshCheck() {
+    const F = rgFresh; if (!F || !$('rg-dialog').open) return;
+    if (rgBusy || rgApplying) { clearTimeout(rgLiveT); rgLiveT = setTimeout(rgFreshCheck, 3000); return; }
+    if (!(await rgSnap(F.f)) || rgFresh !== F) return;
+    const got = F.items.filter((x) => F.f[x.atKey] && F.f[x.atKey] !== x.at);
+    if (!got.length) return;
+    got.forEach((x) => { x.got = true; x.at = F.f[x.atKey]; });
+    await rgRun([F.f], { recalc: true });
+  }
+  // живая связь: изменилась таблица фирм — проверить, не пришёл ли снимок
+  function rgFreshLive() { if (!rgFresh || !$('rg-dialog').open) return; clearTimeout(rgLiveT); rgLiveT = setTimeout(rgFreshCheck, 1500); }
+  // опрос очереди раз в 30 с, пока окно открыто и заявки ждут или идут
+  async function rgFreshPoll() {
+    const F = rgFresh; if (!F) return; clearTimeout(F.timer);
+    if (!$('rg-dialog').open || !F.items.some(rgOpen)) return;
+    const m = await uqLoad(F.f.id, true); let fin = false;
+    F.items.forEach((x) => { const q = m[x.code]; if (!x.st || !q) return; const was = rgOpen(x);
+      x.st = q.status === 'cancelled' ? 'error' : q.status; x.note = q.note || ''; if (was && !rgOpen(x)) fin = true; });
+    if (rgFresh !== F) return;
+    rgFreshDraw();
+    if (fin) await rgFreshCheck();
+    if (rgFresh === F && F.items.some(rgOpen) && $('rg-dialog').open) F.timer = setTimeout(rgFreshPoll, 30000);
+  }
+  // даты снимков, по которым идёт сверка
+  function rgSnapLine(f, err) {
+    const on = (code) => (f.company_robots || []).some((x) => x.robots && x.robots.code === code && x.enabled);
+    const p = ['госреестры (КГД, data.egov.kz) — ' + (err ? 'не получены' : 'сейчас')];
+    if (f.kgd_card_at || on('kn_monitoring')) p.push('кабинет налогоплательщика — ' + (f.kgd_card_at ? fullTime(f.kgd_card_at) : 'данных ещё нет'));
+    if (f.stat_card_at || on('statistics')) p.push('кабинет статистики — ' + (f.stat_card_at ? fullTime(f.stat_card_at) : 'данных ещё нет'));
+    return el('div', 'tiny muted', 'Данные: ' + p.join(' · '));
+  }
   let rgRows = [], rgBusy = false;
-  async function rgRun(firms) {
+  // opt.fresh — из фирмы: снимок заново из базы и запрос свежих данных роботам; opt.recalc — пересчёт после нового снимка
+  async function rgRun(firms, opt = {}) {
     if (rgBusy || !firms.length) return; rgBusy = true; rgRows = [];
-    const box = $('rg-list'); box.replaceChildren(); msg($('rg-msg'), '', 'ok'); $('rg-apply').disabled = true; $('rg-dialog').showModal();
+    const box = $('rg-list'); box.replaceChildren(); msg($('rg-msg'), '', 'ok'); $('rg-apply').disabled = true; if (!$('rg-dialog').open) $('rg-dialog').showModal();
+    if (opt.fresh) { if (rgFresh) clearTimeout(rgFresh.timer); rgFresh = { f: firms[0], items: [] }; $('rg-prog').textContent = 'Сверяю: ' + firms[0].name + '…'; await rgSnap(firms[0]); }
+    else if (!opt.recalc) { if (rgFresh) clearTimeout(rgFresh.timer); rgFresh = null; }
+    rgFreshDraw();
     for (let i = 0; i < firms.length; i++) {
       const f = firms[i]; $('rg-prog').textContent = 'Сверяю ' + (i + 1) + ' из ' + firms.length + ': ' + f.name + '…';
       let d = null, err = '';
       try { const { data, error } = await sb.functions.invoke('registry', { body: { company_id: f.id } }); if (error) err = error.message || 'нет связи с сервером'; else if (!data || !data.ok) err = (data && data.error) || 'нет ответа'; else d = data.data; }
       catch (e) { err = e.message || String(e); }
-      const card = el('div', 'rg-f'); card.append(el('h3', null, f.name)); const row = { f, d, checks: [], flags: [] };
+      const card = el('div', 'rg-f'); card.append(el('h3', null, f.name), rgSnapLine(f, err)); const row = { f, d, checks: [], flags: [] };
       const check = (c) => { const l = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !c.off; const t = el('span');
         // один и тот же реквизит из двух источников (реестр и КНП разошлись) — отмечается только один
         if (c.key) cb.addEventListener('change', () => { if (cb.checked) row.checks.forEach((x) => { if (x.cb !== cb && x.c.key === c.key) x.cb.checked = false; }); });
@@ -9068,13 +9142,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (i < firms.length - 1) await new Promise((r) => setTimeout(r, 1600));   // не больше 40 запросов в минуту к порталу открытых данных
     }
     const ch = rgRows.filter((r) => r.checks.length).length, fl = rgRows.filter((r) => r.flags.length).length;
-    $('rg-prog').textContent = 'Сверено фирм: ' + rgRows.filter((r) => r.d).length + ' из ' + firms.length + '. С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + '. Отметьте, что принять.';
+    $('rg-prog').textContent = (opt.recalc ? 'Пришли свежие данные — сверка пересчитана. ' : '') + 'Сверено фирм: ' + rgRows.filter((r) => r.d).length + ' из ' + firms.length + '. С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + '. Отметьте, что принять.';
     $('rg-apply').disabled = !rgRows.some((r) => r.checks.length || r.flags.length); rgBusy = false;
     if (rqFirm && firms.includes(rqFirm)) renderReq(rqFirm); if (!$('rq-page').hidden) rqPageDraw();
+    if (opt.fresh && rgFresh && rgFresh.f === firms[0]) { const F = rgFresh; F.items = await rgFreshAsk(firms[0]); if (rgFresh !== F) return;
+      rgFreshDraw(); if (F.items.some(rgOpen)) F.timer = setTimeout(rgFreshPoll, 30000); }
+    else rgFreshDraw();
   }
   $('rg-close').onclick = () => $('rg-dialog').close();
+  $('rg-dialog').addEventListener('close', () => { if (rgFresh) clearTimeout(rgFresh.timer); clearTimeout(rgLiveT); });
   $('rg-apply').onclick = async () => {
-    const btn = $('rg-apply'); btn.disabled = true; const errs = [], taskRows = []; let done = 0;
+    const btn = $('rg-apply'); btn.disabled = true; rgApplying = true; const errs = [], taskRows = []; let done = 0;
     for (const r of rgRows) {
       const all = r.checks.filter((x) => x.cb.checked && !x.cb.disabled), subs = [];
       // сначала реестр (registry_apply, как прежде: основной ОКЭД, адрес…), потом пункты статистики (stat_apply: дополнительные ОКЭД
@@ -9119,9 +9197,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     msg($('rg-msg'), 'Принято изменений по фирмам: ' + done + '.' + tmsg + (errs.length ? ' Не принято: ' + errs.join('; ') : ''), errs.length ? 'tip' : 'ok');
     if (rqFirm && rgRows.some((r) => r.f === rqFirm)) renderReq(rqFirm); if (!$('rq-page').hidden) rqPageDraw();
-    btn.disabled = false;
+    btn.disabled = false; rgApplying = false;
   };
-  $('rq-sync').onclick = () => { if (rqFirm) rgRun([rqFirm]); };
+  $('rq-sync').onclick = () => { if (rqFirm) rgRun([rqFirm], { fresh: true }); };
   $('rq-sync-all').onclick = () => { if (rqShownList.length && (rqShownList.length < 6 || confirm('Сверить фирм: ' + rqShownList.length + '? Это займёт около ' + Math.ceil(rqShownList.length * 4 / 60) + ' мин.'))) rgRun(rqShownList); };
 
   // ---------- ИИ-помощник: вопросы о кабинете и по данным пользователя (данные собирает сервер, в ИИ — только вопрос с метками; ответ сервера: answer — показать, model_text — в историю); доступ и дневной лимит — на сервере (ai_status/ai_take: всем участникам фирм общий лимит, исключения — ai_access) ----------
@@ -9134,7 +9212,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.2';
+  const APP_VER = '2026-12-06.3';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12425,7 +12503,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   let liveTick = null;
   function liveStop() { clearInterval(liveTick); liveTick = null; if (liveCh) { sb.removeChannel(liveCh); liveCh = null; } }
   const liveTabs = new Set();
-  function liveSoon(t) { liveTabs.add(t); clearTimeout(liveT); liveT = setTimeout(() => liveRefresh(t), 500); }
+  function liveSoon(t) { liveTabs.add(t); clearTimeout(liveT); liveT = setTimeout(() => liveRefresh(t), 500); if (t === 'companies') rgFreshLive(); }
   function liveRefresh(t) {
     if (!user || !profile) return;
     // галочки «отработано/прочитано» уже обновлены на экране — из-за них страницу не перерисовываем (иначе прыгает)

@@ -9211,7 +9211,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // статус, счета) у всех — сначала КНП. Статистика — только то, чего нет в КГД.
   const govIP = (f) => (f.kgd_card && f.kgd_card.kind) ? f.kgd_card.kind === 'IP' : f.registry && f.registry.kind ? f.registry.kind === 'IP' : binLbl(f) === 'ИИН';
   const GOV_TAX = ['vat', 'kgd', 'kgd2', 'kkm', 'oked', 'status', 'banks'];
-  const govOrder = (f, key) => govIP(f) || GOV_TAX.includes(key) || /^bank:/.test(key) ? ['knp', 'reg', 'stat'] : ['reg', 'knp', 'stat'];
+  // дата регистрации — всегда сначала реестр КГД: КНП и КГД бывают на день врозь, верная — в КГД (решение Жанны 06.12.2026 16:27)
+  const govOrder = (f, key) => key === 'reg_date' ? ['reg', 'knp', 'stat'] : govIP(f) || GOV_TAX.includes(key) || /^bank:/.test(key) ? ['knp', 'reg', 'stat'] : ['reg', 'knp', 'stat'];
   // значение реквизита из главного источника: { v, src: 'reg'|'knp'|'stat', at } или null.
   // key: name, reg_date, addr_legal, dir_name, oked_main, oked (весь список), vat, kgd, kgd2, regime, kkm
   // руководитель ИП — только ФИО из кабинета налогоплательщика (kgd_card.director, робот «Мониторинг КН»); из наименования КГД — никогда:
@@ -9304,7 +9305,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const K = f.kgd_card, C = []; if (!K) return C;
     const q = f.requisites || {}, v = q.f || {}, src = 'КНП, ' + knpAt(f);
     const add = (key, label, old, neu, fields, show, oldShow) => { if (neu && rgNorm(old) !== rgNorm(neu)) C.push({ label, src, knp: true, key, old: oldShow != null ? oldShow : (old || ''), neu: show || neu, fields }); };
-    add('reg_date', 'Дата регистрации', v.reg_date || '', K.reg_date, { reg_date: K.reg_date }, rqDmy(K.reg_date), rqDmy(v.reg_date));
+    if (!(f.registry && f.registry.reg_date)) add('reg_date', 'Дата регистрации', v.reg_date || '', K.reg_date, { reg_date: K.reg_date }, rqDmy(K.reg_date), rqDmy(v.reg_date));   // есть в КГД — КНП не предлагаем
     add('addr_legal', 'Юридический адрес', v.addr_legal || '', K.addr_legal, { addr_legal: K.addr_legal });
     add('dir_name', 'Руководитель', v.dir_name || '', K.director, { dir_name: K.director });
     const KO = knpOked(f), Q = q.oked || [], qc = okedCodes(Q), kc = KO.map((o) => o[0]);
@@ -9546,7 +9547,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.16';
+  const APP_VER = '2026-12-06.17';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

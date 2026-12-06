@@ -8469,7 +8469,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       grid.append(l);
     });
     // квартира / офис к юр. адресу — скрытое поле формы, правится кнопкой «✎ квартира/офис» в блоке (rqAddrSfx), сохраняется общей «Сохранить»
-    { const l = body.querySelector('label[data-k="addr_legal"]'); if (l) { const s = el('input'); s.type = 'hidden'; s.dataset.f = 'addr_suffix'; s.value = vals.addr_suffix || ''; l.append(s); } }
+    { const l = body.querySelector('label[data-k="addr_legal"]'); if (l) { const s = el('input'); s.type = 'hidden'; s.dataset.f = 'addr_suffix'; s.value = vals.addr_suffix || ''; l.append(s);
+      // юр. адрес, поправленный вручную (решение Жанны 06.12.2026 18:31): снимок госадреса на момент правки — правится «✎ изменить» в блоке «Адрес»
+      const m = el('input'); m.type = 'hidden'; m.dataset.f = 'addr_legal_manual'; m.value = vals.addr_legal_manual || ''; l.append(m); } }
     // фактический адрес: отметка «Совпадает с юридическим» — подставляет юридический и держит их одинаковыми (решение Жанны 01.12.2026)
     { const lg = body.querySelector('input[data-f="addr_legal"]'), fa = body.querySelector('input[data-f="addr_fact"]'), sx = body.querySelector('input[data-f="addr_suffix"]');
       if (lg && fa) { const lb = el('label', 'ck-line small'), cb = el('input'); cb.type = 'checkbox'; cb.disabled = !can; lb.append(cb, el('span', null, ' Совпадает с юридическим адресом'));
@@ -8545,6 +8547,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const addrSfx = (s) => String(s || '').replace(/\s+/g, ' ').trim().replace(/^,\s*/, '');
   const addrLegalFull = (a, s) => { a = String(a || '').trim(); s = addrSfx(s);
     if (!a || !s || addrHasRoom(a) || a.split(',').some((p) => rgNorm(p) === rgNorm(s))) return a; return a + ', ' + s; };
+  // юр. адрес поправлен вручную (решение Жанны 06.12.2026 18:31): requisites.f.addr_legal_manual — госадрес на момент правки.
+  // Пока госадрес тот же — сверка и «⚠ в КНП» адрес не предлагают; изменился — снова предлагают с пометкой. Принят адрес сверкой — отметка снимается (SQL)
+  const addrMan = (f) => String((((f && f.requisites) || {}).f || {}).addr_legal_manual || '').trim();
+  const addrHold = (f) => { const m = addrMan(f); if (!m) return false; const g = govVal(f, 'addr_legal'); return !g || rgNorm(g.v) === rgNorm(m); };
+  const addrLbl = (f) => addrMan(f) ? 'Юридический адрес (в госданных адрес изменился)' : 'Юридический адрес';
   // отличия от снимков кабинета налогоплательщика и статистики, ещё не отмеченные «Сверено»: [{ label, key, neu, from: 'knp'|'stat' }]
   function govPending(f) {
     const L = [];
@@ -8649,7 +8656,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // «⚠ в КНП: …» под полем — только тем, кто меняет реквизиты
     const mark = (key, dd, wrap, val) => { if (!key) return; const g = gv(key);
       if (!g) { if (val) dd.append(el('span', 'tiny muted gov-src', govCan(f, key) !== '' ? ' · ждёт сверки с ' + ({ reg: 'КГД', knp: 'КНП', stat: 'статистикой' }[govCan(f, key)] || 'госпорталами') + ' — «⟳ Сверить с госпорталами»' : key === 'regime' ? ' · выбрано вручную — сверка заменит' : key === 'vat' ? ' · введено вручную — сверка заменит' : ' · введено вручную — робот заменит')); return; }
-      if (!same(key, g)) dd.append(el('span', 'tiny muted gov-src', ' · введено вручную'));
+      if (!same(key, g) || (key === 'addr_legal' && addrMan(f))) dd.append(el('span', 'tiny muted gov-src', ' · введено вручную'));
       else if (srcs.length > 1) dd.append(el('span', 'tiny muted gov-src', ' · ' + GOV_SRC[g.src]));
       const w = pend.find((x) => (x.key === key || (key === 'oked' && x.key === 'oked_main')) && x.from === g.src);
       if (w) wrap.append(el('div', 'tiny gov-warn', '⚠ в ' + (w.from === 'knp' ? 'КНП' : 'статистике') + ': ' + w.neu)); };
@@ -8659,8 +8666,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let waitReg = false;
     const head = (t, key) => { const h = el('div', 'gov-h'), b = el('b', null, t); h.append(b); box.append(h); if (key && has(key)) mark(key, h, box); };
     // ✎ у поля без источника: поле ввода прямо в блоке, значение уходит в скрытое поле формы и сохраняется общей «Сохранить»
+    // юр. адрес с госисточником тоже можно поправить вручную (решение Жанны 06.12.2026 18:31): вместе с ним пишется снимок госадреса (addr_legal_manual)
+    const addrPen = (key) => key === 'addr_legal' && has('addr_legal');
     const pen = (key, dd, cur) => {
-      if (!ed || govCan(f, key) !== '') return;
+      if (!ed || (govCan(f, key) !== '' && !addrPen(key))) return;
       const b = el('button', 'linkbtn', cur ? '✎ изменить' : key === 'regime' ? '✎ выбрать' : '✎ вписать'); b.type = 'button';
       b.onclick = () => {
         if (key === 'kkm' || key === 'oked' || key === 'banks') { rqManualOpen.add(f.id + ':' + key); rqGov(f);
@@ -8679,10 +8688,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           inp.onchange = () => { rqRegimePick = { id: f.id, v: inp.value }; }; }
         else { const h = hid(key); inp = el('input'); inp.type = 'text'; inp.value = h ? h.value : '';
           if (key === 'kgd' || key === 'kgd2') { rqUgdList(); inp.setAttribute('list', 'ugd-list'); inp.placeholder = 'Начните печатать код, район или город'; inp.autocomplete = 'off'; }
-          inp.addEventListener('input', () => { if (h) { h.value = inp.value; h.dispatchEvent(new Event('input', { bubbles: true })); } }); }
+          // юр. адрес: в поле — полный адрес (свой или госадрес); правка — со снимком госадреса, очистили поле — снова госадрес без отметки
+          const hm = addrPen(key) ? hid('addr_legal_manual') : null, g0 = hm ? gvv('addr_legal') : '';
+          if (hm && !inp.value) inp.value = g0;
+          inp.addEventListener('input', () => { if (h) { h.value = inp.value; h.dispatchEvent(new Event('input', { bubbles: true })); } if (hm) hm.value = inp.value.trim() ? g0 : ''; }); }
         inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });   // Enter не отправляет форму «Карточки фирмы»
         inp.style.width = '100%'; inp.setAttribute('aria-label', 'Вписать вручную');
-        dd.replaceChildren(inp, el('div', 'tiny muted gov-man', (key === 'regime' ? 'выбрано вручную — сверка заменит' : 'введено вручную — робот заменит') + '; сохраните кнопкой «Сохранить»')); inp.focus(); };
+        dd.replaceChildren(inp, el('div', 'tiny muted gov-man', (key === 'regime' ? 'выбрано вручную — сверка заменит' : addrPen(key) ? 'введено вручную — сверка не предложит этот госадрес снова, только если он изменится' : 'введено вручную — робот заменит') + '; сохраните кнопкой «Сохранить»')); inp.focus(); };
       dd.append(document.createTextNode(' '), b); };
     const dl = (rows) => { const g = el('dl', 'gov-g');
       // порядок в строке: подпись, значение, потом «⚠ в КНП: …» и примечание — иначе колонка «подпись | значение» ломается
@@ -9275,7 +9287,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (C.length && C[C.length - 1].label === 'Дата регистрации') C[C.length - 1].old = rqDmy(v.reg_date);
     // код УГД сверяем вручную перед оплатой налогов — из платежей не подставляем (решение Жанны 19.11)
     if (d.regime && d.regime.code && f.tax_regime !== d.regime.code) C.push({ label: 'Налоговый режим', old: f.tax_regime ? rqRegime(f) : '', neu: d.regime.name + (d.regime.since ? ' с ' + rqDmy(d.regime.since) : ''), fields: { tax_regime: d.regime.code } });
-    add('Юридический адрес', v.addr_legal || '', d.addr, { addr_legal: d.addr });
+    if (!addrHold(f)) add(addrLbl(f), v.addr_legal || '', d.addr, { addr_legal: d.addr });
     // руководитель ИП — только из кабинета налогоплательщика (knpDiff), из реестра/наименования КГД не предлагаем (решение Жанны 06.12.2026)
     if (d.kind !== 'IP' && !govIP(f)) add('Руководитель', v.dir_name || '', d.director, { dir_name: d.director });
     // основной ОКЭД сравниваем по коду (название в реестре и у нас может быть написано по-разному); кода у нас нет — по названию (решение Жанны 06.12.2026)
@@ -9326,7 +9338,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const q = f.requisites || {}, v = q.f || {}, src = 'КНП, ' + knpAt(f);
     const add = (key, label, old, neu, fields, show, oldShow) => { if (neu && rgNorm(old) !== rgNorm(neu)) C.push({ label, src, knp: true, key, old: oldShow != null ? oldShow : (old || ''), neu: show || neu, fields }); };
     if (!(f.registry && f.registry.reg_date)) add('reg_date', 'Дата регистрации', v.reg_date || '', K.reg_date, { reg_date: K.reg_date }, rqDmy(K.reg_date), rqDmy(v.reg_date));   // есть в КГД — КНП не предлагаем
-    add('addr_legal', 'Юридический адрес', v.addr_legal || '', K.addr_legal, { addr_legal: K.addr_legal });
+    if (!addrHold(f)) add('addr_legal', addrLbl(f), v.addr_legal || '', K.addr_legal, { addr_legal: K.addr_legal });
     add('dir_name', 'Руководитель', v.dir_name || '', K.director, { dir_name: K.director });
     const KO = knpOked(f), Q = q.oked || [], qc = okedCodes(Q), kc = KO.map((o) => o[0]);
     if (kc.length) {
@@ -9530,6 +9542,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           if (fields.full_name) r.f.full_name = fields.full_name; if ('vat_payer' in fields) r.f.vat_payer = fields.vat_payer; if (fields.tax_regime) r.f.tax_regime = fields.tax_regime;
           const rq = r.f.requisites = r.f.requisites || {}; rq.f = rq.f || {};
           ['reg_date', 'addr_legal', 'dir_name', 'vat_date', 'kgd'].forEach((k) => { if (fields[k]) rq.f[k] = fields[k]; }); if (fields.vat_payer === false) delete rq.f.vat_date;
+          if (fields.addr_legal) delete rq.f.addr_legal_manual;   // принят госадрес — отметки «введено вручную» больше нет (так же в registry_apply)
           if (fields.oked_name) { rq.oked = rq.oked && rq.oked.length ? rq.oked : [['', '']]; rq.oked[0][1] = fields.oked_name; rq.oked[0][0] = fields.oked_code || ''; }
         }
       }

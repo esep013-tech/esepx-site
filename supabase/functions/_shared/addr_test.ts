@@ -1,5 +1,5 @@
 // Самопроверка сокращения адреса: deno test supabase/functions/_shared/addr_test.ts
-import { addrFull, addrJoin, addrJoinFull, addrShort } from './addr.ts';
+import { addrFull, addrJoin, addrJoinFull, addrShort, addrWithSuffix } from './addr.ts';
 
 const eq = (a: unknown, b: unknown) => { if (a !== b) throw new Error('ожидалось ' + JSON.stringify(b) + ', получено ' + JSON.stringify(a)); };
 
@@ -66,4 +66,14 @@ Deno.test('прочерк вместо улицы/дома — части нет
   eq(addrJoinFull('Казахстан, г. Шымкент', '-', '2', '-', '-'), 'Казахстан, г. Шымкент, дом 2');
   eq(addrJoinFull('Казахстан, г. Шымкент', 'ул. -', '2', '', ''), 'Казахстан, г. Шымкент, дом 2');
   eq(addrJoin('Казахстан, г. Шымкент, улица -', '-', '2', '', ''), 'РК, г. Шымкент, д. 2');
+});
+
+Deno.test('квартира / офис к юр. адресу (addr_suffix)', () => {
+  const A = 'Республика Казахстан, город республиканского значения Шымкент, район Тұран, улица Гани Иляева, дом 2';
+  eq(addrWithSuffix(A, 'квартира 48'), A + ', квартира 48');
+  eq(addrWithSuffix(A + ', квартира 48', 'квартира 48'), A + ', квартира 48');   // уже есть — не дублируем
+  eq(addrWithSuffix(A + ', кв. 5', 'офис 3'), A + ', кв. 5');                    // в госданных своя квартира — своё не добавляем
+  eq(addrWithSuffix('г. Алматы, кв-л 5, д. 2', ' , офис  305'), 'г. Алматы, кв-л 5, д. 2, офис 305');   // квартал — не квартира
+  eq(addrWithSuffix(A, ''), A);
+  eq(addrWithSuffix('', 'кв. 1'), '');
 });

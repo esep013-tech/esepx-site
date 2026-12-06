@@ -9,7 +9,7 @@
 //   и учредителей, факс, строки истории (с датой прекращения/закрытия/снятия). Любые 12 цифр, кроме БИН/ИИН фирмы, маскируются.
 import { shortForms } from './short.ts';
 import { normSpaces, normText } from '../_shared/text_norm.ts';
-import { addrFull, addrJoinFull, addrShort } from '../_shared/addr.ts';
+import { addrJoinFull, addrShort } from '../_shared/addr.ts';
 import { bikByIik } from '../_shared/bank_kz.ts';
 
 export type KnpItem = { section?: string; group?: string; label?: string; value?: string; table?: string; head?: string[]; rows?: unknown[] };
@@ -23,6 +23,12 @@ const PHYS_OK = /^(иин|фамилия|имя|отчество)$/;  // из р
 const HIST = /дата\s*(прекращ|закрыт|снят)/;     // строка истории — с датой прекращения / закрытия / снятия
 const dt = (v: string) => { const d = v.match(/(\d{2})\.(\d{2})\.(\d{4})/); if (d) return `${d[3]}-${d[2]}-${d[1]}`; const i = v.match(/(\d{4})-(\d{2})-(\d{2})/); return i ? i[0] : ''; };
 const cap1 = (s: string) => s.charAt(0).toLocaleUpperCase('ru') + s.slice(1);
+/** марка ККМ без версии программы: «Kaspi Касса v2.3.1» → «Kaspi Касса», «WebKassa (версия 3.0)» → «WebKassa» (решение Жанны 06.12.2026 15:02);
+ *  та же функция — kkmModel в cabinet/index.html */
+export const kkmModel = (s: string) => String(s ?? '').replace(/[\s,(]+(?:v|ver|version|версия|верс|вер)\.?\s*\d[\w.-]*\)?/giu, '')
+  .replace(/\s+\d+(?:\.\d+)+$/u, '').replace(/[\s,(]+$/u, '').trim();
+/** значение в ячейке есть: не пусто и не «-» / «—» / «нет данных» */
+const filled = (v: string) => !!v && !/^[-–—]+$/.test(v) && !/^нет\s+данных$/i.test(v);
 
 /** название органа госдоходов КАПСОМ → «УГД по району Тұран», «ДГД по г. Шымкент», «УГД по Абайскому району» */
 export function ugdName(v: string): string {
@@ -120,8 +126,10 @@ export function kgdCard(items0: unknown, firmBin: string) {
   if (tk) {
     const i = { reg: col(tk, /регистрац/), model: col(tk, /марка|модель/), serial: col(tk, /заводск/), year: col(tk, /год/), date: col(tk, /дата/), addr: col(tk, /адрес/), ofd: col(tk, /офд|оператор/) };
     c.kkm = tk.rows.map((r) => ({
-      reg_no: at(r, i.reg), model: at(r, i.model), serial: at(r, i.serial), year: at(r, i.year).replace(/\D/g, '').slice(0, 4),
-      reg_date: dt(at(r, i.date)), addr: addrFull(at(r, i.addr)), addr_short: addrShort(at(r, i.addr)), ofd: shortForms(normText(at(r, i.ofd), 'sentence')),
+      // рег. номер — только в снимке (по нему сравниваются списки ККМ), в кабинете не показывается; адрес ККМ — коротко (решение Жанны 06.12.2026 15:01),
+      // полный адрес с индексом — только у юридического адреса фирмы
+      reg_no: at(r, i.reg), model: kkmModel(at(r, i.model)), serial: dash(at(r, i.serial)), year: at(r, i.year).replace(/\D/g, '').slice(0, 4),
+      reg_date: dt(at(r, i.date)), addr: addrShort(at(r, i.addr)), addr_short: addrShort(at(r, i.addr)), ofd: shortForms(normText(dash(at(r, i.ofd)), 'sentence')),
     })).filter((k) => k.reg_no || k.serial || k.model).slice(0, 50);
   }
   // «Дополнительные сведения»: текущие строки (статус налогоплательщика и т. п.)
@@ -131,12 +139,13 @@ export function kgdCard(items0: unknown, firmBin: string) {
     c.status = tx.rows.map((r) => ({ name: normText(at(r, i.name), 'sentence'), value: normText(at(r, i.value), 'sentence'), from: dt(at(r, i.from)) || null }))
       .filter((s) => s.name || s.value).slice(0, 30);
   }
-  // НДС: есть текущая строка — плательщик; таблица пустая — не плательщик
+  // НДС: плательщик — только если в строке есть дата постановки или тип постановки (не «-» и не пусто); раздел есть, но «-» / пусто — не плательщик;
+  // раздела нет — НДС не задаём (у ИП БС ЕСЕП «Тип постановки: -» читалось как «плательщик», 06.12.2026)
   const tv = T(/(^|[^а-я])ндс([^а-я]|$)/);
   if (tv) {
     const i = { type: col(tv, /тип|вид/), date: col(tv, /дата/) };
-    const r = tv.rows.find((x) => x.some((y) => y.trim()));
-    c.vat = r ? { payer: true, date: dt(at(r, i.date)) || null, type: normText(at(r, i.type), 'sentence') || null } : { payer: false };
+    const r = tv.rows.find((x) => !!dt(at(x, i.date)) || filled(at(x, i.type)));
+    c.vat = r ? { payer: true, date: dt(at(r, i.date)) || null, type: filled(at(r, i.type)) ? normText(at(r, i.type), 'sentence') : null } : { payer: false };
   }
   // ОКЭД: текущие; «Первичный» — первым; процент — в снимок
   const to = T(/окэд|свидетельств/);

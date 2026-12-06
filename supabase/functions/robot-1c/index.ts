@@ -791,7 +791,7 @@ async function vatTurnover(base: string, snr = false) {
   const ret = k6020 ? await sum(k6020, 'СуммаTurnoverDr') : 0;
   return { turnover: r2(rev - ret), year: Number(year) };
 }
-async function vatCheck(companyId?: string) {
+async function vatCheck(companyId?: string, only?: string) {
   let q = db.from('companies').select('id,name,onec_url,tax_regime').or('tax_regime.eq.simplified,and(tax_regime.eq.general,vat_payer.eq.false)').is('archived_at', null).not('onec_url', 'is', null);
   if (companyId) q = q.eq('id', companyId);
   const { data: firms } = await q;
@@ -803,7 +803,10 @@ async function vatCheck(companyId?: string) {
     const { data: crs } = await db.from('company_robots').select('company_id,robot_id,enabled,status,is_trial,trial_until').in('company_id', ids).in('robot_id', Object.values(rid));
     (crs || []).forEach((c: any) => { if (c.enabled && c.status === 'active' && (!c.is_trial || !c.trial_until || Date.parse(c.trial_until) > Date.now())) on.add(c.company_id + ':' + c.robot_id); });
   }
-  const list = (firms || []).filter((f: any) => on.has(f.id + ':' + rid[f.tax_regime === 'simplified' ? 'snr_threshold' : 'vat_threshold']));
+  const codeOf = (f: any) => f.tax_regime === 'simplified' ? 'snr_threshold' : 'vat_threshold';
+  // only — код контролёра: задание robot_runs одного контролёра считает только его фирмы (поля другого не трогает)
+  const list = (firms || []).filter((f: any) => (!only || codeOf(f) === only) && on.has(f.id + ':' + rid[codeOf(f)]));
+  const res: { id: string; name: string; err?: string }[] = [];
   for (let i = 0; i < list.length; i += 3) {
     await Promise.all(list.slice(i, i + 3).map(async (f: any) => {
       const snr = f.tax_regime === 'simplified';   // результат — в поля своего контролёра, не смешивать
@@ -811,12 +814,28 @@ async function vatCheck(companyId?: string) {
         const v = await vatTurnover(f.onec_url, snr);
         await db.from('companies').update(snr ? { snr_income: v.turnover, snr_income_year: v.year, snr_income_at: new Date().toISOString(), snr_income_err: null }
           : { vat_turnover: v.turnover, vat_turnover_year: v.year, vat_turnover_at: new Date().toISOString(), vat_turnover_err: null }).eq('id', f.id);
+        res.push({ id: f.id, name: f.name });
       } catch (e) {
         const err = String((e as Error).message).slice(0, 300), at = new Date().toISOString();
         await db.from('companies').update(snr ? { snr_income_err: err, snr_income_at: at } : { vat_turnover_err: err, vat_turnover_at: at }).eq('id', f.id);
+        res.push({ id: f.id, name: f.name, err });
       }
     }));
   }
+  return res;
+}
+// Задание robot_runs для контролёров порогов (плановый месячный запуск server_robots_schedule, запуск из «Управления»):
+// тот же расчёт vatCheck, что ежедневный cron и «↻ Обновить сейчас» — только поля companies, без отчётов и уведомлений, поэтому повтор не задваивает.
+// Фирмы задания (пусто — все, где контролёр подключён); фирма не подходит по режиму или контролёр не готов — пропущена.
+async function runThreshold(robot: any, run: any) {
+  const ids: string[] = Array.isArray(run.company_ids) ? run.company_ids.map(String) : [];
+  const res: { id: string; name: string; err?: string }[] = [];
+  if (ids.length) for (const id of ids) res.push(...await vatCheck(id, robot.code));
+  else res.push(...await vatCheck(undefined, robot.code));
+  const errs = res.filter((r) => r.err).map((r) => r.name + ': ' + r.err), done = res.length - errs.length;
+  const skipped = ids.length ? ids.length - res.length : 0;
+  const note = [done ? 'проверено фирм: ' + done : '', skipped ? 'пропущено (контролёр не подключён или фирма не на этом режиме): ' + skipped : '', ...errs].filter(Boolean).join('; ');
+  await db.from('robot_runs').update({ status: errs.length ? 'error' : 'done', finished_at: new Date().toISOString(), note: note.slice(0, 2000) || null }).eq('id', run.id);
 }
 
 // ---------- Диагностика поступлений и реализаций (esf_diagnostics) ----------
@@ -1225,7 +1244,8 @@ async function runMissingDocs(robot: any, run: any) {
   await db.from('robot_runs').update({ status: errs.length ? 'error' : 'done', finished_at: new Date().toISOString(), note: note.slice(0, 2000) || null }).eq('id', run.id);
 }
 
-const HANDLERS: Record<string, (robot: any, run: any, ctx?: any) => Promise<void>> = { unpaid_invoices: runInvoices, powers_of_attorney: runPowers, counterparty_debts: runDebts, esf_diagnostics: runDiagnostics, missing_docs: runMissingDocs };
+const HANDLERS: Record<string, (robot: any, run: any, ctx?: any) => Promise<void>> = { unpaid_invoices: runInvoices, powers_of_attorney: runPowers, counterparty_debts: runDebts, esf_diagnostics: runDiagnostics, missing_docs: runMissingDocs,
+  vat_threshold: runThreshold, snr_threshold: runThreshold };
 
 async function handleRun(runId: string, key = '', resume = false, tok = '') {
   const t0 = Date.now();

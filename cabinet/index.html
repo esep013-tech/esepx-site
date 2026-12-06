@@ -1713,7 +1713,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   <h2 style="margin:0 0 6px">Сверка с госпорталами</h2>
   <div class="small muted" id="rg-prog"></div>
   <div id="rg-list" class="stack" style="margin-top:10px"></div>
-  <div class="small muted" style="margin-top:10px">Источники: реестр юрлиц, кабинет налогоплательщика (робот «Мониторинг КН») и кабинет статистики (робот «Статистика»).</div>
+  <div class="small muted" style="margin-top:10px">Источники: КГД (kgd.gov.kz), реестр юрлиц (портал «Открытые данные», data.egov.kz), кабинет налогоплательщика (робот «Мониторинг кабинета налогоплательщика») и кабинет статистики (робот «Статистика»).</div>
   <div class="actbar"><div id="rg-msg" class="msg" hidden></div>
     <div class="row"><button class="btn small" type="button" id="rg-apply">Принять отмеченное</button><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rg-task" checked>в задачу «внести или сверить в 1С» (открытая задача дополняется)</label><span style="flex:1"></span><button class="btn ghost small" type="button" id="rg-close">Закрыть</button></div></div>
 </dialog>
@@ -8427,6 +8427,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // одна строка поля «ОКЭД» → [код, название]: код — 5 цифр в начале; кода нет — ищем название в справочнике; только код — название из справочника
   const okedSplit = (s) => { s = String(s || '').replace(/\s+/g, ' ').trim(); const m = s.match(/^(\d{5})(?!\d)\s*[—–-]?\s*(.*)$/);
     if (m) { const r = !m[2] && rqOked ? rqOked.find((x) => x.code === m[1]) : null; return [m[1], m[2] || (r ? r.name : '')]; }
+    // код не из 5 цифр («4690», «46.90.9», «469091 — …») остаётся кодом — его видит проверка СНР
+    const m2 = s.match(/^(\d[0-9A-Za-z.]{0,9})(?:\s*[—–]\s*|\s+-\s+|$)(.*)$/); if (m2) return [m2[1], m2[2].trim()];
     const r = rqOked ? rqOked.find((x) => rgNorm(x.name) === rgNorm(s)) : null; return [r ? r.code : '', s]; };
   const okedText = (L) => (Array.isArray(L) ? L : []).filter((o) => o && (o[0] || o[1])).map((o) => { const c = okedCode(o), n = String(o[1] || '').replace(/^\s*\d{5}(?!\d)\s*[—–-]?\s*/, '').trim(); return [c, n].filter(Boolean).join(' — '); }).join('\n');
   // ОКЭД в статистике другие: другой основной или другой набор дополнительных

@@ -5495,9 +5495,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (st.wrongFirm) st.warns.unshift({ level: 'red', text: 'Это выписка другой фирмы: в файле ' + (st.ownerName || 'владелец счёта') + ', БИН/ИИН ' + st.ownerBin + ', а открыта «' + currentFirm.name + '». Откройте нужную фирму и загрузите файл там — с 1С эта выписка не сверяется.' });
       // перевод между своими счетами (КНП 342 или «со своего…», «собственных средств»): в выписке БИН нет — контрагент сама фирма (ИП), по её БИН/ИИН
       if (!st.wrongFirm && fb.length === 12) (st.rows || []).forEach((r) => { if (r.bin === fb || !r.bin && (String(r.knp) === '342' || /(со|с|на)\s+сво(й|его|ей|ю|и|их)(?![а-яё])|собственн(ых|ые|ой)\s+(денежных\s+)?средств/i.test(String(r.purpose || '')))) { r.bin = fb; r.own = true; r.name0 = r.name; r.name = currentFirm.name; } });
-      if (!st.wrongFirm) bankOfferAcc(st, firmId);
+      if (!st.wrongFirm) { bankAccMark(st, firmId, false); bankOfferAcc(st, firmId); }
       bankDraw(); bankCheck1c();
     } catch (e) { msg($('bank-msg'), (e && e.message) || 'Не удалось прочитать файл', 'err'); }
+  }
+  // выписка знает вид счёта и валюту: у счёта фирмы с этим ИИК в «Реквизитах» отметить «депозитный» (выписка Kaspi «По Депозиту…») и валюту (Halyk «KZ… (USD)»)
+  // — только эти два поля, новых счетов не создаёт (решение Жанны 06.12.2026 14:27). fromStmt — счёт только что добавлен кнопкой из выписки: пометка «из выписки»
+  async function bankAccMark(st, firmId, fromStmt) {
+    const acc = String(st.account || '').toUpperCase().replace(/\s/g, ''); if (!/^KZ[0-9A-Z]{18}$/.test(acc) || !(st.deposit || st.currency || fromStmt)) return;
+    const { data, error } = await sb.rpc('firm_bank_from_statement', { p_company: firmId, p_iik: acc, p_dep: !!st.deposit, p_cur: st.currency || '', p_from_stmt: !!fromStmt });
+    if (error || !data || !data.changed) return;
+    // свежие реквизиты — в открытую фирму, чтобы карточка показала плашки и «Сохранить» не вернул старое
+    [currentFirm, rqFirm, fgFirms.find((x) => x.id === firmId)].forEach((x) => { if (x && x.id === firmId) x.requisites = data.requisites; });
   }
   // счёта из выписки нет в реквизитах фирмы — предложить добавить (тогда следующую выписку кабинет узнает по счёту)
   async function bankOfferAcc(st, firmId) {
@@ -5510,6 +5519,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     b.onclick = async () => { b.disabled = true;
       const { data, error } = await sb.rpc('firm_bank_account_add', { p_company: firmId, p_iik: acc, p_bank: st.bank || '', p_bik: st.bik || '', p_cur: st.currency || 'KZT' });
       if (error) { b.disabled = false; msg(box, errText(error), 'err'); return; }
+      if (data && data.added) await bankAccMark(st, firmId, true);
       msg(box, data && data.added ? 'Счёт ' + acc + ' добавлен в реквизиты — следующую выписку по нему кабинет узнает сам.' : 'Этот счёт уже есть в реквизитах.', 'ok'); setTimeout(() => { if (box.className.includes('ok')) msg(box, '', 'ok'); }, 6000); };
     const no = el('button', 'btn ghost small', 'Не надо'); no.type = 'button'; no.onclick = () => msg(box, '', 'ok');
     box.append(b, ' ', no);
@@ -8395,7 +8405,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       [['', 'текущий'], ['dep', 'депозитный']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; ts.append(o); }); ts.value = vals && vals[6] === 'dep' ? 'dep' : '';
       const tg = el('span', 'acc-tags'), cur = r.querySelectorAll('input')[3];
       const draw = () => tg.replaceChildren(...accTags(cur ? cur.value : '', ts.value === 'dep')); draw(); ts.onchange = draw; if (cur) cur.addEventListener('input', draw);
-      r.append(ts, tg);
+      r.append(ts, tg); if (vals && vals[7]) r.dataset.src = vals[7];   // откуда счёт («выписка») — 8-й элемент, сохраняется как был
       // основной счёт (один на фирму) и отметка «показывать в реквизитах» (идёт в «Скопировать реквизиты»)
       const mk = (type, text, on, title) => { const l = el('label', 'small'), c = el('input'); c.type = type; if (type === 'radio') c.name = 'rq-bank-main'; else if (vals && vals[4] === '2') c.dataset.v = '2'; c.checked = on; c.disabled = !can; l.title = title; l.style.cssText = 'display:inline-flex;gap:4px;align-items:center;white-space:nowrap'; l.append(c, document.createTextNode(text)); return l; };
       r.append(mk('radio', 'основной', !!(vals && vals[3]), 'Основной счёт фирмы'), mk('checkbox', 'в реквизитах', !vals || vals[4] === undefined || !!vals[4], 'Показывать этот счёт, когда копируете реквизиты'));
@@ -8523,7 +8533,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // фирма без робота: чего не может прийти ни из одного источника — человек вписывает прямо в блоке («✎ вписать», «введено вручную — робот заменит»;
   // ответ Жанны 06.12.2026 13:55, вопрос 2); раскрытые вручную списки (ОКЭД, ККМ) — до перерисовки карточки другой фирмы
   const rqManualOpen = new Set();
-  let rqRegimePick = null, rqVatPick = null;   // НДС, вписанный в блоке (ни КГД, ни КНП не вернули) — записывается при «Сохранить» через registry_apply   // режим, выбранный в блоке «✎ выбрать» (КГД режим не вернул) — записывается при «Сохранить»
+  // выбранные в блоке режим (КГД не вернул) и НДС (ни КГД, ни КНП не вернули) — записываются при «Сохранить» через registry_apply
+  let rqRegimePick = null, rqVatPick = null;
   const rqRob = (f, code) => (f.company_robots || []).some((x) => x.status === 'active' && x.robots && x.robots.code === code);
   // откуда может прийти поле у этой фирмы: 'reg' — сверка (КГД / реестр), 'knp' — робот «Мониторинг КН», 'stat' — робот «Статистика», '' — ниоткуда (вписывает человек)
   function govCan(f, key) {
@@ -8722,7 +8733,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (govCan(f, 'banks') !== 'self') {
       head('Банковские счета'); const ul = el('div', 'gov-list'); ul.dataset.gk = 'banks';
       const iikN = (x) => String(x || '').replace(/\s/g, '').toUpperCase(), Qb = (q.banks || []).filter((r) => r && r.some(Boolean));
-      const KB = K && Array.isArray(K.banks) ? K.banks.filter((b) => b && b.iik) : null, open = new Set((KB || []).map((b) => iikN(b.iik)));
+      // ⚠ — только если КНП вернул непустой список (пустой — таблицу могли не разобрать; замечание контролёра)
+      const KB = K && Array.isArray(K.banks) && K.banks.some((b) => b && b.iik) ? K.banks.filter((b) => b && b.iik) : null, open = new Set((KB || []).map((b) => iikN(b.iik)));
       // строка счёта: [банк, БИК, ИИК, основной, в реквизитах, валюта]; ИИК ищем в любой ячейке (старые строки бывали в другом порядке)
       const rowIik = (r) => (r.map(iikN).find((x) => /^KZ[0-9A-Z]{18}$/.test(x)) || '');
       // «основной» и «в реквизитах» выбирает тот, кто ведёт реквизиты (решение Жанны 06.12.2026 14:21): сам список только для чтения, отметки уходят в скрытый список формы
@@ -8734,6 +8746,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (warn && hcb && r[4] !== '2' && !hcb.dataset.v) hcb.checked = false;   // по умолчанию — не в реквизитах
         const d = el('div', null, [r[0], bik ? 'БИК ' + bik : '', ik || r[2]].filter(Boolean).join(', '));
         const tg = el('span', 'acc-tags'); tg.append(...accTags(r[5] || (kb && kb.cur), r[6] === 'dep' || (kb ? accDep(kb) : false))); if (tg.children.length) d.append(tg);
+        if (r[7] === 'выписка') d.append(el('span', 'tiny muted gov-src', ' · из выписки'));
         if (warn) d.append(el('span', 'tiny gov-warn', ' · ⚠ нет среди открытых счетов в кабинете налогоплательщика'));
         if (ed && hr) {
           const m = el('span', 'acc-marks'), l1 = el('label'), r1 = el('input'), l2 = el('label'), c2 = el('input');
@@ -8818,7 +8831,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const els = [...b.children].filter((r) => [...r.querySelectorAll('input[type=text]')].some((i) => i.value.trim()));
       const rows = els.map((r) => [...r.querySelectorAll('input')].map((i) => i.type === 'checkbox' || i.type === 'radio' ? (i.checked ? (i.dataset.v || '1') : '') : i.value.trim()));
       // счёт хранится как [банк, БИК, ИИК, основной, в реквизитах ('1'; '2' — включён вручную, хотя нет среди открытых в КНП), валюта, тип ('dep' — депозитный)]
-      if (b.dataset.list === 'banks') rows.forEach((r, i) => { const t = (els[i].querySelector('select[data-t="acc"]') || {}).value || ''; rows[i] = [r[0], r[1], r[2], r[4], r[5], (r[3] || '').toUpperCase()]; if (t) rows[i].push(t); });
+      if (b.dataset.list === 'banks') rows.forEach((r, i) => { const t = (els[i].querySelector('select[data-t="acc"]') || {}).value || ''; rows[i] = [r[0], r[1], r[2], r[4], r[5], (r[3] || '').toUpperCase()]; const src = els[i].dataset.src || ''; if (t || src) rows[i].push(t); if (src) rows[i].push(src); });
       if (b.dataset.list === 'banks' && rows.length && !rows.some((r) => r[3])) rows[0][3] = '1';   // основной счёт есть всегда
       if (b.dataset.list === 'oked') rows.forEach((r, i) => { rows[i] = okedSplit(r[0]); });   // «46909 — название» → [код, название]
       if (rows.length) q[b.dataset.list] = rows;
@@ -9427,7 +9440,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.7';
+  const APP_VER = '2026-12-06.8';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

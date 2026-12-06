@@ -30,3 +30,4 @@
 - Коммит 05eb67f: `cabinet/index.html` (rgWait, rgWaitShow, rgRun/rgFreshDraw/rgFreshCheck), `cabinet/version.json`, `cabinet/changelog.json`, `supabase/functions/assistant/index.ts` (GUIDE).
 - Проверил: `node --check` всех встроенных скриптов index.html — ок; `deno check` assistant — ок; JSON version/changelog валидны.
 - SQL нет.
+- В test: слияние 6d6d33c (после свежего test 1ebbc46). Функция `assistant` в esep-test — загрузчик на 6d6d33c (версия 75, verify_jwt=true).

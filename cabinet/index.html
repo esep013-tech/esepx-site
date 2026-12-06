@@ -371,6 +371,16 @@ label.f{align-content:start}
 .fp-1c-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}.fp-1c-row label.f{flex:1 1 280px;max-width:560px}
 .fp-susp-row{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.fp-susp-row #fp-susp-l{display:flex;gap:8px;align-items:center;font-weight:500}.fp-susp-row #fp-susp-l input{width:auto}
 .fcard{gap:12px}.fcard h2{font-size:18px}
+/* «Настройки фирмы» — формы в одном стиле с госблоком (задача Жанны 06.12.2026): группа — жирный заголовок 15 px с линией; строка «подпись 200 px | поле» от 600 px, уже — подпись над полем;
+   подпись мелкая серая, поля одной ширины и высоты; подсказки под полем во второй колонке */
+.fcard .rq-sec{font:700 15px var(--body);color:var(--fg);text-transform:none;letter-spacing:0;border-top:1px solid var(--line);padding-top:10px;margin:4px 0 0}
+.fcard .gridc{grid-template-columns:minmax(0,1fr);gap:10px}.fcard .gridc .span2{grid-column:auto}
+.fcard label.f:not(.sw-line){font-weight:400;font-size:12px;color:var(--muted);gap:4px 16px;align-items:center}
+.fcard label.f:not(.sw-line)>input:not([type=checkbox]):not([type=radio]),.fcard label.f:not(.sw-line)>select,.fcard label.f:not(.sw-line)>textarea{font-size:14px;font-weight:400;color:var(--fg);max-width:480px;box-sizing:border-box}
+.fcard label.f:not(.sw-line)>input:not([type=checkbox]):not([type=radio]),.fcard label.f:not(.sw-line)>select{height:40px;padding:8px 12px}
+.fcard label.f>.ck-line{color:var(--fg);font-size:13px}
+@media(min-width:600px){.fcard label.f:not(.sw-line){grid-template-columns:200px minmax(0,1fr)}.fcard label.f:not(.sw-line)>*{grid-column:2}
+  .fp-1c-row{display:grid;grid-template-columns:200px minmax(0,1fr);gap:6px 16px;align-items:center}.fp-1c-row label.f{grid-column:1/-1;max-width:none}.fp-1c-row>.btn,.fp-1c-row>.c1-st{grid-column:2;justify-self:start}#fp-1c-det{padding-left:216px}}
 #f-firm-req .rq-row input[type=text]{flex:1 1 140px}
 #f-firm-req [data-list=banks] .rq-row input:nth-child(2){flex:0 0 110px}#f-firm-req [data-list=banks] .rq-row input:nth-child(3){flex:2 1 220px}
 .ls-flt{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}.ls-flt select{width:auto;font-size:13px;padding:4px 8px}.ls-kbd{border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:13px}.ls-kbd summary{cursor:pointer}.ls-kbk{display:grid;gap:3px;margin-top:6px}.ls-kbk label{display:flex;gap:6px;align-items:center;font-weight:400}
@@ -8295,12 +8305,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // ---------- реквизиты фирмы: стандартные поля, свои поля, теги; пароли не хранятся ----------
   // Наименование, БИН, режим, НДС, ЭЦП — поля профиля фирмы (одно место хранения); пришедшее с госпорталов — в блоках только для чтения (rqGov).
   const RQ_FIELDS = [
-    ['sec', 'Регистрация и адреса'],
+    // группы формы (вид карточки 06.12.2026): госполя (коды УГД, дата, КБе, юр. адрес, ФИО) скрыты — они в блоках выше; видны фактический адрес, должность и контакты
+    ['sec', 'Фактический адрес и контакты руководителя'],
     ['kgd', 'Код УГД по месту нахождения'], ['kgd2', 'Код УГД по месту жительства (ИП)', 'ip'], ['reg_date', 'Дата регистрации', 'date'], ['kbe', 'КБе (код бенефициара)', 'kbe'],
     ['addr_legal', 'Юридический адрес', 'wide'], ['addr_fact', 'Фактический адрес', 'wide'],
     ['vat_date', 'На учёте по НДС с', 'date'],
-    ['sec', 'Руководитель и контакты'],
     ['dir_name', 'Руководитель: ФИО'], ['dir_pos', 'Должность (как в договорах)', 'wide'], ['dir_phone', 'Телефон руководителя'], ['dir_email', 'E-mail руководителя'],
+    ['sec', 'Контактное лицо'],
     ['acc_name', 'Бухгалтер / контактное лицо'], ['acc_phone', 'Телефон контактного лица'], ['acc_email', 'E-mail контактного лица'],
   ];
   // Справочник кодов органов государственных доходов (код;название): 251 наименование, действует с 01.01.2026 (список прислала Жанна 19.11.2026, публикация mybuh «Коды налоговых (УГД, ДГД) в 2026 году»).
@@ -8477,6 +8488,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const pold = q.portals || {}, prow = [...RQ_PORTALS.filter(([k]) => pold[k]).map(([k, , tag]) => [tag, pold[k].login || '']), ...(q.portals_x || [])];
     body.append(rqList('portals_x', 'Порталы и логины (без паролей)', ['Портал, например: Енбек', 'Логин (не пароль)'], '+ Портал', prow, can));
     body.append(rqList('extra', 'Свои поля (тег — по нему поле найдётся на странице «Реквизиты»)', ['Название поля', 'Значение', 'Тег, например: Госзакупки'], '+ Поле', q.extra, can));
+    body.append(el('div', 'rq-sec', 'Прочее'));
     const nl = el('label', 'f', 'Примечания'), ta = el('textarea'); ta.rows = 3; ta.dataset.f = 'notes'; ta.value = vals.notes || ''; ta.disabled = !can; nl.append(ta); body.append(nl);
     rqTags = new Set(f.tags || []);
     // подсказки для тега своего поля: стандартные темы и те, что уже заведены

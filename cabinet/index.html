@@ -8553,9 +8553,23 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return L;
   }
   // что роботы сами заполнили в пустых полях «Реквизитов» (снимки КНП и статистики, до «Сверено»)
-  const GOV_FILLED = { oked: 'ОКЭД', reg_date: 'дата регистрации', addr_legal: 'юридический адрес', dir_name: 'руководитель', kgd: 'код УГД', kgd2: 'код УГД по месту жительства', vat: 'НДС', kkm: 'ККМ', banks: 'банковские счета' };
+  // названия — как в «Карточке фирмы» и «Реквизитах» (задача Жанны 06.12.2026 17:59)
+  const GOV_FILLED = { oked: 'виды деятельности (ОКЭД)', reg_date: 'дата регистрации', addr_legal: 'юридический адрес', dir_name: 'руководитель', kgd: 'код УГД по месту нахождения', kgd2: 'код УГД по месту жительства (ИП)', vat: 'НДС', kkm: 'кассовые аппараты (ККМ)', banks: 'банковские счета' };
   const govFilled = (f) => [...new Set([...(f.kgd_card && Array.isArray(f.kgd_card.filled) ? f.kgd_card.filled : []),
     ...(f.stat_card && Array.isArray(f.stat_card.filled) ? f.stat_card.filled.filter((k) => k === 'oked' || k === 'reg_date') : [])])].filter((k) => GOV_FILLED[k]);
+  // информационная строка «ℹ Заполнено автоматически…» (задача Жанны 06.12.2026 17:59): по источникам, что было пустым и робот заполнил сам;
+  // full — с временем (окно сверки: «(КНП, ДД.ММ ЧЧ:ММ)»), иначе — дата (карточка фирмы: «из КНП ДД.ММ»). Нет заполненного — ''.
+  function govFilledText(f, full) {
+    const dm = (t, tm) => { const d = new Date(t); return !t || isNaN(d) ? '' : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + (tm ? ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : ''); };
+    const P = [], seen = new Set();
+    for (const [card, nm, at, only] of [[f.kgd_card, 'КНП', f.kgd_card_at], [f.stat_card, 'статистика', f.stat_card_at, ['oked', 'reg_date']]]) {
+      const ks = (card && Array.isArray(card.filled) ? card.filled : []).filter((k) => GOV_FILLED[k] && (!only || only.includes(k)) && !seen.has(k));
+      if (!ks.length) continue; ks.forEach((k) => seen.add(k));
+      const t = [...new Set(ks.map((k) => GOV_FILLED[k]))].join(', '), w = dm(at, full);
+      P.push(full ? t + ' (' + nm + (w ? ', ' + w : '') + ')' : 'из ' + (nm === 'КНП' ? 'КНП' : 'статистики') + (w ? ' ' + w : '') + ': ' + t);
+    }
+    return P.length ? 'ℹ Заполнено автоматически' + (full ? ': ' : ' ') + P.join('; ') : '';
+  }
   // фирма без робота: чего не может прийти ни из одного источника — человек вписывает прямо в блоке («✎ вписать», «введено вручную — робот заменит»;
   // ответ Жанны 06.12.2026 13:55, вопрос 2); раскрытые вручную списки (ОКЭД, ККМ) — до перерисовки карточки другой фирмы
   const rqManualOpen = new Set();
@@ -8806,21 +8820,27 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (waitReg) { const n = el('div', 'small muted', ed ? (f.bin ? 'Пустые поля заполнятся после сверки — ' : 'Заполните БИН в «Заполняете вы» и нажмите ') : 'Пустые поля заполнятся после сверки с госпорталами.');
       if (ed) { const b = el('button', 'linkbtn', '⟳ Сверить с госпорталами'); b.type = 'button'; b.onclick = () => $('rq-sync').click(); n.append(b); }
       box.append(n); }
-    // одна строка для тех, кто меняет реквизиты: что роботы заполнили сами и чем отличаются снимки — «⟳ Сверить» или «Сверено»
-    const fill = ed ? govFilled(f).map((k) => GOV_FILLED[k]) : [], difs = [...new Set(pend.map((x) => x.label))];
-    if (fill.length || difs.length) {
-      const n = el('div', difs.length ? 'small gov-warn' : 'small muted', [fill.length ? 'Роботы заполнили пустое: ' + [...new Set(fill)].join(', ') + ' — сверьте' : '', difs.length ? '⚠ есть отличия: ' + difs.join(', ') : ''].filter(Boolean).join('; ') + ' — ');
+    // что было пустым и робот заполнил сам — одна информационная строка у «Источников» (задача Жанны 06.12.2026 17:59)
+    const fillT = govFilledText(f, false), difs = [...new Set(pend.map((x) => x.label))];
+    if (fillT) { const sv = ed && !difs.length, n = el('div', 'tiny muted', fillT + (sv ? ' — ' : '.')); box.append(n);
+      // отличий нет — «Сверено» здесь же, у тех, кто меняет реквизиты; есть отличия — в строке ниже
+      if (sv) { const b0 = el('button', 'linkbtn', 'Сверено'); b0.type = 'button'; b0.title = 'Проверил(а): отметки и строка на «Главной» уберутся до следующих новых данных от роботов'; b0.onclick = () => rqGovSeen(f, b0); n.append(b0); } }
+    // для тех, кто меняет реквизиты: чем отличаются снимки — «⟳ Сверить» или «Сверено»
+    if (ed && difs.length) {
+      const n = el('div', 'small gov-warn', '⚠ есть отличия: ' + difs.join(', ') + ' — ');
       if (difs.length) { const b = el('button', 'linkbtn', '⟳ Сверить с госпорталами'); b.type = 'button'; b.onclick = () => $('rq-sync').click(); n.append(b, document.createTextNode(' · ')); }
       const sb2 = el('button', 'linkbtn', 'Сверено'); sb2.type = 'button'; sb2.title = 'Проверил(а): отметки и строка на «Главной» уберутся до следующих новых данных от роботов';
-      sb2.onclick = async () => { sb2.disabled = true;
-        for (const [card, fn] of [[K, 'kgd_seen'], [S, 'stat_seen']]) { if (!card) continue;
-          const { error } = await sb.rpc(fn, { p_company: f.id }); if (error) { sb2.disabled = false; alert(errText(error)); return; }
-          card.filled = []; card.seen_at = new Date().toISOString(); }
-        rqGov(f); };
+      sb2.onclick = () => rqGovSeen(f, sb2);
       n.append(sb2); box.append(n);
     }
     rqAddrSfx(f, box, ed);
   }
+  // «Сверено»: отметить снимки КНП и статистики просмотренными (как было в строке отличий; данные не меняются)
+  async function rqGovSeen(f, btn) { btn.disabled = true;
+    for (const [card, fn] of [[f.kgd_card, 'kgd_seen'], [f.stat_card, 'stat_seen']]) { if (!card) continue;
+      const { error } = await sb.rpc(fn, { p_company: f.id }); if (error) { btn.disabled = false; alert(errText(error)); return; }
+      card.filled = []; card.seen_at = new Date().toISOString(); }
+    rqGov(f); }
   // квартира / офис к юр. адресу в блоке (задача Жанны 06.12.2026 15:35): после госадреса — своё с меткой «введено вручную»;
   // «✎ квартира/офис» — тем, кто меняет реквизиты; значение уходит в скрытое поле формы addr_suffix и сохраняется общей «Сохранить»
   function rqAddrSfx(f, box, ed) {
@@ -9450,6 +9470,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       try { const { data, error } = await sb.functions.invoke('registry', { body: { company_id: f.id } }); if (error) err = error.message || 'нет связи с сервером'; else if (!data || !data.ok) err = (data && data.error) || 'нет ответа'; else d = data.data; }
       catch (e) { err = e.message || String(e); }
       const card = el('div', 'rg-f'); card.append(el('h3', null, f.name), rgSnapLine(f, err)); const row = { f, d, checks: [], flags: [] };
+      // из фирмы: что было пустым и робот заполнил сам — информационная строка над пунктами, без галочки (задача Жанны 06.12.2026 17:59)
+      if (firms.length === 1) { const t = govFilledText(f, true); if (t) card.append(el('div', 'small', t)); }
       const check = (c) => { const l = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !c.off; const t = el('span');
         // один и тот же реквизит из двух источников (реестр и КНП разошлись) — отмечается только один
         if (c.key) cb.addEventListener('change', () => { if (cb.checked) row.checks.forEach((x) => { if (x.cb !== cb && x.c.key === c.key) x.cb.checked = false; }); });
@@ -9547,7 +9569,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.19';
+  const APP_VER = '2026-12-06.20';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

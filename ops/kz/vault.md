@@ -67,6 +67,8 @@ curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz
 ## Для Claude (обслуживание)
 - Контейнер `vaultwarden` (`/opt/vault/docker-compose.yml`, создаёт скрипт), данные `/opt/vault/data`, хэш токена `/opt/vault/vault.env`.
 - Сеть `esep-vault`: только `vaultwarden` и `supabase-caddy` (caddy подключён через `/opt/esep-db/docker-compose.vault.yml` в `COMPOSE_FILE`).
+  Первый после этого полный `run.sh start` / `docker compose up -d` базы пересоздаст caddy (сменились сети) — несколько секунд
+  без HTTPS у кабинета; делать в тихое время.
 - Caddy базы: `/opt/esep-db/volumes/proxy/caddy/vault.caddy` + строка `import` в `Caddyfile`; перед каждой правкой — копии
   `Caddyfile.bak-<время>`, `vault.caddy.bak-<время>` (30 дней). /admin открыт или закрыт — `/opt/vault/admin-state`.
 - Копии: `/usr/local/bin/vault-backup`, cron 03:40, `/opt/vault-backup/vault-ГГГГ-ММ-ДД.tar.gz`, 30 дней, журнал `/var/log/vault-backup.log`.

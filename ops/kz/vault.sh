@@ -141,8 +141,8 @@ grep -q 'docker-compose.vault.yml' "$SB/.env" || echo "ВНИМАНИЕ: в $SB/
 docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' supabase-caddy | grep -qw "$VNET" \
   || docker network connect "$VNET" supabase-caddy
 
-[ -n "$ADMIN_SET" ] && echo "$ADMIN_SET" > "$DIR/admin-state"
-ADMIN_STATE=$(cat "$DIR/admin-state" 2>/dev/null || echo open)
+# новый выбор --close-admin/--open-admin запоминается только после успешного reload Caddy
+ADMIN_STATE=${ADMIN_SET:-$(cat "$DIR/admin-state" 2>/dev/null || echo open)}
 ADMIN_BLOCK=""
 [ "$ADMIN_STATE" = closed ] && ADMIN_BLOCK=$'    # страница админки закрыта (vault.sh --close-admin); открыть — vault.sh --open-admin\n    respond /admin* 404\n'
 STAMP=$(date +%Y%m%d-%H%M%S)
@@ -172,6 +172,7 @@ if ! docker exec supabase-caddy caddy reload --config /etc/caddy/Caddyfile --ada
   docker exec supabase-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile || true
   die "Caddy не принял настройку — вернул копию $STAMP, кабинет работает как раньше. Пришлите Claude вывод выше."
 fi
+[ -n "$ADMIN_SET" ] && echo "$ADMIN_SET" > "$DIR/admin-state"
 echo "Страница /admin: $([ "$ADMIN_STATE" = closed ] && echo закрыта || echo 'открыта (после настройки: --close-admin)')"
 # старые копии Caddyfile и vault.caddy — храним 30 дней
 find "$CADDY_DIR" -maxdepth 1 \( -name 'Caddyfile.bak-*' -o -name 'vault.caddy.bak-*' \) -mtime +30 -delete || true

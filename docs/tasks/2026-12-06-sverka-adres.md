@@ -33,9 +33,9 @@
 
 ## Сделано
 (программист, 06.12.2026)
-- Ветка `dev/sverka-adres` от main 3d7c4d7. Коммиты: a00e0bd (addr.ts + тест), 10cefda (окно сверки, «Заполнено автоматически»), 00a94f4 (юр. адрес вручную + SQL), коммит версии/GUIDE/CLAUDE.md/карточки — см. `git log`.
+- Ветка `dev/sverka-adres` от main 3d7c4d7. Коммиты: a00e0bd (addr.ts + тест), 10cefda (окно сверки, «Заполнено автоматически»), 00a94f4 (юр. адрес вручную + SQL), 4ad9b1d (версия, GUIDE, CLAUDE.md, карточка). Слито в test: 315bfce.
 - Файлы: `cabinet/index.html`, `cabinet/version.json`, `cabinet/changelog.json`, `supabase/functions/_shared/addr.ts`, `supabase/functions/_shared/addr_test.ts`, `supabase/functions/assistant/index.ts` (GUIDE — одно предложение в двух местах, где «✎ квартира/офис»), `supabase/migrations/20261206_adres_vruchnuyu.sql`, `CLAUDE.md`.
 - SQL применён в esep-test (миграция `adres_vruchnuyu`); проверка в транзакции с откатом от имени владельца демо-фирмы: registry_apply и kgd_apply с `addr_legal` пишут адрес и убирают `addr_legal_manual`; права (GRANT) не изменились.
 - kgd_card_save: юр. адрес заполняет только пустой — проверено по телу функции в esep-test; stat_card_save адрес не берёт. Отдельная правка роботов не нужна.
 - Проверил сам: `deno test supabase/functions/_shared/addr_test.ts` — 7 из 7 (новый тест «офис 48, 48»); `deno test supabase/functions/robot-api/` — 3 из 3; `deno check` robot-api, registry, assistant; `node --check` скрипта кабинета.
-- Функции в esep-test: assistant, robot-api — загрузчиком с хеша ветки test (см. отчёт).
+- Функции в esep-test загрузчиком с test 315bfce: robot-api v22 (verify_jwt false), registry v11 (false; тоже берёт addr.ts), assistant v77 (true).

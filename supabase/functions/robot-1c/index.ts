@@ -834,7 +834,7 @@ async function runThreshold(robot: any, run: any) {
   else res.push(...await vatCheck(undefined, robot.code));
   const errs = res.filter((r) => r.err).map((r) => r.name + ': ' + r.err), done = res.length - errs.length;
   const skipped = ids.length ? ids.length - res.length : 0;
-  const note = [done ? 'проверено фирм: ' + done : '', skipped ? 'пропущено (контролёр не подключён или фирма не на этом режиме): ' + skipped : '', ...errs].filter(Boolean).join('; ');
+  const note = [done ? 'проверено фирм: ' + done : '', skipped ? 'пропущено (нет адреса 1С, контролёр не готов к работе или фирма не на этом режиме): ' + skipped : '', ...errs].filter(Boolean).join('; ');
   await db.from('robot_runs').update({ status: errs.length ? 'error' : 'done', finished_at: new Date().toISOString(), note: note.slice(0, 2000) || null }).eq('id', run.id);
 }
 

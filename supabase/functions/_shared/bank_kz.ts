@@ -20,8 +20,12 @@ export const BANK_KZ: Record<string, { bik: string; name: string }> = {
   '070': { bik: 'KKMFKZ2A', name: 'РГУ «Комитет казначейства МФ РК»' },
 };
 
-// БИК по ИИК: «KZ12722S000012345678» → «CASPKZKA»; не нашли — ''
-export const bikByIik = (iik: unknown): string => {
-  const s = String(iik ?? '').replace(/\s/g, '').toUpperCase();
-  return /^KZ\d{2}[0-9A-Z]{16}$/.test(s) ? (BANK_KZ[s.slice(4, 7)]?.bik || '') : '';
+// банки, по которым bank-write подставлял БИК до 06.12.2026 (запись в 1С): новые коды (832, 432, 070) там не используются без решения Жанны
+export const BANK_KZ_1C = new Set(['722', '601', '856', '965', '998', '948', '551', '821', '849', '914', '949', '886', '913']);
+
+// БИК по ИИК: «KZ12722S000012345678» → «CASPKZKA»; не нашли — ''. only1C — только прежний набор (для записи в 1С)
+export const bikByIik = (iik: unknown, only1C = false): string => {
+  const s = String(iik ?? '').replace(/\s/g, '').toUpperCase(), code = s.slice(4, 7);
+  if (!/^KZ\d{2}[0-9A-Z]{16}$/.test(s) || (only1C && !BANK_KZ_1C.has(code))) return '';
+  return BANK_KZ[code]?.bik || '';
 };

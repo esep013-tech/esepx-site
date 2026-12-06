@@ -9363,6 +9363,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return items;
   }
   const rgOpen = (x) => x.st === 'queued' || x.st === 'started';
+  // время снимка: ДД.ММ ЧЧ:ММ (местное)
+  const rgDm = (t) => { const d = new Date(t); return !t || isNaN(d) ? '' : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
   // робот ещё работает и снимок от него не пришёл — пункты по старым данным не показываем (замечание Жанны 06.12.2026)
   const rgWait = (F) => !!F && F.items.some((x) => rgOpen(x) && !x.got);
   function rgWaitShow(on) { $('rg-apply').hidden = on; $('rg-task').parentElement.hidden = on; }
@@ -9372,12 +9374,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     box.hidden = false;
     const asked = F.items.filter((x) => x.st);
     if (asked.length && !F.wait) box.append(el('div', null, '🔄 Запрошены свежие данные: ' + asked.map((x) => x.name).join(', ') + (asked.some(rgOpen) ? ' — придут через несколько минут (на компьютере ESEP выскочит предупреждение; если за 30 секунд не ответить — робот начнёт сам)' : '')));
-    asked.forEach((x) => box.append(el('div', 'tiny muted', x.name + ': ' + (x.got && rgOpen(x) ? '✓ пришли — сверка пересчитана' : x.st === 'queued' ? '⏳ в очереди' : x.st === 'started' ? '▶ робот работает'
-      : x.st === 'done' ? (x.got ? '✓ пришли — сверка пересчитана' : '✓ робот закончил, новых данных нет') : '⚠ не получилось' + (x.note ? ': ' + x.note : '')))));
+    // у каждого робота — на какое время данные, по которым сверка (замечание Жанны 06.12.2026)
+    const by = (x) => F.f[x.atKey] ? 'сверка по данным от ' + rgDm(F.f[x.atKey]) : 'данных ещё нет';
+    asked.forEach((x) => box.append(el('div', 'tiny muted', x.name + ': ' + (x.got ? '✓ пришли данные от ' + rgDm(F.f[x.atKey] || x.at) + ' — сверка пересчитана' : x.st === 'queued' ? '⏳ в очереди' : x.st === 'started' ? '▶ робот работает'
+      : x.st === 'done' ? '✓ робот закончил, новых данных нет — ' + by(x) : '⚠ не получилось' + (x.note ? ': ' + x.note : '') + ' — ' + by(x)))));
     // лимит «раз в час» — обычным шрифтом сразу под заголовком: по каким данным сверка и когда можно снова (замечание Жанны 06.12.2026)
     const hm = (t) => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
-    F.items.filter((x) => x.limit).forEach((x) => { const at = x.at ? hm(x.at) : '', un = x.until ? hm(x.until) : '';
-      box.append(el('div', null, '⏸ ' + x.name + ': свежие данные запрашивались меньше часа назад — сверка по данным' + (at ? ' от ' + at : ' последней проверки') + (un ? ', снова можно в ' + un : '. ' + x.limit))); });
+    F.items.filter((x) => x.limit).forEach((x) => { const at = F.f[x.atKey] || x.at, un = x.until ? hm(x.until) : '';
+      box.append(el('div', null, '⏸ ' + x.name + ': свежие данные запрашивались меньше часа назад — ' + (at ? 'сверка по данным от ' + rgDm(at) : 'данных ещё нет') + (un ? ', снова можно в ' + un : '. ' + x.limit))); });
     F.items.filter((x) => x.err).forEach((x) => box.append(el('div', 'tiny err-text', x.name + ': ' + x.err)));
   }
   // новый снимок пришёл — пересчитать сверку (не во время сверки и не во время «Принять отмеченное»)
@@ -9455,6 +9459,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     const ch = rgRows.filter((r) => r.checks.length).length, fl = rgRows.filter((r) => r.flags.length).length;
     $('rg-prog').textContent = (opt.recalc ? (rgFresh && rgFresh.items.some((x) => x.got) ? 'Пришли свежие данные — сверка пересчитана. ' : 'Робот закончил, новых данных нет — сверка по последним данным. ') : '') + 'Сверено фирм: ' + rgRows.filter((r) => r.d).length + ' из ' + firms.length + '. С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + '. Отметьте, что принять.';
+    // из фирмы — вверху одной строкой, на какое время данные каждого источника (замечание Жанны 06.12.2026)
+    if (rgFresh && firms.length === 1 && rgFresh.f === firms[0]) { const f = firms[0], src = [];
+      if (f.kgd_card_at) src.push('КНП — ' + rgDm(f.kgd_card_at)); if (f.stat_card_at) src.push('статистика — ' + rgDm(f.stat_card_at)); if (f.registry_at) src.push('реестр — ' + rgDm(f.registry_at));
+      if (src.length) $('rg-prog').prepend(el('div', null, 'Сверка по данным: ' + src.join(', '))); }
     $('rg-apply').disabled = !rgRows.some((r) => r.checks.length || r.flags.length); rgBusy = false;
     if (rqFirm && firms.includes(rqFirm)) renderReq(rqFirm); if (!$('rq-page').hidden) rqPageDraw();
     rgFreshDraw();

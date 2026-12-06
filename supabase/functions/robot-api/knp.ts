@@ -9,7 +9,7 @@
 //   и учредителей, факс, почтовый индекс, строки истории (с датой прекращения/закрытия/снятия). Любые 12 цифр, кроме БИН/ИИН фирмы, маскируются.
 import { shortForms } from './short.ts';
 import { normSpaces, normText } from '../_shared/text_norm.ts';
-import { addrJoinFull, addrNoIndex, addrShort } from '../_shared/addr.ts';
+import { addrFull, addrJoinFull, addrShort } from '../_shared/addr.ts';
 
 export type KnpItem = { section?: string; group?: string; label?: string; value?: string; table?: string; head?: string[]; rows?: unknown[] };
 
@@ -121,7 +121,7 @@ export function kgdCard(items0: unknown, firmBin: string) {
     const i = { reg: col(tk, /регистрац/), model: col(tk, /марка|модель/), serial: col(tk, /заводск/), year: col(tk, /год/), date: col(tk, /дата/), addr: col(tk, /адрес/), ofd: col(tk, /офд|оператор/) };
     c.kkm = tk.rows.map((r) => ({
       reg_no: at(r, i.reg), model: at(r, i.model), serial: at(r, i.serial), year: at(r, i.year).replace(/\D/g, '').slice(0, 4),
-      reg_date: dt(at(r, i.date)), addr: addrNoIndex(at(r, i.addr)), addr_short: addrShort(at(r, i.addr)), ofd: shortForms(normText(at(r, i.ofd), 'sentence')),
+      reg_date: dt(at(r, i.date)), addr: addrFull(at(r, i.addr)), addr_short: addrShort(at(r, i.addr)), ofd: shortForms(normText(at(r, i.ofd), 'sentence')),
     })).filter((k) => k.reg_no || k.serial || k.model).slice(0, 50);
   }
   // «Дополнительные сведения»: текущие строки (статус налогоплательщика и т. п.)
@@ -178,7 +178,8 @@ export function kgdCard(items0: unknown, firmBin: string) {
   const raw = {
     // контакты (e-mail, телефон) — не в raw: снимок видят все участники фирмы; они идут отдельно (private.firm_gov_contacts, только req_edit)
     pairs: pairs.filter((p) => !/почт|e-?mail|телефон/.test(low(p.label))).map((p) => [p.sec, p.group, p.label, p.value]),
-    tables: tables.filter((t) => !(c.kind === 'IP' && /банк/.test(low(t.title)))).map((t) => ({ title: t.title, head: t.head, rows: t.rows.slice(0, 60) })),
+    // банковские счета — только отобранные открытые в c.banks (у ТОО), таблицу целиком в raw не кладём
+    tables: tables.filter((t) => !/банк/.test(low(t.title))).map((t) => ({ title: t.title, head: t.head, rows: t.rows.slice(0, 60) })),
   };
   return { card: c, raw, pairs: pairs.length, tables: tables.length };
 }

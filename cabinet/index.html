@@ -3785,11 +3785,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function knpSuspHint(f) {
     const L = ((f.kgd_card && f.kgd_card.status) || f.knp_status || []).filter((x) => x && /статус/i.test(x.name || ''));
     if (!L.length) return null;
-    const ks = knpState(f), key = L.map((x) => x.value + '|' + (x.from || '')).sort().join(';') + '|' + (f.reports_suspended ? 1 : 0);
+    const susp = fgSuspended(f);   // с учётом срока «до»
+    const ks = knpState(f), key = L.map((x) => x.value + '|' + (x.from || '')).sort().join(';') + '|' + (susp ? 1 : 0);
     if (((prefGet('knpHintSkip', {}) || {})[f.id]) === key) return null;
-    if (ks && !f.reports_suspended) return { on: true, key, short: ks.k === 'close' ? 'в КНП фирма на стадии закрытия' : 'в КНП приостановлена' + (ks.text.match(/ с [\d.]+/) || [''])[0],
+    if (ks && !susp) return { on: true, key, short: ks.k === 'close' ? 'в КНП фирма на стадии закрытия' : 'в КНП приостановлена' + (ks.text.match(/ с [\d.]+/) || [''])[0],
       text: (ks.k === 'close' ? 'В КНП: фирма на стадии закрытия (' + ks.text.replace(/^⛔ Закрывается \(|\)$/g, '') + ')' : 'В КНП: приостановлена' + (ks.text.match(/ с [\d.]+/) || [''])[0]) + ' — отметить «Сдача отчётности приостановлена»?' };
-    if (!ks && f.reports_suspended && L.some((x) => /действующ/i.test(x.value || ''))) return { on: false, key, short: 'в КНП снова действующая', text: 'В КНП фирма снова действующая — снять отметку «Сдача отчётности приостановлена»?' };
+    if (!ks && susp && L.some((x) => /действующ/i.test(x.value || ''))) return { on: false, key, short: 'в КНП снова действующая', text: 'В КНП фирма снова действующая — снять отметку «Сдача отчётности приостановлена»?' };
     return null;
   }
   // подсказка в шапке фирмы: тем, кто меняет реквизиты, — «Отметить» / «Не сейчас»; при отметке тем, кто подключает роботов, — что остальные роботы работают
@@ -3807,9 +3808,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const row1 = el('div', 'row'); row1.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center'; row1.append(el('span', null, h.text), yes, no); box.append(row1);
     }
     const other = (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled !== false && x.robots && !['kn_monitoring', 'statistics'].includes(x.robots.code));
-    if (f.reports_suspended && other.length && can(f.role, 'robot_pick')) {
-      const r2 = el('div', 'small'); const a = el('a', null, 'Роботы фирмы →'); a.href = '#f-' + f.id + '/robots';
-      r2.append(document.createTextNode('Фирма приостановлена — остальные роботы продолжают работать (' + other.map((x) => x.robots.name).join(', ') + '). Если не нужны — выключите их у фирмы. '), a);
+    // «Понятно» — не показывать, пока набор включённых роботов тот же (запоминается в настройках пользователя)
+    const rkey = other.map((x) => x.robots.code).sort().join(',');
+    if (fgSuspended(f) && other.length && can(f.role, 'robot_pick') && ((prefGet('knpRobotsSkip', {}) || {})[f.id]) !== rkey) {
+      const r2 = el('div', 'small'); const a = el('a', null, '«Роботы и отчёты» →'); a.href = '#f-' + f.id + '/robots';
+      const ok = el('button', 'linkbtn', 'Понятно'); ok.type = 'button'; ok.onclick = () => { prefSet('knpRobotsSkip', { ...(prefGet('knpRobotsSkip', {}) || {}), [f.id]: rkey }); knpHintDraw(f); };
+      r2.append(document.createTextNode('Фирма приостановлена — остальные роботы продолжают работать (' + other.map((x) => x.robots.name).join(', ') + '). Если не нужны — выключите их у фирмы: '), a, document.createTextNode(' · '), ok);
       box.append(r2);
     }
     box.hidden = !box.children.length;

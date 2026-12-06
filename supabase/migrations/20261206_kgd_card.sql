@@ -208,7 +208,9 @@ begin
     lnk := '[«Реквизиты»](#f-' || p_company || '/team)';
     -- юридический адрес / адрес регистрации
     o := trim(coalesce(prev ->> 'addr_legal', '')); nw := trim(coalesce(card ->> 'addr_legal', ''));
-    if nw <> '' and o <> '' and private.stat_norm(o) <> private.stat_norm(nw) then
+    -- отличие только в полном/коротком виде одного адреса (старые снимки хранили короткий) — не смена: сравниваем и короткие виды
+    if nw <> '' and o <> '' and private.stat_norm(o) <> private.stat_norm(nw)
+       and private.stat_norm(coalesce(nullif(prev ->> 'addr_short', ''), o)) <> private.stat_norm(coalesce(nullif(card ->> 'addr_short', ''), nw)) then
       changes := changes || 'addr_legal'::text;
       tn := tn + private.knp_task(p_company, 'addr', private.stat_norm(nw), 'В кабинете налогоплательщика сменился юридический адрес',
         'Робот «Мониторинг КН» увидел в профиле кабинета налогоплательщика новый адрес регистрации фирмы.' || E'\n'

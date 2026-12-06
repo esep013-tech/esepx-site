@@ -85,6 +85,42 @@ function part(p0: string, caps = false): string {
   return [pre, p, post].filter(Boolean).join(' ');
 }
 
+// одна часть адреса в полном виде: тип — как в источнике, но строчными («город», «улица», «г.»), название — нашим регистром
+function fullPart(p0: string, caps: boolean): string {
+  let p = p0.replace(/\s+/g, ' ').trim();
+  const pre: string[] = [];
+  for (let guard = 0; guard < 4; guard++) {
+    if (isInitial(p, caps)) break;
+    const hit = PRE.find(([re]) => re.test(p));
+    if (!hit || (pre.length && hit[1] !== PRE.find(([re]) => re.test(pre[0]))?.[1])) break;
+    const w = (p.match(hit[0]) ?? [''])[0].trim().toLocaleLowerCase('ru');
+    if (!pre.length) pre.push(w);                      // повтор «г. г.» — один раз
+    p = p.replace(hit[0], '').trim();
+  }
+  let post = '';
+  if (!pre.length) {
+    const m = p.match(/^(.+?)\s+(район|р-н\.?|область|обл\.?)$/iu);
+    if (m) { p = m[1]; post = m[2].toLocaleLowerCase('ru'); }
+  }
+  p = nameCase(p);
+  for (let i = 0; i < 2; i++) p = p.replace(/^((?:\p{Lu}\. )*)(\p{Lu})\.(?=\p{Lu}\p{Ll})/u, '$1$2. ');
+  return [pre[0] ?? '', p, post].filter(Boolean).join(' ');
+}
+
+/** адрес полностью, по нашим правилам: слова не сокращаются, почтовый индекс убирается, регистр — как в кабинете
+ *  («КАЗАХСТАН, Г.ШЫМКЕНТ, УЛИЦА АБАЯ, ДОМ 5» → «Казахстан, г. Шымкент, улица Абая, дом 5»). Идёт в «Реквизиты» и документы. */
+export function addrFull(s: unknown): string {
+  const src = String(s ?? '').replace(/[\r\n\t ]+/g, ' ').trim();
+  if (!src) return '';
+  const caps = isCaps(src), out: string[] = [];
+  for (const x of src.split(/\s*[,;]\s*/).map((y) => y.trim()).filter(Boolean)) {
+    if (/^(?:(?:почтовый\s+)?индекс\s*:?\s*)?\d{6}$/iu.test(x)) continue;
+    const y = COUNTRY.test(x) ? (/^рк$/i.test(x) ? 'РК' : x.split(' ').map((w) => (isCaps(w) || w === w.toLocaleLowerCase('ru') ? capWord(w) : w)).join(' ')) : fullPart(x, caps);
+    if (y && out[out.length - 1] !== y) out.push(y);
+  }
+  return out.join(', ');
+}
+
 /** адрес коротко: «РК, г. Шымкент, р-н Тұран, ул. Г. Иляева, д. 2, кв. 48»; пусто → '' */
 export function addrShort(s: unknown): string {
   const src = String(s ?? '').replace(/[\r\n\t ]+/g, ' ').trim();
@@ -124,17 +160,10 @@ export function addrJoinFull(base: string, street?: string, house?: string, corp
     if (re.test(b)) continue;
     add.push(PRE.some(([r]) => r.test(x)) ? x : t + ' ' + x);
   }
-  return [b, ...add].filter(Boolean).join(', ').split(/\s*,\s*/)
-    .filter((x) => x && !/^(?:(?:почтовый\s+)?индекс\s*:?\s*)?\d{6}$/iu.test(x)).join(', ');
+  return addrFull([b, ...add].filter(Boolean).join(', '));
 }
 
 /** то же коротко: «РК, г. Шымкент, р-н Тұран, ул. Г. Иляева, д. 2, кв. 48» — только для показа */
 export function addrJoin(base: string, street?: string, house?: string, corp?: string, flat?: string): string {
   return addrShort(addrJoinFull(base, street, house, corp, flat));
-}
-
-/** полный адрес без почтового индекса (адрес ККМ и т. п.) */
-export function addrNoIndex(s: unknown): string {
-  return String(s ?? '').replace(/[\r\n\t ]+/g, ' ').trim().split(/\s*,\s*/)
-    .filter((x) => x && !/^(?:(?:почтовый\s+)?индекс\s*:?\s*)?\d{6}$/iu.test(x)).join(', ');
 }

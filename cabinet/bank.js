@@ -199,7 +199,8 @@
     const dat = (re) => { const a = sameLine(items, re).find((i) => /^\d{2}-\d{2}-\d{4}$/.test(i.s.trim())); return a ? iso(a.s) : ''; };
     // номер счёта бывает отдельно или вместе с валютой: «KZ18601A291013667341 (KZT)» (новый вид выписки, 01.12.2026)
     const acc = items.find((i) => /^KZ[0-9A-Z]{18}(\s*\([A-Z]{3}\))?$/i.test(i.s.trim()));
-    const st = { format: 'pdf', formatName: 'PDF', bank: 'Народный банк', account: acc ? acc.s.trim().slice(0, 20).toUpperCase() : '', ownerBin: digits(after(items, /^ИИН\/БИН$/i)).slice(0, 12), ownerName: after(items, /^Клиент$/i),
+    // валюта счёта — из «(KZT)» рядом с номером; кабинет отмечает её у счёта в реквизитах (решение Жанны 06.12.2026 14:27)
+    const st = { format: 'pdf', formatName: 'PDF', bank: 'Народный банк', account: acc ? acc.s.trim().slice(0, 20).toUpperCase() : '', currency: acc ? ((acc.s.match(/\(([A-Z]{3})\)/i) || [])[1] || '').toUpperCase() : '', ownerBin: digits(after(items, /^ИИН\/БИН$/i)).slice(0, 12), ownerName: after(items, /^Клиент$/i),
       from: dat(/^Входящий остаток/i), to: dat(/^Исходящий остаток/i), opening: amt(/^Входящий остаток/i), closing: amt(/^Исходящий остаток/i), totalIn: null, totalOut: null, days: [], rows: [], has: { knp: false, iik: false } };
     const hD = items.find((i) => /^Дебет$/i.test(i.s.trim())), hC = items.find((i) => hD && i.p === hD.p && Math.abs(i.y - hD.y) <= 3 && /^Кредит$/i.test(i.s.trim()));
     const hK = items.find((i) => hD && i.p === hD.p && /^Контрагент$/i.test(i.s.trim())), hP = items.find((i) => hD && i.p === hD.p && /^Детали платежа$/i.test(i.s.trim()));
@@ -274,7 +275,7 @@
       const v = items.filter((i) => i.p === t.p && i.y > t.y + 20 && i.y < t.y + 60 && /^\d[\d\s]*,\d{2}$/.test(i.s.trim())).sort((a, b) => a.x - b.x).map((i) => num(i.s));
       return v.length >= 3 ? { gross: v[0], tax: v[1], net: v[2] } : null; })();
     const st = { format: 'pdf', formatName: 'PDF (депозит)', bank: 'Kaspi Bank', account: accIt ? accIt.s.trim().toUpperCase() : '', ownerBin: sprBin, ownerName: owner ? clean(owner.s) : '',
-      contract: after(items, /^Номер договора:/i), opened: iso(after(items, /^Дата открытия:/i)), deposit: true, from: per ? iso(per[1]) : '', to: per ? iso(per[2]) : '', opening: null, closing: null, totalIn: null, totalOut: null, days: [], rows: [], has: { knp: false, iik: false } };
+      contract: after(items, /^Номер договора:/i), opened: iso(after(items, /^Дата открытия:/i)), deposit: true, currency: 'KZT', from: per ? iso(per[1]) : '', to: per ? iso(per[2]) : '', opening: null, closing: null, totalIn: null, totalOut: null, days: [], rows: [], has: { knp: false, iik: false } };
     // краткое содержание: «На Депозите 01.11.26» — на начало, последняя такая строка — на конец; обороты по видам
     const sumOf = (re) => { const l = items.find((i) => re.test(i.s.trim())); if (!l) return null; const a = sameLine(items, re).find((i) => /₸/.test(i.s)); return a ? num(a.s) : null; };
     const lbl = items.filter((i) => /^На Депозите \d{2}\.\d{2}\.\d{2}$/.test(i.s.trim()));

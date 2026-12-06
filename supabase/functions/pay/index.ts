@@ -8,6 +8,7 @@
 // Ни выписки, ни счета, ни платёжки в ИИ не уходят: функция не вызывает моделей и Telegram.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import '../../../calc-core.js';
+import { addrWithSuffix } from '../_shared/addr.ts';
 
 const C = (globalThis as any).EsepCalc;
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
@@ -95,7 +96,7 @@ async function payerOf(p: any, allowed: (cid: string) => Promise<boolean>) {
     const bin = binOf(f?.bin);
     if (!f || !/^\d{12}$/.test(bin)) throw new Error('У фирмы нет БИН/ИИН из 12 цифр — выберите «Другой плательщик»');
     const F = (f.requisites && f.requisites.f) || {};
-    return { bin, name: f.full_name || f.name, address: F.addr_legal || F.addr_fact || null, company_id: f.id };
+    return { bin, name: f.full_name || f.name, address: addrWithSuffix(F.addr_legal, F.addr_suffix) || F.addr_fact || null, company_id: f.id };
   }
   const x = p.payer || {}, bin = binOf(x.bin);
   if (!/^\d{12}$/.test(bin)) throw new Error('БИН/ИИН плательщика — 12 цифр');

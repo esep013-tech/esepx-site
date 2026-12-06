@@ -8468,19 +8468,21 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // код УГД из принятого отчёта (kgd_src / kgd2_src): «⚠ Взято из …» — в блоке «Налоги» (решение Жанны 01.12.2026)
       grid.append(l);
     });
+    // квартира / офис к юр. адресу — скрытое поле формы, правится кнопкой «✎ квартира/офис» в блоке (rqAddrSfx), сохраняется общей «Сохранить»
+    { const l = body.querySelector('label[data-k="addr_legal"]'); if (l) { const s = el('input'); s.type = 'hidden'; s.dataset.f = 'addr_suffix'; s.value = vals.addr_suffix || ''; l.append(s); } }
     // фактический адрес: отметка «Совпадает с юридическим» — подставляет юридический и держит их одинаковыми (решение Жанны 01.12.2026)
-    { const lg = body.querySelector('input[data-f="addr_legal"]'), fa = body.querySelector('input[data-f="addr_fact"]');
+    { const lg = body.querySelector('input[data-f="addr_legal"]'), fa = body.querySelector('input[data-f="addr_fact"]'), sx = body.querySelector('input[data-f="addr_suffix"]');
       if (lg && fa) { const lb = el('label', 'ck-line small'), cb = el('input'); cb.type = 'checkbox'; cb.disabled = !can; lb.append(cb, el('span', null, ' Совпадает с юридическим адресом'));
         // по умолчанию совпадает (пустой фактический = юридический, решение Жанны 06.12.2026); юридический в форме скрыт (он в блоке) —
         // пусто в «Реквизитах» — берём из госисточника
-        const legal = () => lg.value.trim() || ((govVal(f, 'addr_legal') || {}).v || '');
+        const legal = () => addrLegalFull(lg.value.trim() || ((govVal(f, 'addr_legal') || {}).v || ''), sx ? sx.value : '');
         const sync = () => { if (cb.checked) { fa.value = legal(); fa.dispatchEvent(new Event('input', { bubbles: true })); } fa.readOnly = cb.checked; };
         // пустой фактический при известном юридическом — галочка сама (у тех, кто меняет реквизиты) и пометка «по умолчанию», пока не сохранено;
         // юридического нет — галочки нет, фактический можно вписать
         const was = fa.value.trim(), auto = can && !was && !!legal();
         cb.checked = auto || (!!was && legal() === was); sync();
         const dn = auto ? el('span', 'tiny muted gov-man', 'по умолчанию — как юридический; сохранится кнопкой «Сохранить»') : null;
-        cb.onchange = () => { if (dn) dn.remove(); sync(); }; lg.addEventListener('input', () => { if (cb.checked) sync(); });
+        cb.onchange = () => { if (dn) dn.remove(); sync(); }; lg.addEventListener('input', () => { if (cb.checked) sync(); }); if (sx) sx.addEventListener('input', () => { if (cb.checked) sync(); });
         fa.closest('label').append(lb); if (dn) fa.closest('label').append(dn); } }
     RQ_LISTS.forEach(([k, title, cols, add]) => body.append(rqList(k, title, cols, add, q[k], can)));
     rqOkedHook(body);
@@ -8535,6 +8537,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const govAddrShort = (f, a) => { const R = f.registry || {}, K = f.kgd_card || {}; if (!a) return '';
     if (R.addr && R.addr_short && rgNorm(a) === rgNorm(R.addr)) return R.addr_short;
     if (K.addr_legal && K.addr_short && rgNorm(a) === rgNorm(K.addr_legal)) return K.addr_short; return a; };
+  // квартира / офис к юр. адресу (задача Жанны 06.12.2026 15:35): в госданных бывает без них — дописывает тот, кто меняет реквизиты (requisites.f.addr_suffix).
+  // Госадрес (addr_legal) не меняется, сверка сравнивает только его; в «Скопировать реквизиты», «Реквизиты», счета — «адрес, квартира 48».
+  // В госадресе уже есть квартира/офис/помещение или та же часть — своё не добавляем (то же в SQL private.addr_full и _shared/addr.ts addrLegalFull)
+  const ADDR_ROOM = /^(?:квартира|кв\.|кв\s*\d|офис|оф\.|оф\s*\d|нежилое помещение|помещение|пом\.|н\.\s?п\.|комната|ком\.)/iu;
+  const addrHasRoom = (a) => String(a || '').split(',').some((p) => ADDR_ROOM.test(p.trim()));
+  const addrSfx = (s) => String(s || '').replace(/\s+/g, ' ').trim().replace(/^,\s*/, '');
+  const addrLegalFull = (a, s) => { a = String(a || '').trim(); s = addrSfx(s);
+    if (!a || !s || addrHasRoom(a) || a.split(',').some((p) => rgNorm(p) === rgNorm(s))) return a; return a + ', ' + s; };
   // отличия от снимков кабинета налогоплательщика и статистики, ещё не отмеченные «Сверено»: [{ label, key, neu, from: 'knp'|'stat' }]
   function govPending(f) {
     const L = [];
@@ -8809,6 +8819,31 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         rqGov(f); };
       n.append(sb2); box.append(n);
     }
+    rqAddrSfx(f, box, ed);
+  }
+  // квартира / офис к юр. адресу в блоке (задача Жанны 06.12.2026 15:35): после госадреса — своё с меткой «введено вручную»;
+  // «✎ квартира/офис» — тем, кто меняет реквизиты; значение уходит в скрытое поле формы addr_suffix и сохраняется общей «Сохранить»
+  function rqAddrSfx(f, box, ed) {
+    const d = box.querySelector('[data-gk="addr_legal"]'), dd = d && d.querySelector('dd'), h = $('rq-body').querySelector('input[data-f="addr_suffix"]');
+    if (!dd || !h) return;
+    const hl = $('rq-body').querySelector('input[data-f="addr_legal"]'), gov = (hl && hl.value.trim()) || ((govVal(f, 'addr_legal') || {}).v || '');
+    if (!gov) return;   // госадреса ещё нет — дописывать не к чему
+    const room = addrHasRoom(gov), sp = el('span', 'addr-sfx');
+    const draw = () => { const s = addrSfx(h.value); sp.replaceChildren();
+      if (s && !room) sp.append(document.createTextNode(', ' + s), el('span', 'tiny muted gov-src', ' · введено вручную'));
+      if (s && room && ed) sp.append(el('div', 'tiny gov-warn', 'В госданных уже есть квартира или офис — уберите своё «' + s + '»'));
+      if (!ed) return;
+      const b = el('button', 'linkbtn', s ? '✎ изменить квартиру/офис' : '✎ квартира/офис'); b.type = 'button';
+      b.title = 'Дописать к юридическому адресу квартиру, офис или помещение, если в госданных их нет';
+      b.onclick = () => { const inp = el('input'); inp.type = 'text'; inp.maxLength = 100; inp.value = h.value; inp.placeholder = 'например: квартира 48 или офис 305';
+        inp.setAttribute('aria-label', 'Квартира, офис или помещение'); inp.style.width = '100%';
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });   // Enter не отправляет форму «Карточки фирмы»
+        inp.addEventListener('input', () => { h.value = inp.value; h.dispatchEvent(new Event('input', { bubbles: true })); });
+        sp.replaceChildren(inp, el('div', 'tiny muted gov-man', 'введено вручную; сохраните кнопкой «Сохранить»')); inp.focus(); };
+      sp.append(document.createTextNode(' '), b); };
+    draw();
+    // сразу после текста адреса — до меток «· реестр» / «введено вручную» госадреса
+    if (dd.firstChild && dd.firstChild.nodeType === 3) dd.firstChild.after(sp); else dd.append(sp);
   }
   // личные группы: фирму можно добавить в группу или убрать прямо отсюда; сохраняется сразу
   function rqGroups() {
@@ -8907,7 +8942,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const add = (k, val) => { if (val) L.push(k + ': ' + val); };
     L.push(f.full_name || f.name); add(binLbl(f), f.bin); add('КБе', rqKbe(f)); add('Налоговый режим', RQ_REGIME());
     if (f.vat_payer != null) L.push(f.vat_payer ? 'Плательщик НДС' + (v.vat_date ? ' с ' + v.vat_date.split('-').reverse().join('.') : '') : 'Не плательщик НДС');
-    add('Код УГД', [v.kgd, v.kgd2].filter(Boolean).join(', ')); add('Юридический адрес', v.addr_legal); add('Фактический адрес', v.addr_fact);
+    add('Код УГД', [v.kgd, v.kgd2].filter(Boolean).join(', ')); add('Юридический адрес', addrLegalFull(v.addr_legal, v.addr_suffix)); add('Фактический адрес', v.addr_fact);
     (q.oked || []).forEach((r, i) => add(i ? 'ОКЭД' : 'ОКЭД (основной)', okedText([r])));
     (q.banks || []).filter((r) => r[4] === undefined || r[4]).sort((a, b) => (b[3] ? 1 : 0) - (a[3] ? 1 : 0)).forEach((r) => L.push('Банк: ' + [r[0], r[1] ? 'БИК ' + r[1] : '', r[2] ? 'ИИК ' + r[2] : '', r[5] ? 'валюта ' + r[5] : ''].filter(Boolean).join(', ')));
     add(v.dir_pos || 'Руководитель', v.dir_name); add('Телефон', v.dir_phone); add('E-mail', v.dir_email);
@@ -9007,7 +9042,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     add('Сдача отчётности', 'Отчётность', (f) => f.reports_suspended ? 'приостановлена' + (f.reports_suspended_until ? ' до ' + rqDmy(f.reports_suspended_until) : '') : 'сдаётся');
     add('Налоговые формы', 'Налоговые формы', (f) => (f.company_tax_forms || []).filter((x) => !x.off).map((x) => x.form_code).sort((a, b) => a.localeCompare(b, 'ru', { numeric: true })).join(', '));
     add('Роботы (подключены)', 'Роботы', (f) => (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled && x.robots).sort((a, b) => (a.robots.sort_order || 0) - (b.robots.sort_order || 0)).map((x) => x.robots.name).join('\n'));
-    RQ_FIELDS.forEach(([k, label, kind]) => { if (k !== 'sec') add(label, RQ_FTAG[k] || 'Прочее', (f) => kind === 'kbe' ? rqKbe(f) : k === 'dir_pos' ? rqDirPos(f) : kind === 'date' ? rqDmy((R(f).f || {})[k]) : (R(f).f || {})[k], ['kgd', 'kgd2', 'addr_legal', 'dir_name', 'dir_phone'].includes(k)); });
+    RQ_FIELDS.forEach(([k, label, kind]) => { if (k !== 'sec') add(label, RQ_FTAG[k] || 'Прочее', (f) => kind === 'kbe' ? rqKbe(f) : k === 'dir_pos' ? rqDirPos(f) : k === 'addr_legal' ? addrLegalFull((R(f).f || {}).addr_legal, (R(f).f || {}).addr_suffix) : kind === 'date' ? rqDmy((R(f).f || {})[k]) : (R(f).f || {})[k], ['kgd', 'kgd2', 'addr_legal', 'dir_name', 'dir_phone'].includes(k)); });
     // у фирмы на СНР код из перечня ПП РК № 970 — та же метка, что в карточке реквизитов
     const okBan = (f, o) => { const hs = f.tax_regime === 'simplified' && snrBan ? snrBan.get(okedCode(o)) || [] : []; return hs.length ? ' — 🔴 запрещён для СНР (ПП РК № 970, вид деятельности № ' + hs.map((h) => h.group_no).join(', ') + ')' : ''; };
     add('ОКЭД', 'ОКЭД', (f) => lines(R(f).oked, (o) => okedText([o]) + okBan(f, o)), true);
@@ -9480,7 +9515,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.14';
+  const APP_VER = '2026-12-06.15';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -10067,7 +10102,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (!f) { rq.append(el('div', 'msg tip', 'Фирма-продавец не выбрана — счёт на оплату не из чего будет собрать.')); return; }
       const R = f.requisites || {}, F = R.f || {}, banks = Array.isArray(R.banks) ? R.banks : [], bk = banks.find((x) => x && x[3]) || banks[0] || [];
       rq.append(el('b', 'small', 'В счёт попадёт (из «Реквизитов» фирмы):'));
-      [['Название', f.full_name || f.name], [binLbl(f), f.bin], ['Адрес', F.addr_legal || F.addr_fact], ['Банк', bk[0]], ['БИК', bk[1]], ['ИИК', bk[2]], ['КБе', rqKbe(f)]]
+      [['Название', f.full_name || f.name], [binLbl(f), f.bin], ['Адрес', addrLegalFull(F.addr_legal, F.addr_suffix) || F.addr_fact], ['Банк', bk[0]], ['БИК', bk[1]], ['ИИК', bk[2]], ['КБе', rqKbe(f)]]
         .forEach(([k, v]) => rq.append(el('div', 'small' + (v ? '' : ' muted'), k + ': ' + (v || 'не заполнено'))));
       if (!bk[1] || !bk[2]) { const w = el('div', 'msg tip'); w.append('В «Реквизитах» фирмы нет ' + [!bk[2] && 'ИИК', !bk[1] && 'БИК'].filter(Boolean).join(' и ') + ' — без них счёт не выставить. Заполните: '); const a = el('a', null, '«Реквизиты»'); a.href = '#req'; w.append(a, ' → фирма «' + f.name + '» → банковский счёт.'); rq.append(w); }
     };

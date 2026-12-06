@@ -212,6 +212,7 @@ input[type=text],input[type=email],input[type=tel],input[type=password],input[ty
 .actbar{position:sticky;bottom:0;z-index:4;background:var(--bg-2);border-top:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:8px}.actbar .msg{margin:0}
 .rg-f{border:1px solid var(--line);border-radius:12px;padding:10px 12px}.rg-f h3{margin:0 0 4px;font-size:15px}.rg-f label{display:flex;gap:8px;align-items:flex-start;font-size:14px;padding:3px 0}.rg-f label input{margin-top:3px;flex:none}.rg-f .was{color:var(--muted);text-decoration:line-through}.rg-flag{color:#c0392b;font-weight:600;font-size:14px}.rq-flags{color:#c0392b;font-weight:600}
 dialog .actbar{bottom:-22px;padding-bottom:14px}#rq-dialog .actbar{bottom:-14px;padding-bottom:10px}
+#firm-team>.actbar{padding:10px 14px;border:1px solid var(--line);border-radius:16px}
 @media print{.actbar{position:static}}
 .msg{border-radius:12px;padding:12px 14px;font-size:14px}
 .msg.ok{background:color-mix(in srgb,var(--green) 16%,transparent);border:1px solid color-mix(in srgb,var(--green) 40%,transparent)}
@@ -8882,11 +8883,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('rq-scroll').onscroll = () => { $('rq-topscroll').scrollLeft = $('rq-scroll').scrollLeft; };
   window.addEventListener('resize', () => { if (!$('rq-page').hidden) rqTopScroll(); });
   // карточка реквизитов одна на весь кабинет: на общей странице она открывается в окне, в настройках фирмы стоит под профилем
+  // панель кнопок реквизитов в фирме стоит сразу за карточкой — тогда она прилипает к низу экрана с самого открытия
+  // (внутри карточки «прилипание» начиналось, только когда верх карточки доходил до экрана); в окне — снова внутри карточки
+  const rqBar = $('rq-actions').parentElement; rqBar.dataset.part = 'prof'; $('rq-save').setAttribute('form', 'f-firm-req'); $('f-firm-req').after(rqBar);
   function rqOpen(f) {
-    $('rq-dialog-box').append($('f-firm-req')); renderReq(f);
+    $('rq-dialog-box').append($('f-firm-req')); $('f-firm-req').append(rqBar); renderReq(f);
     $('rq-dialog-title').textContent = f.name; $('rq-close').hidden = false; $('fp-archive').hidden = true; $('rq-dialog').showModal(); $('rq-dialog').scrollTop = 0;
   }
-  $('rq-dialog').addEventListener('close', () => { $('rq-close').hidden = true; $('f-firm-prof').after($('f-firm-req')); });
+  $('rq-dialog').addEventListener('close', () => { $('rq-close').hidden = true; $('f-firm-prof').after($('f-firm-req')); $('f-firm-req').after(rqBar); });
   $('rq-close').onclick = () => $('rq-dialog').close();
   // «Полезное»: страница сообщает свою высоту — вставка растягивается, второй прокрутки нет
   window.addEventListener('message', (e) => { if (e.origin === location.origin && e.data && e.data.esepUsefulH) $('useful-frame').style.height = Math.ceil(e.data.esepUsefulH) + 'px'; if (e.origin === location.origin && e.data && e.data.esepCalcH) $('calc-frame').style.height = Math.ceil(e.data.esepCalcH) + 'px'; });

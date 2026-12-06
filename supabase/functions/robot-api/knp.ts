@@ -171,6 +171,13 @@ export function kgdCard(items0: unknown, firmBin: string) {
       return { iik, bank: shortForms(normText(at(r, i.bank), 'sentence')), bik: at(r, i.bik).toUpperCase(), cur: at(r, i.cur).toUpperCase().slice(0, 10),
         closed: !!dash(at(r, i.closed)) || /закрыт/.test(low(at(r, i.st))) };
     }).filter((b) => /^KZ[0-9A-Z]{18}$/.test(b.iik) && !b.closed).map(({ closed: _c, ...b }) => b).slice(0, 30);
+    // тип счёта: есть в таблице КНП столбец «Тип / Вид счёта» и в нём «депозитный» / «сберегательный» — type: 'депозитный' (плашка в кабинете,
+    // решение Жанны 06.12.2026 14:21); столбца нет — типа нет
+    const ti = col(tb, /тип|вид/, /валют|банк|постанов|закрыт|открыт/);
+    if (ti >= 0) for (const b of c.banks as { iik: string; type?: string }[]) {
+      const r = tb.rows.find((x) => x.some((y) => y.replace(/\s/g, '').toUpperCase() === b.iik));
+      if (r && /депозит|сберегат/i.test(at(r, ti))) b.type = 'депозитный';
+    }
   }
   // raw — разобранное без запрещённого (для сверки нового вида страницы); у ИП без банков
   const raw = {

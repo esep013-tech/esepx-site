@@ -358,6 +358,9 @@ label.f{align-content:start}
 .gridc{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,170px),1fr));gap:10px 14px}.gridc .span2{grid-column:span 2}@media(max-width:400px){.gridc{grid-template-columns:1fr 1fr}.gridc label.f{min-width:0}}
 .gov-locked{display:none!important}
 .gov{border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--bg-3);display:grid;gap:8px}.gov:empty{display:none}
+/* плашки счёта (валюта, «депозитный») — как ярлычки «в пакете» / «в подарок» в «Калькуляторе» (решение Жанны 06.12.2026 14:21) */
+.acc-tags{display:inline-flex;flex-wrap:wrap;gap:6px;margin-left:6px;vertical-align:middle}.acc-tag{display:inline-block;flex-shrink:0;padding:0 8px;border-radius:999px;border:1px solid var(--line-strong,var(--line));background:var(--bg-2,transparent);color:var(--muted);font:700 11px/16px var(--font-body,inherit);letter-spacing:.02em;white-space:nowrap;vertical-align:middle}.acc-tag.pk{color:var(--success,var(--green));border-color:currentColor}.acc-tag.gift{background:var(--gradient-brand,linear-gradient(90deg,#8360c3,#2ebf91));border-color:transparent;color:#fff}
+.acc-marks{display:inline-flex;gap:12px;flex-wrap:wrap;margin-left:8px;font-size:13px;font-weight:400}.acc-marks label{display:inline-flex;gap:4px;align-items:center;white-space:nowrap}
 .gov-h{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.gov .gov-src{font-weight:400}.gov-warn{color:var(--warn);font-weight:400;overflow-wrap:anywhere}.gov-list{display:grid;gap:4px;font-size:14px;overflow-wrap:anywhere}.gov-ban{color:var(--bad)}.gov-man{font-weight:400;white-space:normal}
 .gov-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,170px),1fr));gap:8px 14px;margin:0}.gov-g .span2{grid-column:span 2}.gov-g dt{font-size:12px;color:var(--muted)}.gov-g dd{margin:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
 @media(max-width:400px){.gov-g{grid-template-columns:1fr 1fr}}
@@ -2758,7 +2761,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function vatNote(f) {
     const box = $('firm-vat'); box.replaceChildren(); box.className = 'vat-note';
     // общеустановленный режим, но НДС не указан — подсказываем, почему порог не считается
-    if (f && f.tax_regime === 'general' && f.vat_payer == null) { box.hidden = false; box.classList.add('warn'); box.append(el('div', null, 'Порог НДС не считается: в профиле фирмы не указано, плательщик ли она НДС. Владелец фирмы может указать это в «Профиль и люди».')); return; }
+    if (f && f.tax_regime === 'general' && f.vat_payer == null) { box.hidden = false; box.classList.add('warn'); box.append(el('div', null, 'Порог НДС не считается: неизвестно, плательщик ли фирма НДС. В «Настройках фирмы» нажмите «⟳ Сверить с госпорталами»; если сверка НДС не вернула — «✎ вписать» в блоке «Регистрация и налоги».')); return; }
     // СНР на основе упрощённой декларации — свой контролёр «Контроль порога СНР» и свои поля snr_income* (решение Жанны 03.12.2026)
     const snr = !!f && f.tax_regime === 'simplified', P = snr ? 'snr_income' : 'vat_turnover';
     if (!vatApplies(f) && !snr) { box.hidden = true; return; }
@@ -8359,6 +8362,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const w = W.find(([re]) => re.test(t)); return w ? w[1] : ''; };
   const rqKse = (f) => rqKseCode((f.stat_card || {}).kse);
   const rqKbe = (f) => { const k = rqKse(f); return k ? '1' + k : rqKbeAuto(f); };
+  // плашки счёта — как ярлычки «Калькулятора»: валюта («₸ текущий», «$ USD», «€ EUR», «₽ RUB»…) и «депозитный» (решение Жанны 06.12.2026 14:21)
+  const ACC_SYM = { KZT: '₸', USD: '$', EUR: '€', RUB: '₽', CNY: '¥', GBP: '£' };
+  const accDep = (b) => /депозит|сберегат/i.test([b.type, b.kind, b.acc_type, b.name].filter(Boolean).join(' '));   // в КНП признак типа счёта есть не всегда — нет данных, нет плашки
+  function accTags(cur, dep) {
+    const c = String(cur || '').trim().toUpperCase(), T = [];
+    if (c) T.push(el('span', 'acc-tag pk', c === 'KZT' && !dep ? '₸ текущий' : (ACC_SYM[c] ? ACC_SYM[c] + ' ' : '') + c));
+    if (dep) T.push(el('span', 'acc-tag gift', 'депозитный'));
+    return T;
+  }
   // должность руководителя: источника нет — ставится сама (ТОО — «Директор», ИП — «Индивидуальный предприниматель»), можно поменять (ответ Жанны 06.12.2026 13:55)
   const rqDirPos = (f) => (((f.requisites || {}).f || {}).dir_pos) || (binLbl(f) === 'ИИН' ? 'Индивидуальный предприниматель' : 'Директор');
   const RQ_PASS = /(парол|password|passwd|пин.?код|pin.?code)/i;
@@ -8371,8 +8383,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const r = el('div', 'rq-row');
     cols.forEach((c, i) => { const inp = el('input'); inp.type = /^Дата/.test(c) ? 'date' : 'text'; inp.placeholder = c; if (inp.type === 'date') { inp.title = c; inp.style.flex = '0 1 150px'; } if (/^Год/.test(c)) { inp.inputMode = 'numeric'; inp.style.flex = '0 1 110px'; } inp.value = (vals && vals[key === 'banks' && i === 3 ? 5 : i]) || ''; if (/^Валюта/.test(c)) { inp.setAttribute('list', 'rq-curlist'); inp.style.flex = '0 1 120px'; } inp.disabled = !can; inp.setAttribute('aria-label', c); if (/^Тег/.test(c)) inp.setAttribute('list', 'rq-taglist'); if (/^Портал/.test(c)) inp.setAttribute('list', 'rq-portlist'); r.append(inp); });
     if (key === 'banks') {
+      // тип счёта (текущий / депозитный) — хранится 7-м элементом строки ('dep' или ''); плашки валюты и типа — как в «Калькуляторе» (решение Жанны 06.12.2026 14:21)
+      const ts = el('select'); ts.dataset.t = 'acc'; ts.disabled = !can; ts.setAttribute('aria-label', 'Тип счёта'); ts.style.flex = '0 1 130px';
+      [['', 'текущий'], ['dep', 'депозитный']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; ts.append(o); }); ts.value = vals && vals[6] === 'dep' ? 'dep' : '';
+      const tg = el('span', 'acc-tags'), cur = r.querySelectorAll('input')[3];
+      const draw = () => tg.replaceChildren(...accTags(cur ? cur.value : '', ts.value === 'dep')); draw(); ts.onchange = draw; if (cur) cur.addEventListener('input', draw);
+      r.append(ts, tg);
       // основной счёт (один на фирму) и отметка «показывать в реквизитах» (идёт в «Скопировать реквизиты»)
-      const mk = (type, text, on, title) => { const l = el('label', 'small'), c = el('input'); c.type = type; if (type === 'radio') c.name = 'rq-bank-main'; c.checked = on; c.disabled = !can; l.title = title; l.style.cssText = 'display:inline-flex;gap:4px;align-items:center;white-space:nowrap'; l.append(c, document.createTextNode(text)); return l; };
+      const mk = (type, text, on, title) => { const l = el('label', 'small'), c = el('input'); c.type = type; if (type === 'radio') c.name = 'rq-bank-main'; else if (vals && vals[4] === '2') c.dataset.v = '2'; c.checked = on; c.disabled = !can; l.title = title; l.style.cssText = 'display:inline-flex;gap:4px;align-items:center;white-space:nowrap'; l.append(c, document.createTextNode(text)); return l; };
       r.append(mk('radio', 'основной', !!(vals && vals[3]), 'Основной счёт фирмы'), mk('checkbox', 'в реквизитах', !vals || vals[4] === undefined || !!vals[4], 'Показывать этот счёт, когда копируете реквизиты'));
     }
     if (can) { const x = el('button', 'rq-x', '✕'); x.type = 'button'; x.title = 'Убрать строку'; x.onclick = () => r.remove(); r.append(x); }
@@ -8490,7 +8508,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // фирма без робота: чего не может прийти ни из одного источника — человек вписывает прямо в блоке («✎ вписать», «введено вручную — робот заменит»;
   // ответ Жанны 06.12.2026 13:55, вопрос 2); раскрытые вручную списки (ОКЭД, ККМ) — до перерисовки карточки другой фирмы
   const rqManualOpen = new Set();
-  let rqRegimePick = null;   // режим, выбранный в блоке «✎ выбрать» (КГД режим не вернул) — записывается при «Сохранить»
+  let rqRegimePick = null, rqVatPick = null;   // НДС, вписанный в блоке (ни КГД, ни КНП не вернули) — записывается при «Сохранить» через registry_apply   // режим, выбранный в блоке «✎ выбрать» (КГД режим не вернул) — записывается при «Сохранить»
   const rqRob = (f, code) => (f.company_robots || []).some((x) => x.status === 'active' && x.robots && x.robots.code === code);
   // откуда может прийти поле у этой фирмы: 'reg' — сверка (КГД / реестр), 'knp' — робот «Мониторинг КН», 'stat' — робот «Статистика», '' — ниоткуда (вписывает человек)
   function govCan(f, key) {
@@ -8504,6 +8522,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       case 'oked': return K ? 'knp' : S ? 'stat' : !ip && !f.registry_at ? 'reg' : '';
       // банковские счета: у ТОО — открытые счета из КНП (решение Жанны 06.12.2026 14:13); у ИП — ведёт фирма в форме ('self')
       case 'banks': return ip ? 'self' : K ? 'knp' : '';
+      // НДС: сверка прошла, а ни КГД, ни КНП плательщика не вернули — вписывает тот, кто ведёт реквизиты (решение Жанны 06.12.2026 14:21)
+      case 'vat': { const kv = f.kgd_card && f.kgd_card.vat && typeof f.kgd_card.vat.payer === 'boolean', rv = R.vat && typeof R.vat.payer === 'boolean';
+        if (rv || kv || !f.registry_at) return 'reg'; return f.kgd_card || !rqRob(f, 'kn_monitoring') ? '' : 'knp'; }
     }
     return 'reg';
   }
@@ -8561,14 +8582,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // метка у значения: источников больше одного — откуда; записанное разошлось с источником или источника нет — «введено вручную»;
     // «⚠ в КНП: …» под полем — только тем, кто меняет реквизиты
     const mark = (key, dd, wrap, val) => { if (!key) return; const g = gv(key);
-      if (!g) { if (val) dd.append(el('span', 'tiny muted gov-src', govCan(f, key) !== '' ? ' · введено вручную' : key === 'regime' ? ' · выбрано вручную — сверка заменит' : ' · введено вручную — робот заменит')); return; }
+      if (!g) { if (val) dd.append(el('span', 'tiny muted gov-src', govCan(f, key) !== '' ? ' · введено вручную' : key === 'regime' ? ' · выбрано вручную — сверка заменит' : key === 'vat' ? ' · введено вручную — сверка заменит' : ' · введено вручную — робот заменит')); return; }
       if (!same(key, g)) dd.append(el('span', 'tiny muted gov-src', ' · введено вручную'));
       else if (srcs.length > 1) dd.append(el('span', 'tiny muted gov-src', ' · ' + GOV_SRC[g.src]));
       const w = pend.find((x) => (x.key === key || (key === 'oked' && x.key === 'oked_main')) && x.from === g.src);
       if (w) wrap.append(el('div', 'tiny gov-warn', '⚠ в ' + (w.from === 'knp' ? 'КНП' : 'статистике') + ': ' + w.neu)); };
     // пустое: откуда придёт; источника нет — «нет источника» (вписать может тот, кто меняет реквизиты)
     const wait = (key) => { const c = govCan(f, key);
-      return c === 'knp' ? 'заполнит робот «Мониторинг КН»' : c === 'stat' ? 'заполнит робот «Статистика»' : c === '' ? (key === 'regime' ? 'КГД режим не вернул' : 'нет источника') : 'заполнится после сверки'; };
+      return c === 'knp' ? 'заполнит робот «Мониторинг КН»' : c === 'stat' ? 'заполнит робот «Статистика»' : c === '' ? (key === 'regime' ? 'КГД режим не вернул' : key === 'vat' ? 'ни КГД, ни кабинет налогоплательщика не вернули' : 'нет источника') : 'заполнится после сверки'; };
     let waitReg = false;
     const head = (t, key) => { const h = el('div', 'gov-h'), b = el('b', null, t); h.append(b); box.append(h); if (key && has(key)) mark(key, b, box); };
     // ✎ у поля без источника: поле ввода прямо в блоке, значение уходит в скрытое поле формы и сохраняется общей «Сохранить»
@@ -8579,6 +8600,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (key === 'kkm' || key === 'oked' || key === 'banks') { rqManualOpen.add(f.id + ':' + key); rqGov(f);
           const w = (body.querySelector('[data-list="' + key + '"]') || {}).parentElement; if (w) { w.scrollIntoView({ block: 'center', behavior: 'smooth' }); const i = w.querySelector('input:not([readonly])'); if (i) i.focus(); } return; }
         let inp;
+        if (key === 'vat') {
+          const w = el('span', 'row'); w.style.cssText = 'gap:6px;flex-wrap:wrap;align-items:center';
+          const sel = el('select'); [['', '— не указано —'], ['true', 'плательщик НДС'], ['false', 'не плательщик']].forEach(([v1, t]) => { const o = el('option', null, t); o.value = v1; sel.append(o); });
+          sel.value = f.vat_payer == null ? '' : String(f.vat_payer); sel.setAttribute('aria-label', 'Плательщик НДС');
+          const dt = el('input'); dt.type = 'date'; dt.value = (v.vat_date || ''); dt.setAttribute('aria-label', 'На учёте по НДС с'); dt.style.width = 'auto'; dt.hidden = sel.value !== 'true';
+          const put = () => { dt.hidden = sel.value !== 'true'; rqVatPick = sel.value ? { id: f.id, payer: sel.value === 'true', date: sel.value === 'true' ? dt.value : '' } : null; };
+          sel.onchange = put; dt.onchange = put; w.append(sel, dt);
+          dd.replaceChildren(w, el('div', 'tiny muted gov-man', 'введено вручную — сверка заменит; сохраните кнопкой «Сохранить»')); sel.focus(); return; }
         // режим выбирают все, кто меняет реквизиты (владелец, главный бухгалтер, сопровождение): пишется при «Сохранить» через registry_apply (права req_edit)
         if (key === 'regime') { inp = el('select'); [...$('fp-regime').options].forEach((o) => { const x = el('option', null, o.textContent); x.value = o.value; inp.append(x); }); inp.value = f.tax_regime || '';
           inp.onchange = () => { rqRegimePick = { id: f.id, v: inp.value }; }; }
@@ -8681,12 +8710,27 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const KB = K && Array.isArray(K.banks) ? K.banks.filter((b) => b && b.iik) : null, open = new Set((KB || []).map((b) => iikN(b.iik)));
       // строка счёта: [банк, БИК, ИИК, основной, в реквизитах, валюта]; ИИК ищем в любой ячейке (старые строки бывали в другом порядке)
       const rowIik = (r) => (r.map(iikN).find((x) => /^KZ[0-9A-Z]{18}$/.test(x)) || '');
-      Qb.forEach((r) => { const ik = rowIik(r), bik = [r[1], r[2]].map(iikN).find((x) => x && x !== ik) || '';
-        const d = el('div', null, [r[0], bik ? 'БИК ' + bik : '', ik || r[2], r[5], r[3] ? '(основной)' : ''].filter(Boolean).join(', '));
-        if (KB && !open.has(rowIik(r))) d.append(el('span', 'tiny gov-warn', ' · ⚠ нет среди открытых счетов в кабинете налогоплательщика'));
+      // «основной» и «в реквизитах» выбирает тот, кто ведёт реквизиты (решение Жанны 06.12.2026 14:21): сам список только для чтения, отметки уходят в скрытый список формы
+      // и сохраняются общей «Сохранить». Счёт с ⚠ (нет среди открытых в КНП) по умолчанию не в реквизитах; включили вручную — хранится '2'
+      const fRows = [...body.querySelectorAll('[data-list="banks"] .rq-row')], fRow = (ik) => fRows.find((x) => [...x.querySelectorAll('input[type=text]')].some((i) => iikN(i.value) === ik));
+      Qb.forEach((r) => { const ik = rowIik(r), bik = [r[1], r[2]].map(iikN).find((x) => x && x !== ik) || '', kb = (KB || []).find((b) => iikN(b.iik) === ik);
+        const warn = !!KB && !open.has(ik), inReq = warn ? r[4] === '2' : r[4] === undefined || !!r[4], hr = fRow(ik);
+        const hcb = hr && hr.querySelector('input[type=checkbox]'), hrad = hr && hr.querySelector('input[type=radio]');
+        if (warn && hcb && r[4] !== '2' && !hcb.dataset.v) hcb.checked = false;   // по умолчанию — не в реквизитах
+        const d = el('div', null, [r[0], bik ? 'БИК ' + bik : '', ik || r[2]].filter(Boolean).join(', '));
+        const tg = el('span', 'acc-tags'); tg.append(...accTags(r[5] || (kb && kb.cur), r[6] === 'dep' || (kb ? accDep(kb) : false))); if (tg.children.length) d.append(tg);
+        if (warn) d.append(el('span', 'tiny gov-warn', ' · ⚠ нет среди открытых счетов в кабинете налогоплательщика'));
+        if (ed && hr) {
+          const m = el('span', 'acc-marks'), l1 = el('label'), r1 = el('input'), l2 = el('label'), c2 = el('input');
+          r1.type = 'radio'; r1.name = 'rq-gb-main-' + f.id; r1.checked = !!(hrad && hrad.checked); r1.onchange = () => { if (hrad) { hrad.checked = true; hrad.dispatchEvent(new Event('input', { bubbles: true })); } };
+          c2.type = 'checkbox'; c2.checked = !!(hcb && hcb.checked); c2.onchange = () => { if (!hcb) return; hcb.checked = c2.checked; if (warn && c2.checked) hcb.dataset.v = '2'; else delete hcb.dataset.v; hcb.dispatchEvent(new Event('input', { bubbles: true })); };
+          l1.title = 'Основной счёт фирмы'; l2.title = 'Показывать этот счёт в «Скопировать реквизиты» и договорах';
+          l1.append(r1, document.createTextNode('основной')); l2.append(c2, document.createTextNode('в реквизитах')); m.append(l1, l2); d.append(m);
+        } else d.append(el('span', 'tiny muted gov-src', [r[3] ? ' · основной' : '', inReq ? '' : ' · не в реквизитах'].join('')));
         ul.append(d); });
       (KB || []).filter((b) => !Qb.some((r) => rowIik(r) === iikN(b.iik))).forEach((b) => {
-        const d = el('div', null, [b.bank, b.bik ? 'БИК ' + b.bik : '', b.iik, b.cur].filter(Boolean).join(', ')); d.append(el('span', 'tiny muted gov-src', ' · добавится сам при следующей проверке робота')); ul.append(d); });
+        const d = el('div', null, [b.bank, b.bik ? 'БИК ' + b.bik : '', b.iik].filter(Boolean).join(', ')); const tg = el('span', 'acc-tags'); tg.append(...accTags(b.cur, accDep(b))); if (tg.children.length) d.append(tg);
+        d.append(el('span', 'tiny muted gov-src', ' · добавится сам при следующей проверке робота')); ul.append(d); });
       if (!ul.children.length) ul.append(el('div', 'muted', '— ' + wait('banks')));
       if (Qb.length && !KB) ul.append(el('div', 'tiny muted gov-src', govCan(f, 'banks') === '' ? 'введено вручную — робот заменит' : 'введено вручную'));
       { const d = el('div'); pen('banks', d, Qb.length); if (d.childNodes.length) ul.append(d); }
@@ -8755,10 +8799,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     body.querySelectorAll('[data-f]').forEach((i) => { const v = i.value.trim(); if (v) q.f[i.dataset.f] = v; });
     { const vd = ((rqFirm.requisites || {}).f || {}).vat_date; if (vd) q.f.vat_date = vd; }
     body.querySelectorAll('[data-list]').forEach((b) => {
-      const rows = [...b.children].filter((r) => [...r.querySelectorAll('input[type=text]')].some((i) => i.value.trim()))
-        .map((r) => [...r.querySelectorAll('input')].map((i) => i.type === 'checkbox' || i.type === 'radio' ? (i.checked ? '1' : '') : i.value.trim()));
-      // счёт хранится как [банк, БИК, ИИК, основной, в реквизитах, валюта]
-      if (b.dataset.list === 'banks') rows.forEach((r, i) => { rows[i] = [r[0], r[1], r[2], r[4], r[5], (r[3] || '').toUpperCase()]; });
+      const els = [...b.children].filter((r) => [...r.querySelectorAll('input[type=text]')].some((i) => i.value.trim()));
+      const rows = els.map((r) => [...r.querySelectorAll('input')].map((i) => i.type === 'checkbox' || i.type === 'radio' ? (i.checked ? (i.dataset.v || '1') : '') : i.value.trim()));
+      // счёт хранится как [банк, БИК, ИИК, основной, в реквизитах ('1'; '2' — включён вручную, хотя нет среди открытых в КНП), валюта, тип ('dep' — депозитный)]
+      if (b.dataset.list === 'banks') rows.forEach((r, i) => { const t = (els[i].querySelector('select[data-t="acc"]') || {}).value || ''; rows[i] = [r[0], r[1], r[2], r[4], r[5], (r[3] || '').toUpperCase()]; if (t) rows[i].push(t); });
       if (b.dataset.list === 'banks' && rows.length && !rows.some((r) => r[3])) rows[0][3] = '1';   // основной счёт есть всегда
       if (rows.length) q[b.dataset.list] = rows;
     });
@@ -8786,6 +8830,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (e5) { msg($('rq-msg'), 'Реквизиты сохранены, режим — нет: ' + errText(e5), 'err'); return; }
       rqFirm.tax_regime = rqRegimePick.v; if (currentFirm && currentFirm.id === rqFirm.id) { currentFirm.tax_regime = rqRegimePick.v; fpGovFill(currentFirm); }
       const ff0 = fgFirms.find((x) => x.id === rqFirm.id); if (ff0) ff0.tax_regime = rqRegimePick.v; rqRegimePick = null; rqGov(rqFirm); }
+    // НДС, вписанный в блоке: registry_apply (права req_edit) — отметка и дата постановки на учёт
+    if (rqVatPick && rqVatPick.id === rqFirm.id) {
+      const fl = { vat_payer: rqVatPick.payer }; if (rqVatPick.payer && rqVatPick.date) fl.vat_date = rqVatPick.date;
+      const { error: e6 } = await sb.rpc('registry_apply', { p_company: rqFirm.id, p_fields: fl });
+      if (e6) { msg($('rq-msg'), 'Реквизиты сохранены, НДС — нет: ' + errText(e6), 'err'); return; }
+      const sync = (x) => { if (!x) return; x.vat_payer = rqVatPick.payer; const rq = x.requisites = x.requisites || {}; rq.f = rq.f || {}; if (!rqVatPick.payer) delete rq.f.vat_date; else if (fl.vat_date) rq.f.vat_date = fl.vat_date; };
+      sync(rqFirm); if (currentFirm && currentFirm.id === rqFirm.id) { if (currentFirm !== rqFirm) sync(currentFirm); fpGovFill(currentFirm); vatNote(currentFirm); }
+      const ff1 = fgFirms.find((x) => x.id === rqFirm.id); if (ff1 && ff1 !== rqFirm) ff1.vat_payer = rqVatPick.payer; rqVatPick = null; rqGov(rqFirm); }
     // человек сохранил «Реквизиты» — значит, видел заполненное из статистики: снять «заполнились сами — сверьте»
     if (rqFirm.stat_card && (rqFirm.stat_card.filled || []).length && rqCanEdit()) { const { error: e3 } = await sb.rpc('stat_seen', { p_company: rqFirm.id }); if (!e3) { rqFirm.stat_card.filled = []; rqFirm.stat_card.seen_at = new Date().toISOString(); rqGov(rqFirm); } }
     if (rqFirm.kgd_card && (rqFirm.kgd_card.filled || []).length && rqCanEdit()) { const { error: e4 } = await sb.rpc('kgd_seen', { p_company: rqFirm.id }); if (!e4) { rqFirm.kgd_card.filled = []; rqFirm.kgd_card.seen_at = new Date().toISOString(); rqGov(rqFirm); } }
@@ -9278,7 +9330,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.6';
+  const APP_VER = '2026-12-06.7';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -19,7 +19,8 @@ language sql immutable set search_path to '' as $function$
 $function$;
 revoke all on function private.bank_kz_bik(text) from public, anon, authenticated;
 
--- requisites.banks + открытые счета снимка КНП (card.banks [{bank,bik,iik,cur}]) → новый список: [банк, БИК, ИИК, основной, в реквизитах, валюта];
+-- requisites.banks + открытые счета снимка КНП (card.banks [{bank,bik,iik,cur,type?}]) → новый список: [банк, БИК, ИИК, основной, в реквизитах, валюта(, 'dep')];
+-- 7-й элемент 'dep' — депозитный счёт, если в КНП есть признак типа (type/kind со словом «депозит»/«сберегат»; решение Жанны 06.12.2026 14:21), иначе не пишется;
 -- счёт с тем же ИИК уже есть — пропускаем; ИИК не KZ + 18 знаков — пропускаем; не больше 30 счетов из снимка
 create or replace function private.knp_banks_merge(p_banks jsonb, p_card_banks jsonb) returns jsonb
 language plpgsql immutable set search_path to '' as $function$
@@ -38,7 +39,8 @@ begin
             iik,
             case when jsonb_array_length(bk) = 0 then '1' else '' end,
             '1',
-            left(upper(coalesce(b ->> 'cur', '')), 10)));
+            left(upper(coalesce(b ->> 'cur', '')), 10))
+            || case when concat_ws(' ', b ->> 'type', b ->> 'kind') ~* '(депозит|сберегат)' then '["dep"]'::jsonb else '[]'::jsonb end);
   end loop;
   return bk;
 end $function$;

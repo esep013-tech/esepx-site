@@ -1173,7 +1173,8 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
           <div class="fp-1c-row"><label class="f">Адрес облачной 1С<input type="url" id="fp-1curl" placeholder="https://сервер/база"></label><button class="btn ghost small" type="button" id="fp-1c-check">Проверить связь с 1С</button><span class="c1-st" id="fp-1c-st"></span></div>
           <span class="small muted" id="fp-1c-det"></span>
         </div>
-        <div class="fp-susp-row">
+        <!-- отметка приостановки — в блоке «Статус налогоплательщика» выше (решение Жанны 06.12.2026 13:48); поля остаются скрытыми, fpSave отправляет их как есть -->
+        <div class="fp-susp-row" hidden>
           <label class="f sw-line"><input type="checkbox" id="fp-susp" class="sw">Сдача налоговой отчётности приостановлена</label>
           <label class="f" id="fp-susp-l">до<input type="date" id="fp-susp-until"></label>
         </div>
@@ -3782,6 +3783,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!ks && susp && L.some((x) => /действующ/i.test(x.value || ''))) return { on: false, key, short: 'в КНП снова действующая', text: 'В КНП фирма снова действующая — снять отметку «Сдача отчётности приостановлена»?' };
     return null;
   }
+  // отметка «Сдача отчётности приостановлена» одним нажатием (firm_susp_set: req_edit или администратор ESEP; срок «до» сбрасывается) —
+  // из подсказки в шапке и из блока «Статус налогоплательщика»; после — перерисовать шапку, подсказку и блок
+  async function firmSuspSet(f, on) {
+    const { error } = await sb.rpc('firm_susp_set', { p_company: f.id, p_on: on }); if (error) { alert(errText(error)); return false; }
+    firmSuspLocal(f, { reports_suspended: on, reports_suspended_until: null }); return true;
+  }
+  function firmSuspLocal(f, upd) {
+    Object.assign(f, upd);
+    [currentFirm, rqFirm, ...(fgFirms || [])].forEach((x) => { if (x && x !== f && x.id === f.id) Object.assign(x, upd); });
+    if (currentFirm && currentFirm.id === f.id) { if ($('fp-susp')) { $('fp-susp').checked = !!f.reports_suspended; $('fp-susp-until').value = f.reports_suspended_until || ''; c1Toggle(); }
+      const sn = suspNote(f); $('firm-susp').hidden = !sn; $('firm-susp').textContent = sn || ''; knpHintDraw(f); }
+    if (rqFirm && rqFirm.id === f.id) rqGov(rqFirm);
+  }
   // подсказка в шапке фирмы: тем, кто меняет реквизиты, — «Отметить» / «Снять отметку»; при отметке тем, кто подключает роботов, — что остальные роботы работают
   function knpHintDraw(f) {
     const box = $('firm-knp-hint'); if (!box) return; box.replaceChildren(); box.hidden = true;
@@ -3789,10 +3803,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const h = can(f.role, 'req_edit') ? knpSuspHint(f) : null;
     if (h) {
       const yes = el('button', 'btn small', h.on ? 'Отметить' : 'Снять отметку'); yes.type = 'button';
-      yes.onclick = async () => { yes.disabled = true; const { error } = await sb.rpc('firm_susp_set', { p_company: f.id, p_on: h.on }); if (error) { yes.disabled = false; alert(errText(error)); return; }
-        f.reports_suspended = h.on; f.reports_suspended_until = null; if ($('fp-susp')) { $('fp-susp').checked = h.on; $('fp-susp-until').value = ''; }
-        const sn = suspNote(f); $('firm-susp').hidden = !sn; $('firm-susp').textContent = sn || ''; const ff = (fgFirms || []).find((x) => x.id === f.id); if (ff) { ff.reports_suspended = h.on; ff.reports_suspended_until = null; }
-        knpHintDraw(f); };
+      yes.onclick = async () => { yes.disabled = true; if (!await firmSuspSet(f, h.on)) yes.disabled = false; };
       const row1 = el('div', 'row'); row1.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center'; row1.append(el('span', null, h.text), yes); box.append(row1);
     }
     const other = (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled !== false && x.robots && !['kn_monitoring', 'statistics'].includes(x.robots.code));
@@ -8368,9 +8379,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     rqFirm = firm;
     const f = rqFirm, q = f.requisites || {}, can = rqCanEdit(), body = $('rq-body');
     msg($('rq-msg'), '', 'ok');
-    // в окне «Реквизитов» профиля фирмы нет — кнопки туда: роботы фирмы и «Настройки фирмы» (адрес 1С, работники, приостановка)
+    // в окне «Реквизитов» профиля фирмы нет — кнопки туда: роботы фирмы и «Настройки фирмы» (адрес 1С, работники); приостановка — в блоке «Статус налогоплательщика»
     $('rq-from').replaceChildren();
-    if ($('rq-dialog').open || $('rq-dialog-box').contains($('f-firm-req'))) { const lk = el('button', 'btn ghost small', 'Настройки фирмы: адрес 1С, работники, приостановка →'); lk.type = 'button'; lk.onclick = () => { $('rq-dialog').close(); location.hash = '#f-' + f.id + '/team'; };
+    if ($('rq-dialog').open || $('rq-dialog-box').contains($('f-firm-req'))) { const lk = el('button', 'btn ghost small', 'Настройки фирмы: адрес 1С, работники →'); lk.type = 'button'; lk.onclick = () => { $('rq-dialog').close(); location.hash = '#f-' + f.id + '/team'; };
       // роботы фирмы: какие подключены и кнопка — подключить (вкладка «Роботы» фирмы: доступы, пробный период, проверка 1С)
       const on = (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled && x.robots).map((x) => x.robots.name);
       const rb = el('button', 'btn small', on.length ? 'Роботы фирмы (' + on.length + '): подключить ещё →' : '+ Подключить роботов →'); rb.type = 'button'; rb.title = on.length ? 'Подключены: ' + on.join(', ') : 'У фирмы пока нет подключённых роботов';
@@ -8543,6 +8554,33 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     ].filter(Boolean);
     const fl = f.registry ? rgFlags(R) : [];
     if (reg.length || fl.length) { head('Регистрация и налоги'); dl(reg); if (fl.length) box.append(el('div', 'rq-flags', '⚠ ' + fl.join(' · '))); }
+    // статус из кабинета налогоплательщика и рядом отметка «Сдача отчётности приостановлена» (решение Жанны 06.12.2026 13:48):
+    // ставит и снимает только человек кнопкой (молча не ставим — решение 06.12 12:04); срок «до» — владелец, как раньше в профиле
+    {
+      const L = ((K && K.status) || f.knp_status || []).filter((x) => x && /статус/i.test(x.name || '')), ks = knpState(f), act = L.find((x) => /действующ/i.test(x.value || ''));
+      const st = ks ? ks.text : act ? '✓ Действующий' + (act.from ? ' с ' + govDmy(act.from) : '') : L.length ? L.map((x) => x.value + (x.from ? ' с ' + govDmy(x.from) : '')).join('; ') : '';
+      head('Статус налогоплательщика');
+      const g = el('dl', 'gov-g');
+      if (st) { const d = el('div', 'span2'); d.append(el('dt', null, 'В кабинете налогоплательщика'), el('dd', null, st)); g.append(d); }
+      const d2 = el('div', 'span2'), dd = el('dd', null, f.reports_suspended ? 'отмечено' + (f.reports_suspended_until ? ' до ' + govDmy(f.reports_suspended_until) : '') : 'не отмечено');
+      d2.append(el('dt', null, 'Сдача налоговой отчётности приостановлена'), dd); g.append(d2); box.append(g);
+      if (ed) {
+        const row = el('div', 'row'); row.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
+        const b = el('button', 'btn ghost small', f.reports_suspended ? 'Снять отметку' : 'Отметить'); b.type = 'button';
+        b.title = f.reports_suspended ? 'Сроки сдачи ФНО снова показываются, повторяющиеся задачи создаются' : 'Сроки сдачи ФНО не показываются, повторяющиеся задачи не создаются';
+        b.onclick = async () => { b.disabled = true; if (!await firmSuspSet(f, !f.reports_suspended)) b.disabled = false; };
+        row.append(b);
+        // срок «до» меняет владелец (как раньше в «Заполняете вы»); пусто — без срока
+        if (f.reports_suspended && f.role === 'owner') {
+          const lb = el('label', 'small'), di = el('input'); lb.style.cssText = 'display:inline-flex;gap:6px;align-items:center'; di.type = 'date'; di.value = f.reports_suspended_until || ''; di.style.width = 'auto';
+          di.onchange = async () => { di.disabled = true; const u = di.value || null;
+            const { error } = await sb.from('companies').update({ reports_suspended_until: u }).eq('id', f.id);
+            if (error) { di.disabled = false; alert(errText(error)); return; } firmSuspLocal(f, { reports_suspended_until: u }); };
+          lb.append(document.createTextNode('до'), di); row.append(lb);
+        }
+        box.append(row);
+      }
+    }
     if (has('oked')) {
       const g = gv('oked'), L = qOked.length ? qOked : g.v, kc = new Set(g.src === 'knp' ? g.v.map(okc) : []);
       head('Виды деятельности (ОКЭД)', 'oked');
@@ -8561,6 +8599,21 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (has('kkm')) { head('Кассовые аппараты (ККМ)', 'kkm'); const ul = el('div', 'gov-list'), Qk = (q.kkm || []).filter((r) => r && r.some(Boolean));
       const T = Qk.length ? Qk.map((r) => [r[0], r[1] ? 'рег. № ' + r[1] : '', r[5] ? 'поставлена ' + rqDmy(r[5]) : '', r[6] ? r[6] + ' г. в.' : '', r[3] ? 'ОФД ' + r[3] : '', r[4]].filter(Boolean).join(', ')) : K.kkm.map(knpKkmText);
       (T.length ? T : ['нет']).forEach((t) => ul.append(el('div', null, t))); box.append(ul); }
+    // открытые счета из КНП (у ТОО): только чтение; счёт, которого нет в «Реквизитах», — «добавить» в список «Банковские счета» ниже
+    // (сохраняется общей кнопкой «Сохранить»); сами счета ведёт фирма — они в форме (решение Жанны 06.12.2026 13:48)
+    if (K && Array.isArray(K.banks) && K.banks.length) {
+      head('Открытые банковские счета (КНП)'); const ul = el('div', 'gov-list');
+      const iikN = (x) => String(x || '').replace(/\s/g, '').toUpperCase(), inForm = (iik) => [...$('rq-body').querySelectorAll('[data-list="banks"] .rq-row')].some((r) => iikN((r.querySelectorAll('input[type=text]')[2] || {}).value) === iik);
+      K.banks.filter((b) => b && b.iik).forEach((b) => { const iik = iikN(b.iik), d = el('div', null, [b.bank, b.bik ? 'БИК ' + b.bik : '', b.iik, b.cur].filter(Boolean).join(', '));
+        if (inForm(iik)) d.append(el('span', 'tiny muted gov-src', ' · есть в реквизитах'));
+        else if (ed) { const s = el('span', 'tiny', ' — нет в реквизитах — '), a = el('button', 'linkbtn', 'добавить'); a.type = 'button';
+          a.onclick = () => { const bx = $('rq-body').querySelector('[data-list="banks"]'); if (!bx) return;
+            const r = rqRow(RQ_LISTS[1][2], [b.bank || '', b.bik || '', b.iik, '', 1, b.cur || ''], true, 'banks'); bx.append(r);
+            r.querySelector('input').dispatchEvent(new Event('input', { bubbles: true }));
+            s.replaceChildren(document.createTextNode(' · добавлен в «Банковские счета» — нажмите «Сохранить»')); s.className = 'tiny muted gov-src'; };
+          s.append(a); d.append(s); }
+        ul.append(d); });
+      box.append(ul); }
     { const e = el('div', 'small'); e.append(el('b', null, 'ЭЦП: '), document.createTextNode(f.eds_valid_until ? 'действует до ' + govDmy(f.eds_valid_until) + (f.eds_checked_at ? ' · проверено ' + govDmy(f.eds_checked_at) : '') + ' (робот «Статистика»)' : 'срок запишет робот «Статистика»')); box.append(e); }
     const rob = (code) => (f.company_robots || []).some((x) => x.status === 'active' && x.robots && x.robots.code === code);
     if (!K && rob('kn_monitoring')) box.append(el('div', 'small muted', 'ОКЭД, коды УГД, НДС и кассовые аппараты (ККМ) робот «Мониторинг КН» принесёт из кабинета налогоплательщика при следующей проверке.'));
@@ -9221,7 +9274,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.3';
+  const APP_VER = '2026-12-06.4';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

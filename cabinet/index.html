@@ -8634,7 +8634,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // метка у значения: источников больше одного — откуда; записанное разошлось с источником или источника нет — «введено вручную»;
     // «⚠ в КНП: …» под полем — только тем, кто меняет реквизиты
     const mark = (key, dd, wrap, val) => { if (!key) return; const g = gv(key);
-      if (!g) { if (val) dd.append(el('span', 'tiny muted gov-src', govCan(f, key) !== '' ? ' · введено вручную' : key === 'regime' ? ' · выбрано вручную — сверка заменит' : key === 'vat' ? ' · введено вручную — сверка заменит' : ' · введено вручную — робот заменит')); return; }
+      if (!g) { if (val) dd.append(el('span', 'tiny muted gov-src', govCan(f, key) !== '' ? ' · ждёт сверки с ' + ({ reg: 'КГД', knp: 'КНП', stat: 'статистикой' }[govCan(f, key)] || 'госпорталами') + ' — «⟳ Сверить с госпорталами»' : key === 'regime' ? ' · выбрано вручную — сверка заменит' : key === 'vat' ? ' · введено вручную — сверка заменит' : ' · введено вручную — робот заменит')); return; }
       if (!same(key, g)) dd.append(el('span', 'tiny muted gov-src', ' · введено вручную'));
       else if (srcs.length > 1) dd.append(el('span', 'tiny muted gov-src', ' · ' + GOV_SRC[g.src]));
       const w = pend.find((x) => (x.key === key || (key === 'oked' && x.key === 'oked_main')) && x.from === g.src);
@@ -9363,12 +9363,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return items;
   }
   const rgOpen = (x) => x.st === 'queued' || x.st === 'started';
+  // робот ещё работает и снимок от него не пришёл — пункты по старым данным не показываем (замечание Жанны 06.12.2026)
+  const rgWait = (F) => !!F && F.items.some((x) => rgOpen(x) && !x.got);
+  function rgWaitShow(on) { $('rg-apply').hidden = on; $('rg-task').parentElement.hidden = on; }
   function rgFreshDraw() {
     const box = $('rg-fresh'), F = rgFresh; box.replaceChildren();
     if (!F || !F.items.length) { box.hidden = true; return; }
     box.hidden = false;
     const asked = F.items.filter((x) => x.st);
-    if (asked.length) box.append(el('div', null, '🔄 Запрошены свежие данные: ' + asked.map((x) => x.name).join(', ') + (asked.some(rgOpen) ? ' — придут через несколько минут (на компьютере ESEP выскочит предупреждение; если за 30 секунд не ответить — робот начнёт сам)' : '')));
+    if (asked.length && !F.wait) box.append(el('div', null, '🔄 Запрошены свежие данные: ' + asked.map((x) => x.name).join(', ') + (asked.some(rgOpen) ? ' — придут через несколько минут (на компьютере ESEP выскочит предупреждение; если за 30 секунд не ответить — робот начнёт сам)' : '')));
     asked.forEach((x) => box.append(el('div', 'tiny muted', x.name + ': ' + (x.got && rgOpen(x) ? '✓ пришли — сверка пересчитана' : x.st === 'queued' ? '⏳ в очереди' : x.st === 'started' ? '▶ робот работает'
       : x.st === 'done' ? (x.got ? '✓ пришли — сверка пересчитана' : '✓ робот закончил, новых данных нет') : '⚠ не получилось' + (x.note ? ': ' + x.note : '')))));
     // лимит «раз в час» — обычным шрифтом сразу под заголовком: по каким данным сверка и когда можно снова (замечание Жанны 06.12.2026)
@@ -9383,8 +9386,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (rgBusy || rgApplying) { clearTimeout(rgLiveT); rgLiveT = setTimeout(rgFreshCheck, 3000); return; }
     if (!(await rgSnap(F.f)) || rgFresh !== F) return;
     const got = F.items.filter((x) => F.f[x.atKey] && F.f[x.atKey] !== x.at);
-    if (!got.length) return;
+    // ждём робота: пункты — когда все заявки закончились (готово/ошибка) или от каждой пришёл снимок
+    if (!got.length) { if (F.wait && !rgWait(F)) await rgRun([F.f], { recalc: true }); return; }
     got.forEach((x) => { x.got = true; x.at = F.f[x.atKey]; });
+    if (F.wait && rgWait(F)) { rgFreshDraw(); return; }
     await rgRun([F.f], { recalc: true });
   }
   // живая связь: изменилась таблица фирм — проверить, не пришёл ли снимок
@@ -9413,9 +9418,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // opt.fresh — из фирмы: снимок заново из базы и запрос свежих данных роботам; opt.recalc — пересчёт после нового снимка
   async function rgRun(firms, opt = {}) {
     if (rgBusy || !firms.length) return; rgBusy = true; rgRows = [];
-    const box = $('rg-list'); box.replaceChildren(); msg($('rg-msg'), '', 'ok'); $('rg-apply').disabled = true; if (!$('rg-dialog').open) $('rg-dialog').showModal();
-    if (opt.fresh) { if (rgFresh) clearTimeout(rgFresh.timer); rgFresh = { f: firms[0], items: [] }; $('rg-prog').textContent = 'Сверяю: ' + firms[0].name + '…'; await rgSnap(firms[0]); }
+    const box = $('rg-list'); box.replaceChildren(); msg($('rg-msg'), '', 'ok'); $('rg-apply').disabled = true; rgWaitShow(false); if (!$('rg-dialog').open) $('rg-dialog').showModal();
+    if (opt.fresh) { if (rgFresh) clearTimeout(rgFresh.timer); const F = rgFresh = { f: firms[0], items: [] }; $('rg-prog').textContent = 'Сверяю: ' + firms[0].name + '…'; await rgSnap(firms[0]);
+      // сначала заявка роботу; поставлена — ждём его, пункты покажем после окончания (замечание Жанны 06.12.2026)
+      F.items = await rgFreshAsk(firms[0]); if (rgFresh !== F) { rgBusy = false; return; }
+      if (rgWait(F)) { F.wait = true; rgWaitShow(true); $('rg-prog').textContent = firms[0].name;
+        box.append(el('div', 'small', '⏳ Робот собирает свежие данные (' + F.items.filter(rgOpen).map((x) => x.name).join(', ') + ') — пункты для проверки появятся здесь, когда он закончит. Окно можно закрыть: в «Требует решения» тоже появится.'));
+        rgFreshDraw(); F.timer = setTimeout(rgFreshPoll, 30000); rgBusy = false; return; } }
     else if (!opt.recalc) { if (rgFresh) clearTimeout(rgFresh.timer); rgFresh = null; }
+    if (rgFresh) rgFresh.wait = false;
     rgFreshDraw();
     for (let i = 0; i < firms.length; i++) {
       const f = firms[i]; $('rg-prog').textContent = 'Сверяю ' + (i + 1) + ' из ' + firms.length + ': ' + f.name + '…';
@@ -9443,12 +9454,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (i < firms.length - 1) await new Promise((r) => setTimeout(r, 1600));   // не больше 40 запросов в минуту к порталу открытых данных
     }
     const ch = rgRows.filter((r) => r.checks.length).length, fl = rgRows.filter((r) => r.flags.length).length;
-    $('rg-prog').textContent = (opt.recalc ? 'Пришли свежие данные — сверка пересчитана. ' : '') + 'Сверено фирм: ' + rgRows.filter((r) => r.d).length + ' из ' + firms.length + '. С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + '. Отметьте, что принять.';
+    $('rg-prog').textContent = (opt.recalc ? (rgFresh && rgFresh.items.some((x) => x.got) ? 'Пришли свежие данные — сверка пересчитана. ' : 'Робот закончил, новых данных нет — сверка по последним данным. ') : '') + 'Сверено фирм: ' + rgRows.filter((r) => r.d).length + ' из ' + firms.length + '. С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + '. Отметьте, что принять.';
     $('rg-apply').disabled = !rgRows.some((r) => r.checks.length || r.flags.length); rgBusy = false;
     if (rqFirm && firms.includes(rqFirm)) renderReq(rqFirm); if (!$('rq-page').hidden) rqPageDraw();
-    if (opt.fresh && rgFresh && rgFresh.f === firms[0]) { const F = rgFresh; F.items = await rgFreshAsk(firms[0]); if (rgFresh !== F) return;
-      rgFreshDraw(); if (F.items.some(rgOpen)) F.timer = setTimeout(rgFreshPoll, 30000); }
-    else rgFreshDraw();
+    rgFreshDraw();
+    if (opt.fresh && rgFresh && rgFresh.f === firms[0] && rgFresh.items.some(rgOpen)) { clearTimeout(rgFresh.timer); rgFresh.timer = setTimeout(rgFreshPoll, 30000); }
   }
   $('rg-close').onclick = () => $('rg-dialog').close();
   $('rg-dialog').addEventListener('close', () => { if (rgFresh) clearTimeout(rgFresh.timer); clearTimeout(rgLiveT); });
@@ -9515,7 +9525,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.15';
+  const APP_VER = '2026-12-06.16';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -120,7 +120,7 @@ export function addrFull(s: unknown): string {
   const caps = isCaps(src), out: string[] = [];
   for (const x of src.split(/\s*[,;]\s*/).map((y) => y.trim()).filter(Boolean)) {
     const y = COUNTRY.test(x) ? (/^рк$/i.test(x) ? 'РК' : x.split(' ').map((w) => (isCaps(w) || w === w.toLocaleLowerCase('ru') ? capWord(w) : w)).join(' ')) : fullPart(x, caps);
-    if (y && out[out.length - 1] !== y) out.push(y);
+    if (y && out[out.length - 1] !== y && !dupNum(out[out.length - 1], y)) out.push(y);
   }
   return out.join(', ');
 }
@@ -136,11 +136,18 @@ export function addrShort(s: unknown): string {
   for (const x of parts) {
     if (COUNTRY.test(x)) { country = true; continue; }
     const y = part(x, caps);
-    if (y && out[out.length - 1] !== y) out.push(y);
+    if (y && out[out.length - 1] !== y && !dupNum(out[out.length - 1], y)) out.push(y);
   }
   if (!out.length && !country) return '';
   return ['РК', ...out].join(', ');
 }
+
+// квартира, офис, помещение — одна группа: номер из поля «Номер квартиры» КНП не дописываем, если в адресе уже есть любой из них с этим номером
+const FLAT_WORDS = 'номер квартиры|квартира|кв\\.|кв|офис|оф\\.|оф|нежилое помещение|помещение|пом\\.|н\\.\\s?п\\.';
+const FLAT_TYPE = new RegExp('^(?:' + FLAT_WORDS + ')\\s*', 'iu');
+// подряд идущий дубль номера: «офис 48, 48» → «офис 48» (часть — только номер, и тем же номером кончается предыдущая часть)
+const NUM_ONLY = /^\d+[\p{L}]?(?:[-/]\d+[\p{L}]?)?$/u;
+const dupNum = (prev: string | undefined, x: string) => !!prev && NUM_ONLY.test(x) && prev.toLocaleLowerCase('ru').endsWith(' ' + x.toLocaleLowerCase('ru'));
 
 const STREET_TYPE = new RegExp('^(?:' + [W('улица|микрорайон|мкрн\\.?|мкр\\.?|проспект|пр-т\\.?|пр-кт\\.?|переулок|бульвар|б-р\\.?|шоссе|площадь|квартал|кв-л\\.?|жилой массив'),
   A('ул\\.|мкр\\.|мкрн\\.|пр\\.|пер\\.|ш\\.|пл\\.|ж\\.\\s?м\\.')].join('|') + ')', 'iu');
@@ -160,8 +167,10 @@ export function addrJoinFull(base: string, street?: string, house?: string, corp
   for (const [v, t] of [[house, 'дом'], [corp, 'корпус'], [flat, 'квартира']] as [string | undefined, string][]) {
     const x = String(v ?? '').trim();
     if (!x || DASH.test(x)) continue;
-    // уже есть в «Месте нахождения» («дом 2», «д. 2») — не дублируем
-    const re = new RegExp('(^|,)\\s*(' + (t === 'дом' ? 'дом|д\\.|номер дома' : t === 'квартира' ? 'квартира|кв\\.|номер квартиры' : 'корпус|корп\\.') + ')\\s*' + x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\s*(,|$)', 'iu');
+    // уже есть в «Месте нахождения» («дом 2», «д. 2») — не дублируем. Квартира, офис и помещение — одна группа (задача Жанны 06.12.2026 18:31):
+    // в «Месте нахождения» «офис 48», в поле «Номер квартиры» «48» или «квартира 48» — номер второй раз не дописываем
+    const num = t === 'квартира' ? x.replace(FLAT_TYPE, '').trim() || x : x;
+    const re = new RegExp('(^|,)\\s*(' + (t === 'дом' ? 'дом|д\\.|номер дома' : t === 'квартира' ? FLAT_WORDS : 'корпус|корп\\.') + ')\\s*' + num.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\s*(,|$)', 'iu');
     if (re.test(b)) continue;
     add.push(PRE.some(([r]) => r.test(x)) ? x : t + ' ' + x);
   }

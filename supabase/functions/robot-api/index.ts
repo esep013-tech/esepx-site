@@ -44,11 +44,15 @@
 //      проверке КН (kn) и по «↻ Обновить сейчас»; старый процесс флаг не читает. Адрес — полный (в «Реквизиты»), короткий addr_short — для показа (_shared/addr.ts).
 // v28: заявка очереди с mode = 'requisites' («⟳ Сверить с госпорталами» в фирме): kn_plan по фирме заявки — только requisites:true
 //      (done/kn/ls/reports — false/пусто), kn_day — run:true; uipath_queue_prepare цикл КН не сбрасывает.
+// 06.12.2026: vault_firms {} -> {count, firms:[{bin,name}]} — все действующие фирмы (не в архиве, БИН 12 цифр) для хранилища паролей ЭЦП
+//      (задание ops/esep-pc/vault-sync.ps1). Только ключ робота, поле robot не нужно (служебное, «роботом» у фирм не появляется).
+//      Только БИН и короткое название — без адреса 1С, Chat ID, логинов (решение Жанны 06.12.2026).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
 import { normText, normModeOf } from '../_shared/text_norm.ts';
 import { kgdCard } from './knp.ts';
+import { vaultFirms } from './vault.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -265,6 +269,15 @@ Deno.serve(async (req) => {
 
     let p: Record<string, unknown>;
     try { p = await req.json(); } catch { return json({ ok: false, error: 'Тело запроса должно быть JSON' }, 400); }
+
+    // 06.12.2026: хранилище паролей ЭЦП — список действующих фирм (только БИН и название); не робот, поле robot не нужно
+    if (p.action === 'vault_firms') {
+      const { data: cs, error } = await db.from('companies').select('name,bin,archived_at').is('archived_at', null).range(0, 9999);
+      if (error) return json({ ok: false, error: error.message }, 500);
+      const firms = vaultFirms(cs ?? []);
+      console.log('robot-api vault_firms', firms.length);
+      return json({ ok: true, count: firms.length, firms });
+    }
     const robotCode = String(p.robot ?? '');
     const { data: robot } = await db.from('robots').select('id,name,executor,paused_at').eq('code', robotCode).maybeSingle();
     if (!robot) return json({ ok: false, error: 'Неизвестный робот: ' + robotCode }, 400);

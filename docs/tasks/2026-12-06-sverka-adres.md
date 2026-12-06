@@ -41,3 +41,6 @@
 - kgd_card_save: юр. адрес заполняет только пустой — проверено по телу функции в esep-test; stat_card_save адрес не берёт. Отдельная правка роботов не нужна.
 - Проверил сам: `deno test supabase/functions/_shared/addr_test.ts` — 7 из 7 (новый тест «офис 48, 48»); `deno test supabase/functions/robot-api/` — 3 из 3; `deno check` robot-api, registry, assistant; `node --check` скрипта кабинета.
 - Функции в esep-test загрузчиком с test 315bfce: robot-api v22 (verify_jwt false), registry v11 (false; тоже берёт addr.ts), assistant v77 (true).
+
+## Проверка кода
+(контролёр, 06.12.2026) — Доработать: dupNum убирал номер после любой части («мкр. 5, 5» → дом терялся). Исправлено ведущей сессией: дубль убирается только после квартиры/офиса/помещения (FLAT_TYPE), тест добавлен, addr_test 8/8. Остальное — без замечаний (SQL нет, addrManDrop после всех apply, req_edit, массовая сверка прежняя, версия .21).

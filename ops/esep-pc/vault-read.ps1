@@ -1,0 +1,45 @@
+﻿# Таблица ЭЦП фирм из хранилища — для роботов UiPath (шаг ops/uipath/Хранилище ЭЦП.xaml, «Invoke Power Shell»).
+# Заменяет чтение Access «Список партнеров»: столбцы те же, что давал Access, поэтому дальше робот работает как раньше:
+#   «Наименование компании», «БИН/ИИН», «Путь к эцп», «Пароль ЭЦП», «URL», «Chat ID» (всегда пусто — Chat ID роботам не нужен,
+#   решение 04.12.2026), «ТооИп».
+# Разблокирует хранилище один раз, читает коллекцию «ЭЦП фирм», сразу блокирует. Пароли остаются только в памяти процесса робота:
+# ничего не пишет на диск и в журнал. Возвращает один объект System.Data.DataTable.
+#   -Bin  только эти БИН (запуск из фирмы — только эта фирма)
+param([string[]]$Bin = @())
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'vault-common.ps1')
+
+$dt = New-Object System.Data.DataTable 'ЭЦП фирм'
+foreach ($c in @('Наименование компании', 'БИН/ИИН', 'Путь к эцп', 'Пароль ЭЦП', 'URL', 'Chat ID', 'ТооИп')) { [void]$dt.Columns.Add($c, [string]) }
+$only = @{}
+foreach ($b in $Bin) { $d = ([string]$b) -replace '\D', ''; if ($d) { $only[$d] = $true } }
+
+$lock = $null; $vault = $null
+try {
+  $lock = Enter-EsepVaultLock
+  $vault = Open-EsepVault
+  $seen = @{}
+  foreach ($it in (Get-EsepVaultItems $vault)) {
+    $b = Get-EsepItemBin $it
+    if (-not $b -or $seen.ContainsKey($b)) { continue }
+    if ($only.Count -and -not $only.ContainsKey($b)) { continue }
+    $seen[$b] = $true
+    $name = Get-EsepItemField $it 'Наименование'
+    if (-not $name) { $name = ([string]$it.name) -replace ('\s*—\s*' + $b + '\s*$'), '' }
+    $too = Get-EsepItemField $it 'ТооИп'
+    if (-not $too) { $too = Get-EsepTooIp $name }
+    $r = $dt.NewRow()
+    $r['Наименование компании'] = $name
+    $r['БИН/ИИН'] = $b
+    $r['Путь к эцп'] = Get-EsepItemField $it 'Путь к ЭЦП'
+    $r['Пароль ЭЦП'] = Get-EsepItemPassword $it
+    $r['URL'] = Get-EsepItemField $it 'URL 1С'
+    $r['Chat ID'] = ''
+    $r['ТооИп'] = $too
+    $dt.Rows.Add($r)
+  }
+} finally {
+  if ($vault) { Close-EsepVault $vault }
+  Exit-EsepVaultLock $lock
+}
+Write-Output -NoEnumerate $dt

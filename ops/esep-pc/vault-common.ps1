@@ -1,0 +1,279 @@
+﻿# Общие функции хранилища паролей ЭЦП (https://vault.esepx.kz, Vaultwarden) на компьютере ESEP.
+# Подключают: vault-sync.ps1 (задание «Хранилище: новые фирмы»), vault-import.ps1 (перенос из Access), vault-read.ps1 (роботы UiPath).
+# Одно действие — одна функция: вход в хранилище, список записей, создание записи живут только здесь.
+# Секретов в файле нет: пароль и API-ключ служебной учётки, ключ робота — в Диспетчере учётных данных Windows
+# (решение Жанны 06.12.2026, вопрос 3а). В журнал пишутся только счёт записей, БИН и тексты ошибок — без паролей и путей к ключам.
+# Совместим с Windows PowerShell 5.1 и PowerShell 7 (UiPath «Invoke Power Shell»). Файл в UTF-8 с BOM — иначе 5.1 портит кириллицу.
+
+Set-StrictMode -Version 2
+
+$script:EsepVault = [ordered]@{
+  Server       = 'https://vault.esepx.kz'
+  Org          = 'ESEP'
+  Collection   = 'ЭЦП фирм'
+  Bw           = 'C:\ESEP\bw\bw.exe'                          # bw CLI, версия — в README.md
+  BwData       = 'C:\ESEP\vault\bw-data'                      # папка bw (данные в ней зашифрованы)
+  Logs         = 'C:\ESEP\vault\logs'
+  CredApi      = 'ESEP-Vault-API'      # Диспетчер учётных данных: пользователь = client_id, пароль = client_secret служебной учётки
+  CredMaster   = 'ESEP-Vault-Master'   # пользователь = почта служебной учётки, пароль = её мастер-пароль
+  CredRobotKey = 'ESEP-RobotKey'       # пользователь = robot, пароль = ключ robot-api (esep_…)
+  Api          = 'https://db.esepx.kz/functions/v1/robot-api'
+  Mutex        = 'Global\ESEP-Vault-bw' # bw не любит, когда его запускают двое сразу (задание и робот)
+}
+
+# Поля записи «фирма» (кроме пароля ЭЦП — это поле «Пароль» самой записи). Тип: 0 — текст, 1 — скрытое.
+$script:EsepVaultFields = @(
+  @{ name = 'БИН';          type = 0 },
+  @{ name = 'Наименование'; type = 0 },
+  @{ name = 'Путь к ЭЦП';   type = 0 },
+  @{ name = 'ТооИп';        type = 0 },
+  @{ name = 'URL 1С';       type = 0 },
+  @{ name = 'Логин 1С';     type = 0 },
+  @{ name = 'Пароль 1С';    type = 1 },
+  @{ name = 'Логин ЭСФ';    type = 0 },
+  @{ name = 'Пароль ЭСФ';   type = 1 }
+)
+
+if (-not ('EsepCred' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class EsepCred {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  private struct CREDENTIAL {
+    public int Flags; public int Type; public string TargetName; public string Comment;
+    public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
+    public int CredentialBlobSize; public IntPtr CredentialBlob; public int Persist;
+    public int AttributeCount; public IntPtr Attributes; public string TargetAlias; public string UserName;
+  }
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern bool CredRead(string target, int type, int flags, out IntPtr cred);
+  [DllImport("advapi32.dll")]
+  private static extern void CredFree(IntPtr cred);
+  // Обычная (generic) запись Диспетчера учётных данных: {пользователь, пароль} или null
+  public static string[] Read(string target) {
+    IntPtr p;
+    if (!CredRead(target, 1, 0, out p)) return null;
+    try {
+      CREDENTIAL c = (CREDENTIAL)Marshal.PtrToStructure(p, typeof(CREDENTIAL));
+      string pass = c.CredentialBlobSize > 0 ? Marshal.PtrToStringUni(c.CredentialBlob, c.CredentialBlobSize / 2) : "";
+      return new string[] { c.UserName ?? "", pass };
+    } finally { CredFree(p); }
+  }
+}
+'@
+}
+
+function Get-EsepCred([string]$Target) {
+  $c = [EsepCred]::Read($Target)
+  if ($null -eq $c -or -not $c[1]) {
+    throw "В Диспетчере учётных данных Windows нет записи «$Target» (или пустой пароль) — см. ops/esep-pc/README.md, шаг 3"
+  }
+  return [pscustomobject]@{ User = $c[0]; Secret = $c[1] }
+}
+
+function Write-EsepVaultLog([string]$Name, [string]$Text) {
+  $line = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $Text
+  try {
+    if (-not (Test-Path $script:EsepVault.Logs)) { New-Item -ItemType Directory -Path $script:EsepVault.Logs -Force | Out-Null }
+    $f = Join-Path $script:EsepVault.Logs ($Name + '-' + (Get-Date -Format 'yyyy-MM') + '.log')
+    [IO.File]::AppendAllText($f, $line + "`r`n", [Text.Encoding]::UTF8)
+  } catch { }
+  Write-Host $line
+}
+
+# Запуск bw.exe. Секреты передаются только через переменные окружения дочернего процесса (не в командной строке).
+# -StdIn: данные записи (base64) идут через стандартный ввод, а не в командной строке — их не видно в списке процессов.
+function Invoke-EsepBw([string[]]$BwArgs, [hashtable]$BwEnv = @{}, [string]$Session = '', [string]$StdIn = '', [int]$TimeoutSec = 180) {
+  if (-not (Test-Path $script:EsepVault.Bw)) { throw "Нет $($script:EsepVault.Bw) — установите bw CLI (README.md, шаг 2)" }
+  if (-not (Test-Path $script:EsepVault.BwData)) { New-Item -ItemType Directory -Path $script:EsepVault.BwData -Force | Out-Null }
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $script:EsepVault.Bw
+  $psi.Arguments = (($BwArgs | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' ')
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.RedirectStandardInput = $true
+  $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+  $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+  $psi.EnvironmentVariables['BITWARDENCLI_APPDATA_DIR'] = $script:EsepVault.BwData
+  $psi.EnvironmentVariables['BW_NOINTERACTION'] = 'true'
+  if ($Session) { $psi.EnvironmentVariables['BW_SESSION'] = $Session }
+  foreach ($k in $BwEnv.Keys) { $psi.EnvironmentVariables[$k] = [string]$BwEnv[$k] }
+  $p = [System.Diagnostics.Process]::Start($psi)
+  if ($StdIn) { $p.StandardInput.Write($StdIn) }
+  $p.StandardInput.Close()
+  $out = $p.StandardOutput.ReadToEndAsync()
+  $err = $p.StandardError.ReadToEndAsync()
+  if (-not $p.WaitForExit($TimeoutSec * 1000)) { try { $p.Kill() } catch { }; throw "bw $($BwArgs[0]): нет ответа за $TimeoutSec с" }
+  $p.WaitForExit()
+  $o = $out.Result; $e = $err.Result
+  if ($p.ExitCode -ne 0) {
+    $msg = (($e + ' ' + $o) -replace '\s+', ' ').Trim()
+    if ($msg.Length -gt 300) { $msg = $msg.Substring(0, 300) }
+    $what = $BwArgs[0]
+    if ($BwArgs.Count -gt 1 -and $BwArgs[0] -in @('list', 'config', 'create', 'edit')) { $what += ' ' + $BwArgs[1] }
+    throw "bw ${what}: $msg"
+  }
+  return $o
+}
+
+# JSON-массив из bw → элементы (одинаково в 5.1 и 7)
+function ConvertFrom-EsepJson([string]$Text) {
+  if (-not $Text -or -not $Text.Trim()) { return }
+  $x = ConvertFrom-Json -InputObject $Text
+  return $x
+}
+
+function ConvertTo-EsepBwArg($Object) {
+  $j = ConvertTo-Json -InputObject $Object -Depth 10 -Compress
+  return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j))
+}
+
+# Не даём заданию и роботу запускать bw одновременно. Возвращает мьютекс — отпустить через Exit-EsepVaultLock.
+function Enter-EsepVaultLock([int]$WaitSec = 300) {
+  $m = New-Object System.Threading.Mutex($false, $script:EsepVault.Mutex)
+  try { $ok = $m.WaitOne($WaitSec * 1000) } catch [System.Threading.AbandonedMutexException] { $ok = $true }
+  if (-not $ok) { $m.Dispose(); throw "Хранилище занято другим процессом больше $WaitSec с" }
+  return $m
+}
+function Exit-EsepVaultLock($Mutex) {
+  if ($Mutex) { try { $Mutex.ReleaseMutex() } catch { }; $Mutex.Dispose() }
+}
+
+# Вход и разблокировка служебной учёткой → {Session, OrgId, CollectionId}. Закрыть — Close-EsepVault.
+function Open-EsepVault {
+  $api = Get-EsepCred $script:EsepVault.CredApi
+  $master = Get-EsepCred $script:EsepVault.CredMaster
+  $st = ConvertFrom-Json -InputObject (Invoke-EsepBw @('status'))
+  $server = [string]$st.serverUrl
+  if ($server.TrimEnd('/') -ne $script:EsepVault.Server) {
+    if ($st.status -ne 'unauthenticated') { Invoke-EsepBw @('logout') | Out-Null }
+    Invoke-EsepBw @('config', 'server', $script:EsepVault.Server) | Out-Null
+    $st = ConvertFrom-Json -InputObject (Invoke-EsepBw @('status'))
+  }
+  if ($st.status -eq 'unauthenticated') {
+    Invoke-EsepBw @('login', '--apikey') -BwEnv @{ BW_CLIENTID = $api.User; BW_CLIENTSECRET = $api.Secret } | Out-Null
+  }
+  $session = (Invoke-EsepBw @('unlock', '--passwordenv', 'BW_PASSWORD', '--raw') -BwEnv @{ BW_PASSWORD = $master.Secret }).Trim()
+  if (-not $session) { throw 'bw unlock не выдал ключ сессии' }
+  $v = [pscustomobject]@{ Session = $session; OrgId = ''; CollectionId = '' }
+  try {
+    Invoke-EsepBw @('sync') -Session $session | Out-Null
+    $org = @(ConvertFrom-EsepJson (Invoke-EsepBw @('list', 'organizations') -Session $session)) | Where-Object { $_.name -eq $script:EsepVault.Org } | Select-Object -First 1
+    if (-not $org) { throw "Служебная учётка не состоит в организации «$($script:EsepVault.Org)»" }
+    $col = @(ConvertFrom-EsepJson (Invoke-EsepBw @('list', 'collections', '--organizationid', $org.id) -Session $session)) |
+      Where-Object { $_.name -eq $script:EsepVault.Collection } | Select-Object -First 1
+    if (-not $col) { throw "Служебной учётке не видна коллекция «$($script:EsepVault.Collection)»" }
+    $v.OrgId = $org.id; $v.CollectionId = $col.id
+  } catch { Close-EsepVault $v; throw }
+  return $v
+}
+
+function Close-EsepVault($Vault) {
+  try { Invoke-EsepBw @('lock') -Session $Vault.Session | Out-Null } catch { }
+  $Vault.Session = ''
+}
+
+# Записи коллекции «ЭЦП фирм»; -WithTrash — вместе с корзиной (чтобы удалённое вручную не создавалось заново)
+function Get-EsepVaultItems($Vault, [switch]$WithTrash) {
+  $a = @(ConvertFrom-EsepJson (Invoke-EsepBw @('list', 'items', '--collectionid', $Vault.CollectionId) -Session $Vault.Session))
+  if ($WithTrash) {
+    $a += @(ConvertFrom-EsepJson (Invoke-EsepBw @('list', 'items', '--collectionid', $Vault.CollectionId, '--trash') -Session $Vault.Session))
+  }
+  return $a
+}
+
+function Get-EsepItemField($Item, [string]$Name) {
+  if (-not $Item.PSObject.Properties['fields'] -or -not $Item.fields) { return '' }
+  foreach ($f in $Item.fields) { if ([string]$f.name -eq $Name) { return [string]$f.value } }
+  return ''
+}
+
+# БИН записи: поле «БИН», иначе имя пользователя (12 цифр) → строка или ''
+function Get-EsepItemBin($Item) {
+  $b = (Get-EsepItemField $Item 'БИН') -replace '\D', ''
+  if ($b.Length -ne 12 -and $Item.PSObject.Properties['login'] -and $Item.login) { $b = ([string]$Item.login.username) -replace '\D', '' }
+  if ($b.Length -eq 12) { return $b } else { return '' }
+}
+
+function Get-EsepItemPassword($Item) {
+  if ($Item.PSObject.Properties['login'] -and $Item.login -and $Item.login.password) { return [string]$Item.login.password }
+  return ''
+}
+
+# ТООИП по названию, если в записи не заполнено
+function Get-EsepTooIp([string]$Name) {
+  $n = $Name.Trim().ToUpper()
+  if ($n -match '^(ИП|ЖК)\b') { return 'ИП' }
+  if ($n -match '^(ТОО|ЖШС|LLP)\b') { return 'ТОО' }
+  return ''
+}
+
+# Новая запись фирмы; $Values — поля по именам ('Пароль ЭЦП' → пароль записи), пустые — пустые
+function New-EsepVaultItem($Vault, [string]$Bin, [string]$Name, [hashtable]$Values = @{}, [hashtable]$Extra = @{}) {
+  if (-not $Name) { $Name = $Bin }
+  $fields = @()
+  foreach ($f in $script:EsepVaultFields) {
+    $val = ''
+    if ($f.name -eq 'БИН') { $val = $Bin } elseif ($f.name -eq 'Наименование') { $val = $Name }
+    elseif ($Values.ContainsKey($f.name)) { $val = [string]$Values[$f.name] }
+    elseif ($Extra.ContainsKey($f.name)) { $val = [string]$Extra[$f.name].value }
+    $fields += @{ name = $f.name; value = $val; type = $f.type; linkedId = $null }
+  }
+  $std = @($script:EsepVaultFields | ForEach-Object { $_.name })
+  foreach ($k in $Extra.Keys) {
+    if ($std -contains $k) { continue }
+    $fields += @{ name = $k; value = [string]$Extra[$k].value; type = [int]$Extra[$k].type; linkedId = $null }
+  }
+  $pass = ''; if ($Values.ContainsKey('Пароль ЭЦП')) { $pass = [string]$Values['Пароль ЭЦП'] }
+  $item = [ordered]@{
+    organizationId = $Vault.OrgId
+    collectionIds  = @($Vault.CollectionId)
+    folderId       = $null
+    type           = 1
+    name           = "$Name — $Bin"
+    notes          = 'Запись создана автоматически для фирмы из кабинета ESEP. Пароль ЭЦП — поле «Пароль», файл ключа — вложение.'
+    favorite       = $false
+    reprompt       = 0
+    fields         = $fields
+    login          = [ordered]@{ username = $Bin; password = $(if ($pass) { $pass } else { $null }); totp = $null; uris = @() }
+  }
+  $r = Invoke-EsepBw @('create', 'item') -StdIn (ConvertTo-EsepBwArg $item) -Session $Vault.Session
+  return (ConvertFrom-Json -InputObject $r)
+}
+
+# Сохранить изменённую запись (используется только для дописывания пустых полей)
+function Save-EsepVaultItem($Vault, $Item) {
+  Invoke-EsepBw @('edit', 'item', $Item.id) -StdIn (ConvertTo-EsepBwArg $Item) -Session $Vault.Session | Out-Null
+}
+
+# robot-api vault_firms → [{bin, name}] действующих фирм кабинета
+function Get-EsepCabinetFirms {
+  $key = Get-EsepCred $script:EsepVault.CredRobotKey
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  $body = [Text.Encoding]::UTF8.GetBytes('{"action":"vault_firms"}')
+  $r = Invoke-RestMethod -Method Post -Uri $script:EsepVault.Api -Headers @{ 'x-robot-key' = $key.Secret } -ContentType 'application/json; charset=utf-8' -Body $body -TimeoutSec 60
+  if (-not $r.ok) { throw "robot-api vault_firms: $($r.error)" }
+  return @($r.firms)
+}
+
+# Ошибка во «Управление» → «Ошибки» (robot-api error). Одинаковый текст — не чаще раза в 6 часов.
+function Send-EsepVaultError([string]$Text, [string]$Robot = 'kn_monitoring') {
+  try {
+    $stateFile = Join-Path $script:EsepVault.Logs 'last-error.txt'
+    $t = 'Хранилище ЭЦП: ' + $Text
+    if ($t.Length -gt 500) { $t = $t.Substring(0, 500) }
+    if (Test-Path $stateFile) {
+      $last = Get-Content $stateFile -Raw -Encoding UTF8
+      $age = (Get-Date) - (Get-Item $stateFile).LastWriteTime
+      if ($last -and $last.Trim() -eq $t -and $age.TotalHours -lt 6) { return }
+    }
+    $key = Get-EsepCred $script:EsepVault.CredRobotKey
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $body = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @{ action = 'error'; robot = $Robot; text = $t } -Compress))
+    Invoke-RestMethod -Method Post -Uri $script:EsepVault.Api -Headers @{ 'x-robot-key' = $key.Secret } -ContentType 'application/json; charset=utf-8' -Body $body -TimeoutSec 30 | Out-Null
+    [IO.File]::WriteAllText($stateFile, $t, [Text.Encoding]::UTF8)
+  } catch { }
+}

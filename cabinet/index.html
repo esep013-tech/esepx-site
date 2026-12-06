@@ -8398,7 +8398,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   let rqTags = new Set();
   function rqRow(cols, vals, can, key) {
     const r = el('div', 'rq-row');
-    cols.forEach((c, i) => { const inp = el('input'); inp.type = /^Дата/.test(c) ? 'date' : 'text'; inp.placeholder = c; if (inp.type === 'date') { inp.title = c; inp.style.flex = '0 1 150px'; } if (/^Год/.test(c)) { inp.inputMode = 'numeric'; inp.style.flex = '0 1 110px'; } inp.value = key === 'oked' ? okedText(vals ? [vals] : []) : (vals && vals[key === 'banks' && i === 3 ? 5 : i]) || ''; if (/^Валюта/.test(c)) { inp.setAttribute('list', 'rq-curlist'); inp.style.flex = '0 1 120px'; } inp.disabled = !can; inp.setAttribute('aria-label', c); if (/^Тег/.test(c)) inp.setAttribute('list', 'rq-taglist'); if (/^Портал/.test(c)) inp.setAttribute('list', 'rq-portlist'); r.append(inp); });
+    // рег. номер ККМ (2-й столбец) хранится, но не показывается (решение Жанны 06.12.2026 15:02)
+    cols.forEach((c, i) => { const inp = el('input'); if (key === 'kkm' && i === 1) inp.hidden = true; inp.type = /^Дата/.test(c) ? 'date' : 'text'; inp.placeholder = c; if (inp.type === 'date') { inp.title = c; inp.style.flex = '0 1 150px'; } if (/^Год/.test(c)) { inp.inputMode = 'numeric'; inp.style.flex = '0 1 110px'; } inp.value = key === 'oked' ? okedText(vals ? [vals] : []) : (vals && vals[key === 'banks' && i === 3 ? 5 : i]) || ''; if (/^Валюта/.test(c)) { inp.setAttribute('list', 'rq-curlist'); inp.style.flex = '0 1 120px'; } inp.disabled = !can; inp.setAttribute('aria-label', c); if (/^Тег/.test(c)) inp.setAttribute('list', 'rq-taglist'); if (/^Портал/.test(c)) inp.setAttribute('list', 'rq-portlist'); r.append(inp); });
     if (key === 'banks') {
       // тип счёта (текущий / депозитный) — хранится 7-м элементом строки ('dep' или ''); плашки валюты и типа — как в «Калькуляторе» (решение Жанны 06.12.2026 14:21)
       const ts = el('select'); ts.dataset.t = 'acc'; ts.disabled = !can; ts.setAttribute('aria-label', 'Тип счёта'); ts.style.flex = '0 1 130px';
@@ -8721,7 +8722,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       dl([['КАТО', S && S.kato ? S.kato : '', 'span2', null, null, sw], ['Размерность (КРП)', S && S.krp ? S.krp + (S.krp_own && S.krp_own !== S.krp ? ' (без филиалов: ' + S.krp_own + ')' : '') : '', 'span2', null, null, sw]]); }
     // ККМ — записанные в «Реквизитах» (их берёт «Скопировать реквизиты»), пусто — снимок КНП; нет ни того, ни другого — откуда придут
     { head('Кассовые аппараты (ККМ)', 'kkm'); const ul = el('div', 'gov-list'), Qk = (q.kkm || []).filter((r) => r && r.some(Boolean)); ul.dataset.gk = 'kkm';
-      const T = Qk.length ? Qk.map((r) => [r[0], r[1] ? 'рег. № ' + r[1] : '', r[5] ? 'поставлена ' + rqDmy(r[5]) : '', r[6] ? r[6] + ' г. в.' : '', r[3] ? 'ОФД ' + r[3] : '', r[4]].filter(Boolean).join(', ')) : K && Array.isArray(K.kkm) ? K.kkm.map(knpKkmText) : [];
+      const T = Qk.length ? Qk.map((r) => kkmLine(f, r)) : K && Array.isArray(K.kkm) ? K.kkm.map(knpKkmText) : [];
       if (T.length) T.forEach((t) => ul.append(el('div', null, t)));
       else ul.append(el('div', 'muted', K && Array.isArray(K.kkm) ? 'нет' : '— ' + wait('kkm')));
       if (Qk.length && !has('kkm')) ul.append(el('div', 'tiny muted gov-src', govCan(f, 'kkm') === '' ? 'введено вручную — робот заменит' : 'введено вручную'));
@@ -8884,7 +8885,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     (q.oked || []).forEach((r, i) => add(i ? 'ОКЭД' : 'ОКЭД (основной)', okedText([r])));
     (q.banks || []).filter((r) => r[4] === undefined || r[4]).sort((a, b) => (b[3] ? 1 : 0) - (a[3] ? 1 : 0)).forEach((r) => L.push('Банк: ' + [r[0], r[1] ? 'БИК ' + r[1] : '', r[2] ? 'ИИК ' + r[2] : '', r[5] ? 'валюта ' + r[5] : ''].filter(Boolean).join(', ')));
     add(v.dir_pos || 'Руководитель', v.dir_name); add('Телефон', v.dir_phone); add('E-mail', v.dir_email);
-    (q.kkm || []).forEach((r) => L.push('ККМ: ' + [r[0], r[1] ? 'рег. № ' + r[1] : '', r[2] ? 'зав. № ' + r[2] : '', r[5] ? 'поставлена ' + rqDmy(r[5]) : '', r[4]].filter(Boolean).join(', ')));
+    (q.kkm || []).forEach((r) => L.push('ККМ: ' + kkmLine(f, r)));
     return L.join('\n');
   }
   // чего не хватает для договора или счёта: показываем на кнопке «Скопировать реквизиты» и после копирования
@@ -8985,7 +8986,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const okBan = (f, o) => { const hs = f.tax_regime === 'simplified' && snrBan ? snrBan.get(okedCode(o)) || [] : []; return hs.length ? ' — 🔴 запрещён для СНР (ПП РК № 970, вид деятельности № ' + hs.map((h) => h.group_no).join(', ') + ')' : ''; };
     add('ОКЭД', 'ОКЭД', (f) => lines(R(f).oked, (o) => okedText([o]) + okBan(f, o)), true);
     add('Банковские счета', 'Банк', (f) => lines(R(f).banks, (o) => [o[0], o[1] ? 'БИК ' + o[1] : '', o[2] ? 'ИИК ' + o[2] : '', o[5] || '', o[3] ? '(основной)' : ''].filter(Boolean).join(', ')));
-    add('ККМ', 'ККМ', (f) => lines(R(f).kkm, (o) => [o[0], o[1] ? 'рег. № ' + o[1] : '', o[2] ? 'зав. № ' + o[2] : '', o[5] ? 'поставлена ' + rqDmy(o[5]) : '', o[6] ? o[6] + ' г. в.' : '', o[3] ? 'ОФД ' + o[3] : '', o[4]].filter(Boolean).join(', ')));
+    add('ККМ', 'ККМ', (f) => lines(R(f).kkm, (o) => kkmLine(f, o)));
     const seen = new Set(), low = (t) => String(t || '').trim().toLowerCase();
     // порталы: и новый список, и старые галочки
     const ports = (f) => { const o = R(f).portals || {}; return [...RQ_PORTALS.filter(([k]) => o[k]).map(([k, , tag]) => [tag, o[k].login || '']), ...(R(f).portals_x || [])]; };
@@ -9194,7 +9195,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (d.regime && d.regime.code && f.tax_regime !== d.regime.code) C.push({ label: 'Налоговый режим', old: f.tax_regime ? rqRegime(f) : '', neu: d.regime.name + (d.regime.since ? ' с ' + rqDmy(d.regime.since) : ''), fields: { tax_regime: d.regime.code } });
     add('Юридический адрес', v.addr_legal || '', d.addr, { addr_legal: d.addr });
     // руководитель ИП — только из кабинета налогоплательщика (knpDiff), из реестра/наименования КГД не предлагаем (решение Жанны 06.12.2026)
-    if (d.kind !== 'IP') add('Руководитель', v.dir_name || '', d.director, { dir_name: d.director });
+    if (d.kind !== 'IP' && !govIP(f)) add('Руководитель', v.dir_name || '', d.director, { dir_name: d.director });
     // основной ОКЭД сравниваем по коду (название в реестре и у нас может быть написано по-разному); кода у нас нет — по названию (решение Жанны 06.12.2026)
     { const o0 = (q.oked || [])[0] || [], c0 = okedCode(o0), rc = String(d.oked_code || '').replace(/\D/g, ''), had = okedText([o0]), nw = okedText([[rc, d.oked]]);
       const same = rc && c0 ? rc === c0 : rgNorm(String(o0[1] || '').replace(/^\s*\d{5}(?!\d)\s*[—–-]?\s*/, '')) === rgNorm(d.oked);
@@ -9226,8 +9227,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const knpAt = (f) => f.kgd_card_at ? rqDmy(String(f.kgd_card_at).slice(0, 10)) : '';
   const knpOked = (f) => (Array.isArray((f.kgd_card || {}).oked) ? f.kgd_card.oked : []).filter((o) => o && /^\d{5}$/.test(String(o[0] || '')));
   const knpUgd = (u) => u && u.code ? ugdLabel(u.code) !== u.code ? ugdLabel(u.code) : u.code + (u.name ? ' — ' + u.name : '') : '';
-  const knpKkmRow = (k) => [k.model || '', k.reg_no || '', k.serial || '', k.ofd || '', k.addr || '', k.reg_date || '', k.year || ''];
-  const knpKkmText = (k) => [k.model, k.reg_no ? 'рег. № ' + k.reg_no : '', k.reg_date ? 'поставлена ' + rqDmy(k.reg_date) : '', k.year ? k.year + ' г. в.' : '', k.ofd ? 'ОФД ' + k.ofd : '', k.addr_short || k.addr].filter(Boolean).join(', ');
+  // ККМ (решение Жанны 06.12.2026 15:01–15:02): рег. номер не показываем (он хранится — по нему сравниваются списки), марка — без версии программы,
+  // адрес — коротко. Марка без версии — та же функция, что kkmModel в supabase/functions/robot-api/knp.ts
+  const kkmModel = (s) => String(s || '').replace(/[\s,(]+(?:v|ver|version|версия|верс|вер)\.?\s*\d[\w.-]*\)?/giu, '').replace(/\s+\d+(?:\.\d+)+$/u, '').replace(/[\s,(]+$/u, '').trim();
+  const kkmRn = (x) => String(x || '').replace(/\s/g, '').toUpperCase();
+  // строка ККМ из «Реквизитов» для показа; записанный раньше полный адрес из КНП — коротким видом из снимка (сами строки меняет сверка)
+  const kkmLine = (f, r) => { const L = ((f && f.kgd_card) || {}).kkm, k = kkmRn(r[1]) && Array.isArray(L) ? L.find((x) => kkmRn(x.reg_no) === kkmRn(r[1])) : null;
+    const a = k && k.addr_short && [k.addr, k.addr_short].some((x) => x && rgNorm(x) === rgNorm(r[4])) ? k.addr_short : r[4];
+    return [kkmModel(r[0]), r[2] ? 'зав. № ' + r[2] : '', r[5] ? 'поставлена ' + rqDmy(r[5]) : '', r[6] ? r[6] + ' г. в.' : '', r[3] ? 'ОФД ' + r[3] : '', a].filter(Boolean).join(', '); };
+  const knpKkmRow = (k) => [kkmModel(k.model), k.reg_no || '', k.serial || '', k.ofd || '', k.addr_short || k.addr || '', k.reg_date || '', k.year || ''];
+  const knpKkmText = (k) => kkmLine(null, knpKkmRow(k));
   const kkmKey = (L, i) => (L || []).map((r) => String((r || [])[i] || '').replace(/\s/g, '').toUpperCase()).filter(Boolean).sort().join('|');
   // пункты сверки из КНП: [{ label, src, knp, key, old, neu, fields }]
   function knpDiff(f, d) {
@@ -9259,8 +9268,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const kr = K.kkm.map(knpKkmRow), Qk = q.kkm || [];
       // другой набор рег. номеров или у своих строк нет даты постановки, которая есть в КНП
       const noDate = kr.some((r) => r[5] && !Qk.some((x) => String(x[1] || '').replace(/\s/g, '').toUpperCase() === r[1].replace(/\s/g, '').toUpperCase() && x[5]));
-      if (kkmKey(kr, 1) !== kkmKey(Qk, 1) || noDate)
-        C.push({ label: 'Кассовые аппараты (ККМ)', src, knp: true, key: 'kkm', old: (Qk.map((r) => [r[0], r[1] ? 'рег. № ' + r[1] : ''].filter(Boolean).join(' ')).join('; ')) || '', neu: K.kkm.length ? K.kkm.map(knpKkmText).join('; ') : 'нет ККМ', fields: { kkm: kr } });
+      // записано раньше полным адресом или марка с версией — сверка предлагает короткий вид (решение Жанны 06.12.2026 15:01–15:02)
+      // «было» — как записано (без рег. номера), чтобы видно было, что поменяется
+      const oldView = kr.some((r) => { const x = Qk.find((y) => kkmRn(y[1]) && kkmRn(y[1]) === kkmRn(r[1])); return x && ((r[4] && rgNorm(x[4]) !== rgNorm(r[4])) || (r[0] && rgNorm(x[0]) !== rgNorm(r[0]))); });
+      if (kkmKey(kr, 1) !== kkmKey(Qk, 1) || noDate || oldView)
+        C.push({ label: 'Кассовые аппараты (ККМ)', src, knp: true, key: 'kkm', old: Qk.map((r) => [r[0], r[2] ? 'зав. № ' + r[2] : '', r[5] ? 'поставлена ' + rqDmy(r[5]) : '', r[4]].filter(Boolean).join(', ')).join('; ') || '', neu: K.kkm.length ? K.kkm.map(knpKkmText).join('; ') : 'нет ККМ', fields: { kkm: kr } });
     }
     // банковские счета (только у ТОО, только открытые) пунктом сверки больше не предлагаются: kgd_card_save добавляет их в «Банковские счета» сам
     // (ответ Жанны 06.12.2026 13:55, вопрос 4)
@@ -9439,7 +9451,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.10';
+  const APP_VER = '2026-12-06.11';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

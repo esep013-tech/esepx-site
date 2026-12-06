@@ -1733,7 +1733,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   <div class="small muted" id="rg-prog"></div>
   <div class="small" id="rg-fresh" hidden style="margin-top:6px"></div>
   <div id="rg-list" class="stack" style="margin-top:10px"></div>
-  <div class="small muted" style="margin-top:10px">Источники: КГД (kgd.gov.kz), реестр юрлиц (портал «Открытые данные», data.egov.kz), кабинет налогоплательщика (робот «Мониторинг кабинета налогоплательщика») и кабинет статистики (робот «Статистика»).</div>
+  <div class="small muted" id="rg-src" style="margin-top:10px">Источники: КГД (kgd.gov.kz), реестр юрлиц (портал «Открытые данные», data.egov.kz), кабинет налогоплательщика (робот «Мониторинг кабинета налогоплательщика») и кабинет статистики (робот «Статистика»).</div>
   <div class="actbar"><div id="rg-msg" class="msg" hidden></div>
     <div class="row"><button class="btn small" type="button" id="rg-apply">Принять отмеченное</button><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rg-task" checked>в задачу «внести или сверить в 1С» (открытая задача дополняется)</label><span style="flex:1"></span><button class="btn ghost small" type="button" id="rg-close">Закрыть</button></div></div>
 </dialog>
@@ -8557,18 +8557,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const GOV_FILLED = { oked: 'виды деятельности (ОКЭД)', reg_date: 'дата регистрации', addr_legal: 'юридический адрес', dir_name: 'руководитель', kgd: 'код УГД по месту нахождения', kgd2: 'код УГД по месту жительства (ИП)', vat: 'НДС', kkm: 'кассовые аппараты (ККМ)', banks: 'банковские счета' };
   const govFilled = (f) => [...new Set([...(f.kgd_card && Array.isArray(f.kgd_card.filled) ? f.kgd_card.filled : []),
     ...(f.stat_card && Array.isArray(f.stat_card.filled) ? f.stat_card.filled.filter((k) => k === 'oked' || k === 'reg_date') : [])])].filter((k) => GOV_FILLED[k]);
-  // информационная строка «ℹ Заполнено автоматически…» (задача Жанны 06.12.2026 17:59): по источникам, что было пустым и робот заполнил сам;
-  // full — с временем (окно сверки: «(КНП, ДД.ММ ЧЧ:ММ)»), иначе — дата (карточка фирмы: «из КНП ДД.ММ»). Нет заполненного — ''.
+  // информационная строка «ℹ Заполнено автоматически…» (задача Жанны 06.12.2026 17:59): по источникам, что было пустым и робот заполнил сам.
+  // Без даты и времени (18:31): в окне сверки время — в строке «Данные», на карточке — в «Источниках» рядом.
+  // full — окно сверки: только что заполнено («ℹ Заполнено автоматически: ККМ»); иначе — карточка фирмы: и откуда («из КНП: …»). Нет заполненного — ''.
   function govFilledText(f, full) {
-    const dm = (t, tm) => { const d = new Date(t); return !t || isNaN(d) ? '' : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + (tm ? ' ' + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : ''); };
     const P = [], seen = new Set();
-    for (const [card, nm, at, only] of [[f.kgd_card, 'КНП', f.kgd_card_at], [f.stat_card, 'статистика', f.stat_card_at, ['oked', 'reg_date']]]) {
+    for (const [card, nm, only] of [[f.kgd_card, 'КНП'], [f.stat_card, 'статистики', ['oked', 'reg_date']]]) {
       const ks = (card && Array.isArray(card.filled) ? card.filled : []).filter((k) => GOV_FILLED[k] && (!only || only.includes(k)) && !seen.has(k));
       if (!ks.length) continue; ks.forEach((k) => seen.add(k));
-      const t = [...new Set(ks.map((k) => GOV_FILLED[k]))].join(', '), w = dm(at, full);
-      P.push(full ? t + ' (' + nm + (w ? ', ' + w : '') + ')' : 'из ' + (nm === 'КНП' ? 'КНП' : 'статистики') + (w ? ' ' + w : '') + ': ' + t);
+      const t = [...new Set(ks.map((k) => GOV_FILLED[k]))].join(', ');
+      P.push(full ? t : 'из ' + nm + ': ' + t);
     }
-    return P.length ? 'ℹ Заполнено автоматически' + (full ? ': ' : ' ') + P.join('; ') : '';
+    return P.length ? 'ℹ Заполнено автоматически' + (full ? ': ' + P.join(', ') : ' ' + P.join('; ')) : '';
   }
   // фирма без робота: чего не может прийти ни из одного источника — человек вписывает прямо в блоке («✎ вписать», «введено вручную — робот заменит»;
   // ответ Жанны 06.12.2026 13:55, вопрос 2); раскрытые вручную списки (ОКЭД, ККМ) — до перерисовки карточки другой фирмы
@@ -9397,23 +9397,29 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // робот ещё работает и снимок от него не пришёл — пункты по старым данным не показываем (замечание Жанны 06.12.2026)
   const rgWait = (F) => !!F && F.items.some((x) => rgOpen(x) && !x.got && !rgLate(x));
   function rgWaitShow(on) { $('rg-apply').hidden = on; $('rg-task').parentElement.hidden = on; }
+  // сверка одной фирмы — одна строка состояния (задача Жанны 06.12.2026 18:31, правило «без повторов»): пока ждём робота — строка «⏳ Робот собирает…»
+  // в списке (здесь обновляется, кого ещё ждём); после — «Данные: КГД — сейчас · КНП — … · статистика — …» в rgStateLine. Построчных «Запрошены…», «✓ пришли» нет
+  const rgWaitText = (F) => { const L = F.items.filter((x) => rgOpen(x) && !x.got).map((x) => x.name);
+    return '⏳ Робот собирает свежие данные' + (L.length ? ' (' + L.join(', ') + ')' : '') + ' — пункты для проверки появятся здесь, когда он закончит. Окно можно закрыть: в «Требует решения» тоже появится.'; };
   function rgFreshDraw() {
-    const box = $('rg-fresh'), F = rgFresh; box.replaceChildren();
-    if (!F || !F.items.length) { box.hidden = true; return; }
-    box.hidden = false;
-    const asked = F.items.filter((x) => x.st);
-    if (asked.length && !F.wait) box.append(el('div', null, '🔄 Запрошены свежие данные: ' + asked.map((x) => x.name).join(', ') + (asked.some(rgOpen) ? ' — придут через несколько минут (на компьютере ESEP выскочит предупреждение; если за 30 секунд не ответить — робот начнёт сам)' : '')));
-    // у каждого робота — на какое время данные, по которым сверка (замечание Жанны 06.12.2026)
-    // пока ждём другого робота, пунктов нет — «сверка пересчитана / по данным от» не пишем, только время данных
-    const by = (x) => F.f[x.atKey] ? (F.wait ? 'данные от ' : 'сверка по данным от ') + rgDm(F.f[x.atKey]) : 'данных ещё нет';
-    asked.forEach((x) => box.append(el('div', 'tiny muted', x.name + ': ' + (x.got ? '✓ пришли данные от ' + rgDm(F.f[x.atKey] || x.at) + (F.wait ? '' : ' — сверка пересчитана') : rgLate(x) ? '⏳ робот не закончил за 15 минут — ' + by(x)
-      : x.st === 'queued' ? '⏳ в очереди' : x.st === 'started' ? '▶ робот работает'
-      : x.st === 'done' ? '✓ робот закончил, новых данных нет — ' + by(x) : '⚠ не получилось' + (x.note ? ': ' + x.note : '') + ' — ' + by(x)))));
-    // лимит «раз в час» — обычным шрифтом сразу под заголовком: по каким данным сверка и когда можно снова (замечание Жанны 06.12.2026)
+    const box = $('rg-fresh'), F = rgFresh; box.replaceChildren(); box.hidden = true;
+    if (!F || !F.wait) return;
+    const w = $('rg-list').querySelector('.rg-wait'); if (w) w.textContent = rgWaitText(F);
+  }
+  // строка состояния сверки одной фирмы: на какое время данные каждого источника; не пришло, лимит, ошибка — коротко в скобках
+  function rgStateLine(f, err, items) {
+    const on = (code) => (f.company_robots || []).some((x) => x.robots && x.robots.code === code && x.enabled);
     const hm = (t) => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
-    F.items.filter((x) => x.limit).forEach((x) => { const at = F.f[x.atKey] || x.at, un = x.until ? hm(x.until) : '';
-      box.append(el('div', null, '⏸ ' + x.name + ': свежие данные запрашивались меньше часа назад — ' + (at ? 'сверка по данным от ' + rgDm(at) : 'данных ещё нет') + (un ? ', снова можно в ' + un : '. ' + x.limit))); });
-    F.items.filter((x) => x.err).forEach((x) => box.append(el('div', 'tiny err-text', x.name + ': ' + x.err)));
+    const p = ['КГД — ' + (err ? 'не получены' : 'сейчас')];
+    for (const [code, nm, atKey] of [['kn_monitoring', 'КНП', 'kgd_card_at'], ['statistics', 'статистика', 'stat_card_at']]) {
+      const x = (items || []).find((y) => y.code === code), at = f[atKey];
+      if (!at && !x && !on(code)) continue;
+      const why = !x ? '' : x.limit ? 'обновлялись меньше часа назад' + (x.until ? ', снова можно в ' + hm(x.until) : '') : x.err ? '⚠ ' + x.err
+        : rgLate(x) ? 'робот не закончил за 15 минут — придут свежие, сверка пересчитается' : x.st === 'error' ? '⚠ не получилось обновить' + (x.note ? ': ' + x.note : '')
+        : x.st === 'done' && !x.got ? 'новых данных нет' : '';
+      p.push(nm + ' — ' + (at ? rgDm(at) : 'данных ещё нет') + (why ? ' (' + why + ')' : ''));
+    }
+    return 'Данные: ' + p.join(' · ');
   }
   // новый снимок пришёл — пересчитать сверку (не во время сверки и не во время «Принять отмеченное»)
   async function rgFreshCheck() {
@@ -9458,20 +9464,23 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (opt.fresh) { if (rgFresh) clearTimeout(rgFresh.timer); const F = rgFresh = { f: firms[0], items: [] }; $('rg-prog').textContent = 'Сверяю: ' + firms[0].name + '…'; await rgSnap(firms[0]);
       // сначала заявка роботу; поставлена — ждём его, пункты покажем после окончания (замечание Жанны 06.12.2026)
       F.items = await rgFreshAsk(firms[0]); if (rgFresh !== F) { rgBusy = false; return; }
-      if (rgWait(F)) { F.wait = true; rgWaitShow(true); $('rg-prog').textContent = firms[0].name;
-        box.append(el('div', 'small', '⏳ Робот собирает свежие данные (' + F.items.filter(rgOpen).map((x) => x.name).join(', ') + ') — пункты для проверки появятся здесь, когда он закончит. Окно можно закрыть: в «Требует решения» тоже появится.'));
+      if (rgWait(F)) { F.wait = true; rgWaitShow(true); $('rg-prog').textContent = firms[0].name; $('rg-src').hidden = true;
+        box.append(el('div', 'small rg-wait', rgWaitText(F)));
         rgFreshDraw(); F.timer = setTimeout(rgFreshPoll, rgPollIn(F)); rgBusy = false; return; } }
     else if (!opt.recalc) { if (rgFresh) clearTimeout(rgFresh.timer); rgFresh = null; }
     if (rgFresh) rgFresh.wait = false;
     rgFreshDraw();
+    // одна фирма из её «Реквизитов» — без строки «Данные:» в блоке фирмы и без длинных «Источников» внизу (всё — в строке состояния)
+    const one = !!(rgFresh && firms.length === 1 && rgFresh.f === firms[0]); $('rg-src').hidden = one;
     for (let i = 0; i < firms.length; i++) {
       const f = firms[i]; $('rg-prog').textContent = 'Сверяю ' + (i + 1) + ' из ' + firms.length + ': ' + f.name + '…';
       let d = null, err = '';
       try { const { data, error } = await sb.functions.invoke('registry', { body: { company_id: f.id } }); if (error) err = error.message || 'нет связи с сервером'; else if (!data || !data.ok) err = (data && data.error) || 'нет ответа'; else d = data.data; }
       catch (e) { err = e.message || String(e); }
-      const card = el('div', 'rg-f'); card.append(el('h3', null, f.name), rgSnapLine(f, err)); const row = { f, d, checks: [], flags: [] };
-      // из фирмы: что было пустым и робот заполнил сам — информационная строка над пунктами, без галочки (задача Жанны 06.12.2026 17:59)
-      if (firms.length === 1) { const t = govFilledText(f, true); if (t) card.append(el('div', 'small', t)); }
+      const card = el('div', 'rg-f'); card.append(el('h3', null, f.name)); if (!one) card.append(rgSnapLine(f, err)); const row = { f, d, checks: [], flags: [] };
+      // из фирмы: что было пустым и робот заполнил сам — информационная строка над пунктами, без галочки (задача Жанны 06.12.2026 17:59);
+      // мелко и серо, без источника и времени — время уже в строке «Данные» (18:31)
+      if (firms.length === 1) { const t = govFilledText(f, true); if (t) card.append(el('div', 'tiny muted', t)); }
       const check = (c) => { const l = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !c.off; const t = el('span');
         // один и тот же реквизит из двух источников (реестр и КНП разошлись) — отмечается только один
         if (c.key) cb.addEventListener('change', () => { if (cb.checked) row.checks.forEach((x) => { if (x.cb !== cb && x.c.key === c.key) x.cb.checked = false; }); });
@@ -9485,20 +9494,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         C.forEach(check);
       }
       K2.forEach(check);
-      if (!err && !C.length && !K2.length && !S.length && !row.flags.length) card.append(el('div', 'small muted', 'Без изменений' + (d.kind === 'IP' && !f.kgd_card ? ' (по ИП сверяются наименование, дата регистрации и НДС' + (f.stat_card ? ', а из кабинета статистики — дополнительные данные' : '') + ')' : '')));
+      // одна фирма: «Изменений нет» — в строке состояния, здесь только пояснение по ИП
+      if (!err && !C.length && !K2.length && !S.length && !row.flags.length) { const ipN = d.kind === 'IP' && !f.kgd_card ? 'по ИП сверяются наименование, дата регистрации и НДС' + (f.stat_card ? ', а из кабинета статистики — дополнительные данные' : '') : '';
+        if (!one) card.append(el('div', 'small muted', 'Без изменений' + (ipN ? ' (' + ipN + ')' : ''))); else if (ipN) card.append(el('div', 'small muted', ipN.charAt(0).toUpperCase() + ipN.slice(1) + '.')); }
       if (!err) (d.errors || []).forEach((t) => card.append(el('div', 'small muted', 'Не получено: ' + t)));
       S.forEach(check);
       box.append(card); rgRows.push(row);
       if (i < firms.length - 1) await new Promise((r) => setTimeout(r, 1600));   // не больше 40 запросов в минуту к порталу открытых данных
     }
     const ch = rgRows.filter((r) => r.checks.length).length, fl = rgRows.filter((r) => r.flags.length).length;
-    const R = rgFresh && rgFresh.f === firms[0] ? rgFresh.items : [];
-    $('rg-prog').textContent = (opt.recalc && R.some((x) => x.got) ? 'Пришли свежие данные — сверка пересчитана. ' : R.some(rgLate) ? 'Робот не закончил за 15 минут — сверка по последним данным; придут свежие — пересчитается сама. '
-      : opt.recalc ? (R.some((x) => x.st === 'error') ? '⚠ Не получилось получить свежие данные — сверка по последним данным. ' : 'Робот закончил, новых данных нет — сверка по последним данным. ') : '') + 'Сверено фирм: ' + rgRows.filter((r) => r.d).length + ' из ' + firms.length + '. С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + '. Отметьте, что принять.';
-    // из фирмы — вверху одной строкой, на какое время данные каждого источника (замечание Жанны 06.12.2026)
-    if (rgFresh && firms.length === 1 && rgFresh.f === firms[0]) { const f = firms[0], src = [];
-      if (f.kgd_card_at) src.push('КНП — ' + rgDm(f.kgd_card_at)); if (f.stat_card_at) src.push('статистика — ' + rgDm(f.stat_card_at)); if (f.registry_at) src.push('реестр — ' + rgDm(f.registry_at));
-      if (src.length) $('rg-prog').prepend(el('div', null, 'Сверка по данным: ' + src.join(', '))); }
+    // одна фирма — строка состояния и что делать; много фирм — как прежде
+    if (one) { const r0 = rgRows[0] || {}, act = (r0.checks || []).length ? 'Отметьте, что принять.' : !r0.d || (r0.flags || []).length ? '' : 'Изменений нет.';
+      $('rg-prog').replaceChildren(el('div', null, rgStateLine(firms[0], !r0.d, rgFresh.items))); if (act) $('rg-prog').append(el('div', null, act)); }
+    else $('rg-prog').textContent = 'Сверено фирм: ' + rgRows.filter((r) => r.d).length + ' из ' + firms.length + '. С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + '. Отметьте, что принять.';
     $('rg-apply').disabled = !rgRows.some((r) => r.checks.length || r.flags.length); rgBusy = false;
     if (rqFirm && firms.includes(rqFirm)) renderReq(rqFirm); if (!$('rq-page').hidden) rqPageDraw();
     rgFreshDraw();

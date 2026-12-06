@@ -10,6 +10,7 @@
 import { shortForms } from './short.ts';
 import { normSpaces, normText } from '../_shared/text_norm.ts';
 import { addrFull, addrJoinFull, addrShort } from '../_shared/addr.ts';
+import { bikByIik } from '../_shared/bank_kz.ts';
 
 export type KnpItem = { section?: string; group?: string; label?: string; value?: string; table?: string; head?: string[]; rows?: unknown[] };
 
@@ -46,7 +47,8 @@ export function kgdCard(items0: unknown, firmBin: string) {
   if (typeof items === 'string') { try { items = JSON.parse(items); } catch { items = []; } }
   if (items && !Array.isArray(items) && Array.isArray(items.items)) items = items.items;
   if (!Array.isArray(items)) items = [];
-  const mask = (v: string) => v.replace(/(?<!\d)\d{12}(?!\d)/g, (m) => (m === firmBin ? m : '[ИИН]'));
+  // ИИК (KZ + 18 знаков) не трогаем: в нём часто 12 цифр подряд после буквы («KZ12722S000012345678») — иначе счёт терялся
+  const mask = (v: string) => v.replace(/(KZ\d{2}[0-9A-Z]{16})(?![0-9A-Z])|(?<!\d)\d{12}(?!\d)/gi, (m, iik) => (iik || m === firmBin ? m : '[ИИН]'));
   const pairs: { sec: string; group: string; label: string; value: string }[] = [];
   const tables: Tbl[] = [];
   for (const it of items.slice(0, 400)) {
@@ -168,7 +170,9 @@ export function kgdCard(items0: unknown, firmBin: string) {
       closed: col(tb, /закрыт|прекращ/), st: col(tb, /статус|состоян/) };
     c.banks = tb.rows.map((r) => {
       const iik = (at(r, i.iik) || r.find((x) => /^KZ[0-9A-Z]{18}$/i.test(x.replace(/\s/g, ''))) || '').replace(/\s/g, '').toUpperCase();
-      return { iik, bank: shortForms(normText(at(r, i.bank), 'sentence')), bik: at(r, i.bik).toUpperCase(), cur: at(r, i.cur).toUpperCase().slice(0, 10),
+      // в КНП БИК нет — по коду банка в ИИК (5–7-й знаки), справочник _shared/bank_kz.ts
+      return { iik, bank: shortForms(normText(at(r, i.bank), 'sentence')), bik: at(r, i.bik).replace(/\s/g, '').toUpperCase() || bikByIik(iik),
+        cur: at(r, i.cur).toUpperCase().slice(0, 10),
         closed: !!dash(at(r, i.closed)) || /закрыт/.test(low(at(r, i.st))) };
     }).filter((b) => /^KZ[0-9A-Z]{18}$/.test(b.iik) && !b.closed).map(({ closed: _c, ...b }) => b).slice(0, 30);
   }

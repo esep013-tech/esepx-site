@@ -365,7 +365,6 @@ label.f{align-content:start}
 .fp-susp-row{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}.fp-susp-row #fp-susp-l{display:flex;gap:8px;align-items:center;font-weight:500}.fp-susp-row #fp-susp-l input{width:auto}
 .fcard{gap:12px}.fcard h2{font-size:18px}
 #f-firm-req .rq-row input[type=text]{flex:1 1 140px}
-#f-firm-req [data-list=oked] .rq-row input:first-child{flex:0 0 90px}
 #f-firm-req [data-list=banks] .rq-row input:nth-child(2){flex:0 0 110px}#f-firm-req [data-list=banks] .rq-row input:nth-child(3){flex:2 1 220px}
 .ls-flt{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}.ls-flt select{width:auto;font-size:13px;padding:4px 8px}.ls-kbd{border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:13px}.ls-kbd summary{cursor:pointer}.ls-kbk{display:grid;gap:3px;margin-top:6px}.ls-kbk label{display:flex;gap:6px;align-items:center;font-weight:400}
 .rq-sec{font:700 13px var(--body);margin:6px 0 0;color:var(--muted,inherit);text-transform:uppercase;letter-spacing:.04em}
@@ -1714,7 +1713,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   <h2 style="margin:0 0 6px">Сверка с госпорталами</h2>
   <div class="small muted" id="rg-prog"></div>
   <div id="rg-list" class="stack" style="margin-top:10px"></div>
-  <div class="small muted" style="margin-top:10px">Источники: Комитет государственных доходов (kgd.gov.kz) и портал «Открытые данные» (data.egov.kz). По ИП из реестров приходят только наименование, дата регистрации и НДС.</div>
+  <div class="small muted" style="margin-top:10px">Источники: реестр юрлиц, кабинет налогоплательщика (робот «Мониторинг КН») и кабинет статистики (робот «Статистика»).</div>
   <div class="actbar"><div id="rg-msg" class="msg" hidden></div>
     <div class="row"><button class="btn small" type="button" id="rg-apply">Принять отмеченное</button><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rg-task" checked>в задачу «внести или сверить в 1С» (открытая задача дополняется)</label><span style="flex:1"></span><button class="btn ghost small" type="button" id="rg-close">Закрыть</button></div></div>
 </dialog>
@@ -8317,7 +8316,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
   }
   const RQ_LISTS = [
-    ['oked', 'ОКЭД (первый — основной)', ['Код', 'Название вида деятельности'], '+ ОКЭД'],
+    // ОКЭД — одно поле «46909 — Оптовая торговля…» (решение Жанны 06.12.2026); хранится как [код, название], код — из начала строки (okedSplit)
+    ['oked', 'ОКЭД (первый — основной)', ['ОКЭД: код — название (начните печатать код или название)'], '+ ОКЭД'],
     ['banks', 'Банковские счета', ['Банк', 'БИК', 'ИИК (счёт)', 'Валюта: KZT, USD…'], '+ Счёт'],
     // ККМ: [Марка (модель), Рег. номер в КГД, Заводской номер, ОФД, Адрес установки, Дата постановки (гггг-мм-дд), Год выпуска]; старые строки из 5 — как есть
     ['kkm', 'Кассовые аппараты (ККМ)', ['Марка (модель)', 'Рег. номер в КГД', 'Заводской номер', 'ОФД', 'Адрес установки', 'Дата постановки', 'Год выпуска'], '+ ККМ'],
@@ -8341,7 +8341,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   let rqTags = new Set();
   function rqRow(cols, vals, can, key) {
     const r = el('div', 'rq-row');
-    cols.forEach((c, i) => { const inp = el('input'); inp.type = /^Дата/.test(c) ? 'date' : 'text'; inp.placeholder = c; if (inp.type === 'date') { inp.title = c; inp.style.flex = '0 1 150px'; } if (/^Год/.test(c)) { inp.inputMode = 'numeric'; inp.style.flex = '0 1 110px'; } inp.value = (vals && vals[key === 'banks' && i === 3 ? 5 : i]) || ''; if (/^Валюта/.test(c)) { inp.setAttribute('list', 'rq-curlist'); inp.style.flex = '0 1 120px'; } inp.disabled = !can; inp.setAttribute('aria-label', c); if (/^Тег/.test(c)) inp.setAttribute('list', 'rq-taglist'); if (/^Портал/.test(c)) inp.setAttribute('list', 'rq-portlist'); r.append(inp); });
+    cols.forEach((c, i) => { const inp = el('input'); inp.type = /^Дата/.test(c) ? 'date' : 'text'; inp.placeholder = c; if (inp.type === 'date') { inp.title = c; inp.style.flex = '0 1 150px'; } if (/^Год/.test(c)) { inp.inputMode = 'numeric'; inp.style.flex = '0 1 110px'; } inp.value = key === 'oked' ? okedText(vals ? [vals] : []) : (vals && vals[key === 'banks' && i === 3 ? 5 : i]) || ''; if (/^Валюта/.test(c)) { inp.setAttribute('list', 'rq-curlist'); inp.style.flex = '0 1 120px'; } inp.disabled = !can; inp.setAttribute('aria-label', c); if (/^Тег/.test(c)) inp.setAttribute('list', 'rq-taglist'); if (/^Портал/.test(c)) inp.setAttribute('list', 'rq-portlist'); r.append(inp); });
     if (key === 'banks') {
       // основной счёт (один на фирму) и отметка «показывать в реквизитах» (идёт в «Скопировать реквизиты»)
       const mk = (type, text, on, title) => { const l = el('label', 'small'), c = el('input'); c.type = type; if (type === 'radio') c.name = 'rq-bank-main'; c.checked = on; c.disabled = !can; l.title = title; l.style.cssText = 'display:inline-flex;gap:4px;align-items:center;white-space:nowrap'; l.append(c, document.createTextNode(text)); return l; };
@@ -8421,8 +8421,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // пустое в «Реквизитах» робот заполняет сам, отличающееся — принимают через «⟳ Сверить с госпорталами» (решение Жанны 05.12.2026)
   const STAT_CODES = [['kato', 'КАТО'], ['krp', 'Размерность (КРП)'], ['kse', 'Сектор экономики (КСЭ)'], ['kopf', 'Организационно-правовая форма (КОПФ)']];
   const statAt = (f) => f.stat_card_at ? rqDmy(String(f.stat_card_at).slice(0, 10)) : '';
-  const okedCodes = (L) => (Array.isArray(L) ? L : []).map((o) => String((o || [])[0] || '').replace(/\D/g, '')).filter(Boolean);
-  const okedText = (L) => (Array.isArray(L) ? L : []).filter((o) => o && (o[0] || o[1])).map((o) => [o[0], o[1]].filter(Boolean).join(' — ')).join('\n');
+  // ОКЭД: код строки — из поля кода, а если его нет — из начала названия («46909 Оптовая…»)
+  const okedCode = (o) => { const a = String((o || [])[0] || '').replace(/\D/g, ''); if (a) return a; const m = String((o || [])[1] || '').match(/^\s*(\d{5})(?!\d)/); return m ? m[1] : ''; };
+  const okedCodes = (L) => (Array.isArray(L) ? L : []).map(okedCode).filter(Boolean);
+  // одна строка поля «ОКЭД» → [код, название]: код — 5 цифр в начале; кода нет — ищем название в справочнике; только код — название из справочника
+  const okedSplit = (s) => { s = String(s || '').replace(/\s+/g, ' ').trim(); const m = s.match(/^(\d{5})(?!\d)\s*[—–-]?\s*(.*)$/);
+    if (m) { const r = !m[2] && rqOked ? rqOked.find((x) => x.code === m[1]) : null; return [m[1], m[2] || (r ? r.name : '')]; }
+    const r = rqOked ? rqOked.find((x) => rgNorm(x.name) === rgNorm(s)) : null; return [r ? r.code : '', s]; };
+  const okedText = (L) => (Array.isArray(L) ? L : []).filter((o) => o && (o[0] || o[1])).map((o) => { const c = okedCode(o), n = String(o[1] || '').replace(/^\s*\d{5}(?!\d)\s*[—–-]?\s*/, '').trim(); return [c, n].filter(Boolean).join(' — '); }).join('\n');
   // ОКЭД в статистике другие: другой основной или другой набор дополнительных
   // основной ОКЭД из госреестра (у ТОО): тогда статистика предлагает только дополнительные, основной не трогает.
   // Статистика — самый низкий приоритет: что дали КГД и госреестр, она не меняет и не предлагает (решение Жанны 05.12.2026)
@@ -8483,7 +8489,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (qOked.length) { if (rows[0]) lock(rows[0], true); if (sec) sec.textContent = 'Дополнительные ОКЭД (основной — выше, из реестра юрлиц)'; return; }
       // в «Реквизитах» ОКЭД пуст: первая строка — основной из реестра, только чтение, чтобы первый добавленный вручную код не стал «основным»
       let r0 = b.querySelector('.rq-row[data-gov-main]');
-      if (!r0 && rqCanEdit()) { r0 = rqRow(['Код', 'Название вида деятельности'], gv('oked').v[0], true, 'oked'); r0.dataset.govMain = '1'; b.prepend(r0); }
+      if (!r0 && rqCanEdit()) { r0 = rqRow(RQ_LISTS[0][2], gv('oked').v[0], true, 'oked'); r0.dataset.govMain = '1'; b.prepend(r0); }
       if (r0) { r0.querySelectorAll('input').forEach((i) => { i.readOnly = true; i.title = 'Основной ОКЭД — из реестра юрлиц, меняется сверкой'; }); const x0 = r0.querySelector('.rq-x'); if (x0) x0.hidden = true; }
       if (sec) sec.textContent = 'ОКЭД (первый — основной, из реестра; ниже дополнительные)'; });
     if (!box) return;
@@ -8491,7 +8497,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const srcs = [f.registry_at && f.registry ? ['reg', 'реестр юрлиц', f.registry_at] : null, K ? ['knp', 'кабинет налогоплательщика', f.kgd_card_at] : null, S ? ['stat', 'статистика', f.stat_card_at] : null].filter(Boolean);
     const pend = ed ? govPending(f) : [];
     // записанное в «Реквизитах» совпадает с источником (или пусто — тогда на карточке значение источника)
-    const dig = (x) => (String(x || '').match(/\d{4}/) || [''])[0], okc = (o) => String((o || [])[0] || '').replace(/\D/g, '');
+    const dig = (x) => (String(x || '').match(/\d{4}/) || [''])[0], okc = okedCode;
     const same = (key, g) => {
       switch (key) {
         case 'name': return !f.full_name || rgNorm(f.full_name) === rgNorm(g.v);
@@ -8533,7 +8539,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       head('Виды деятельности (ОКЭД)', 'oked');
       const ul = el('div', 'gov-list');
       // дополнительные: из реестра приходит только основной — остальные введены вручную; у КНП — вручную те, которых нет в КНП
-      L.forEach((o, i) => { const d = el('div', null, [o[0], o[1]].filter(Boolean).join(' — ') + (i ? '' : ' (основной)')); d.dataset.code = okc(o);
+      L.forEach((o, i) => { const d = el('div', null, okedText([o]) + (i ? '' : ' (основной)')); d.dataset.code = okc(o);
         if (i && qOked.length && !kc.has(okc(o))) d.append(el('span', 'tiny muted gov-src', ' · введено вручную')); ul.append(d); });
       box.append(ul);
       // фирма на СНР: код из перечня ПП РК № 970 — та же метка, что в «Реквизитах»
@@ -8591,15 +8597,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const blk = body.querySelector('[data-list="oked"]'); if (!blk) return;
     if (!rqOked) { const { data } = await sb.from('oked').select('code,name').order('code').limit(2000); rqOked = data || [];
       if (rqOked.length && !$('oked-list')) { const dl = document.createElement('datalist'); dl.id = 'oked-list'; rqOked.forEach((o) => { const op = document.createElement('option'); op.value = o.code + ' — ' + o.name; dl.append(op); }); document.body.append(dl); } }
-    const bind = () => blk.querySelectorAll('input[type=text]').forEach((i, n) => { if (i.dataset.ok) return; i.dataset.ok = '1'; i.setAttribute('list', 'oked-list'); i.autocomplete = 'off';
-      i.addEventListener('change', () => { const m = i.value.match(/^(\d{5}) — (.+)$/); if (!m) return; const ins = i.closest('.rq-row').querySelectorAll('input[type=text]'); if (ins.length >= 2) { ins[0].value = m[1]; ins[1].value = m[2]; } }); });
+    // одно поле «код — название»: выбрали из подсказки — строка уже готова; ввели только код — название подставится из справочника
+    const bind = () => blk.querySelectorAll('input[type=text]').forEach((i) => { if (i.dataset.ok) return; i.dataset.ok = '1'; i.setAttribute('list', 'oked-list'); i.autocomplete = 'off';
+      i.addEventListener('change', () => { const o = okedSplit(i.value); if (o[0] && o[1]) i.value = okedText([o]); }); });
     bind(); new MutationObserver(bind).observe(blk, { childList: true, subtree: true });
     // фирма на СНР: у кода из перечня ПП РК № 970 — метка «запрещён для СНР» с видом деятельности и сноской
     await snrBanLoad();
     const mark = () => { blk.querySelectorAll('.snr-ban').forEach((x) => x.remove()); if (!rqFirm || rqFirm.tax_regime !== 'simplified') return;
       { const h = el('div', 'small muted snr-ban', 'СНР: ОКЭД проверяются по перечню ПП РК № 970. ' + SNR_OKED_SRC); h.style.margin = '0 0 6px'; blk.prepend(h); }
       [...blk.querySelectorAll('.rq-row')].forEach((r, n) => { if (r.classList.contains('gov-locked')) return;   // основной ОКЭД из реестра скрыт в форме — его метка в блоке выше
-        const i = r.querySelector('input[type=text]'), code = i ? i.value.replace(/\D/g, '') : '', hs = snrBan.get(code) || []; if (!hs.length) return;
+        const i = r.querySelector('input[type=text]'), code = i ? okedSplit(i.value)[0] : '', hs = snrBan.get(code) || []; if (!hs.length) return;
         const m = el('div', 'small snr-ban', '🔴 Запрещён для СНР (ПП РК № 970): ' + hs.map((h) => 'вид деятельности № ' + h.group_no + ' «' + h.group_name + '»' + (h.note ? ' (' + h.note + ')' : '')).join('; ') + '. СНР на основе упрощённой декларации применять нельзя; переход на общеустановленный режим ' + SNR_SWITCH + '. ' + SNR_OKED_UNUSED);
         m.style.cssText = 'margin:2px 0 6px;color:var(--bad)'; r.after(m); }); };
     mark(); blk.addEventListener('change', mark);
@@ -8615,6 +8622,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // счёт хранится как [банк, БИК, ИИК, основной, в реквизитах, валюта]
       if (b.dataset.list === 'banks') rows.forEach((r, i) => { rows[i] = [r[0], r[1], r[2], r[4], r[5], (r[3] || '').toUpperCase()]; });
       if (b.dataset.list === 'banks' && rows.length && !rows.some((r) => r[3])) rows[0][3] = '1';   // основной счёт есть всегда
+      if (b.dataset.list === 'oked') rows.forEach((r, i) => { rows[i] = okedSplit(r[0]); });   // «46909 — название» → [код, название]
       if (rows.length) q[b.dataset.list] = rows;
     });
     return q;
@@ -8648,7 +8656,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     L.push(f.full_name || f.name); add(binLbl(f), f.bin); add('КБе', v.kbe || rqKbeAuto(f)); add('Налоговый режим', RQ_REGIME());
     if (f.vat_payer != null) L.push(f.vat_payer ? 'Плательщик НДС' + (v.vat_date ? ' с ' + v.vat_date.split('-').reverse().join('.') : '') : 'Не плательщик НДС');
     add('Код УГД', [v.kgd, v.kgd2].filter(Boolean).join(', ')); add('Юридический адрес', v.addr_legal); add('Фактический адрес', v.addr_fact);
-    (q.oked || []).forEach((r, i) => add(i ? 'ОКЭД' : 'ОКЭД (основной)', r.filter(Boolean).join(' — ')));
+    (q.oked || []).forEach((r, i) => add(i ? 'ОКЭД' : 'ОКЭД (основной)', okedText([r])));
     (q.banks || []).filter((r) => r[4] === undefined || r[4]).sort((a, b) => (b[3] ? 1 : 0) - (a[3] ? 1 : 0)).forEach((r) => L.push('Банк: ' + [r[0], r[1] ? 'БИК ' + r[1] : '', r[2] ? 'ИИК ' + r[2] : '', r[5] ? 'валюта ' + r[5] : ''].filter(Boolean).join(', ')));
     add(v.dir_pos || 'Руководитель', v.dir_name); add('Телефон', v.dir_phone); add('E-mail', v.dir_email);
     (q.kkm || []).forEach((r) => L.push('ККМ: ' + [r[0], r[1] ? 'рег. № ' + r[1] : '', r[2] ? 'зав. № ' + r[2] : '', r[5] ? 'поставлена ' + rqDmy(r[5]) : '', r[4]].filter(Boolean).join(', ')));
@@ -8749,8 +8757,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     add('Роботы (подключены)', 'Роботы', (f) => (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled && x.robots).sort((a, b) => (a.robots.sort_order || 0) - (b.robots.sort_order || 0)).map((x) => x.robots.name).join('\n'));
     RQ_FIELDS.forEach(([k, label, kind]) => { if (k !== 'sec') add(label, RQ_FTAG[k] || 'Прочее', (f) => kind === 'kbe' ? rqKbe(f) : kind === 'date' ? rqDmy((R(f).f || {})[k]) : (R(f).f || {})[k], ['kgd', 'kgd2', 'addr_legal', 'dir_name', 'dir_phone'].includes(k)); });
     // у фирмы на СНР код из перечня ПП РК № 970 — та же метка, что в карточке реквизитов
-    const okBan = (f, o) => { const hs = f.tax_regime === 'simplified' && snrBan ? snrBan.get(String(o[0] || '').replace(/\D/g, '')) || [] : []; return hs.length ? ' — 🔴 запрещён для СНР (ПП РК № 970, вид деятельности № ' + hs.map((h) => h.group_no).join(', ') + ')' : ''; };
-    add('ОКЭД', 'ОКЭД', (f) => lines(R(f).oked, (o) => o.filter(Boolean).join(' — ') + okBan(f, o)), true);
+    const okBan = (f, o) => { const hs = f.tax_regime === 'simplified' && snrBan ? snrBan.get(okedCode(o)) || [] : []; return hs.length ? ' — 🔴 запрещён для СНР (ПП РК № 970, вид деятельности № ' + hs.map((h) => h.group_no).join(', ') + ')' : ''; };
+    add('ОКЭД', 'ОКЭД', (f) => lines(R(f).oked, (o) => okedText([o]) + okBan(f, o)), true);
     add('Банковские счета', 'Банк', (f) => lines(R(f).banks, (o) => [o[0], o[1] ? 'БИК ' + o[1] : '', o[2] ? 'ИИК ' + o[2] : '', o[5] || '', o[3] ? '(основной)' : ''].filter(Boolean).join(', ')));
     add('ККМ', 'ККМ', (f) => lines(R(f).kkm, (o) => [o[0], o[1] ? 'рег. № ' + o[1] : '', o[2] ? 'зав. № ' + o[2] : '', o[5] ? 'поставлена ' + rqDmy(o[5]) : '', o[6] ? o[6] + ' г. в.' : '', o[3] ? 'ОФД ' + o[3] : '', o[4]].filter(Boolean).join(', ')));
     const seen = new Set(), low = (t) => String(t || '').trim().toLowerCase();
@@ -8956,8 +8964,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (d.regime && d.regime.code && f.tax_regime !== d.regime.code) C.push({ label: 'Налоговый режим', old: f.tax_regime ? rqRegime(f) : '', neu: d.regime.name + (d.regime.since ? ' с ' + rqDmy(d.regime.since) : ''), fields: { tax_regime: d.regime.code } });
     add('Юридический адрес', v.addr_legal || '', d.addr, { addr_legal: d.addr });
     add('Руководитель', v.dir_name || '', d.director, { dir_name: d.director });
-    { const o0 = (q.oked || [])[0] || [], had = [o0[0], o0[1]].filter(Boolean).join(' '), nw = [d.oked_code, d.oked].filter(Boolean).join(' ');
-      if (d.oked && (rgNorm(o0[1]) !== rgNorm(d.oked) || (d.oked_code && o0[0] !== d.oked_code))) C.push({ label: 'Основной ОКЭД', old: had, neu: nw, fields: { oked_name: d.oked, oked_code: d.oked_code || '' } }); }
+    // основной ОКЭД сравниваем по коду (название в реестре и у нас может быть написано по-разному); кода у нас нет — по названию (решение Жанны 06.12.2026)
+    { const o0 = (q.oked || [])[0] || [], c0 = okedCode(o0), rc = String(d.oked_code || '').replace(/\D/g, ''), had = okedText([o0]), nw = okedText([[rc, d.oked]]);
+      const same = rc && c0 ? rc === c0 : rgNorm(String(o0[1] || '').replace(/^\s*\d{5}(?!\d)\s*[—–-]?\s*/, '')) === rgNorm(d.oked);
+      if (d.oked && !same) C.push({ label: 'Основной ОКЭД', old: had, neu: nw, fields: { oked_name: d.oked, oked_code: d.oked_code || '' } }); }
     if (d.vat) {
       const was = f.vat_payer == null ? 'не указано' : f.vat_payer ? 'плательщик НДС' + (v.vat_date ? ' с ' + rqDmy(v.vat_date) : '') : 'не плательщик НДС';
       const now = d.vat.payer ? 'плательщик НДС' + (d.vat.date ? ' с ' + rqDmy(d.vat.date) : '') : 'не плательщик НДС' + (d.vat.dereg ? ' (снят ' + rqDmy(d.vat.dereg) + ')' : '');
@@ -9024,7 +9034,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // банковские счета (только у ТОО, только открытые): в КНП есть счёт, которого нет в «Реквизитах» — добавить; ничего не удаляем
     (Array.isArray(K.banks) ? K.banks : []).forEach((b) => {
       if (!b || !b.iik || (q.banks || []).some((x) => String(x[2] || '').replace(/\s/g, '').toUpperCase() === b.iik)) return;
-      C.push({ label: 'Банковский счёт — добавить', src, knp: true, key: 'bank:' + b.iik, old: '', neu: [b.bank, b.iik, b.cur].filter(Boolean).join(', '), fields: { bank_add: [[b.bank || '', b.bik || '', b.iik, b.cur || '']] } });
+      C.push({ label: 'Банковский счёт — добавить', src, knp: true, key: 'bank:' + b.iik, old: '', neu: [b.bank, b.bik ? 'БИК ' + b.bik : '', b.iik, b.cur].filter(Boolean).join(', '), fields: { bank_add: [[b.bank || '', b.bik || '', b.iik, b.cur || '']] } });
     });
     return C;
   }

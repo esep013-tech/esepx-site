@@ -147,7 +147,8 @@ const FLAT_WORDS = 'номер квартиры|квартира|кв\\.|кв|о
 const FLAT_TYPE = new RegExp('^(?:' + FLAT_WORDS + ')\\s*', 'iu');
 // подряд идущий дубль номера: «офис 48, 48» → «офис 48» (часть — только номер, и тем же номером кончается предыдущая часть)
 const NUM_ONLY = /^\d+[\p{L}]?(?:[-/]\d+[\p{L}]?)?$/u;
-const dupNum = (prev: string | undefined, x: string) => !!prev && NUM_ONLY.test(x) && prev.toLocaleLowerCase('ru').endsWith(' ' + x.toLocaleLowerCase('ru'));
+// дубль номера убираем только после квартиры/офиса/помещения: «офис 48, 48» → «офис 48»; «мкр. 5, 5» — дом, оставляем (контролёр 06.12.2026)
+const dupNum = (prev: string | undefined, x: string) => !!prev && FLAT_TYPE.test(prev) && NUM_ONLY.test(x) && prev.toLocaleLowerCase('ru').endsWith(' ' + x.toLocaleLowerCase('ru'));
 
 const STREET_TYPE = new RegExp('^(?:' + [W('улица|микрорайон|мкрн\\.?|мкр\\.?|проспект|пр-т\\.?|пр-кт\\.?|переулок|бульвар|б-р\\.?|шоссе|площадь|квартал|кв-л\\.?|жилой массив'),
   A('ул\\.|мкр\\.|мкрн\\.|пр\\.|пер\\.|ш\\.|пл\\.|ж\\.\\s?м\\.')].join('|') + ')', 'iu');

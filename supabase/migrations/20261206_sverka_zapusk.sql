@@ -2,7 +2,7 @@
 -- «⟳ Сверить с госпорталами» в фирме сразу сверяет по тому, что есть, и ставит в очередь робота (как «↻ Обновить сейчас»)
 -- свежие данные по ЭТОЙ фирме: «Мониторинг КН» — только реквизиты из профиля кабинета налогоплательщика (режим requisites:
 -- без проверки КН, «Моих документов» и ЛС), «Статистика» — обычная проверка фирмы (профиль она читает сама).
--- Очередь, лимиты и права — те же (uipath_ask); новое — поле uipath_queue.mode:
+-- Очередь, лимиты и права — те же (uipath_ask → uipath_ask_mode); новое — поле uipath_queue.mode:
 --   null        — обычная заявка «↻ Обновить сейчас»;
 --   requisites  — только реквизиты (kn_monitoring): robot-api kn_plan отдаёт план «|РЕКВИЗИТЫ|», цикл КН не трогается.
 -- Лимит «раз в час»: заявка «только реквизиты» ждёт час после любой заявки фирмы+робота (обычная тоже приносит реквизиты);
@@ -17,9 +17,9 @@ do $$ begin
   end if;
 end $$;
 
--- ---------- кнопка «↻ Обновить сейчас» и «⟳ Сверить с госпорталами» (p_mode = 'requisites') ----------
-drop function if exists public.uipath_ask(uuid, text);
-create or replace function public.uipath_ask(p_company uuid, p_robot text, p_mode text default null)
+-- ---------- кнопка «↻ Обновить сейчас» (uipath_ask) и «⟳ Сверить с госпорталами» (uipath_ask_mode, p_mode = 'requisites') ----------
+-- логика одна — в uipath_ask_mode; uipath_ask(p_company, p_robot) остаётся с прежними параметрами и зовёт её с p_mode = null
+create or replace function public.uipath_ask_mode(p_company uuid, p_robot text, p_mode text)
  returns jsonb language plpgsql security definer set search_path to '' as $function$
 declare me uuid := (select auth.uid()); r record; last_at timestamptz; n int; mx int; nid uuid; busy boolean;
 begin
@@ -74,8 +74,15 @@ begin
   return jsonb_build_object('ok', true, 'id', nid, 'status', 'queued', 'mode', p_mode, 'position', private.uipath_queue_pos(nid), 'busy', busy,
     'wait_until', now() + interval '1 hour');
 end $function$;
-revoke all on function public.uipath_ask(uuid, text, text) from public, anon;
-grant execute on function public.uipath_ask(uuid, text, text) to authenticated;
+revoke all on function public.uipath_ask_mode(uuid, text, text) from public, anon;
+grant execute on function public.uipath_ask_mode(uuid, text, text) to authenticated;
+
+create or replace function public.uipath_ask(p_company uuid, p_robot text)
+ returns jsonb language sql security definer set search_path to '' as $function$
+  select public.uipath_ask_mode(p_company, p_robot, null)
+$function$;
+revoke all on function public.uipath_ask(uuid, text) from public, anon;
+grant execute on function public.uipath_ask(uuid, text) to authenticated;
 
 -- состояние для кнопок: + mode; «Нажать снова через …» у «↻ Обновить сейчас» — только по обычным заявкам
 create or replace function public.uipath_queue_state(p_company uuid default null)

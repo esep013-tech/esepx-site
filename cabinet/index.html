@@ -9018,7 +9018,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // ---------- «⟳ Сверить с госпорталами» в фирме: свежие данные от роботов (замечание Жанны 06.12.2026) ----------
   // Сверка — сразу по тому, что уже есть (дата каждого снимка — в карточке фирмы); заодно в очередь робота, как «↻ Обновить сейчас»
-  // (uipath_ask: права, «робот подключён», раз в час, без второй заявки) — только эта фирма: «Мониторинг КН» — только реквизиты
+  // (uipath_ask / uipath_ask_mode: права, «робот подключён», раз в час, без второй заявки) — только эта фирма: «Мониторинг КН» — только реквизиты
   // из профиля кабинета налогоплательщика (p_mode requisites), «Статистика» — проверка фирмы (профиль она читает сама).
   // Снимок обновился (живая связь по companies, опрос очереди раз в 30 с или повторное открытие) — сверка пересчитывается.
   const RG_ROBOTS = [['kn_monitoring', 'Мониторинг КН', 'requisites', 'kgd_card_at'], ['statistics', 'Статистика', null, 'stat_card_at']];
@@ -9030,7 +9030,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     for (const [code, name, mode, atKey] of RG_ROBOTS) {
       if (!uqCan(f, code)) continue;   // нет права запускать или робот у фирмы не работает — не просим
       const it = { code, name, atKey, at: f[atKey] || null };
-      const { data, error } = await sb.rpc('uipath_ask', mode ? { p_company: f.id, p_robot: code, p_mode: mode } : { p_company: f.id, p_robot: code });
+      const { data, error } = mode ? await sb.rpc('uipath_ask_mode', { p_company: f.id, p_robot: code, p_mode: mode }) : await sb.rpc('uipath_ask', { p_company: f.id, p_robot: code });
       if (error) { if (/не подключ|настраивается/i.test(error.message || '')) continue; it.err = errText(error); }
       else if (!data || !data.ok) { if (data && data.limit) it.limit = data.error; else it.err = (data && data.error) || 'не получилось поставить в очередь'; }
       else it.st = data.status || 'queued';

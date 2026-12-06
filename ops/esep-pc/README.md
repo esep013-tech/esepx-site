@@ -21,8 +21,8 @@
 4. Закрыть папки от других пользователей Windows (иначе чужой может подменить `vault-read.ps1` и получить все пароли).
    Командная строка (`cmd`) **под пользователем User, «Запуск от имени администратора»**:
    ```
-   icacls C:\ESEP /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
-   icacls C:\ESEP\ЭЦП /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+   icacls C:\ESEP /inheritance:r /grant:r "User:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+   icacls C:\ESEP\ЭЦП /inheritance:r /grant:r "User:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
    icacls C:\ESEP
    ```
    (`*S-1-5-18` — SYSTEM, `*S-1-5-32-544` — «Администраторы», так команда работает в русской и английской Windows.)
@@ -99,6 +99,8 @@ Register-ScheduledTask -TaskName 'ESEP Хранилище - новые фирм�
    powershell -NoProfile -ExecutionPolicy Bypass -File C:\ESEP\vault\vault-sync.ps1
    ```
    Дочерний `powershell` переменные окна наследует. Ошибки теста уходят в «Ошибки» тестового кабинета.
+   Выставлять **все четыре переменные вместе**: без `ESEP_VAULT_ROBOTKEY` скрипт отправит в тестовый кабинет боевой ключ робота
+   (там просто 401, но так делать не надо).
 4. Проверить в приложении Bitwarden: записи появились в «ЭЦП фирм (тест)», у записи поля — по одному на строку (БИН, Путь к ЭЦП…),
    а не одно поле с `{"value":…}`. Повторный запуск дублей не создаёт.
 Также есть `ESEP_VAULT_SERVER`, `ESEP_VAULT_ORG`, `ESEP_VAULT_BWDATA` (другой сервер хранилища — с отдельной папкой bw-data).

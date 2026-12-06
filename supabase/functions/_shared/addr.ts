@@ -175,3 +175,16 @@ export function addrJoinFull(base: string, street?: string, house?: string, corp
 export function addrJoin(base: string, street?: string, house?: string, corp?: string, flat?: string): string {
   return addrShort(addrJoinFull(base, street, house, corp, flat));
 }
+
+/** юр. адрес + своя «квартира / офис» из «Реквизитов» (requisites.f.addr_suffix, задача Жанны 06.12.2026 15:35):
+ *  «…, дом 2» + «квартира 48» → «…, дом 2, квартира 48». В адресе уже есть квартира/офис/помещение или та же часть — адрес как есть.
+ *  То же в кабинете (addrLegalFull) и в SQL (private.addr_full). */
+const ROOM = /^(?:квартира|кв\.|кв\s*\d|офис|оф\.|оф\s*\d|нежилое помещение|помещение|пом\.|н\.\s?п\.|комната|ком\.)/iu;
+const norm = (v: string) => v.toLowerCase().replace(/ё/g, 'е').replace(/[«»"'“”.,]/g, ' ').replace(/\s+/g, ' ').trim();
+export function addrWithSuffix(addr: unknown, sfx: unknown): string {
+  const a = String(addr ?? '').trim(), s = String(sfx ?? '').replace(/\s+/g, ' ').trim().replace(/^,\s*/, '');
+  if (!a || !s) return a;
+  const parts = a.split(',');
+  if (parts.some((p) => ROOM.test(p.trim()) || norm(p) === norm(s))) return a;
+  return a + ', ' + s;
+}

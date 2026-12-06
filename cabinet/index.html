@@ -8366,7 +8366,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // КБе: первая цифра — резидентство (1 резидент РК, 2 нерезидент), вторая — сектор экономики (справочник Нацбанка РК, правила применения ЕКНП)
   const RQ_KBE_SECTOR = { 1: 'Правительство (центральные госорганы)', 2: 'Региональные и местные органы управления', 3: 'Центральный (национальный) банк', 4: 'Другие депозитные организации (банки второго уровня)',
     5: 'Другие финансовые организации (страховые, МФО, ломбарды…)', 6: 'Государственные нефинансовые организации (госпредприятия)', 7: 'Негосударственные нефинансовые организации (ТОО, АО…)',
-    8: 'Некоммерческие организации, обслуживающие домашние хозяйства (ОФ, ОО…)', 9: 'Домашние хозяйства (ИП, физические лица)' };
+    8: 'Некоммерческие организации, обслуживающие домашние хозяйства (ОФ, ОО…)', 9: 'ИП (физические лица, домашние хозяйства)' };
   // КБе считается сам (правило Жанны 06.12.2026 13:51 — что можем заполнить, заполняем сами): 1 — резидент (у фирмы с БИН/ИИН РК всегда),
   // вторая цифра — сектор экономики: КСЭ из кабинета статистики, нет его — ИП 9, ТОО 7. Выбора вручную нет; вписанное раньше остаётся в «Реквизитах» скрытым.
   const rqKbeAuto = (f) => binLbl(f) === 'ИИН' ? '19' : '17';
@@ -9152,14 +9152,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const govOrder = (f, key) => govIP(f) || GOV_TAX.includes(key) || /^bank:/.test(key) ? ['knp', 'reg', 'stat'] : ['reg', 'knp', 'stat'];
   // значение реквизита из главного источника: { v, src: 'reg'|'knp'|'stat', at } или null.
   // key: name, reg_date, addr_legal, dir_name, oked_main, oked (весь список), vat, kgd, kgd2, regime, kkm
-  // руководитель ИП — сам предприниматель: ФИО из наименования КГД без «ИП» (решение Жанны 06.12.2026 — без робота «Мониторинг КН» тоже)
-  // капсом («ИВАНОВ ИВАН») — нормальным регистром (данные с госсайтов — по нашим правилам, решение Жанны 05.12.2026)
-  const govIpFio = (n) => { const t = String(n || '').replace(/^\s*(ИП|индивидуальный\s+предприниматель)\s*/i, '').replace(/[«»"“”]/g, '').replace(/\s+/g, ' ').trim();
-    return /[а-яёa-z]/.test(t) ? t : t.toLowerCase().replace(/(^|[\s-])([а-яёa-z])/g, (m, a, b) => a + b.toUpperCase()); };
+  // руководитель ИП — только ФИО из кабинета налогоплательщика (kgd_card.director, робот «Мониторинг КН»); из наименования КГД — никогда:
+  // у ИП наименование часто торговое, а не ФИО (решение Жанны 06.12.2026)
   function govVal(f, key) {
     const R = f.registry || {}, K = f.kgd_card || {}, S = f.stat_card || {}, KO = knpOked(f);
     const get = {
-      reg: { name: R.name, reg_date: R.reg_date, addr_legal: R.addr, dir_name: R.director || (govIP(f) && govIpFio(R.name)) || null, oked_main: R.oked_code ? [R.oked_code, R.oked || ''] : null, oked: R.oked_code ? [[R.oked_code, R.oked || '']] : null,
+      reg: { name: R.name, reg_date: R.reg_date, addr_legal: R.addr, dir_name: govIP(f) ? null : R.director || null, oked_main: R.oked_code ? [R.oked_code, R.oked || ''] : null, oked: R.oked_code ? [[R.oked_code, R.oked || '']] : null,
         vat: R.vat ? { payer: !!R.vat.payer, date: R.vat.date || null } : null, regime: R.regime && R.regime.code ? R.regime : null },
       knp: { name: K.name, reg_date: K.reg_date, addr_legal: K.addr_legal, dir_name: K.director, oked_main: KO[0] || null, oked: KO.length ? KO : null,
         vat: K.vat && typeof K.vat.payer === 'boolean' ? K.vat : null, kgd: K.ugd && K.ugd.code ? knpUgd(K.ugd) : null, kgd2: K.ugd2 && K.ugd2.code ? knpUgd(K.ugd2) : null, kkm: Array.isArray(K.kkm) ? K.kkm : null },
@@ -9195,7 +9193,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // код УГД сверяем вручную перед оплатой налогов — из платежей не подставляем (решение Жанны 19.11)
     if (d.regime && d.regime.code && f.tax_regime !== d.regime.code) C.push({ label: 'Налоговый режим', old: f.tax_regime ? rqRegime(f) : '', neu: d.regime.name + (d.regime.since ? ' с ' + rqDmy(d.regime.since) : ''), fields: { tax_regime: d.regime.code } });
     add('Юридический адрес', v.addr_legal || '', d.addr, { addr_legal: d.addr });
-    { const dn = d.director || (d.kind === 'IP' ? govIpFio(d.name) : ''); add('Руководитель', v.dir_name || '', dn, { dir_name: dn }); }
+    // руководитель ИП — только из кабинета налогоплательщика (knpDiff), из реестра/наименования КГД не предлагаем (решение Жанны 06.12.2026)
+    if (d.kind !== 'IP') add('Руководитель', v.dir_name || '', d.director, { dir_name: d.director });
     // основной ОКЭД сравниваем по коду (название в реестре и у нас может быть написано по-разному); кода у нас нет — по названию (решение Жанны 06.12.2026)
     { const o0 = (q.oked || [])[0] || [], c0 = okedCode(o0), rc = String(d.oked_code || '').replace(/\D/g, ''), had = okedText([o0]), nw = okedText([[rc, d.oked]]);
       const same = rc && c0 ? rc === c0 : rgNorm(String(o0[1] || '').replace(/^\s*\d{5}(?!\d)\s*[—–-]?\s*/, '')) === rgNorm(d.oked);
@@ -9440,7 +9439,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.9';
+  const APP_VER = '2026-12-06.10';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -8410,7 +8410,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('rq-taglist').replaceChildren(...[...new Set([...RQ_TAGS, ...Object.values(RQ_FTAG), ...RQ_PORTALS.map((x) => x[2]), ...(q.extra || []).map((r) => (r[2] || '').trim()).filter(Boolean)])].map((t) => { const o = el('option'); o.value = t; return o; }));
     rqGroups();
     rqGov(f);
-    { const onFirm = !$('rq-dialog').open && currentFirm && currentFirm.id === f.id, canP = onFirm && (isOwner() || isChief()); $('rq-save').hidden = $('rq-cancel').hidden = !(can || canP); $('fp-archive').hidden = !(onFirm && isOwner()); }
+    { const onFirm = rqOnFirmPage(), canP = onFirm && (isOwner() || isChief()); $('rq-save').hidden = $('rq-cancel').hidden = !(can || canP); $('fp-archive').hidden = !(onFirm && isOwner()); }
     $('rq-sync').hidden = !can;
     rqCopyHint();
     rqUgdHint(f, body, can);
@@ -8470,15 +8470,44 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     $('rq-body').querySelectorAll('label[data-k]').forEach((l) => { const k = l.dataset.k; if (!['reg_date', 'addr_legal', 'dir_name', 'kgd', 'kgd2'].includes(k)) return;
       const i = l.querySelector('[data-f]'); lock(l, has(k)); man(l, !has(k) && ed && !!(i && i.value.trim()) && !((k === 'kgd' || k === 'kgd2') && v[k + '_src'])); });
+    // ОКЭД и ККМ: список целиком прячется, только если источник даёт весь список (КНП). ОКЭД из реестра — только основной:
+    // основной в блоке, первая строка формы остаётся в DOM скрытой (сохраняется на месте), дополнительные — в форме для правки
+    const okedReg = has('oked') && gv('oked').src === 'reg', qOked = (q.oked || []).filter((o) => o && (o[0] || o[1]));
     ['oked', 'kkm'].forEach((k) => { const b = $('rq-body').querySelector('[data-list="' + k + '"]'), w = b && b.parentElement; if (!w) return;
-      lock(w, has(k)); man(w, !has(k) && ed && !!(q[k] || []).length, w.querySelector('.rq-sec')); });
+      const part = k === 'oked' && okedReg;
+      lock(w, has(k) && !part); man(w, !has(k) && ed && !!(q[k] || []).length, w.querySelector('.rq-sec'));
+      if (k !== 'oked') return;
+      const sec = w.querySelector('.rq-sec'), rows = [...b.children].filter((r) => r.classList.contains('rq-row'));
+      rows.forEach((r) => { lock(r, false); });
+      if (!part) { if (sec) sec.textContent = 'ОКЭД (первый — основной)'; return; }
+      if (qOked.length) { if (rows[0]) lock(rows[0], true); if (sec) sec.textContent = 'Дополнительные ОКЭД (основной — выше, из реестра юрлиц)'; return; }
+      // в «Реквизитах» ОКЭД пуст: первая строка — основной из реестра, только чтение, чтобы первый добавленный вручную код не стал «основным»
+      let r0 = b.querySelector('.rq-row[data-gov-main]');
+      if (!r0 && rqCanEdit()) { r0 = rqRow(['Код', 'Название вида деятельности'], gv('oked').v[0], true, 'oked'); r0.dataset.govMain = '1'; b.prepend(r0); }
+      if (r0) { r0.querySelectorAll('input').forEach((i) => { i.readOnly = true; i.title = 'Основной ОКЭД — из реестра юрлиц, меняется сверкой'; }); const x0 = r0.querySelector('.rq-x'); if (x0) x0.hidden = true; }
+      if (sec) sec.textContent = 'ОКЭД (первый — основной, из реестра; ниже дополнительные)'; });
     if (!box) return;
     box.replaceChildren();
     const srcs = [f.registry_at && f.registry ? ['reg', 'реестр юрлиц', f.registry_at] : null, K ? ['knp', 'кабинет налогоплательщика', f.kgd_card_at] : null, S ? ['stat', 'статистика', f.stat_card_at] : null].filter(Boolean);
     const pend = ed ? govPending(f) : [];
-    // метка источника (если источников больше одного) и «⚠ в КНП: …» под полем (только тем, кто меняет реквизиты)
+    // записанное в «Реквизитах» совпадает с источником (или пусто — тогда на карточке значение источника)
+    const dig = (x) => (String(x || '').match(/\d{4}/) || [''])[0], okc = (o) => String((o || [])[0] || '').replace(/\D/g, '');
+    const same = (key, g) => {
+      switch (key) {
+        case 'name': return !f.full_name || rgNorm(f.full_name) === rgNorm(g.v);
+        case 'reg_date': return !v.reg_date || v.reg_date === g.v;
+        case 'regime': return !f.tax_regime || f.tax_regime === g.v.code;
+        case 'vat': return f.vat_payer == null || f.vat_payer === g.v.payer;
+        case 'kgd': case 'kgd2': return !v[key] || dig(v[key]) === dig(g.v);
+        case 'addr_legal': return !v.addr_legal || [g.v, R.addr, (K || {}).addr_legal].some((a) => a && rgNorm(a) === rgNorm(v.addr_legal));
+        case 'dir_name': return !v.dir_name || rgNorm(v.dir_name) === rgNorm(g.v);
+        case 'oked': return !qOked.length || okc(qOked[0]) === okc(g.v[0]);
+        case 'kkm': return !(q.kkm || []).length || kkmKey(q.kkm, 1) === kkmKey(g.v.map(knpKkmRow), 1);
+      } return true; };
+    // метка источника (если источников больше одного; записанное разошлось с источником — «введено вручную») и «⚠ в КНП: …» под полем (только тем, кто меняет реквизиты)
     const mark = (key, dd, wrap) => { const g = key ? gv(key) : null; if (!g) return;
-      if (srcs.length > 1) { const s = el('span', 'tiny muted gov-src', ' · ' + GOV_SRC[g.src]); dd.append(s); }
+      if (!same(key, g)) dd.append(el('span', 'tiny muted gov-src', ' · введено вручную'));
+      else if (srcs.length > 1) { const s = el('span', 'tiny muted gov-src', ' · ' + GOV_SRC[g.src]); dd.append(s); }
       const w = pend.find((x) => (x.key === key || (key === 'oked' && x.key === 'oked_main')) && x.from === g.src);
       if (w) wrap.append(el('div', 'tiny gov-warn', '⚠ в ' + (w.from === 'knp' ? 'КНП' : 'статистике') + ': ' + w.neu)); };
     const head = (t, key) => { const h = el('div', 'gov-h'), b = el('b', null, t); h.append(b); box.append(h); mark(key, b, box); };
@@ -8500,10 +8529,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const fl = f.registry ? rgFlags(R) : [];
     if (reg.length || fl.length) { head('Регистрация и налоги'); dl(reg); if (fl.length) box.append(el('div', 'rq-flags', '⚠ ' + fl.join(' · '))); }
     if (has('oked')) {
-      const Q = (q.oked || []).filter((o) => o && (o[0] || o[1])), L = Q.length ? Q : gv('oked').v;
+      const g = gv('oked'), L = qOked.length ? qOked : g.v, kc = new Set(g.src === 'knp' ? g.v.map(okc) : []);
       head('Виды деятельности (ОКЭД)', 'oked');
       const ul = el('div', 'gov-list');
-      L.forEach((o, i) => { const d = el('div', null, [o[0], o[1]].filter(Boolean).join(' — ') + (i ? '' : ' (основной)')); d.dataset.code = String(o[0] || '').replace(/\D/g, ''); ul.append(d); });
+      // дополнительные: из реестра приходит только основной — остальные введены вручную; у КНП — вручную те, которых нет в КНП
+      L.forEach((o, i) => { const d = el('div', null, [o[0], o[1]].filter(Boolean).join(' — ') + (i ? '' : ' (основной)')); d.dataset.code = okc(o);
+        if (i && qOked.length && !kc.has(okc(o))) d.append(el('span', 'tiny muted gov-src', ' · введено вручную')); ul.append(d); });
       box.append(ul);
       // фирма на СНР: код из перечня ПП РК № 970 — та же метка, что в «Реквизитах»
       if (f.tax_regime === 'simplified') snrBanLoad().then((m) => ul.querySelectorAll('[data-code]').forEach((d) => { const hs = m.get(d.dataset.code) || []; if (!hs.length) return;
@@ -8511,12 +8542,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     // из статистики на карточке — только КАТО и размерность (КРП) (решение Жанны 06.12.2026)
     if (S && (S.kato || S.krp)) { head('Коды статистики'); dl([S.kato ? ['КАТО', S.kato, 'span2'] : null, S.krp ? ['Размерность (КРП)', S.krp + (S.krp_own && S.krp_own !== S.krp ? ' (без филиалов: ' + S.krp_own + ')' : ''), 'span2'] : null]); }
-    if (has('kkm')) { head('Кассовые аппараты (ККМ)', 'kkm'); const ul = el('div', 'gov-list'); (K.kkm.length ? K.kkm.map(knpKkmText) : ['нет']).forEach((t) => ul.append(el('div', null, t))); box.append(ul); }
+    // ККМ — записанные в «Реквизитах» (их берёт «Скопировать реквизиты»), пусто — снимок КНП
+    if (has('kkm')) { head('Кассовые аппараты (ККМ)', 'kkm'); const ul = el('div', 'gov-list'), Qk = (q.kkm || []).filter((r) => r && r.some(Boolean));
+      const T = Qk.length ? Qk.map((r) => [r[0], r[1] ? 'рег. № ' + r[1] : '', r[5] ? 'поставлена ' + rqDmy(r[5]) : '', r[6] ? r[6] + ' г. в.' : '', r[3] ? 'ОФД ' + r[3] : '', r[4]].filter(Boolean).join(', ')) : K.kkm.map(knpKkmText);
+      (T.length ? T : ['нет']).forEach((t) => ul.append(el('div', null, t))); box.append(ul); }
     { const e = el('div', 'small'); e.append(el('b', null, 'ЭЦП: '), document.createTextNode(f.eds_valid_until ? 'действует до ' + govDmy(f.eds_valid_until) + (f.eds_checked_at ? ' · проверено ' + govDmy(f.eds_checked_at) : '') + ' (робот «Статистика»)' : 'срок запишет робот «Статистика»')); box.append(e); }
     const rob = (code) => (f.company_robots || []).some((x) => x.status === 'active' && x.robots && x.robots.code === code);
     if (!K && rob('kn_monitoring')) box.append(el('div', 'small muted', 'ОКЭД, коды УГД, НДС и кассовые аппараты (ККМ) робот «Мониторинг КН» принесёт из кабинета налогоплательщика при следующей проверке.'));
     if (!S && rob('statistics')) box.append(el('div', 'small muted', 'КАТО и размерность (КРП) робот «Статистика» принесёт из кабинета статистики при следующей проверке.'));
-    if (srcs.length) box.append(el('div', 'tiny muted', 'Источники: ' + srcs.map(([, t, at]) => t + (at ? ', ' + govDmy(at) : '')).join(' · ') + '. Эти данные не правятся вручную — изменились на госпорталах: «⟳ Сверить с госпорталами».'));
+    if (srcs.length) box.append(el('div', 'tiny muted', 'Источники: ' + srcs.map(([, t, at]) => t + (at ? ', ' + govDmy(at) : '')).join(' · ') + '.' + (ed ? ' Эти данные не правятся вручную — изменились на госпорталах: «⟳ Сверить с госпорталами».' : '')));
     else box.append(el('div', 'small muted', ed ? 'Заполните БИН и нажмите «⟳ Сверить с госпорталами» — наименование, дата регистрации, НДС, режим, у ТОО адрес, руководитель и ОКЭД заполнятся сами. Или впишите вручную ниже.' : 'Данных с госпорталов пока нет — они появятся после сверки.'));
     // одна строка для тех, кто меняет реквизиты: что роботы заполнили сами и чем отличаются снимки — «⟳ Сверить» или «Сверено»
     const fill = ed ? govFilled(f).map((k) => GOV_FILLED[k]) : [], difs = [...new Set(pend.map((x) => x.label))];
@@ -8564,7 +8598,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     await snrBanLoad();
     const mark = () => { blk.querySelectorAll('.snr-ban').forEach((x) => x.remove()); if (!rqFirm || rqFirm.tax_regime !== 'simplified') return;
       { const h = el('div', 'small muted snr-ban', 'СНР: ОКЭД проверяются по перечню ПП РК № 970. ' + SNR_OKED_SRC); h.style.margin = '0 0 6px'; blk.prepend(h); }
-      [...blk.querySelectorAll('.rq-row')].forEach((r, n) => { const i = r.querySelector('input[type=text]'), code = i ? i.value.replace(/\D/g, '') : '', hs = snrBan.get(code) || []; if (!hs.length) return;
+      [...blk.querySelectorAll('.rq-row')].forEach((r, n) => { if (r.classList.contains('gov-locked')) return;   // основной ОКЭД из реестра скрыт в форме — его метка в блоке выше
+        const i = r.querySelector('input[type=text]'), code = i ? i.value.replace(/\D/g, '') : '', hs = snrBan.get(code) || []; if (!hs.length) return;
         const m = el('div', 'small snr-ban', '🔴 Запрещён для СНР (ПП РК № 970): ' + hs.map((h) => 'вид деятельности № ' + h.group_no + ' «' + h.group_name + '»' + (h.note ? ' (' + h.note + ')' : '')).join('; ') + '. СНР на основе упрощённой декларации применять нельзя; переход на общеустановленный режим ' + SNR_SWITCH + '. ' + SNR_OKED_UNUSED);
         m.style.cssText = 'margin:2px 0 6px;color:var(--bad)'; r.after(m); }); };
     mark(); blk.addEventListener('change', mark);
@@ -8584,7 +8619,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
     return q;
   }
-  const rqOnFirmPage = () => !$('rq-dialog').open && currentFirm && rqFirm && currentFirm.id === rqFirm.id;
+  // окно «Реквизитов»: открыто или карточка уже перенесена в него (rqOpen рисует до showModal) — тогда это не страница фирмы, даже если currentFirm та же
+  const rqInDialog = () => $('rq-dialog').open || $('rq-dialog-box').contains($('f-firm-req'));
+  const rqOnFirmPage = () => !rqInDialog() && currentFirm && rqFirm && currentFirm.id === rqFirm.id;
   $('f-firm-req').onsubmit = async (e) => {
     e.preventDefault();
     // в настройках фирмы одна кнопка «Сохранить» — сначала профиль фирмы, потом реквизиты

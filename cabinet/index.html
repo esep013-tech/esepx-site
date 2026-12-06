@@ -3781,31 +3781,29 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return null;
   }
   // подсказка по статусу из КНП (решение Жанны 06.12.2026 12:04): отметку «Сдача отчётности приостановлена» не ставим молча —
-  // предлагаем одним нажатием; в КНП снова «Действующий», а отметка стоит — предлагаем снять. «Не сейчас» — до следующей смены статуса.
+  // предлагаем одним нажатием; в КНП снова «Действующий», а отметка стоит — предлагаем снять. Кнопки «Не сейчас» нет (решение Жанны 06.12 12:15): при приостановлении сдают все текущие отчёты — подсказка висит, пока не отметят.
   function knpSuspHint(f) {
     const L = ((f.kgd_card && f.kgd_card.status) || f.knp_status || []).filter((x) => x && /статус/i.test(x.name || ''));
     if (!L.length) return null;
     const susp = fgSuspended(f);   // с учётом срока «до»
     const ks = knpState(f), key = L.map((x) => x.value + '|' + (x.from || '')).sort().join(';') + '|' + (susp ? 1 : 0);
-    if (((prefGet('knpHintSkip', {}) || {})[f.id]) === key) return null;
     if (ks && !susp) return { on: true, key, short: ks.k === 'close' ? 'в КНП фирма на стадии закрытия' : 'в КНП приостановлена' + (ks.text.match(/ с [\d.]+/) || [''])[0],
       text: (ks.k === 'close' ? 'В КНП: фирма на стадии закрытия (' + ks.text.replace(/^⛔ Закрывается \(|\)$/g, '') + ')' : 'В КНП: приостановлена' + (ks.text.match(/ с [\d.]+/) || [''])[0]) + ' — отметить «Сдача отчётности приостановлена»?' };
     if (!ks && susp && L.some((x) => /действующ/i.test(x.value || ''))) return { on: false, key, short: 'в КНП снова действующая', text: 'В КНП фирма снова действующая — снять отметку «Сдача отчётности приостановлена»?' };
     return null;
   }
-  // подсказка в шапке фирмы: тем, кто меняет реквизиты, — «Отметить» / «Не сейчас»; при отметке тем, кто подключает роботов, — что остальные роботы работают
+  // подсказка в шапке фирмы: тем, кто меняет реквизиты, — «Отметить» / «Снять отметку»; при отметке тем, кто подключает роботов, — что остальные роботы работают
   function knpHintDraw(f) {
     const box = $('firm-knp-hint'); if (!box) return; box.replaceChildren(); box.hidden = true;
     if (!currentFirm || currentFirm.id !== f.id) return;
     const h = can(f.role, 'req_edit') ? knpSuspHint(f) : null;
     if (h) {
-      const yes = el('button', 'btn small', h.on ? 'Отметить' : 'Снять отметку'), no = el('button', 'btn ghost small', 'Не сейчас'); yes.type = no.type = 'button';
+      const yes = el('button', 'btn small', h.on ? 'Отметить' : 'Снять отметку'); yes.type = 'button';
       yes.onclick = async () => { yes.disabled = true; const { error } = await sb.rpc('firm_susp_set', { p_company: f.id, p_on: h.on }); if (error) { yes.disabled = false; alert(errText(error)); return; }
         f.reports_suspended = h.on; f.reports_suspended_until = null; if ($('fp-susp')) { $('fp-susp').checked = h.on; $('fp-susp-until').value = ''; }
         const sn = suspNote(f); $('firm-susp').hidden = !sn; $('firm-susp').textContent = sn || ''; const ff = (fgFirms || []).find((x) => x.id === f.id); if (ff) { ff.reports_suspended = h.on; ff.reports_suspended_until = null; }
         knpHintDraw(f); };
-      no.onclick = () => { prefSet('knpHintSkip', { ...(prefGet('knpHintSkip', {}) || {}), [f.id]: h.key }); knpHintDraw(f); };
-      const row1 = el('div', 'row'); row1.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center'; row1.append(el('span', null, h.text), yes, no); box.append(row1);
+      const row1 = el('div', 'row'); row1.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center'; row1.append(el('span', null, h.text), yes); box.append(row1);
     }
     const other = (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled !== false && x.robots && !['kn_monitoring', 'statistics'].includes(x.robots.code));
     // «Понятно» — не показывать, пока набор включённых роботов тот же (запоминается в настройках пользователя)

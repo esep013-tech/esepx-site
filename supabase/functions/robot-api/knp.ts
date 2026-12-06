@@ -6,7 +6,7 @@
 //   (в снимок, помощнику не передаются), ККМ, текущие «Дополнительные сведения» (статус), НДС, текущие ОКЭД и коды УГД; банковские счета — только
 //   у ТОО и только открытые (банк + ИИК);
 //   НЕ берём вообще (выбрасываем, даже из raw): документ, удостоверяющий личность, дату и место рождения, адреса физлица, РКА, ИИН руководителя
-//   и учредителей, факс, почтовый индекс, строки истории (с датой прекращения/закрытия/снятия). Любые 12 цифр, кроме БИН/ИИН фирмы, маскируются.
+//   и учредителей, факс, строки истории (с датой прекращения/закрытия/снятия). Любые 12 цифр, кроме БИН/ИИН фирмы, маскируются.
 import { shortForms } from './short.ts';
 import { normSpaces, normText } from '../_shared/text_norm.ts';
 import { addrFull, addrJoinFull, addrShort } from '../_shared/addr.ts';
@@ -15,13 +15,12 @@ export type KnpItem = { section?: string; group?: string; label?: string; value?
 
 const low = (s: unknown) => String(s ?? '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 // запрещённые подписи и столбцы (личные данные, служебное)
-const FORBID = /рожд|документ|удостовер|паспорт|кем выдан|серия|(^|[^а-я])рка([^а-я]|$)|индекс|факс/;
+// почтовый индекс фирмы берём — он остаётся в полном адресе (решение Жанны 06.12.2026 12:15); у физлица его и так не читаем (только ИИН и ФИО)
+const FORBID = /рожд|документ|удостовер|паспорт|кем выдан|серия|(^|[^а-я])рка([^а-я]|$)|факс/;
 const PHYS = /физическ/;                         // «Сведения о физическом лице»
 const PHYS_OK = /^(иин|фамилия|имя|отчество)$/;  // из раздела физлица — только это
 const HIST = /дата\s*(прекращ|закрыт|снят)/;     // строка истории — с датой прекращения / закрытия / снятия
 const dt = (v: string) => { const d = v.match(/(\d{2})\.(\d{2})\.(\d{4})/); if (d) return `${d[3]}-${d[2]}-${d[1]}`; const i = v.match(/(\d{4})-(\d{2})-(\d{2})/); return i ? i[0] : ''; };
-// почтовый индекс (6 цифр отдельной частью адреса) — не храним
-const noIndex = (v: string) => v.replace(/(^|,)\s*\d{6}\s*(?=,|$)/g, '$1').replace(/^\s*,\s*/, '').replace(/,\s*,/g, ',').trim();
 const cap1 = (s: string) => s.charAt(0).toLocaleUpperCase('ru') + s.slice(1);
 
 /** название органа госдоходов КАПСОМ → «УГД по району Тұран», «ДГД по г. Шымкент», «УГД по Абайскому району» */
@@ -63,10 +62,9 @@ export function kgdCard(items0: unknown, firmBin: string) {
       const keep = head0.map((h: string) => !FORBID.test(low(h)) && !/(^|[^а-я])(иин|бин)([^а-я]|$)/.test(low(h)));
       const hist = head0.map((h: string) => HIST.test(low(h)));
       // 12 цифр маскируем везде, кроме номеров ККМ (рег. номер ККМ в КГД — тоже 12 цифр)
-      const adr = head0.map((h: string) => /адрес|место/.test(low(h)));
       const plain = head0.map((h: string) => /ккм|кассов/.test(lt) && /номер/.test(low(h)));
       const rows = rows0.filter((r) => !r.some((x, i) => hist[i] && x.trim() && x.trim() !== '-'))   // история — не берём
-        .map((r) => r.map((x, i) => (plain[i] ? x : mask(adr[i] ? noIndex(x) : x))).filter((_, i) => keep[i] && !hist[i]));
+        .map((r) => r.map((x, i) => (plain[i] ? x : mask(x))).filter((_, i) => keep[i] && !hist[i]));
       tables.push({ title, head: head0.filter((_: string, i: number) => keep[i] && !hist[i]), rows });
       continue;
     }
@@ -98,9 +96,9 @@ export function kgdCard(items0: unknown, firmBin: string) {
   const base = pick(ad, /место\s*нахожд|^адрес/) , street = pick(ad, /^улица/), house = pick(ad, /номер\s*дома|^дом$/), corp = pick(ad, /корпус/), flat = pick(ad, /квартир/);
   const loc = pick(ad, /населенн/);
   // полный адрес — в «Реквизиты» и документы; короткий — только для показа (единое правило для всех источников, решение Жанны 06.12.2026)
-  const addr = addrJoinFull(base || loc, street, house, corp, flat);
+  const addr = addrJoinFull(base || loc, street, house, corp, flat, pick(ad, /индекс/));
   if (addr) { c.addr_legal = addr; c.addr_short = addrShort(addr); }
-  const em = pick(firm, /почт|e-?mail/); if (em) c.email = em.replace(/\s+/g, '').toLowerCase().slice(0, 200);
+  const em = pick(firm, /почт|e-?mail/, /индекс/); if (em) c.email = em.replace(/\s+/g, '').toLowerCase().slice(0, 200);
   const ph = pick(firm, /телефон/); if (ph) c.phone = ph.slice(0, 60);
   // руководитель: у ИП — ФИО физлица; у ТОО — подпись «Руководитель» в разделе юрлица (без ИИН)
   if (c.kind === 'IP') {

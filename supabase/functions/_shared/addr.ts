@@ -36,6 +36,8 @@ const PRE: [RegExp, string][] = ([
   [W('район|р-н\\.?'), 'р-н'],
   [W('область|обл\\.?'), 'обл.'],
 ] as [string, string][]).map(([re, to]) => [new RegExp('^(?:' + re + ')', 'iu'), to]);
+// прочерк вместо значения («улица -», «ул. —», «дом -») — в госбазе пусто (замечание Жанны 06.12.2026)
+const DASH = /^[\s\-–—.]*$/u;
 const COUNTRY = /^(?:республика\s+казахстан|казахстан|қазақстан(?:\s+республикасы)?|рк|kazakhstan)$/iu;
 const isRoman = (w: string) => /^[IVXLC]+$/.test(w);
 const capWord = (w: string) => w.charAt(0).toLocaleUpperCase('ru') + w.slice(1).toLocaleLowerCase('ru');
@@ -80,6 +82,7 @@ function part(p0: string, caps = false): string {
     const m = p.match(/^(.+?)\s+(район|р-н\.?|область|обл\.?)$/iu);
     if (m) { p = m[1]; post = /^р/i.test(m[2]) ? 'р-н' : 'обл.'; }
   }
+  if (DASH.test(p)) return '';                        // «улица -», «дом —» — части нет
   p = nameCase(p);
   // инициалы — с пробелом: «А.Байтурсынова» → «А. Байтурсынова», «А.Б.Иванова» → «А. Б. Иванова»
   for (let i = 0; i < 2; i++) p = p.replace(/^((?:\p{Lu}\. )*)(\p{Lu})\.(?=\p{Lu}\p{Ll})/u, '$1$2. ');
@@ -103,6 +106,7 @@ function fullPart(p0: string, caps: boolean): string {
     const m = p.match(/^(.+?)\s+(район|р-н\.?|область|обл\.?)$/iu);
     if (m) { p = m[1]; post = m[2].toLocaleLowerCase('ru'); }
   }
+  if (DASH.test(p)) return '';
   p = nameCase(p);
   for (let i = 0; i < 2; i++) p = p.replace(/^((?:\p{Lu}\. )*)(\p{Lu})\.(?=\p{Lu}\p{Ll})/u, '$1$2. ');
   return [pre[0] ?? '', p, post].filter(Boolean).join(' ');
@@ -148,13 +152,14 @@ export function addrJoinFull(base: string, street?: string, house?: string, corp
   const norm = (t: string) => t.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\d]+/gu, ' ').trim();
   const b = String(base ?? '').replace(/[\r\n\t ]+/g, ' ').trim(), nb = ' ' + norm(b) + ' ';
   const add: string[] = [];
-  const st = String(street ?? '').replace(/\s+/g, ' ').trim();
+  const st0 = String(street ?? '').replace(/\s+/g, ' ').trim();
+  const st = DASH.test(st0) || DASH.test(st0.replace(STREET_TYPE, '')) ? '' : st0;
   // в поле «Улица» тип — только уличный (ул., пр., мкр…); «Г. ИЛЯЕВА» — инициал, а не город
   const stType = st.match(STREET_TYPE)?.[0] ?? '';
   if (st && !nb.includes(' ' + norm(st.slice(stType.length)) + ' ')) add.push(stType ? st : 'улица ' + st);
   for (const [v, t] of [[house, 'дом'], [corp, 'корпус'], [flat, 'квартира']] as [string | undefined, string][]) {
     const x = String(v ?? '').trim();
-    if (!x) continue;
+    if (!x || DASH.test(x)) continue;
     // уже есть в «Месте нахождения» («дом 2», «д. 2») — не дублируем
     const re = new RegExp('(^|,)\\s*(' + (t === 'дом' ? 'дом|д\\.|номер дома' : t === 'квартира' ? 'квартира|кв\\.|номер квартиры' : 'корпус|корп\\.') + ')\\s*' + x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + '\\s*(,|$)', 'iu');
     if (re.test(b)) continue;

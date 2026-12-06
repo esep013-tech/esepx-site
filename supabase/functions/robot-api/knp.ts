@@ -128,7 +128,7 @@ export function kgdCard(items0: unknown, firmBin: string) {
     c.kkm = tk.rows.map((r) => ({
       // рег. номер — только в снимке (по нему сравниваются списки ККМ), в кабинете не показывается; адрес ККМ — коротко (решение Жанны 06.12.2026 15:01),
       // полный адрес с индексом — только у юридического адреса фирмы
-      reg_no: at(r, i.reg), model: kkmModel(at(r, i.model)), serial: dash(at(r, i.serial)), year: at(r, i.year).replace(/\D/g, '').slice(0, 4),
+      reg_no: at(r, i.reg), model: kkmModel(dash(at(r, i.model))), serial: dash(at(r, i.serial)), year: at(r, i.year).replace(/\D/g, '').slice(0, 4),
       reg_date: dt(at(r, i.date)), addr: addrShort(at(r, i.addr)), addr_short: addrShort(at(r, i.addr)), ofd: shortForms(normText(dash(at(r, i.ofd)), 'sentence')),
     })).filter((k) => k.reg_no || k.serial || k.model).slice(0, 50);
   }

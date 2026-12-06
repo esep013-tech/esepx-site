@@ -791,9 +791,10 @@ async function vatTurnover(base: string, snr = false) {
   const ret = k6020 ? await sum(k6020, 'СуммаTurnoverDr') : 0;
   return { turnover: r2(rev - ret), year: Number(year) };
 }
-async function vatCheck(companyId?: string, only?: string) {
+// companyId — одна фирма или список (задание robot_runs); only — код контролёра; onBatch — перед каждой тройкой фирм (пульс задания)
+async function vatCheck(companyId?: string | string[], only?: string, onBatch?: (names: string[]) => Promise<void>) {
   let q = db.from('companies').select('id,name,onec_url,tax_regime').or('tax_regime.eq.simplified,and(tax_regime.eq.general,vat_payer.eq.false)').is('archived_at', null).not('onec_url', 'is', null);
-  if (companyId) q = q.eq('id', companyId);
+  if (Array.isArray(companyId)) q = q.in('id', companyId); else if (companyId) q = q.eq('id', companyId);
   const { data: firms } = await q;
   // считаем только там, где контролёр подключён (подарком или куплен) — правило private.robot_on: включён, «Готов к работе», пробный не истёк (решение Жанны 03.12.2026)
   const { data: rbs } = await db.from('robots').select('id,code').in('code', ['vat_threshold', 'snr_threshold']);
@@ -808,6 +809,7 @@ async function vatCheck(companyId?: string, only?: string) {
   const list = (firms || []).filter((f: any) => (!only || codeOf(f) === only) && on.has(f.id + ':' + rid[codeOf(f)]));
   const res: { id: string; name: string; err?: string }[] = [];
   for (let i = 0; i < list.length; i += 3) {
+    if (onBatch) await onBatch(list.slice(i, i + 3).map((f: any) => f.name));
     await Promise.all(list.slice(i, i + 3).map(async (f: any) => {
       const snr = f.tax_regime === 'simplified';   // результат — в поля своего контролёра, не смешивать
       try {
@@ -825,17 +827,36 @@ async function vatCheck(companyId?: string, only?: string) {
   return res;
 }
 // Задание robot_runs для контролёров порогов (плановый месячный запуск server_robots_schedule, запуск из «Управления»):
-// тот же расчёт vatCheck, что ежедневный cron и «↻ Обновить сейчас» — только поля companies, без отчётов и уведомлений, поэтому повтор не задваивает.
-// Фирмы задания (пусто — все, где контролёр подключён); фирма не подходит по режиму или контролёр не готов — пропущена.
+// тот же расчёт vatCheck, что ежедневный cron и «↻ Обновить сейчас» (по 3 фирмы параллельно) — только поля companies, без отчётов
+// и уведомлений, поэтому повтор не задваивает. Фирмы задания (пусто — все, где контролёр подключён); остальные — пропущены с причиной.
+// Пульс beat — каждые 30 с и перед каждой тройкой (now_firms), иначе private.run_watchdog закроет задание через 2 минуты без пульса.
 async function runThreshold(robot: any, run: any) {
   const ids: string[] = Array.isArray(run.company_ids) ? run.company_ids.map(String) : [];
-  const res: { id: string; name: string; err?: string }[] = [];
-  if (ids.length) for (const id of ids) res.push(...await vatCheck(id, robot.code));
-  else res.push(...await vatCheck(undefined, robot.code));
+  const live = (x: any = {}) => db.from('robot_runs').update({ ...x, beat: new Date().toISOString() }).eq('id', run.id).eq('status', 'running');
+  const tick = setInterval(() => { live().then(() => {}, () => {}); }, 30000);
+  let res: { id: string; name: string; err?: string }[];
+  try { res = await vatCheck(ids.length ? ids : undefined, robot.code, async (names) => { await live({ now_firms: names.join(', ') }); }); }
+  finally { clearInterval(tick); }
+  // причины пропуска — по фирмам задания, которых нет среди посчитанных
+  const why: Record<string, number> = {};
+  if (ids.length) {
+    const doneIds = new Set(res.map((r) => r.id));
+    const { data: fs } = await db.from('companies').select('id,archived_at,onec_url,tax_regime,vat_payer').in('id', ids.filter((id) => !doneIds.has(id)));
+    const fm = new Map((fs || []).map((f: any) => [String(f.id), f]));
+    for (const id of ids) {
+      if (doneIds.has(id)) continue;
+      const f: any = fm.get(id);
+      const r = !f ? 'фирма не найдена' : f.archived_at ? 'в архиве' : !f.onec_url ? 'нет адреса 1С'
+        : (robot.code === 'snr_threshold' ? f.tax_regime !== 'simplified' : !(f.tax_regime === 'general' && f.vat_payer === false)) ? 'не на этом режиме' : 'контролёр не готов к работе';
+      why[r] = (why[r] || 0) + 1;
+    }
+  }
   const errs = res.filter((r) => r.err).map((r) => r.name + ': ' + r.err), done = res.length - errs.length;
-  const skipped = ids.length ? ids.length - res.length : 0;
-  const note = [done ? 'проверено фирм: ' + done : '', skipped ? 'пропущено (нет адреса 1С, контролёр не готов к работе или фирма не на этом режиме): ' + skipped : '', ...errs].filter(Boolean).join('; ');
-  await db.from('robot_runs').update({ status: errs.length ? 'error' : 'done', finished_at: new Date().toISOString(), note: note.slice(0, 2000) || null }).eq('id', run.id);
+  const skip = Object.entries(why).map(([k, n]) => k + ' — ' + n).join(', ');
+  const note = [done ? 'проверено фирм: ' + done : '', skip ? 'пропущено: ' + skip : '', ...errs].filter(Boolean).join('; ');
+  // закрываем только свой «running»: если сторож или пользователь уже закрыли задание — не перезаписываем
+  await db.from('robot_runs').update({ status: errs.length ? 'error' : 'done', finished_at: new Date().toISOString(), now_firms: null, beat: new Date().toISOString(), note: note.slice(0, 2000) || null })
+    .eq('id', run.id).eq('status', 'running');
 }
 
 // ---------- Диагностика поступлений и реализаций (esf_diagnostics) ----------

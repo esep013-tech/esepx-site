@@ -15,6 +15,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 import { withVolume, vypKey } from '../_shared/pay_volume.ts';
+import { bikByIik } from '../_shared/bank_kz.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -543,8 +544,8 @@ Deno.serve(withVolume('vyp', async (p) => p.action === 'fix_money' ? null : { co
     doc['Контрагент_Key'] = cp.Ref_Key; doc['СчетКонтрагента_Key'] = own && tpl && tpl['СчетКонтрагента_Key'] ? tpl['СчетКонтрагента_Key'] : ZERO;
     // счёт контрагента — по ИИК из выписки: есть у контрагента в 1С — ставим; нет — заводим, если банк с таким БИК есть в справочнике
     // БИК: из выписки, а если его там нет (Kaspi PDF) — по коду банка в ИИК (5–7-й знаки)
-    const BIKS: Record<string, string> = { '722': 'CASPKZKA', '601': 'HSBKKZKX', '856': 'KCJBKZKX', '965': 'IRTYKZKA', '998': 'TSESKZKA', '948': 'EURIKZKA', '551': 'KSNVKZKA', '821': 'KINCKZKA', '849': 'NURSKZKX', '914': 'BRKEKZKA', '949': 'ATYNKZKA', '886': 'INLMKZKA', '913': 'BKCHKZKA' };
-    const iik = String(row.iik || '').toUpperCase().replace(/\s/g, ''), bik = String(row.bik || '').toUpperCase().replace(/\s/g, '') || BIKS[iik.slice(4, 7)] || '';
+    // справочник банков — общий (_shared/bank_kz.ts), для записи в 1С — только прежние 13 банков (поведение как до 06.12.2026)
+    const iik = String(row.iik || '').toUpperCase().replace(/\s/g, ''), bik = String(row.bik || '').toUpperCase().replace(/\s/g, '') || bikByIik(iik, true);
     if (/^KZ[0-9A-Z]{18}$/.test(iik)) {
       const ca = await call(base, 'Catalog_БанковскиеСчета?$format=json&$select=Ref_Key,Owner,DeletionMark&$filter=' + q("НомерСчета eq '" + iik + "'"));
       const has = ca.status === 200 ? (ca.js.value || []).find((x: any) => x.Owner === cp.Ref_Key && !x.DeletionMark) : null;

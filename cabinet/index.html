@@ -7461,7 +7461,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const waitTxt = (iso) => { const m = Math.max(0, Math.floor((Date.now() - new Date(iso)) / 60000)); return m < 1 ? 'меньше минуты' : m < 60 ? m + ' мин' : Math.floor(m / 60) + ' ч ' + (m % 60) + ' мин'; };
   const RUN_TXT = { queued: '⏳ в очереди', running: '▶ выполняется', done: '✓ готово', error: '⚠ с ошибкой' };
   // ---------- «↻ Обновить сейчас»: роботы на компьютере ESEP обновляют фирму по кнопке, без администратора (решение Жанны 03.12.2026) ----------
-  // кнопка ставит заявку в очередь (uipath_ask), робот начинает сам, когда компьютер свободен; раз в час на фирму и робота, кто бы ни нажал
+  // кнопка ставит заявку в очередь (uipath_ask), робот начинает сам, когда компьютер свободен; без лимита по времени (решение Жанны 06.12.2026 17:19), вторая заявка по фирме и роботу не ставится
   const UQ_CODES = ['kn_monitoring', 'statistics', 'esf_diagnostics'];
   const UQ_ROLES = ['owner', 'chief_accountant', 'operator_1c', 'service'];
   // что обновляет кнопка (подсказка на кнопке и под ней); лицевой счёт кнопка не запрашивает — только расписание цикла (решение Жанны 03.12.2026)
@@ -7485,7 +7485,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   function uqBox(firmId, code, opt = {}) {
     const w = el('div', 'row uq'), b = el('button', 'btn small' + (opt.compact ? ' ghost' : ''), code === 'esf_diagnostics' ? '↻ Синхронизировать с ИС ЭСФ' : '↻ Обновить сейчас'), t = el('span', 'small muted');
-    b.type = 'button'; b.title = (UQ_HINT[code] || '') + ' Не чаще раза в час.'; w.append(b, t);
+    b.type = 'button'; b.title = (UQ_HINT[code] || ''); w.append(b, t);
     let st = null, polling = false, tick = null;
     const isOpen = () => !!(st && (st.status === 'queued' || st.status === 'started'));
     // ждёт заявка «только реквизиты» (от «⟳ Сверить с госпорталами») — кнопку не блокируем: нажатие делает её полной проверкой
@@ -8017,8 +8017,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const go = el('button', 'btn small', srv ? 'Проверить сейчас' : gas ? 'Запустить сейчас' : 'Запустить проверку'); go.type = 'button';
           go.disabled = !!(o.run && (o.run.status === 'queued' || o.run.status === 'running'));
           let waitEl = null;
-          if (gas && o.run && o.run.source === 'manual' && o.run.created_at) {
-            // «Запустить сейчас» — не чаще раза в час: показываем, через сколько можно снова
+          if (false && gas && o.run && o.run.source === 'manual' && o.run.created_at) {
+            // лимит «раз в час» у «Запустить сейчас» убран (решение Жанны 06.12.2026 17:19)
             const until = new Date(o.run.created_at).getTime() + 3600e3;
             waitEl = el('span', 'small muted');
             const tick = () => { const m = Math.ceil((until - Date.now()) / 60000); if (m > 0) { go.disabled = true; waitEl.textContent = 'Следующий запуск — через ' + m + ' мин.'; } else { waitEl.textContent = ''; if (!(o.run.status === 'queued' || o.run.status === 'running')) go.disabled = false; } return m > 0; };
@@ -8091,8 +8091,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         // одна строка рядом с кнопкой: подсказка, пока ничего не происходит; очередь / «Нажать снова через …» — вместо неё.
         // «✓ Обновлено …» не пишем, если время проверки уже видно в плашке или строке мониторинга (решение Жанны 05.12.2026)
         if (uqHere) {
-          const hint = rb.code === 'esf_diagnostics' ? (esfNote ? '' : 'Синхронизирует фирму с ИС ЭСФ, когда освободится, и сделает новый отчёт. Не чаще раза в час.')
-            : (rb.code === 'kn_monitoring' ? 'Проверка КН и «Мои документы»; лицевой счёт — по расписанию. ' : '') + 'Не чаще раза в час.';
+          const hint = rb.code === 'esf_diagnostics' ? (esfNote ? '' : 'Синхронизирует фирму с ИС ЭСФ, когда освободится, и сделает новый отчёт.')
+            : (rb.code === 'kn_monitoring' ? 'Проверка КН и «Мои документы»; лицевой счёт — по расписанию.' : '');
           runTop.append(uqBox(firmId, rb.code, { hint, quietDone: !!(res || ml), onDone: () => { if (currentFirm && currentFirm.id === firmId) renderRobots(); } }));
         }
         if (!runTop.childNodes.length) runTop.remove();
@@ -9547,7 +9547,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.17';
+  const APP_VER = '2026-12-06.18';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

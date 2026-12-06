@@ -8649,12 +8649,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         dd.replaceChildren(inp, el('div', 'tiny muted gov-man', (key === 'regime' ? 'выбрано вручную — сверка заменит' : 'введено вручную — робот заменит') + '; сохраните кнопкой «Сохранить»')); inp.focus(); };
       dd.append(document.createTextNode(' '), b); };
     const dl = (rows) => { const g = el('dl', 'gov-g');
+      // порядок в строке: подпись, значение, потом «⚠ в КНП: …» и примечание — иначе колонка «подпись | значение» ломается
       rows.filter(Boolean).forEach(([k, val, cls, key, note, w0]) => { const d = el('div', cls || null), dd = el('dd'); dd.style.whiteSpace = 'pre-line';
+        d.append(el('dt', null, k), dd);
         if (val) { dd.append(typeof val === 'string' ? document.createTextNode(val) : val); mark(key, dd, d, val); }
         else { dd.append(el('span', 'muted', '— ' + (w0 || wait(key)))); if (key && govCan(f, key) === 'reg') waitReg = true; }
         if (key) { d.dataset.gk = key; pen(key, dd, val); }
-        d.append(dd); if (note) d.append(note);
-        d.prepend(el('dt', null, k)); g.append(d); });
+        if (note) d.append(note);
+        g.append(d); });
       if (g.children.length) box.append(g); };
     const vatTxt = (p, d) => p ? 'плательщик' + (d ? ' с ' + govDmy(d) : '') : 'не плательщик';
     const regTxt = () => { const r = R.regime || {}; if (f.tax_regime && f.tax_regime !== r.code) return rqRegime(f); return r.code ? r.name + (r.since ? ' · с ' + govDmy(r.since) : '') : ''; };
@@ -8673,8 +8675,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     head('Фирма');
     dl([
       ['Полное наименование', f.full_name || gvv('name'), null, 'name'],
-      // БИН / ИИН после первой сверки в форме «Заполняете вы» скрыт — показываем здесь (один раз)
-      onFirm && has('bin') ? [binLbl(f), f.bin || '', null, null, null, 'не указан'] : null,
       ['Дата регистрации', govDmy(v.reg_date || gvv('reg_date')), null, 'reg_date'],
       ['КБе', withTag(kbe + ' — ' + (RQ_KBE_SECTOR[kbe[1]] || ''), rqKse(f) ? 'по КСЭ из статистики' : 'считается сам'), null, null, kbeNote],
       ['Размерность (КРП)', S && S.krp ? S.krp + (S.krp_own && S.krp_own !== S.krp ? ' (без филиалов: ' + S.krp_own + ')' : '') : '', null, null, null, statSw],

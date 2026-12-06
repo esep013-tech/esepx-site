@@ -1,0 +1,58 @@
+// Проверка knp_profile.js в jsdom на макете knp_profile_mock.html и разбора на сервере (robot-api/knp.ts, собранного esbuild).
+// Запуск: JSDOM_DIR=<папка с node_modules/jsdom> node ops/uipath/knp_profile_test.mjs <собранный knp.mjs>
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+const here = new URL('.', import.meta.url);
+const require = createRequire(process.env.JSDOM_DIR ? process.env.JSDOM_DIR + '/' : import.meta.url);
+const { JSDOM } = require('jsdom');
+const src = readFileSync(new URL('knp_profile.js', here), 'utf8');
+const html = readFileSync(new URL('knp_profile_mock.html', here), 'utf8');
+const dom = new JSDOM(html, { runScripts: 'outside-only' });
+const fn = dom.window.eval('(' + src + ')');
+const out = fn(null, '');
+const res = JSON.parse(out);
+const txt = JSON.stringify(res);
+const fail = (m) => { console.error('ОШИБКА: ' + m); process.exitCode = 1; };
+// запрещённое не прочитано
+for (const bad of ['01.01.1988', 'Дата рождения', 'Место рождения', '041234567', 'Удостоверение', 'ДОМАШНИЙ', 'ЛИЧНАЯ', '0201300', '160000"', 'Факс', '8 7252', 'СТАРЫЙ ОКЭД', 'УГД СТАРОЕ', 'Приостановление', 'Переезд', 'Банковские счета', 'KZ12345678901234567A'])
+  if (txt.includes(bad)) fail('прочитано лишнее: ' + bad);
+const has = (label) => res.items.some((i) => i.label === label);
+for (const l of ['ИИН', 'Фамилия', 'Имя', 'Отчество', 'Наименование', 'Дата регистрации', 'Место нахождения', 'Улица', 'Номер дома', 'Номер квартиры', 'Электронная почта', 'Мобильный номер телефона'])
+  if (!has(l)) fail('нет подписи ' + l);
+for (const t of ['Сведения о ККМ', 'Дополнительные сведения', 'НДС', 'Свидетельство о государственной регистрации, ОКЭД', 'Сведения о налоговой регистрации'])
+  if (!res.items.some((i) => i.table === t)) fail('нет таблицы ' + t);
+console.log(JSON.stringify(res, null, 1));
+if (process.argv[2]) {
+  const { kgdCard } = await import(pathToFileURL(process.argv[2]).href);
+  const r = kgdCard(res.items, '880101300123');
+  console.log(JSON.stringify(r.card, null, 1));
+  const c = r.card;
+  const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) fail(m + ': ' + JSON.stringify(a) + ' ≠ ' + JSON.stringify(b)); };
+  eq(c.kind, 'IP', 'вид'); eq(c.bin, '880101300123', 'ИИН'); eq(c.name, 'ИП Демова', 'наименование'); eq(c.reg_date, '2018-03-01', 'дата регистрации');
+  eq(c.addr_short, 'РК, г. Шымкент, р-н Тұран, ул. Г. Иляева, д. 2, кв. 48', 'адрес коротко');
+  eq(c.addr_legal, 'Республика Казахстан, город республиканского значения Шымкент, район Тұран, улица Г. Иляева, дом 2, квартира 48', 'адрес полный'); eq(c.director, 'Демова Жанна Ивановна', 'ФИО');
+  eq(c.email, 'demo@example.kz', 'почта');
+  eq(c.oked.map((o) => o[0]), ['69202', '62010'], 'ОКЭД: первичный первым, без истории');
+  eq(c.vat, { payer: false }, 'НДС'); eq(c.ugd, { code: '5908', name: 'УГД по району Тұран ДГД по г.шымкент' }, 'УГД');
+  eq(c.ugd2 && c.ugd2.code, '5906', 'УГД по месту жительства');
+  eq(c.kkm.length, 2, 'ККМ'); eq(c.kkm[0].reg_no, '010101010101', 'рег. номер ККМ'); eq(c.kkm[0].addr_short, 'РК, г. Шымкент, ул. Абая, д. 5', 'адрес ККМ'); eq(c.kkm[0].addr, 'Казахстан, г. Шымкент, улица Абая, дом 5', 'адрес ККМ полный'); eq(c.kkm[0].reg_date, '2021-04-15', 'дата постановки');
+  eq(c.status, [{ name: 'Глобальные статусы налогоплательщика', value: 'Действующий', from: '2014-03-01' }], 'статус');
+  eq(c.banks, undefined, 'у ИП банков нет');
+  const raw = JSON.stringify(r.raw);
+  for (const bad of ['1988', '041234567', 'ДОМАШНИЙ', 'Факс', '160000', 'KZ1234']) if (raw.includes(bad)) fail('в raw лишнее: ' + bad);
+  // сервер сам выбрасывает запрещённое, даже если робот прислал
+  const r2 = kgdCard([...res.items, { section: 'Сведения о физическом лице', label: 'Дата рождения', value: '01.01.1988' },
+    { section: 'Сведения о физическом лице', label: 'Место нахождения', value: 'ДОМ' }, { table: 'Документ, удостоверяющий личность', head: ['Номер документа'], rows: [['041234567']] },
+    { section: 'Сведения об индивидуальном предпринимателе', label: 'Почтовый индекс', value: '160000' },
+    { table: 'Учредители', head: ['ИИН учредителя', 'ФИО'], rows: [['990101300555', 'Иванов']] },
+    { section: 'Сведения об индивидуальном предпринимателе', label: 'Примечание', value: 'ИИН 990101300555' }], '880101300123');
+  const raw2 = JSON.stringify(r2.raw) + JSON.stringify(r2.card);
+  for (const bad of ['1988', '041234567', 'ДОМ"', '160000', '990101300555']) if (raw2.includes(bad)) fail('сервер пропустил: ' + bad);
+  // ТОО: банки — только открытые
+  const r3 = kgdCard([{ section: 'Сведения о юридическом лице', label: 'БИН', value: '123456789012' }, { section: 'Сведения о юридическом лице', label: 'Наименование', value: 'ТОВАРИЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "ДЕМО СТРОЙ"' },
+    { table: 'Банковские счета', head: ['ИИК', 'БИК', 'Валюта', 'Дата открытия', 'Дата закрытия', 'Наименование банка'], rows: [['KZ12345678901234567A', 'HSBKKZKX', 'KZT', '01.01.2019', '', 'АО "НАРОДНЫЙ БАНК КАЗАХСТАНА"'], ['KZ99999999999999999B', 'HSBKKZKX', 'USD', '01.01.2019', '01.01.2020', 'Халык']] }], '123456789012');
+  eq(r3.card.kind, 'UL', 'ТОО'); if (JSON.stringify(r3.raw).includes('KZ99999999999999999B')) fail('закрытый счёт в raw'); eq(r3.card.name, 'ТОО "Демо Строй"', 'наименование ТОО');
+  eq(r3.card.banks, [{ iik: 'KZ12345678901234567A', bank: 'АО "Народный Банк Казахстана"', bik: 'HSBKKZKX', cur: 'KZT' }], 'банки ТОО');
+  if (!process.exitCode) console.log('ВСЁ ОК');
+}

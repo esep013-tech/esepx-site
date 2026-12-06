@@ -25,9 +25,29 @@
 // v17: месячные формы (328.00) и «условные» формы — без отчёта не ошибка
 // v16: tax_docs запоминает все формы фирмы (tax_form_seen → подсказки «добавить в профиль?»), учитывает несколько ОГД
 // v23: tax_form_seen.acc_* — последняя принятая сдача формы и коды ОГД в порядке «Мои документы» (коды УГД в «Реквизиты», kn_ugd)
+// v24: запуск из фирмы («↻ Обновить сейчас», заявка uipath_queue started с company_id) — робот работает только с этой фирмой:
+//      firms / jobs — только фирма заявки (у «Статистики» — фирмы задания robot_runs из ref_id, оно переводится в running);
+//      run_take без run_id — сначала задание заявки; kn_plan по другой фирме — «делать нечего»; sync_done — только фирма заявки.
+//      Плановая заявка без фирмы (company_id null) и без заявки — как раньше, все фирмы.
+// v25: requisites {robot:'statistics', bin|company_id, run_id?, raw:[{label,value}] | {подпись:значение} | JSON-строка}
+//      — «Мой профиль» кабинета статистики: сервер раскладывает подписи по полям (ОКЭД основной/вторичные, КАТО, КРП, КФС, КСЭ, КОПФ,
+//      адрес, руководитель, дата регистрации, телефон, e-mail) → companies.stat_card (stat_card_save); пустое в «Реквизитах» заполняется
+//      само, остальное — только в снимке (принимают через «Сверить с госпорталами»). Только от «Статистики», только у фирм, где она подключена;
+//      с run_id — только фирма этого задания (запуск из фирмы — только эта фирма). Нет фирмы / не 12 цифр / в профиле нет БИН -> {ok:true, updated:0}
+// v26: requisites — подписи «Мой профиль» как на сайте («БИИН / ИИН», «Като», «Основной/Вторичный код ОКЭД» парами, «Контактное лицо…»,
+//      численность, «КРП (без филиалов)», «Тип правовой единицы», «Экономическая активность»); значения приводятся к нашим правилам
+//      (_shared/text_norm.ts: ФИО не капсом, адрес/КАТО, ОКЭД — как предложение). Адрес из статистики в «Реквизиты» не идёт.
+// v27: requisites {robot:'kn_monitoring', bin, run_id?, items:[{section,group?,label,value} | {table,head,rows}] | {items} | JSON-строка}
+//      — профиль кабинета налогоплательщика (knp.kgd.gov.kz/profile, скрипт ops/uipath/knp_profile.js): разбор в knp.ts → companies.kgd_card
+//      (kgd_card_save: пустое в «Реквизитах» заполняется само, изменения адреса, УГД, статуса, НДС, ККМ — задача). Только от «Мониторинга КН»
+//      у фирм, где он подключён; ИИН/БИН в профиле = фирма; запуск из фирмы — только эта фирма. kn_plan отдаёт requisites:true при каждой
+//      проверке КН (kn) и по «↻ Обновить сейчас»; старый процесс флаг не читает. Адрес — полный (в «Реквизиты»), короткий addr_short — для показа (_shared/addr.ts).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
+import { normText, normModeOf } from '../_shared/text_norm.ts';
+import { kgdCard } from './knp.ts';
+import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
@@ -47,6 +67,27 @@ async function activeCompanies(robotId: string, only?: string[]) {
   return (data ?? [])
     .filter((r: any) => robotOn(r, now))
     .map((r: any) => ({ company_id: r.company_id, name: r.companies?.name, full_name: r.companies?.full_name, bin: r.companies?.bin, is_trial: r.is_trial, trial_until: r.trial_until }));
+}
+
+// v24: заявка очереди «↻ Обновить сейчас» по фирме, которая сейчас на компьютере ESEP (status started); плановая без фирмы — null.
+// Заявка действует только для своего задания UiPath: started не старше 3 ч и задание сейчас активно (Pending / Running / Resumed);
+// номера задания ещё нет — активна первые 2 мин; заглушка теста (UIPATH_FAKE) — активна, пока заявка started.
+// Не удалось спросить UiPath — заявку не учитываем: плановый запуск по всем фирмам важнее.
+const JOB_ON = ['Pending', 'Running', 'Resumed'];
+async function manualQueue(robotCode: string): Promise<{ company_id: string; ref_id: string | null } | null> {
+  const { data } = await db.from('uipath_queue').select('company_id,ref_id,job_id,started_at,fake').eq('robot_code', robotCode).eq('status', 'started')
+    .not('company_id', 'is', null).order('started_at', { ascending: false }).limit(1);
+  const q: any = data && data[0];
+  if (!q || !q.started_at) return null;
+  const age = Date.now() - new Date(q.started_at).getTime();
+  if (!(age < 3 * 3600e3)) return null;
+  const mq = { company_id: q.company_id, ref_id: q.ref_id };
+  if (uipathFake() || q.fake) return mq;
+  if (!q.job_id) return age < 2 * 60e3 ? mq : null;
+  try {
+    const j = await uipathJob(Number(q.job_id), await uipathToken());
+    return JOB_ON.includes(j.state) ? mq : null;
+  } catch { return null; }
 }
 
 // действующие фирмы по БИН; если их несколько — оставляем те, где подключён этот робот
@@ -102,6 +143,100 @@ function parseKnDoc(r: any) {
   return { form: fm ? fm[1] : '', title, period_key, status, kind, accepted, reg, ogd, ogdOrd, date: dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : null, raw: r };
 }
 
+// v25: «Мой профиль» кабинета статистики → снимок. Робот шлёт как видит (подпись → значение); новые подписи не требуют правки робота —
+// неизвестные остаются в raw. Подписи — по-русски или по-казахски.
+function statPairs(raw: unknown): [string, string][] {
+  let r: any = raw;
+  if (typeof r === 'string') { try { r = JSON.parse(r); } catch { r = r.split(/\r?\n/).map((s: string) => s.match(/^\s*([^:]{2,120}):\s*(.*)$/)).filter(Boolean).map((m: any) => [m[1], m[2]]); } }
+  const out: [string, string][] = [];
+  const put = (l: unknown, v: unknown) => {
+    const label = String(l ?? '').replace(/\s+/g, ' ').replace(/[:*]+\s*$/, '').trim().slice(0, 200);
+    const value = (Array.isArray(v) ? v.map((x) => String(x ?? '')).join('\n') : String(v ?? '')).replace(/[ \t ]+/g, ' ').trim().slice(0, 2000);
+    if (label && value) out.push([label, value]);
+  };
+  if (Array.isArray(r)) r.forEach((x: any) => Array.isArray(x) ? put(x[0], x[1]) : x && typeof x === 'object' ? put(x.label ?? x.name ?? x.key, x.value ?? x.text) : null);
+  else if (r && typeof r === 'object') Object.entries(r).forEach(([k, v]) => put(k, v));
+  return out.slice(0, 150);
+}
+// коды ОКЭД из текста: «47190 Прочая розничная…», «47.19.0 - …», несколько через ; или с новой строки → [[код, название], …]
+function okedFrom(t: string): [string, string][] {
+  const re = /(?<![\d.])(\d{2})\.?(\d)\.?(\d)\.?(\d)(?!\d)/g, hits: { code: string; at: number; end: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t))) hits.push({ code: m[1] + m[2] + m[3] + m[4], at: m.index, end: m.index + m[0].length });
+  return hits.map((h, i) => [h.code, t.slice(h.end, i + 1 < hits.length ? hits[i + 1].at : undefined).replace(/^[\s.\-—–:)]+|[\s;,]+$/g, '').replace(/\s+/g, ' ').trim()]);
+}
+const statDate = (v: string) => { const d = v.match(/(\d{2})\.(\d{2})\.(\d{4})/); if (d) return `${d[3]}-${d[2]}-${d[1]}`; const i = v.match(/(\d{4})-(\d{2})-(\d{2})/); return i ? i[0] : ''; };
+function statCard(pairs: [string, string][]) {
+  // разбор не зависит от порядка подписей: у каждого поля — приоритет подписи, берётся значение с самым высоким
+  // (БИН/ИИН организации ≠ «ИИН руководителя»; «Адрес по КАТО» — адрес, а не КАТО; «Почтовый адрес» — адрес, а не e-mail)
+  const c: Record<string, any> = {}, pr: Record<string, number> = {}, main: [string, string][] = [], sec: [string, string][] = [];
+  const set = (k: string, v: string, p = 1) => { if (v && (pr[k] ?? 0) < p) { c[k] = v.slice(0, 500); pr[k] = p; } };
+  const PERSON = /(руковод|директор|басшы|фио|учредит|участник|физ|бухгалтер|контактн\S*\s*лиц)/;
+  for (const [l0, v] of pairs) {
+    const l = l0.toLowerCase().replace(/ё/g, 'е');
+    const isAddr = /(адрес|мекен)/.test(l), isMail = /(e-?mail|email|электрон\S*\s*(почт|адрес)|эл\.\s*почт)/.test(l);
+    if (/(втор|дополн|қосымша|қосалқы)/.test(l) && /(окэд|экқжж|вид|қызмет)/.test(l)) { sec.push(...okedFrom(v)); continue; }
+    if (/(окэд|экқжж|вид.*деятельн|қызмет.*түр)/.test(l) && !isAddr) { main.push(...okedFrom(v)); continue; }
+    if (/(^|[^а-яәіңғүұқөһ])(биин|бин|иин|бсн|жсн)([^а-яәіңғүұқөһ]|$)/.test(l) && !PERSON.test(l)) {
+      const d = v.replace(/\D/g, ''); if (d.length === 12) set('bin', d, /биин|бин|бсн/.test(l) ? 2 : 1); continue;
+    }
+    if (isMail) { set('email', v); continue; }
+    if (/телефон|^тел\b/.test(l)) { if (!PERSON.test(l) || !c.phone) set('phone', v, PERSON.test(l) ? 1 : 2); continue; }
+    // «Контактное лицо ФИО» — не руководитель; «Контактное лицо ИИН», «ИИН руководителя» — только в raw
+    if (/контактн\S*\s*лиц/.test(l)) { if (!/(иин|бин|жсн)/.test(l)) set('contact', v); continue; }
+    // численность: «Среднегодовая списочная численность», «Фактическая численность» и то же «без учета филиалов»
+    if (/численн/.test(l)) { set((/фактич/.test(l) ? 'staff_fact' : 'staff_avg') + (/без/.test(l) ? '_own' : ''), v); continue; }
+    if (/(^|[^а-я])крп([^а-я]|$)|размерн|көлем/.test(l)) { set(/без/.test(l) ? 'krp_own' : 'krp', v, /^(код\s*)?крп$/.test(l.trim()) ? 2 : 1); continue; }
+    if (/тип.*правов|правов.*единиц/.test(l)) { set('legal_type', v); continue; }
+    if (/экономическ.*активн|^активност/.test(l)) { set('activity', v); continue; }
+    if (isAddr) {
+      if (/факт/.test(l)) set('addr_fact', v);
+      else set('addr', v, /(юрид|заңды|место\s*нахожд|орналасқан)/.test(l) ? 4 : /^адрес$/.test(l.trim()) ? 3 : /като|әаоқ/.test(l) ? 2 : 1);
+      continue;
+    }
+    if (/като|әаоқ/.test(l)) { set('kato', v, /^(код\s*)?като$/.test(l.trim()) ? 2 : 1); continue; }
+    if (/кфс|форм.*собствен|меншік/.test(l)) { set('kfs', v); continue; }
+    if (/ксэ|сектор/.test(l)) { set('kse', v); continue; }
+    if (/копф|организац.*правов|ұйымдық.*құқықтық/.test(l)) { set('kopf', v); continue; }
+    if (/дата.*регистр|тіркел.*күні/.test(l)) { set('reg_date', statDate(v), /перерегистр|қайта/.test(l) ? 1 : 2); continue; }
+    if (/руковод|басшы|директор|фио/.test(l)) { if (!/(иин|бин|жсн)/.test(l)) set('director', v, /фио|аты/.test(l) || /^руководител/.test(l) ? 2 : 1); continue; }
+    if (/наимен|атау/.test(l)) set(/каз|қаз/.test(l) ? 'name_kz' : 'name', v, /полн|толық/.test(l) ? 2 : 1);
+  }
+  // первый — основной; вторичные без повторов основного
+  const seen = new Set<string>(), oked: [string, string][] = [];
+  for (const o of [...main, ...sec]) if (!seen.has(o[0])) { seen.add(o[0]); oked.push(o); }
+  if (oked.length) c.oked = oked.slice(0, 60);
+  return c;
+}
+
+// реквизиты от робота: в какие фирмы можно писать. Фирма по БИН/company_id; БИН/ИИН в профиле сайта = фирма (иначе открыт чужой кабинет);
+// робот подключён и готов; с run_id — только фирмы задания, без run_id при «↻ Обновить сейчас» — только фирма заявки (запуск из фирмы — только эта фирма).
+// Возвращает список фирм или готовый ответ роботу.
+async function reqFirms(p: Record<string, unknown>, robot: any, robotCode: string, cardBin: string | undefined, site: string, find?: (bins: string[]) => string | undefined): Promise<{ ids: string[]; bin: string } | { res: Response }> {
+  const ids0 = await firmIds(p, robot.id);
+  if (ids0 === null) return { res: json({ ok: true, updated: 0, note: 'БИН/ИИН не из 12 цифр — пропущено' }) };
+  if (!ids0.length) return { res: json({ ok: true, updated: 0, note: 'Этой фирмы нет в кабинете — пропущено' }) };
+  const { data: own } = await db.from('companies').select('id,bin').in('id', ids0);
+  const binOf = (id: string) => String((own ?? []).find((x: any) => x.id === id)?.bin ?? '').replace(/\D/g, '');
+  let bin = cardBin;
+  if (!bin && find) bin = find([...new Set(ids0.map(binOf))].filter((b) => b.length === 12));
+  // нет БИН/ИИН в профиле — не знаем, чей кабинет открыт: ничего не пишем
+  if (!bin) return { res: json({ ok: true, updated: 0, note: 'В профиле не найден БИН/ИИН — пропущено' }) };
+  if (ids0.some((id) => binOf(id) !== bin)) return { res: json({ ok: false, error: 'БИН/ИИН в профиле ' + site + ' (' + bin + ') не совпадает с фирмой — не записано' }, 409) };
+  let ids = (await activeCompanies(robot.id, ids0)).map((c) => c.company_id);
+  if (!ids.length) return { res: json({ ok: true, updated: 0, note: 'Робот «' + robot.name + '» у этой фирмы не подключён или не готов к работе — пропущено' }) };
+  if (p.run_id) {
+    const { data: run } = await db.from('robot_runs').select('company_ids').eq('id', String(p.run_id)).eq('robot_id', robot.id).maybeSingle();
+    if (!run) return { res: json({ ok: false, error: 'Задание не найдено — не записано' }, 404) };
+    ids = ids.filter((id) => (run.company_ids ?? []).includes(id));
+    if (!ids.length) return { res: json({ ok: false, error: 'Фирма не из этого задания (запуск из фирмы — только эта фирма) — не записано' }, 409) };
+  } else {
+    const mq = await manualQueue(robotCode);
+    if (mq) { ids = ids.filter((id) => id === mq.company_id); if (!ids.length) return { res: json({ ok: false, error: 'Сейчас идёт обновление другой фирмы (запуск из фирмы — только эта фирма) — не записано' }, 409) }; }
+  }
+  return { ids, bin };
+}
+
 // конец периода и предыдущий период по ключу '2026-Q3' / '2026-H1' / '2025-Y'
 function periodEnd(k: string): string {
   const m = k.match(/^(\d{4})-(M|Q|H|Y)(\d{0,2})$/); if (!m) return '';
@@ -146,7 +281,22 @@ Deno.serve(async (req) => {
     // робот берёт только ЭЦП и пароль ЭЦП (по БИН), наименование и адрес 1С — отсюда (решение Жанны 02.12.2026).
     // Chat ID клиента роботу больше не отдаётся: UiPath в Telegram не пишет, уведомления отправляет только сайт — по согласию клиента (решение Жанны 04.12.2026)
     if (p.action === 'firms') {
-      const act = await activeCompanies(robot.id);
+      // v24: «↻ Обновить сейчас» по одной фирме — процесс UiPath берёт фирмы через firms, а не run_take:
+      // заявка очереди на компьютере (started) → только её фирма; у «Статистики» — фирмы задания robot_runs (ref_id), оно → running (05.12.2026)
+      let only: string[] | undefined;
+      const mq = await manualQueue(robotCode);
+      if (mq) {
+        only = [mq.company_id];
+        if (robotCode === 'statistics' && mq.ref_id) {
+          const { data: run } = await db.from('robot_runs').select('id,company_ids,started_at').eq('id', mq.ref_id).eq('robot_id', robot.id)
+            .in('status', ['queued', 'running']).maybeSingle();
+          if (run && Array.isArray(run.company_ids) && run.company_ids.length) {
+            only = run.company_ids;
+            await db.from('robot_runs').update({ status: 'running', started_at: run.started_at ?? new Date().toISOString() }).eq('id', run.id);
+          }
+        }
+      }
+      const act = await activeCompanies(robot.id, only);
       const ids = act.map((c: any) => c.company_id);
       const { data: cs } = ids.length ? await db.from('companies').select('id,name,bin,onec_url').in('id', ids) : { data: [] as any[] };
       const firms = (cs ?? []).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()), onec_url: c.onec_url ?? '' }))
@@ -155,7 +305,9 @@ Deno.serve(async (req) => {
     }
 
     if (p.action === 'jobs') {
-      const jobs = await activeCompanies(robot.id);
+      // v24: запуск из фирмы — только фирма заявки
+      const mq = await manualQueue(robotCode);
+      const jobs = await activeCompanies(robot.id, mq ? [mq.company_id] : undefined);
       return json({ ok: true, robot: robotCode, count: jobs.length, jobs });
     }
 
@@ -171,8 +323,16 @@ Deno.serve(async (req) => {
         if (!data) return json({ ok: false, error: 'Задание не найдено' }, 404);
         run = data;
       } else {
-        const { data } = await db.from('robot_runs').select('*').eq('robot_id', robot.id).eq('status', 'queued').order('created_at').limit(1);
-        run = data && data[0];
+        // v24: на компьютере заявка «↻ Обновить сейчас» — сначала её задание, а не самое старое в очереди
+        const mq = await manualQueue(robotCode);
+        if (mq && mq.ref_id) {
+          const { data } = await db.from('robot_runs').select('*').eq('id', mq.ref_id).eq('robot_id', robot.id).in('status', ['queued', 'running']).maybeSingle();
+          run = data;
+        }
+        if (!run) {
+          const { data } = await db.from('robot_runs').select('*').eq('robot_id', robot.id).eq('status', 'queued').order('created_at').limit(1);
+          run = data && data[0];
+        }
       }
       if (!run) {
         const all = await activeCompanies(robot.id);
@@ -259,6 +419,67 @@ Deno.serve(async (req) => {
       return json({ ok: true, updated: ids.length });
     }
 
+    // v25: «Мой профиль» кабинета статистики → снимок companies.stat_card; пустое в «Реквизитах» заполняется само (stat_card_save)
+    // v27: профиль кабинета налогоплательщика («Мониторинг КН») → снимок companies.kgd_card (kgd_card_save)
+    if (p.action === 'requisites' && robotCode === 'kn_monitoring') {
+      const src = p.items ?? p.profile;
+      if (JSON.stringify(src ?? '').length > 40_000) return json({ ok: false, error: 'Профиль больше 40 КБ' }, 413);
+      const ids0 = await firmIds(p, robot.id);
+      const { data: own0 } = ids0 && ids0.length ? await db.from('companies').select('bin').eq('id', ids0[0]).maybeSingle() : { data: null };
+      const parsed = kgdCard(src, String(own0?.bin ?? '').replace(/\D/g, ''));
+      if (!parsed.pairs && !parsed.tables) return json({ ok: true, updated: 0, note: 'Пустой профиль (items) — пропущено' });
+      const sc = await reqFirms(p, robot, robotCode, parsed.card.bin, 'кабинета налогоплательщика');
+      if ('res' in sc) return sc.res;
+      // названия ОКЭД без названия — по справочнику public.oked
+      const ok: any[] = parsed.card.oked ?? [];
+      if (ok.some((o) => !o[1])) {
+        const { data: ref } = await db.from('oked').select('code,name').in('code', ok.map((o) => o[0]));
+        parsed.card.oked = ok.map((o) => [o[0], o[1] || (ref ?? []).find((x: any) => x.code === o[0])?.name || '', o[2] ?? null]);
+      }
+      const snap = { ...parsed.card, raw: parsed.raw, source: 'Кабинет налогоплательщика', run_id: p.run_id ? String(p.run_id) : null, at: new Date().toISOString() };
+      const filled: string[] = [], changes: string[] = []; let tasks = 0;
+      for (const id of sc.ids) {
+        const { data, error } = await db.rpc('kgd_card_save', { p_company: id, p_card: snap });
+        if (error) return json({ ok: false, error: error.message }, 500);
+        ((data as any)?.filled ?? []).forEach((k: string) => { if (!filled.includes(k)) filled.push(k); });
+        ((data as any)?.changes ?? []).forEach((k: string) => { if (!changes.includes(k)) changes.push(k); });
+        tasks += Number((data as any)?.tasks ?? 0);
+      }
+      return json({ ok: true, updated: sc.ids.length, filled, changes, tasks, recognized: Object.keys(parsed.card).filter((k) => k !== 'bin'),
+        kind: parsed.card.kind, oked: (parsed.card.oked ?? []).length, kkm: (parsed.card.kkm ?? []).length });
+    }
+    if (p.action === 'requisites') {
+      if (robotCode !== 'statistics') return json({ ok: false, error: 'Реквизиты принимаются только от роботов «Статистика» (robot: statistics) и «Мониторинг КН» (robot: kn_monitoring)' }, 400);
+      // значения — по нашим правилам (регистр, пробелы): ФИО не капсом, адрес/КАТО — названия с заглавной, остальное — как предложение
+      const pairs = statPairs(p.raw ?? p.fields).map(([l, v]) => [l, normText(v, normModeOf(l))] as [string, string]);
+      if (!pairs.length) return json({ ok: true, updated: 0, note: 'Пустой профиль (raw) — пропущено' });
+      if (JSON.stringify(pairs).length > 20_000) return json({ ok: false, error: 'Профиль больше 20 КБ' }, 413);
+      const card = statCard(pairs);
+      // ИП: подпись БИН/ИИН организации не узнана (отброшены «физ.», «учредитель»…), но среди значений профиля есть ровно 12 цифр
+      // БИН/ИИН этой фирмы — это он (совпадает с фирмой, чужую не запишем)
+      const sc = await reqFirms(p, robot, robotCode, card.bin, 'статистики',
+        (mine) => mine.find((b) => pairs.some(([, v]) => (v.match(/(?<!\d)\d{12}(?!\d)/g) ?? [] as string[]).includes(b))));
+      if ('res' in sc) return sc.res;
+      const ids = sc.ids;
+      card.bin = sc.bin;
+      // названия ОКЭД без названия — по справочнику public.oked
+      if (card.oked?.some((o: [string, string]) => !o[1])) {
+        const { data: ref } = await db.from('oked').select('code,name').in('code', card.oked.map((o: [string, string]) => o[0]));
+        card.oked = card.oked.map((o: [string, string]) => [o[0], o[1] || (ref ?? []).find((x: any) => x.code === o[0])?.name || '']);
+      }
+      if (card.name) card.name = shortForms(card.name);
+      // названия ОКЭД — как предложение, с заглавной
+      if (card.oked) card.oked = card.oked.map((o: [string, string]) => { const n = normText(o[1], 'sentence'); return [o[0], n.charAt(0).toLocaleUpperCase('ru') + n.slice(1)]; });
+      const snap = { ...card, raw: pairs, source: 'Статистика (кабинет респондента)', run_id: p.run_id ? String(p.run_id) : null, at: new Date().toISOString() };
+      const filled: string[] = [];
+      for (const id of ids) {
+        const { data, error } = await db.rpc('stat_card_save', { p_company: id, p_card: snap });
+        if (error) return json({ ok: false, error: error.message }, 500);
+        ((data as any)?.filled ?? []).forEach((k: string) => { if (!filled.includes(k)) filled.push(k); });
+      }
+      return json({ ok: true, updated: ids.length, filled, recognized: Object.keys(card).filter((k) => k !== 'bin'), oked: (card.oked ?? []).length });
+    }
+
     if (p.action === 'error') {
       const text = String(p.text ?? '').trim();
       if (!text) return json({ ok: false, error: 'Нужен text' }, 400);
@@ -285,6 +506,9 @@ Deno.serve(async (req) => {
         ids = (all ?? []).filter((c: any) => norm(c.onec_url) === norm(p.onec_url)).map((c: any) => c.id);
       } else ids = await firmIds(p, robot.id);
       if (ids === null) return json({ ok: false, error: 'Нужен onec_url, bin (12 цифр) или company_id' }, 400);
+      // v24: синхронизация по кнопке из фирмы — проверка только этой фирмы (у других фирм может быть та же база 1С)
+      const mq = await manualQueue(robotCode);
+      if (mq && ids.includes(mq.company_id)) ids = [mq.company_id];
       if (!ids.length) return json({ ok: true, run_id: null, note: 'Фирмы с такой базой 1С / БИН нет в кабинете' });
       const act = await activeCompanies(robot.id, ids);
       if (!act.length) return json({ ok: true, run_id: null, note: 'Робот у фирмы не подключён или не готов к работе' });
@@ -305,16 +529,32 @@ Deno.serve(async (req) => {
     }
     if (p.action === 'kn_plan' || p.action === 'kn_step' || p.action === 'tax_docs') {
       const ids = await firmIds(p, robot.id);
+      // v24: на компьютере заявка «↻ Обновить сейчас» — план только по её фирме; другая фирма или фирмы нет в кабинете —
+      // в этот запуск делать нечего (плановый проход возьмёт её позже)
+      let mqFirm: string | null = null;
+      if (p.action === 'kn_plan') {
+        const mq = await manualQueue(robotCode);
+        if (mq) {
+          if (!ids || !ids.includes(mq.company_id)) {
+            return json({ ok: true, known: !!(ids && ids.length), ls_request: false, ls_process: false, kn: false, requisites: false, reports: [], done: true,
+              note: 'сейчас обновляется другая фирма по кнопке — эта фирма в следующий проход' });
+          }
+          mqFirm = mq.company_id;
+        }
+      }
       if (!ids || !ids.length) {
         // фирмы нет в кабинете — робот делает всё как раньше, без отчётности
-        if (p.action === 'kn_plan') return json({ ok: true, known: false, ls_request: true, ls_process: true, kn: true, reports: [], done: false });
+        if (p.action === 'kn_plan') return json({ ok: true, known: false, ls_request: true, ls_process: true, kn: true, requisites: false, reports: [], done: false });
         return json({ ok: true, known: false, note: 'Этой фирмы нет в кабинете — пропущено' });
       }
-      const companyId = ids[0];
+      const companyId = mqFirm ?? ids[0];
       if (p.action === 'kn_plan') {
-        const { data, error } = await db.rpc('kn_plan', { p_company: companyId, p_force: p.force === true || p.force === 'true' });
+        const force = p.force === true || p.force === 'true';
+        const { data, error } = await db.rpc('kn_plan', { p_company: companyId, p_force: force });
         if (error) return json({ ok: false, error: error.message }, 500);
-        return json({ ok: true, known: true, company_id: companyId, ...(data as Record<string, unknown>) });
+        // v27: реквизиты из профиля КНП — при каждой проверке КН (раз в неделю по дню фирмы) и по «↻ Обновить сейчас» (решение Жанны 06.12.2026)
+        const requisites = !!(data as any)?.kn || !!mqFirm || force;
+        return json({ ok: true, known: true, company_id: companyId, ...(data as Record<string, unknown>), requisites });
       }
       if (p.action === 'kn_step') {
         const step = String(p.step ?? ''), st = String(p.status ?? 'done');
@@ -406,7 +646,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, rows: rows.length, recognized: docs.length, checked: result.length, accepted: accN, late: late.length, soon: soon.length, result });
     }
 
-    return json({ ok: false, error: 'action: jobs, run_take, run_finish, event, status, eds, error, sync_done, kn_day, kn_plan, kn_step или tax_docs' }, 400);
+    return json({ ok: false, error: 'action: jobs, run_take, run_finish, event, status, eds, requisites, error, sync_done, kn_day, kn_plan, kn_step или tax_docs' }, 400);
   } catch (e) {
     return json({ ok: false, error: String((e as Error).message ?? e) }, 500);
   }

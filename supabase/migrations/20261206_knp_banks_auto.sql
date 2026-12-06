@@ -46,11 +46,28 @@ begin
 end $function$;
 revoke all on function private.knp_banks_merge(jsonb, jsonb) from public, anon, authenticated;
 
+-- счёт из «Реквизитов», которого нет среди открытых счетов снимка КНП, — по умолчанию «не в реквизитах» ([4] = ''), чтобы «Скопировать реквизиты»,
+-- столбец «Реквизитов» и договоры вели его одинаково (решение Жанны 06.12.2026 14:21, замечание контролёра). Включили вручную — [4] = '2', не трогаем.
+-- Список КНП пуст (таблицу могли не разобрать) — ничего не меняем. Строки без ИИК и короче 5 элементов не трогаем.
+create or replace function private.knp_banks_closed(p_banks jsonb, p_card_banks jsonb) returns jsonb
+language sql immutable set search_path to '' as $function$
+  select case when jsonb_typeof(p_banks) <> 'array' or jsonb_typeof(p_card_banks) <> 'array'
+              or not exists (select 1 from jsonb_array_elements(p_card_banks) b where coalesce(b ->> 'iik', '') <> '') then p_banks
+    else (select coalesce(jsonb_agg(case
+            when jsonb_typeof(x.r) = 'array' and jsonb_array_length(x.r) >= 5 and coalesce(x.r ->> 4, '') not in ('', '2')
+             and exists (select 1 from jsonb_array_elements_text(x.r) t(s) where upper(regexp_replace(t.s, '\s', '', 'g')) ~ '^KZ[0-9A-Z]{18}$')
+             and not exists (select 1 from jsonb_array_elements(p_card_banks) b cross join lateral jsonb_array_elements_text(x.r) t(s)
+                              where coalesce(b ->> 'iik', '') <> '' and upper(regexp_replace(t.s, '\s', '', 'g')) = upper(regexp_replace(b ->> 'iik', '\s', '', 'g')))
+            then jsonb_set(x.r, '{4}', '""'::jsonb) else x.r end order by x.n), '[]'::jsonb)
+          from jsonb_array_elements(p_banks) with ordinality x(r, n)) end;
+$function$;
+revoke all on function private.knp_banks_closed(jsonb, jsonb) from public, anon, authenticated;
+
 -- снимок от робота + автозаполнение пустого + открытые счета ТОО + задачи об изменениях (остальное — как в 20261206_kgd_card.sql)
 create or replace function public.kgd_card_save(p_company uuid, p_card jsonb) returns jsonb
 language plpgsql volatile security definer set search_path to '' as $function$
 declare req jsonb; f jsonb; ok jsonb; filled text[] := '{}'; changes text[] := '{}'; was jsonb; prev jsonb; reg jsonb; vp boolean;
-  card jsonb; ul boolean; rm text; v text; tn int := 0; lnk text; dmy text; o text; nw text; kk jsonb; bk jsonb;
+  card jsonb; ul boolean; rm text; v text; tn int := 0; lnk text; dmy text; o text; nw text; kk jsonb; bk jsonb; bchg boolean := false;
 begin
   if p_card is null or jsonb_typeof(p_card) <> 'object' then raise exception 'Нужен снимок (объект)'; end if;
   if length(p_card::text) > 60000 then raise exception 'Снимок больше 60 КБ'; end if;
@@ -108,6 +125,9 @@ begin
     if jsonb_array_length(bk) > jsonb_array_length(case when jsonb_typeof(req -> 'banks') = 'array' then req -> 'banks' else '[]'::jsonb end) then
       req := req || jsonb_build_object('banks', bk); filled := filled || 'banks'::text;
     end if;
+    -- счёт, которого нет среди открытых в КНП, — по умолчанию не в реквизитах
+    bk := private.knp_banks_closed(req -> 'banks', card -> 'banks');
+    if bk is distinct from req -> 'banks' then req := req || jsonb_build_object('banks', bk); bchg := true; end if;
   end if;
   if cardinality(filled) > 0 then req := req || jsonb_build_object('f', f); end if;
 
@@ -175,7 +195,7 @@ begin
               select jsonb_array_elements_text(case when jsonb_typeof(was) = 'array' then was else '[]'::jsonb end) x
               union select unnest(filled)) u)),
          kgd_card_at = now(),
-         requisites = case when cardinality(filled) > 0 then req else c.requisites end,
+         requisites = case when cardinality(filled) > 0 or bchg then req else c.requisites end,
          vat_payer = vp
    where c.id = p_company;
   return jsonb_build_object('filled', to_jsonb(filled), 'changes', to_jsonb(changes), 'tasks', tn);
@@ -194,3 +214,10 @@ update public.companies c
    and jsonb_typeof(c.kgd_card -> 'banks') = 'array'
    and jsonb_array_length(private.knp_banks_merge(c.requisites -> 'banks', c.kgd_card -> 'banks'))
        > jsonb_array_length(case when jsonb_typeof(c.requisites -> 'banks') = 'array' then c.requisites -> 'banks' else '[]'::jsonb end);
+
+-- разово: счета, которых нет среди открытых в уже записанных снимках КНП, — «не в реквизитах» (повторный запуск ничего не меняет)
+update public.companies c
+   set requisites = c.requisites || jsonb_build_object('banks', private.knp_banks_closed(c.requisites -> 'banks', c.kgd_card -> 'banks'))
+ where coalesce(c.kgd_card ->> 'kind', '') = 'UL'
+   and jsonb_typeof(c.requisites -> 'banks') = 'array'
+   and private.knp_banks_closed(c.requisites -> 'banks', c.kgd_card -> 'banks') is distinct from c.requisites -> 'banks';

@@ -41,8 +41,10 @@ async function egovUL(bin: string, out: any) {
     if (g.status === 0 || g.status >= 500) { await new Promise((r) => setTimeout(r, 2000)); g = await call(gu, {}, 45000); }
     const row = Array.isArray(g.body) ? g.body.find((x: any) => String(x.bin) === bin) : null;
     if (g.status === 200 && row) {
-      // адрес — коротко, по нашим правилам: «РК, г. Шымкент, р-н …, ул. …, д. …» (_shared/addr.ts, решение Жанны 06.12.2026)
-      out.addr = addrShort(String(row.addressru || '').replace(/,?\s*тел\.?\s*[:+\d(].*$/i, '').trim()) || null;
+      out.addr = String(row.addressru || '').replace(/,?\s*тел\.?\s*[:+\d(].*$/i, '').trim() || null;
+      // полный адрес (addr) — как в реестре: идёт в «Реквизиты», счёт ESEP («Другой плательщик») и документы; короткий (addr_short) — только
+      // для показа на карточке фирмы и сравнения с кабинетом налогоплательщика («РК, г. Шымкент, р-н …», _shared/addr.ts)
+      out.addr_short = out.addr ? addrShort(out.addr) || null : null;
       out.oked = row.okedru ? sentence(String(row.okedru)) : null;
       // код ОКЭД по справочнику (public.oked): название сравниваем без регистра, пробелов и знаков («какойлибо» = «какой-либо»); берём, только если код один
       if (out.oked) { const nk = (t: string) => t.toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]/g, ''); const want = nk(out.oked);

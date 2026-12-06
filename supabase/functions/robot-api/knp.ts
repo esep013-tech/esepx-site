@@ -175,7 +175,8 @@ export function kgdCard(items0: unknown, firmBin: string) {
   }
   // raw — разобранное без запрещённого (для сверки нового вида страницы); у ИП без банков
   const raw = {
-    pairs: pairs.map((p) => [p.sec, p.group, p.label, p.value]),
+    // контакты (e-mail, телефон) — не в raw: снимок видят все участники фирмы; они идут отдельно (private.firm_gov_contacts, только req_edit)
+    pairs: pairs.filter((p) => !/почт|e-?mail|телефон/.test(low(p.label))).map((p) => [p.sec, p.group, p.label, p.value]),
     tables: tables.filter((t) => !(c.kind === 'IP' && /банк/.test(low(t.title)))).map((t) => ({ title: t.title, head: t.head, rows: t.rows.slice(0, 60) })),
   };
   return { card: c, raw, pairs: pairs.length, tables: tables.length };

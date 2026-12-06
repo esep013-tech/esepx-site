@@ -57,9 +57,18 @@ function wordsCase(s: string): string {
 }
 
 // одна часть адреса (между запятыми) → [короткий тип, название]
-function part(p0: string): string {
+// заглавная буква с точкой перед словом — инициал («А. Байтурсынова», «Ш. Уалиханова», «С. Сейфуллина»), а не тип (аул, шоссе, село);
+// тип — строчная буква («с. Аксу», «а. Тассай»), номер после неё («д. 5») или «Г.» в адресе КАПСОМ («Г.ШЫМКЕНТ»)
+function isInitial(p: string, caps: boolean): boolean {
+  const m = p.match(/^(\p{L})\.\s*(\p{L})/u);
+  if (!m || m[1] === m[1].toLocaleLowerCase('ru')) return false;
+  return !(caps && /^г$/i.test(m[1]));
+}
+
+function part(p0: string, caps = false): string {
   let p = p0.replace(/\s+/g, ' ').trim(), pre = '';
   for (let guard = 0; guard < 4; guard++) {           // повторы «г. г. Шымкент», «ул.ул. Абая»
+    if (isInitial(p, caps)) break;
     const hit = PRE.find(([re]) => re.test(p));
     if (!hit || (pre && hit[1] !== pre)) break;
     pre = hit[1]; p = p.replace(hit[0], '').trim();
@@ -71,6 +80,8 @@ function part(p0: string): string {
     if (m) { p = m[1]; post = /^р/i.test(m[2]) ? 'р-н' : 'обл.'; }
   }
   p = nameCase(p);
+  // инициалы — с пробелом: «А.Байтурсынова» → «А. Байтурсынова», «А.Б.Иванова» → «А. Б. Иванова»
+  for (let i = 0; i < 2; i++) p = p.replace(/^((?:\p{Lu}\. )*)(\p{Lu})\.(?=\p{Lu}\p{Ll})/u, '$1$2. ');
   return [pre, p, post].filter(Boolean).join(' ');
 }
 
@@ -81,10 +92,10 @@ export function addrShort(s: unknown): string {
   const parts = src.split(/\s*[,;]\s*/).map((x) => x.trim()).filter(Boolean)
     .filter((x) => !/^(?:(?:почтовый\s+)?индекс\s*:?\s*)?\d{6}$/iu.test(x));   // почтовый индекс
   let country = false;
-  const out: string[] = [];
+  const out: string[] = [], caps = isCaps(src);
   for (const x of parts) {
     if (COUNTRY.test(x)) { country = true; continue; }
-    const y = part(x);
+    const y = part(x, caps);
     if (y && out[out.length - 1] !== y) out.push(y);
   }
   if (!out.length && !country) return '';

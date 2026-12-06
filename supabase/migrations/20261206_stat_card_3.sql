@@ -3,7 +3,10 @@
 --  1. Основной ОКЭД из статистики не берём и не предлагаем вообще (только КГД/реестр). Дополнительные ОКЭД из статистики — только у фирм
 --     с основным ОКЭД из реестра и только пока нет ОКЭД из кабинета налогоплательщика (companies.kgd_card.oked).
 --  2. Дата регистрации и руководитель из статистики — только если их не дали ни реестр, ни кабинет налогоплательщика.
---  Снимок stat_card хранится как есть. Повторяемая: create or replace. Нужна 20261206_kgd_card.sql (колонка kgd_card).
+--  3. Телефон, e-mail и контактное лицо — не в снимке (его читают все участники фирмы), а в private.firm_gov_contacts (читает только req_edit
+--     через public.firm_gov_contacts); уже записанное переносится, из снимков и raw убирается (замечание контролёра 06.12.2026).
+--  Остальное в снимке stat_card — как есть. Повторяемая: create or replace; перенос — по условию, второй прогон ничего не меняет.
+--  Нужна 20261206_kgd_card.sql (колонка kgd_card, private.firm_gov_contacts, gov_contacts_put, gov_raw_strip).
 
 -- что из снимка статистики отличается от «Реквизитов»; p_reg — данные главных источников (реестр + КНП, см. private.stat_main_src)
 create or replace function private.stat_diff_keys(p_req jsonb, p_reg jsonb, p_card jsonb) returns text[]
@@ -44,6 +47,10 @@ declare req jsonb; f jsonb; ok jsonb; filled text[] := '{}'; was jsonb; prev jso
 begin
   if p_card is null or jsonb_typeof(p_card) <> 'object' then raise exception 'Нужен снимок (объект)'; end if;
   if length(p_card::text) > 60000 then raise exception 'Снимок больше 60 КБ'; end if;
+  -- контакты — в private.firm_gov_contacts, не в снимок
+  perform private.gov_contacts_put(p_company, 'stat', jsonb_build_object('email', p_card ->> 'email', 'phone', p_card ->> 'phone', 'contact', p_card ->> 'contact'));
+  p_card := p_card - 'email' - 'phone' - 'contact';
+  if p_card ? 'raw' then p_card := jsonb_set(p_card, '{raw}', private.gov_raw_strip(p_card -> 'raw')); end if;
   select coalesce(c.requisites, '{}'::jsonb), c.stat_card -> 'filled', c.stat_card, private.stat_main_src(c.registry, c.kgd_card) into req, was, prev, reg
     from public.companies c where c.id = p_company for update;
   if not found then raise exception 'Фирма не найдена'; end if;
@@ -85,3 +92,17 @@ begin
 end $function$;
 revoke all on function public.stat_card_save(uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.stat_card_save(uuid, jsonb) to service_role;
+
+-- 3. Перенос уже записанных контактов из снимков в private.firm_gov_contacts и чистка снимков (повторяемо)
+select private.gov_contacts_put(c.id, 'stat', jsonb_build_object('email', c.stat_card ->> 'email', 'phone', c.stat_card ->> 'phone', 'contact', c.stat_card ->> 'contact'))
+  from public.companies c where c.stat_card ?| array['email', 'phone', 'contact'];
+update public.companies c
+   set stat_card = (c.stat_card - 'email' - 'phone' - 'contact')
+         || case when c.stat_card ? 'raw' then jsonb_build_object('raw', private.gov_raw_strip(c.stat_card -> 'raw')) else '{}'::jsonb end
+ where c.stat_card ?| array['email', 'phone', 'contact'] or private.gov_raw_strip(c.stat_card -> 'raw') is distinct from c.stat_card -> 'raw';
+select private.gov_contacts_put(c.id, 'knp', jsonb_build_object('email', c.kgd_card ->> 'email', 'phone', c.kgd_card ->> 'phone'))
+  from public.companies c where c.kgd_card ?| array['email', 'phone'];
+update public.companies c
+   set kgd_card = (c.kgd_card - 'email' - 'phone')
+         || case when c.kgd_card ? 'raw' then jsonb_build_object('raw', private.gov_raw_strip(c.kgd_card -> 'raw')) else '{}'::jsonb end
+ where c.kgd_card ?| array['email', 'phone'] or private.gov_raw_strip(c.kgd_card -> 'raw') is distinct from c.kgd_card -> 'raw';

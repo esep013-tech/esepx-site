@@ -2841,7 +2841,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // подписка на роботов: кончается в ближайшие 7 дней или кончилась за последнюю неделю (с «оплатите до» — последним рабочим днём)
     const { data: pay } = await sb.rpc('my_pay_soon');
     // реквизиты из кабинета статистики: мои фирмы со снимком робота «Статистика» — строка «проверить и принять» в «Требует решения»
-    const { data: srq } = await sb.from('companies').select('id,name,requisites,registry,stat_card,stat_card_at,kgd_card,kgd_card_at,memberships!inner(role,user_id)').eq('memberships.user_id', user.id).or('stat_card.not.is.null,kgd_card.not.is.null').is('archived_at', null);
+    const { data: srq } = await sb.from('companies').select('id,name,full_name,bin,vat_payer,requisites,registry,stat_card,stat_card_at,kgd_card,kgd_card_at,memberships!inner(role,user_id)').eq('memberships.user_id', user.id).or('stat_card.not.is.null,kgd_card.not.is.null').is('archived_at', null);
     homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [] }; homeDraw(); homeView();
   }
   function homeDraw() {
@@ -8452,7 +8452,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       ['Дата регистрации', dmy(v.reg_date || R.reg_date)],
       R.regime ? ['Налоговый режим', R.regime.name + (R.regime.since ? ' · с ' + dmy(R.regime.since) : ''), 'span2'] : null,
       ['НДС', f.vat_payer == null ? '' : f.vat_payer ? 'плательщик' + (v.vat_date ? ' с ' + dmy(v.vat_date) : '') : 'не плательщик'],
-      ul ? ['Юридический адрес', v.addr_legal || R.addr, 'span2'] : null,
+      ul ? ['Юридический адрес', v.addr_legal || R.addr_short || R.addr, 'span2'] : null,
       ul ? ['Руководитель', v.dir_name || R.director] : null,
       ul ? ['Основной вид деятельности', ok ? ok[0] + (ok[1] ? ' — ' + ok[1] : '') : R.oked, 'span2'] : null,
       R.status ? ['Статус', R.status] : null,
@@ -8829,7 +8829,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const C = d ? rgDiff(f, d).map((c) => ({ ...c, key: rgKey(c.fields) })) : [], K0 = knpDiff(f, d);
     const knpMain = (k) => govOrder(f, k)[0] === 'knp';
     const K = K0.filter((k) => { const c = C.find((x) => x.key === k.key); if (!c) return true;
-      if (rgNorm(c.neu) === rgNorm(k.neu)) { c.src = (c.src ? c.src + ', ' : '') + k.src; return false; }
+      // адрес: в реестре полный, в КНП короткий — одно и то же, если совпал с коротким видом адреса реестра (registry.addr_short)
+      if (rgNorm(c.neu) === rgNorm(k.neu) || (k.key === 'addr_legal' && d && d.addr_short && rgNorm(d.addr_short) === rgNorm(k.neu))) { c.src = (c.src ? c.src + ', ' : '') + k.src; return false; }
       if (knpMain(k.key)) c.off = true; else k.off = true; return true; });
     const S = statDiff(f, d).filter((x) => !C.some((c) => c.key === x.key) && !K.some((k) => k.key === x.key));
     return { C, K, S };
@@ -8945,13 +8946,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       st ? ['Статус налогоплательщика', st, 'span2'] : null,
       Array.isArray(K.kkm) ? ['Кассовые аппараты (ККМ)', K.kkm.length ? K.kkm.map(knpKkmText).join('\n') : 'нет', 'span2'] : null,
       !ip && Array.isArray(K.banks) && K.banks.length ? ['Открытые банковские счета', K.banks.map((b) => [b.bank, b.iik, b.cur].filter(Boolean).join(', ')).join('\n'), 'span2'] : null,
-      ed && K.email ? ['E-mail в КНП', K.email] : null,
-      ed && K.phone ? ['Телефон в КНП', K.phone] : null,
     ].filter(Boolean);
     const head = el('div', 'gov-h'); head.append(el('b', null, '🧾 Из кабинета налогоплательщика'), el('span', 'tiny muted', 'только чтение · КНП, ' + knpAt(f) + ' · робот «Мониторинг КН»'));
     const g = el('dl', 'gov-g');
     rows.forEach(([k, val, cls]) => { const d = el('div', cls || null), dd = el('dd', null, val || '—'); dd.style.whiteSpace = 'pre-line'; d.append(el('dt', null, k), dd); g.append(d); });
     box.append(head, g);
+    // e-mail и телефон из КНП хранятся отдельно и отдаются только тем, кто меняет реквизиты (public.firm_gov_contacts)
+    if (ed) sb.rpc('firm_gov_contacts', { p_company: f.id }).then(({ data }) => { const c = data && data.knp; if (!c) return;
+      [['E-mail в КНП', c.email], ['Телефон в КНП', c.phone]].forEach(([k, val]) => { if (!val) return; const d = el('div'); d.append(el('dt', null, k), el('dd', null, val)); g.append(d); }); });
     // приостановление, ликвидация — видят все пользователи фирмы
     if (ks) box.append(el('div', 'rq-flags', '⚠ В КНП: ' + ks.text.replace(/^[⏸⛔]\s*/u, '')));
     const NM = { oked: 'ОКЭД', reg_date: 'дата регистрации', addr_legal: 'юридический адрес', dir_name: 'руководитель', kgd: 'код УГД', kgd2: 'код УГД по месту жительства', vat: 'НДС', kkm: 'ККМ' };

@@ -20,7 +20,52 @@
 
 alter table public.companies add column if not exists kgd_card jsonb;
 alter table public.companies add column if not exists kgd_card_at timestamptz;
-comment on column public.companies.kgd_card is 'Снимок профиля кабинета налогоплательщика (робот «Мониторинг КН», robot-api requisites): kind, bin, name, reg_date, addr_legal, director, email, phone, oked [[код,название,процент]…], vat {payer,date,type}, ugd/ugd2 {code,name}, kkm [{reg_no,model,serial,year,reg_date,addr,ofd}], status [{name,value,from}], banks [{bank,bik,iik,cur}] (только ТОО), raw, filled, seen_at';
+comment on column public.companies.kgd_card is 'Снимок профиля кабинета налогоплательщика (робот «Мониторинг КН», robot-api requisites): kind, bin, name, reg_date, addr_legal, director, oked [[код,название,процент]…], vat {payer,date,type}, ugd/ugd2 {code,name}, kkm [{reg_no,model,serial,year,reg_date,addr,ofd}], status [{name,value,from}], banks [{bank,bik,iik,cur}] (только ТОО), raw, filled, seen_at; e-mail и телефон — в private.firm_gov_contacts';
+
+-- Контакты из профилей госсайтов (e-mail, телефон, контактное лицо) — не в снимках (их читает любой участник фирмы), а отдельно:
+-- читать может только тот, кто меняет реквизиты (владелец, главный бухгалтер, сопровождение) или администратор ESEP — public.firm_gov_contacts.
+create table if not exists private.firm_gov_contacts (
+  company_id uuid primary key references public.companies(id) on delete cascade,
+  knp jsonb,          -- {email, phone} из кабинета налогоплательщика
+  stat jsonb,         -- {email, phone, contact} из кабинета статистики
+  updated_at timestamptz not null default now()
+);
+revoke all on table private.firm_gov_contacts from public, anon, authenticated;
+
+-- записать контакты источника ('knp' | 'stat'); пустое — не трогаем прежнее
+create or replace function private.gov_contacts_put(p_company uuid, p_src text, p_val jsonb) returns void
+language plpgsql security definer set search_path to '' as $function$
+declare v jsonb := jsonb_strip_nulls(coalesce(p_val, '{}'::jsonb));
+begin
+  v := (select coalesce(jsonb_object_agg(k, x), '{}'::jsonb) from jsonb_each(v) e(k, x) where coalesce(trim(x #>> '{}'), '') <> '');
+  if v = '{}'::jsonb or p_src not in ('knp', 'stat') then return; end if;
+  insert into private.firm_gov_contacts(company_id, knp, stat) values (p_company, case when p_src = 'knp' then v end, case when p_src = 'stat' then v end)
+  on conflict (company_id) do update set knp = case when p_src = 'knp' then v else private.firm_gov_contacts.knp end,
+                                         stat = case when p_src = 'stat' then v else private.firm_gov_contacts.stat end, updated_at = now();
+end $function$;
+revoke all on function private.gov_contacts_put(uuid, text, jsonb) from public, anon, authenticated;
+
+-- убрать контакты из raw снимка: пары [подпись, значение] (статистика) и [раздел, группа, подпись, значение] (КНП, raw.pairs)
+create or replace function private.gov_raw_strip(p jsonb) returns jsonb
+language sql immutable set search_path to '' as $function$
+  select case
+    when jsonb_typeof(p) = 'array' then coalesce((select jsonb_agg(e.x order by e.n) from jsonb_array_elements(p) with ordinality e(x, n)
+      where not (jsonb_typeof(e.x) = 'array'
+                 and coalesce(case when jsonb_array_length(e.x) >= 4 then e.x ->> 2 else e.x ->> 0 end, '') ~* '(почт|e-?mail|электронн|телефон|контактн|факс)')), '[]'::jsonb)
+    when jsonb_typeof(p) = 'object' and p ? 'pairs' then jsonb_set(p, '{pairs}', private.gov_raw_strip(p -> 'pairs'))
+    else p end;
+$function$;
+revoke all on function private.gov_raw_strip(jsonb) from public, anon, authenticated;
+
+-- контакты фирмы из госсайтов — только req_edit или администратор ESEP; остальным null
+create or replace function public.firm_gov_contacts(p_company uuid) returns jsonb
+language plpgsql stable security definer set search_path to '' as $function$
+begin
+  if not (private.is_admin() or public.firm_can(p_company, 'req_edit')) then return null; end if;
+  return (select jsonb_build_object('knp', c.knp, 'stat', c.stat, 'at', c.updated_at) from private.firm_gov_contacts c where c.company_id = p_company);
+end $function$;
+revoke all on function public.firm_gov_contacts(uuid) from public, anon;
+grant execute on function public.firm_gov_contacts(uuid) to authenticated, service_role;
 
 -- ККМ из снимка → строки «Реквизитов» [Марка, Рег. номер, Заводской, ОФД, Адрес, Дата постановки, Год выпуска]
 create or replace function private.knp_kkm_rows(p_kkm jsonb) returns jsonb
@@ -113,7 +158,10 @@ begin
     into req, was, prev, reg, vp
     from public.companies c where c.id = p_company for update;
   if not found then raise exception 'Фирма не найдена'; end if;
-  card := p_card - 'filled' - 'seen_at';
+  -- e-mail и телефон — не в снимок (его видят все участники фирмы), а в private.firm_gov_contacts
+  perform private.gov_contacts_put(p_company, 'knp', jsonb_build_object('email', p_card ->> 'email', 'phone', p_card ->> 'phone'));
+  card := p_card - 'filled' - 'seen_at' - 'email' - 'phone';
+  if card ? 'raw' then card := jsonb_set(card, '{raw}', private.gov_raw_strip(card -> 'raw')); end if;
   -- ОКЭД — только 5-значные коды, без повторов (процент остаётся в снимке)
   ok := private.stat_oked_clean(card -> 'oked');
   ul := coalesce(card ->> 'kind', '') = 'UL';

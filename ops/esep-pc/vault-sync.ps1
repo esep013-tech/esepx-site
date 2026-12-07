@@ -24,7 +24,7 @@ try {
     $bin = [string]$f.bin
     if ($DryRun) { $made += $bin; continue }
     try {
-      New-EsepVaultItem $vault $bin ([string]$f.name) @{ 'ТооИп' = (Get-EsepTooIp ([string]$f.name)) } | Out-Null
+      New-EsepVaultItem $vault $bin ([string]$f.name) | Out-Null
       $have[$bin] = $true
       $made += $bin
     } catch { $failed += ($bin + ' (' + $_.Exception.Message + ')') }

@@ -3,7 +3,7 @@
 # Читает Access напрямую (OleDb), без CSV на диске. Для каждой строки с БИН/ИИН из 12 цифр:
 #   записи нет — создаёт «<Наименование компании> — <БИН>»; запись есть — только ДОПИСЫВАЕТ пустые поля, заполненное не меняет.
 # Столбцы (решение Жанны 07.12.2026): «Пароль ЭЦП» → пароль записи; «Путь к эцп» → «Путь к ЭЦП»; «Пароль ЭСФ», «Пароль енбек КЗ», «Пароль гос закупа» — скрытые поля; остальное из Access не переносится;
-# ТооИп — по названию фирмы. На экран — только счёт записей и БИН (без паролей и путей).
+# Поля «ТооИп» в записи нет (решение Жанны 07.12.2026): роботам его считает vault-read.ps1 по названию. На экран — только счёт записей и БИН (без паролей и путей).
 # Запуск (PowerShell под пользователем User на компьютере ESEP):
 #   powershell -ExecutionPolicy Bypass -File C:\ESEP\vault\vault-import.ps1 -DryRun     # сначала: только посчитать, хранилище не трогать
 #   powershell -ExecutionPolicy Bypass -File C:\ESEP\vault\vault-import.ps1             # перенос
@@ -98,7 +98,6 @@ try {
     try {
       if (-not $items.ContainsKey($bin)) {
         $vals = @{} + $e.values
-        if (-not $vals['ТооИп']) { $vals['ТооИп'] = Get-EsepTooIp $e.name }
         $x = @{}; foreach ($k in $e.extra.Keys) { $x[$k] = $e.extra[$k] }
         New-EsepVaultItem $vault $bin $e.name $vals $x | Out-Null
         $created += $bin
@@ -110,7 +109,7 @@ try {
       if ($e.values['Пароль ЭЦП'] -and -not (Get-EsepItemPassword $it)) { $it.login.password = $e.values['Пароль ЭЦП']; $changed = $true }
       $list = @(); if ($it.PSObject.Properties['fields'] -and $it.fields) { $list = @($it.fields) }
       $want = [ordered]@{}
-      foreach ($k in @('Путь к ЭЦП', 'URL 1С', 'ТооИп')) { if ($e.values[$k]) { $want[$k] = @{ value = $e.values[$k]; type = 0 } } }
+      foreach ($k in @('Путь к ЭЦП')) { if ($e.values[$k]) { $want[$k] = @{ value = $e.values[$k]; type = 0 } } }
       if ($e.name) { $want['Наименование'] = @{ value = $e.name; type = 0 } }
       foreach ($k in $e.extra.Keys) { $want[$k] = $e.extra[$k] }
       foreach ($k in $want.Keys) {

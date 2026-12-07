@@ -32,7 +32,6 @@ $script:EsepVaultFields = @(
   @{ name = 'БИН';          type = 0 },
   @{ name = 'Наименование'; type = 0 },
   @{ name = 'Путь к ЭЦП';   type = 0 },
-  @{ name = 'ТооИп';        type = 0 },
   @{ name = 'URL 1С';       type = 0 },
   @{ name = 'Логин 1С';     type = 0 },
   @{ name = 'Пароль 1С';    type = 1 },

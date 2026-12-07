@@ -211,7 +211,7 @@ input[type=text],input[type=email],input[type=tel],input[type=password],input[ty
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 /* панель действий: «Сохранить / Отмена / Закрыть» прилипает к низу экрана, пока форма видна */
 .actbar{position:sticky;bottom:0;z-index:4;background:var(--bg-2);border-top:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:8px}.actbar .msg{margin:0}
-.tk-gov{margin:6px 0 8px}.tk-gov .rg-f span{overflow-wrap:anywhere}.tk-gov-act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.tk-gov-act label{display:flex;gap:6px;align-items:center;font-size:13px;padding:0}.rg-f{border:1px solid var(--line);border-radius:12px;padding:10px 12px}.rg-f h3{margin:0 0 4px;font-size:15px}.rg-f label{display:flex;gap:8px;align-items:flex-start;font-size:14px;padding:3px 0}.rg-f label input{margin-top:3px;flex:none}.rg-f .was{color:var(--muted);text-decoration:line-through}.rg-flag{color:#c0392b;font-weight:600;font-size:14px}.rq-flags{color:#c0392b;font-weight:600}
+.tk-miss{margin:0 0 4px 24px;overflow-wrap:anywhere}.tk-gov{margin:6px 0 8px}.tk-gov .rg-f span{overflow-wrap:anywhere}.tk-gov-act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.tk-gov-act label{display:flex;gap:6px;align-items:center;font-size:13px;padding:0}.rg-f{border:1px solid var(--line);border-radius:12px;padding:10px 12px}.rg-f h3{margin:0 0 4px;font-size:15px}.rg-f label{display:flex;gap:8px;align-items:flex-start;font-size:14px;padding:3px 0}.rg-f label input{margin-top:3px;flex:none}.rg-f .was{color:var(--muted);text-decoration:line-through}.rg-flag{color:#c0392b;font-weight:600;font-size:14px}.rq-flags{color:#c0392b;font-weight:600}
 dialog .actbar{bottom:-22px;padding-bottom:14px}#rq-dialog .actbar{bottom:-14px;padding-bottom:10px}
 #firm-team>.actbar{padding:10px 14px;border:1px solid var(--line);border-radius:16px}
 @media print{.actbar{position:static}}
@@ -12270,6 +12270,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     label.append(b);
     if (list.length || tkCmOpen === id) { const w = el('div', 'tk-cm-w'); list.forEach((c) => w.append(tkCmLine(t, c))); if (tkCmOpen === id) { const f = tkCmForm(t, item, 'Комментарий к пункту'); w.append(f); setTimeout(() => f.querySelector('textarea').focus(), 0); } into.append(w); }
   }
+  // ---------- задачи цепочки «Роботы ДД.ММ» (07.12.2026): под фирмой без галочки — чего робот ещё не получил ----------
+  // Один запрос robot_task_points на задачу; заново — когда изменился набор фирм без галочки или прошла минута (при перерисовке панели)
+  const TK_RB = { ls: 'kn_monitoring', kn: 'kn_monitoring', stat: 'statistics', diag: 'esf_diagnostics', poa: 'powers_of_attorney', docs: 'missing_docs' };
+  const tkRpts = new Map();   // id задачи → { key, at, data }
+  function tkRptsGet(t) {
+    const key = t.firms.filter((f) => !f.done).map((f) => f.id).join(','), R = tkRpts.get(t.id);
+    if (R && R.key === key && Date.now() - R.at < 60000) return R.data;
+    const N = { key, at: Date.now(), data: R ? R.data : null }; tkRpts.set(t.id, N);
+    sb.rpc('robot_task_points', { p_task: t.id }).then(({ data, error }) => { if (error || tkRpts.get(t.id) !== N) return; N.data = data || {}; tasksDraw(); });
+    return N.data;
+  }
   // ---------- задача «Реквизиты от роботов» (07.12.2026): пункты сверки фирмы прямо в задаче ----------
   // Те же rgFirmBlock / rgApplyRows, что окно «⟳ Сверить с госпорталами» (без второй копии логики). Блок строится один раз при раскрытии задачи
   // (запрос registry — только по раскрытию одной задачи, лимит портала 40/мин) и переживает перерисовку панели: галочки и «✎ изменить» не сбрасываются.
@@ -12386,11 +12397,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           // переходы по фирме: страница фирмы, реквизиты, база 1С
           const fl = el('span', 'tk-fl'), lk = (txt, href, ttl, ext) => { const x = el('a', null, txt); x.href = href; x.title = ttl; if (ext) { x.target = '_blank'; x.rel = 'noopener'; } x.onclick = (e) => e.stopPropagation(); fl.append(x); };
           lk('фирма', '#f-' + f.id, 'Открыть страницу фирмы'); lk('реквизиты', '#f-' + f.id + '/team', 'Открыть реквизиты фирмы');
+          if (t.rpts && TK_RB[t.rpts]) lk('робот', '#f-' + f.id + '/rb/' + TK_RB[t.rpts], 'Открыть страницу робота этой фирмы');
           // куда в 1С ведёт ссылка: начисление зарплаты — «Расчёт регламентированной зарплаты», оплата налогов — список исходящих платёжных поручений, «Открыть доступ к 1С» — настройка OData, остальные — просто база
           { const pg = /^\s*начислен\S*\s+(зп|зараб|зарплат)/i.test(t.title) ? ['@Обработка.РасчетРегламентированнойЗарплаты', ' — «Расчёт регламентированной зарплаты»'] : /^\s*оплата\s+налогов/i.test(t.title) ? ['~Документ.ПлатежноеПоручениеИсходящее', ' — список платёжных поручений исходящих'] : /^\s*открыть\s+доступ\s+к\s+1С/i.test(t.title) ? [ONEC_ODATA, ' — сразу на странице «Настройка автоматического REST-сервиса» (вкладка «Состав»)'] : [null, ''];
             const h = onecHrefFor(f.onec, pg[0]); if (h) lk('1С ↗', h.href, (h.app ? 'Открыть базу 1С фирмы в программе на этом компьютере' : 'Открыть базу 1С фирмы в новой вкладке') + pg[1], !h.app); }
           if (isOnec) { const x = el('a', null, 'проверить ✓'); x.href = '#'; x.title = 'Проверить базу 1С: всё ли открыто. Если да — заявки в «Управлении» закроются и фирма отметится'; x.onclick = async (e) => { e.preventDefault(); e.stopPropagation(); if (await onecDone() && !f.done) tkDo('task_firm_mark', { p_task: t.id, p_company: f.id, p_done: true }); }; fl.append(x); }
           const cell = el('div', 'tk-fi'); l.append(fl); cell.append(l); if (onecRes) cell.append(onecRes); fb.append(cell); tkCmItem(t, 'f:' + f.id, l, cell);
+          // задача цепочки «Роботы ДД.ММ»: фирма без галочки — чего робот ещё не получил (07.12.2026)
+          if (t.rpts && !f.done && t.status !== 'done') { const P = tkRptsGet(t), st = P && P[f.id]; if (st && !st.ok && (st.miss || []).length) {
+            const txt = 'не получено: ' + st.miss.map((m) => m.name + ' — ' + (m.state === 'err' ? 'не прочитано' : 'ждём') + (m.note ? ': ' + m.note : '')).join('; ');
+            const ln = el('div', 'tiny muted tk-miss', txt.length > 80 ? txt.slice(0, 79) + '…' : txt); if (txt.length > 80) ln.title = txt; cell.append(ln); } }
           // банковские счета фирмы из реквизитов (если их больше одного): отметили все счета — фирма выполнена
           if (f.subs && f.subs.length) {
             const dn = f.subs.filter((u) => u.done || f.done).length;

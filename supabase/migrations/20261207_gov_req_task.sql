@@ -462,8 +462,9 @@ begin
          vat_payer = vp
    where c.id = p_company;
 
-  -- ---- задача «Реквизиты от роботов» (07.12.2026): и на первый снимок; снимок тот же и сверенный — нет ----
-  if not (prev ? 'seen_at' and private.knp_same(prev, card)) then
+  -- ---- задача «Реквизиты от роботов» (07.12.2026): первый снимок, данные изменились или есть «Важно: …».
+  --      Тот же снимок (сверенный или нет) задачу клиентам не ставит: накопленное до выкладки висит у администратора ESEP (ответ Жанны 07.12.2026) ----
+  if prev is null or not private.knp_same(prev, card) or cardinality(imp) > 0 then
     pend := private.gov_req_pending(p_company);
     if jsonb_array_length(pend -> 'knp') > 0 or cardinality(imp) > 0 then tn := tn + private.gov_req_task(p_company, imp, false); end if;
   end if;
@@ -532,16 +533,27 @@ declare d text;
 begin
   d := pg_get_functiondef('public.my_tasks()'::regprocedure);
   if position('''gov'',' in d) = 0 then
-    if position('''opts'', t.opts,' in d) = 0 then raise exception 'my_tasks: не найдено место для признака gov'; end if;
-    d := replace(d, '''opts'', t.opts,', '''opts'', t.opts, ''gov'', case when t.auto_key like ''govreq:%'' or t.auto_key like ''stat:%'' then split_part(t.auto_key, '':'', 2) end,');
-    execute d;
+    -- нужного места нет (тело на этой базе другое) — не ошибка: пропускаем, чтобы не остановить применение остальных файлов; блок в задаче тогда просто не появится
+    if position('''opts'', t.opts,' in d) = 0 then raise notice 'my_tasks: не найдено место для признака gov — пропущено';
+    else
+      d := replace(d, '''opts'', t.opts,', '''opts'', t.opts, ''gov'', case when t.auto_key like ''govreq:%'' or t.auto_key like ''stat:%'' then split_part(t.auto_key, '':'', 2) end,');
+      execute d;
+    end if;
   end if;
 end $$;
 
 -- ===== 8. Разово: накопленные несверенные отличия — задача только администратору ESEP (ответ Жанны 07.12.2026, вопрос 2) =====
 -- Повторяемо: фирмы, где уже есть открытая «Реквизиты от роботов» / «Реквизиты из статистики», не трогаем.
-select private.gov_req_task(c.id, '{}'::text[], true)
-  from public.companies c
- where c.archived_at is null and (c.kgd_card is not null or c.stat_card is not null)
-   and not exists (select 1 from public.user_tasks t where (t.auto_key like 'govreq:' || c.id || ':%' or t.auto_key like 'stat:' || c.id || ':%') and t.status <> 'done')
-   and (select jsonb_array_length(p -> 'knp') + jsonb_array_length(p -> 'stat') from private.gov_req_pending(c.id) p) > 0;
+-- Ошибка по одной фирме не останавливает применение файла: фирма пропускается с notice.
+do $$
+declare r record;
+begin
+  for r in select c.id from public.companies c
+            where c.archived_at is null and (c.kgd_card is not null or c.stat_card is not null)
+              and not exists (select 1 from public.user_tasks t where (t.auto_key like 'govreq:' || c.id || ':%' or t.auto_key like 'stat:' || c.id || ':%') and t.status <> 'done') loop
+    begin
+      perform private.gov_req_task(r.id, '{}'::text[], true);   -- ничего не ждёт проверки — задачи не будет
+    exception when others then raise notice 'gov_req_task %: %', r.id, sqlerrm;
+    end;
+  end loop;
+end $$;

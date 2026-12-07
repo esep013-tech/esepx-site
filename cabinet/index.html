@@ -211,7 +211,7 @@ input[type=text],input[type=email],input[type=tel],input[type=password],input[ty
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 /* панель действий: «Сохранить / Отмена / Закрыть» прилипает к низу экрана, пока форма видна */
 .actbar{position:sticky;bottom:0;z-index:4;background:var(--bg-2);border-top:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:8px}.actbar .msg{margin:0}
-.tk-miss{margin:0 0 4px 24px;overflow-wrap:anywhere}.tk-gov{margin:6px 0 8px}.tk-gov .rg-f span{overflow-wrap:anywhere}.tk-gov-act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.tk-gov-act label{display:flex;gap:6px;align-items:center;font-size:13px;padding:0}.rg-f{border:1px solid var(--line);border-radius:12px;padding:10px 12px}.rg-f h3{margin:0 0 4px;font-size:15px}.rg-f label{display:flex;gap:8px;align-items:flex-start;font-size:14px;padding:3px 0}.rg-f label input{margin-top:3px;flex:none}.rg-f .was{color:var(--muted);text-decoration:line-through}.rg-flag{color:#c0392b;font-weight:600;font-size:14px}.rq-flags{color:#c0392b;font-weight:600}
+.tk-miss{margin:0 0 4px 24px;overflow-wrap:anywhere}.tk-gov{margin:6px 0 8px}.tk-gov .rg-f span{overflow-wrap:anywhere}.tk-gov-act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.tk-gov-act label{display:flex;gap:6px;align-items:center;font-size:13px;padding:0}.rg-f{border:1px solid var(--line);border-radius:12px;padding:10px 12px}.rg-f h3{margin:0 0 4px;font-size:15px}.rg-f label{display:flex;gap:8px;align-items:flex-start;font-size:15px;padding:6px 0}.rg-f label+label{border-top:1px dashed var(--line)}.rg-f .neu{font-weight:700}.rg-fill{margin:4px 0 6px;font-size:15px}.rg-fill div{padding:3px 0}.rg-f label input{margin-top:3px;flex:none}.rg-f .was{opacity:.75;text-decoration:line-through}.rg-flag{color:#c0392b;font-weight:600;font-size:14px}.rq-flags{color:#c0392b;font-weight:600}
 dialog .actbar{bottom:-22px;padding-bottom:14px}#rq-dialog .actbar{bottom:-14px;padding-bottom:10px}
 #firm-team>.actbar{padding:10px 14px;border:1px solid var(--line);border-radius:16px}
 @media print{.actbar{position:static}}
@@ -1735,7 +1735,6 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   <div class="small muted" id="rg-prog"></div>
   <div class="small" id="rg-fresh" hidden style="margin-top:6px"></div>
   <div id="rg-list" class="stack" style="margin-top:10px"></div>
-  <div class="small muted" id="rg-src" style="margin-top:10px">Источники: КГД (kgd.gov.kz), реестр юрлиц (портал «Открытые данные», data.egov.kz), кабинет налогоплательщика (робот «Мониторинг кабинета налогоплательщика») и кабинет статистики (робот «Статистика»).</div>
   <div class="actbar"><div id="rg-msg" class="msg" hidden></div>
     <div class="row"><button class="btn small" type="button" id="rg-apply">Принять отмеченное</button><label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="rg-task" checked>в задачу «внести или сверить в 1С» (открытая задача дополняется)</label><span style="flex:1"></span><button class="btn ghost small" type="button" id="rg-close">Закрыть</button></div></div>
 </dialog>
@@ -9598,8 +9597,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function rgStateLine(f, err, items) {
     const on = (code) => (f.company_robots || []).some((x) => x.robots && x.robots.code === code && x.enabled);
     const hm = (t) => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); };
-    const p = ['КГД — ' + (err ? 'не получены' : 'сейчас')];
-    for (const [code, nm, atKey] of [['kn_monitoring', 'КНП', 'kgd_card_at'], ['statistics', 'статистика', 'stat_card_at']]) {
+    const p = ['Госреестры — ' + (err ? 'не получены' : 'сейчас')];
+    for (const [code, nm, atKey] of [['kn_monitoring', 'Кабинет налогоплательщика', 'kgd_card_at'], ['statistics', 'Статистика', 'stat_card_at']]) {
       const x = (items || []).find((y) => y.code === code), at = f[atKey];
       if (!at && !x && !on(code)) continue;
       const why = !x ? '' : x.limit ? 'обновлялись меньше часа назад' + (x.until ? ', снова можно в ' + hm(x.until) : '') : x.err ? '⚠ ' + x.err
@@ -9607,7 +9606,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         : x.st === 'done' && !x.got ? 'новых данных нет' : '';
       p.push(nm + ' — ' + (at ? rgDm(at) : 'данных ещё нет') + (why ? ' (' + why + ')' : ''));
     }
-    return 'Данные: ' + p.join(' · ');
+    return p.join(' · ');
   }
   // новый снимок пришёл — пересчитать сверку (не во время сверки и не во время «Принять отмеченное»)
   async function rgFreshCheck() {
@@ -9637,28 +9636,58 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (rgFresh === F && F.items.some(rgOpen) && $('rg-dialog').open) { clearTimeout(F.timer); F.timer = setTimeout(rgFreshPoll, rgPollIn(F)); }
   }
   // даты снимков, по которым идёт сверка
-  function rgSnapLine(f, err) {
-    const on = (code) => (f.company_robots || []).some((x) => x.robots && x.robots.code === code && x.enabled);
-    const p = ['госреестры (КГД, data.egov.kz) — ' + (err ? 'не получены' : 'сейчас')];
-    if (f.kgd_card_at || on('kn_monitoring')) p.push('кабинет налогоплательщика — ' + (f.kgd_card_at ? fullTime(f.kgd_card_at) : 'данных ещё нет'));
-    if (f.stat_card_at || on('statistics')) p.push('кабинет статистики — ' + (f.stat_card_at ? fullTime(f.stat_card_at) : 'данных ещё нет'));
-    return el('div', 'tiny muted', 'Данные: ' + p.join(' · '));
-  }
+  function rgSnapLine(f, err) { return el('div', 'tiny muted', rgStateLine(f, err, [])); }
+
   // пункты сверки одной фирмы (госреестр, КНП, статистика) с галочками — общие для окна «⟳ Сверить с госпорталами» и задачи «Реквизиты от роботов»
   // (07.12.2026, без второй копии логики). d — ответ registry (null при ошибке err). opt: one — одна фирма из её «Реквизитов» (без строки «Данные:»),
   // filled — строка «ℹ Заполнено автоматически», noTitle — без названия фирмы (в задаче оно в заголовке), ro — только чтение (нет права менять реквизиты).
   // Возвращает { card, row }: row — { f, d, checks: [{ cb, c }], flags } для rgApplyRows
+  // название и значение поля, которое робот заполнил сам (row.filled): значение — как оно сейчас записано в «Реквизитах»; номера счетов не показываем
+  const rgFillName = (k) => { const t = GOV_FILLED[k] || k; return t.charAt(0).toUpperCase() + t.slice(1); };
+  function rgFillVal(f, k) {
+    const q = f.requisites || {}, v = q.f || {};
+    switch (k) {
+      case 'oked': return okedText(q.oked).replace(/\n/g, '; ');
+      case 'reg_date': return rqDmy(v.reg_date);
+      case 'addr_legal': return v.addr_legal || '';
+      case 'dir_name': return v.dir_name || '';
+      case 'kgd': return v.kgd || '';
+      case 'kgd2': return v.kgd2 || '';
+      case 'vat': return f.vat_payer == null ? '' : f.vat_payer ? 'плательщик НДС' + (v.vat_date ? ' с ' + rqDmy(v.vat_date) : '') : 'не плательщик НДС';
+      case 'kkm': return (q.kkm || []).map((r) => kkmLine(f, r)).filter(Boolean).join('; ');
+      case 'banks': return [...new Set((q.banks || []).map((b) => (b || [])[0]).filter(Boolean))].join(', ');
+      default: return '';
+    }
+  }
+  // «✓ Сверено» из окна сверки и задачи: то же, что «Сверено» в карточке фирмы (kgd_seen / stat_seen) — строка на «Главной» и задача уходят. Вернёт текст ошибки или ''
+  async function rgSeen(f) {
+    for (const [card, fn] of [[f.kgd_card, 'kgd_seen'], [f.stat_card, 'stat_seen']]) { if (!card) continue;
+      const { error } = await sb.rpc(fn, { p_company: f.id }); if (error) return errText(error);
+      card.filled = []; card.seen_at = new Date().toISOString(); }
+    if (rqFirm && rqFirm.id === f.id && rqFirm !== f) { ['kgd_card', 'stat_card'].forEach((k) => { if (rqFirm[k] && f[k]) { rqFirm[k].filled = []; rqFirm[k].seen_at = f[k].seen_at; } }); }
+    if (rqFirm && rqFirm.id === f.id) { try { renderReq(rqFirm); } catch (e) { /* карточка не открыта */ } }
+    if (typeof tasksLoad === 'function') tasksLoad();
+    return '';
+  }
   function rgFirmBlock(f, d, err, opt = {}) {
     const one = !!opt.one;
     if (!err) { f.registry = d; if ((d.sources || []).length) f.registry_at = d.at; }
     const card = el('div', 'rg-f'); if (!opt.noTitle) card.append(el('h3', null, f.name)); if (!one) card.append(rgSnapLine(f, err)); const row = { f, d, checks: [], flags: [] };
     // из фирмы: что было пустым и робот заполнил сам — информационная строка над пунктами, без галочки (задача Жанны 06.12.2026 17:59);
     // мелко и серо, без источника и времени — время уже в строке «Данные» (18:31)
-    if (opt.filled) { const t = govFilledText(f, true); if (t) card.append(el('div', 'tiny muted', t)); }
+    // что роботы заполнили сами — списком со значениями (дополнение Жанны 07.12.2026 14:14: раньше была одна серая строка, и сделать было нечего)
+    row.filled = govFilled(f);
+    if (row.filled.length) { const w = el('div', 'rg-fill'); w.append(el('div', 'small muted', 'Заполнено автоматически — сверьте:'));
+      row.filled.forEach((k) => { const d0 = el('div'); d0.append(el('b', null, rgFillName(k) + ': '), el('span', null, rgFillVal(f, k) || '—')); w.append(d0); });
+      if (opt.seenBtn && !opt.ro && (isAdmin || can(f.role || ((f.memberships || []).find((m) => m.user_id === (user && user.id)) || {}).role, 'req_edit'))) {
+        const b = el('button', 'btn small', '✓ Сверено'); b.type = 'button'; b.style.marginTop = '6px'; b.title = 'Проверил(а): реквизиты не меняются, строка на «Главной» и задача «Реквизиты от роботов» уберутся';
+        b.onclick = async () => { b.disabled = true; const e = await rgSeen(f); if (e) { b.disabled = false; alert(e); return; } b.replaceWith(el('div', 'small', '✓ Отмечено «Сверено»')); };
+        w.append(b); }
+      card.append(w); }
     const check = (c) => { const l = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !c.off; if (opt.ro) { cb.checked = false; cb.disabled = true; } const t = el('span');
       // один и тот же реквизит из двух источников (реестр и КНП разошлись) — отмечается только один
       if (c.key) cb.addEventListener('change', () => { if (cb.checked) row.checks.forEach((x) => { if (x.cb !== cb && x.c.key === c.key) x.cb.checked = false; }); });
-      const nv = el('span', null, c.neu); t.append(el('b', null, c.label + ': '), c.old ? el('span', 'was', c.old) : el('span', 'muted', 'пусто'), document.createTextNode(' → '), nv);
+      const nv = el('span', 'neu', c.neu); t.append(el('b', null, c.label + ': '), c.old ? el('span', 'was', c.old) : el('span', 'muted', 'пусто'), document.createTextNode(' → '), nv);
       if (c.src) t.append(el('span', 'tiny muted', ' · ' + c.src)); l.append(cb, t);
       // «✎ изменить» у юр. адреса и руководителя (задача Жанны 06.12.2026 18:55): предложенное значение — в поле, правка ставит галочку сама
       if (!opt.ro && rgCanEdit(f, c)) { const b = el('button', 'linkbtn', '✎ изменить'); b.type = 'button';
@@ -9678,7 +9707,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     K2.forEach(check);
     // одна фирма: «Изменений нет» — в строке состояния, здесь только пояснение по ИП
-    if (!err && !C.length && !K2.length && !S.length && !row.flags.length) { const ipN = d.kind === 'IP' && !f.kgd_card ? 'по ИП сверяются наименование, дата регистрации и НДС' + (f.stat_card ? ', а из кабинета статистики — дополнительные данные' : '') : '';
+    if (!err && !C.length && !K2.length && !S.length && !row.flags.length && !row.filled.length) { const ipN = d.kind === 'IP' && !f.kgd_card ? 'по ИП сверяются наименование, дата регистрации и НДС' + (f.stat_card ? ', а из кабинета статистики — дополнительные данные' : '') : '';
       if (!one) card.append(el('div', 'small muted', 'Без изменений' + (ipN ? ' (' + ipN + ')' : ''))); else if (ipN) card.append(el('div', 'small muted', ipN.charAt(0).toUpperCase() + ipN.slice(1) + '.')); }
     if (!err) (d.errors || []).forEach((t) => card.append(el('div', 'small muted', 'Не получено: ' + t)));
     S.forEach(check);
@@ -9692,29 +9721,31 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (opt.fresh) { if (rgFresh) clearTimeout(rgFresh.timer); const F = rgFresh = { f: firms[0], items: [] }; $('rg-prog').textContent = 'Сверяю: ' + firms[0].name + '…'; await rgSnap(firms[0]);
       // сначала заявка роботу; поставлена — ждём его, пункты покажем после окончания (замечание Жанны 06.12.2026)
       F.items = await rgFreshAsk(firms[0]); if (rgFresh !== F) { rgBusy = false; return; }
-      if (rgWait(F)) { F.wait = true; rgWaitShow(true); $('rg-prog').textContent = firms[0].name; $('rg-src').hidden = true;
+      if (rgWait(F)) { F.wait = true; rgWaitShow(true); $('rg-prog').textContent = firms[0].name;
         box.append(el('div', 'small rg-wait', rgWaitText(F)));
         rgFreshDraw(); F.timer = setTimeout(rgFreshPoll, rgPollIn(F)); rgBusy = false; return; } }
     else if (!opt.recalc) { if (rgFresh) clearTimeout(rgFresh.timer); rgFresh = null; }
     if (rgFresh) rgFresh.wait = false;
     rgFreshDraw();
     // одна фирма из её «Реквизитов» — без строки «Данные:» в блоке фирмы и без длинных «Источников» внизу (всё — в строке состояния)
-    const one = !!(rgFresh && firms.length === 1 && rgFresh.f === firms[0]); $('rg-src').hidden = one;
+    // дополнение Жанны 07.12.2026 14:14: одна строка источников с датами (нижней «Источники: …» больше нет), для одной фирмы — в шапке окна
+    const one = firms.length === 1;
     for (let i = 0; i < firms.length; i++) {
       const f = firms[i]; $('rg-prog').textContent = 'Сверяю ' + (i + 1) + ' из ' + firms.length + ': ' + f.name + '…';
       let d = null, err = '';
       try { const { data, error } = await sb.functions.invoke('registry', { body: { company_id: f.id } }); if (error) err = error.message || 'нет связи с сервером'; else if (!data || !data.ok) err = (data && data.error) || 'нет ответа'; else d = data.data; }
       catch (e) { err = e.message || String(e); }
-      const { card, row } = rgFirmBlock(f, d, err, { one, filled: firms.length === 1 });
+      const { card, row } = rgFirmBlock(f, d, err, { one, seenBtn: true });
       box.append(card); rgRows.push(row);
       if (i < firms.length - 1) await new Promise((r) => setTimeout(r, 1600));   // не больше 40 запросов в минуту к порталу открытых данных
     }
     const ch = rgRows.filter((r) => r.checks.length).length, fl = rgRows.filter((r) => r.flags.length).length;
     // одна фирма — строка состояния и что делать; много фирм — как прежде
-    if (one) { const r0 = rgRows[0] || {}, act = (r0.checks || []).length ? 'Отметьте, что принять.' : !r0.d || (r0.flags || []).length ? '' : 'Изменений нет.';
-      $('rg-prog').replaceChildren(el('div', null, rgStateLine(firms[0], !r0.d, rgFresh.items))); if (act) $('rg-prog').append(el('div', null, act)); }
-    else $('rg-prog').textContent = 'Сверено фирм: ' + rgRows.filter((r) => r.d).length + ' из ' + firms.length + '. С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + '. Отметьте, что принять.';
-    $('rg-apply').disabled = !rgRows.some((r) => r.checks.length || r.flags.length); rgBusy = false;
+    if (one) { const r0 = rgRows[0] || {}, act = (r0.checks || []).length ? 'Отметьте, что принять.' : (r0.filled || []).length ? 'Проверьте, что заполнилось само, и нажмите «✓ Сверено».' : !r0.d || (r0.flags || []).length ? '' : 'Изменений нет.';
+      $('rg-prog').replaceChildren(el('div', null, rgStateLine(firms[0], !r0.d, rgFresh && rgFresh.f === firms[0] ? rgFresh.items : []))); if (act) $('rg-prog').append(el('div', null, act)); }
+    else $('rg-prog').textContent = 'С изменениями: ' + ch + (fl ? ', с предупреждениями: ' + fl : '') + (ch || fl ? '. Отметьте, что принять.' : '.');
+    // «Принять отмеченное» — только когда есть что отмечать (дополнение Жанны 07.12.2026 14:14)
+    { const has = rgRows.some((r) => r.checks.length || r.flags.length); $('rg-apply').disabled = !has; $('rg-apply').hidden = !has; $('rg-task').parentElement.hidden = !has; } rgBusy = false;
     if (rqFirm && firms.includes(rqFirm)) renderReq(rqFirm); if (!$('rq-page').hidden) rqPageDraw();
     rgFreshDraw();
     if (opt.fresh && rgFresh && rgFresh.f === firms[0] && rgFresh.items.some(rgOpen)) { clearTimeout(rgFresh.timer); rgFresh.timer = setTimeout(rgFreshPoll, rgPollIn(rgFresh)); }
@@ -9842,7 +9873,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-07.8';
+  const APP_VER = '2026-12-07.7';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12453,25 +12484,24 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       let d = null, err = '';
       try { const { data, error: e } = await sb.functions.invoke('registry', { body: { company_id: f.id } }); if (e) err = e.message || 'нет связи с сервером'; else if (!data || !data.ok) err = (data && data.error) || 'нет ответа'; else d = data.data; }
       catch (e) { err = e.message || String(e); }
-      const { card, row } = rgFirmBlock(f, d, err, { one: true, filled: true, noTitle: true, ro: !ed });
+      const { card, row } = rgFirmBlock(f, d, err, { one: true, noTitle: true, ro: !ed });
       node.replaceChildren();
       { const nt = tkGovNote.get(t.id); if (nt) { tkGovNote.delete(t.id); const q = el('div', 'small'); msg(q, nt.t, nt.k); node.append(q); } }
       node.append(card);
       const has = row.checks.length || row.flags.length;
-      if (!has && !err) card.append(el('div', 'small muted', ed ? 'Отличий нет — нажмите «Сверено», задача закроется.' : 'Отличий нет.'));
+      if (!has && !err) card.append(el('div', 'small muted', row.filled.length ? (ed ? 'Других отличий нет — проверьте заполненное и нажмите «✓ Сверено», задача закроется.' : 'Других отличий нет.') : ed ? 'Отличий нет — нажмите «✓ Сверено», задача закроется.' : 'Отличий нет.'));
       if (!ed) { card.append(el('div', 'tiny muted', 'Принять или отметить «Сверено» могут владелец, главный бухгалтер и сопровождение.')); return; }
-      const bar = el('div', 'tk-gov-act'), ap = el('button', 'btn small', 'Принять отмеченное'), sv = el('button', 'btn ghost small', 'Сверено'), lb = el('label'), cb = el('input'), ms = el('div', 'small');
+      const bar = el('div', 'tk-gov-act'), ap = el('button', 'btn small', 'Принять отмеченное'), sv = el('button', has ? 'btn ghost small' : 'btn small', '✓ Сверено'), lb = el('label'), cb = el('input'), ms = el('div', 'small');
       ap.type = sv.type = 'button'; cb.type = 'checkbox'; cb.checked = true; lb.append(cb, el('span', null, 'в задачу «внести или сверить в 1С»'));
       sv.title = 'Проверил(а), принимать не нужно: реквизиты не меняются, задача закроется';
-      ap.disabled = !has;
+      ap.disabled = !has; ap.hidden = lb.hidden = !has;   // «Принять отмеченное» — только когда есть что отмечать
       ap.onclick = async () => { ap.disabled = sv.disabled = true; msg(ms, 'Принимаю…', 'ok');
         const { done, errs, tmsg } = await rgApplyRows([row], { task1c: cb.checked });
         const nt = { t: (done ? 'Принято.' : 'Ничего не принято.') + tmsg + (errs.length ? ' Не принято: ' + errs.join('; ') : ''), k: errs.length ? 'tip' : 'ok' };
         if (errs.length && !done) { msg(ms, nt.t, nt.k); ap.disabled = sv.disabled = false; return; }
         again(nt); };
       sv.onclick = async () => { ap.disabled = sv.disabled = true;
-        for (const [c0, fn] of [[f.kgd_card, 'kgd_seen'], [f.stat_card, 'stat_seen']]) { if (!c0) continue;
-          const { error: e } = await sb.rpc(fn, { p_company: f.id }); if (e) { msg(ms, errText(e), 'err'); ap.disabled = !has; sv.disabled = false; return; } }
+        const e = await rgSeen(f); if (e) { msg(ms, e, 'err'); ap.disabled = !has; sv.disabled = false; return; }
         again({ t: 'Отмечено «Сверено».', k: 'ok' }); };
       bar.append(ap, sv, lb); node.append(bar, ms);
     })();

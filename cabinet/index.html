@@ -8889,7 +8889,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // КБе — считается сам; вписанное раньше другое — предупреждение тем, кто меняет реквизиты
     const kbe = rqKbe(f), kbeNote = ed && v.kbe && v.kbe !== kbe ? el('div', 'tiny gov-warn', '⚠ раньше вписано вручную: ' + v.kbe + ' — теперь КБе считается сам') : null;
     // код УГД из ФНО (kn_ugd): «⚠ Взято из …» — как в форме
-    const ugdNote = (k) => v[k + '_src'] && v[k] ? el('div', 'tiny gov-warn', '⚠ Взято из ' + v[k + '_src'] + '. Перед сдачей отчётности или оплатой налогов сверьте код с профилем компании в кабинете налогоплательщика.') : null;
+    // 07.12.2026 (решение Жанны): код УГД берётся из кабинета налогоплательщика и обновляется каждую неделю — подсказку «сверьте с профилем» у таких фирм не показываем
+    const ugdNote = (k) => v[k + '_src'] && v[k] && !(f.kgd_card && f.kgd_card.ugd && f.kgd_card.ugd.code) ? el('div', 'tiny gov-warn', '⚠ Взято из ' + v[k + '_src'] + '. Перед сдачей отчётности или оплатой налогов сверьте код с профилем компании в кабинете налогоплательщика.') : null;
     const ip = govIP(f);
     // вид карточки (задача Жанны 06.12.2026 15:23): группы по смыслу — «Фирма», «Налоги», «Адрес», «Руководитель», ОКЭД, счета, ККМ;
     // строка «подпись — значение»: подпись мелкая серая, значение обычное; метки (источник, «введено вручную») — мелкие, после значения
@@ -9822,7 +9823,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-07.6';
+  const APP_VER = '2026-12-07.8';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

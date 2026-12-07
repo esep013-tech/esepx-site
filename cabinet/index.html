@@ -176,6 +176,7 @@ a.btn{display:inline-block;text-decoration:none}
 .mon{font-size:13px;font-weight:700;padding:6px 10px;border-radius:10px;justify-self:start;margin:2px 0 4px}
 .mon-done{background:rgba(46,191,145,.15);color:var(--green)}
 .mon-run{background:rgba(210,153,34,.15);color:#d29922}
+.mon-bad{background:rgba(220,38,38,.12);color:var(--red,#dc2626)}
 .btn.try[hidden]{display:none}
 .trep{display:grid;gap:14px;font-size:14px;margin-top:4px}
 .trep .tr-h{display:grid;gap:2px}.trep .tr-h b{font-size:17px}.trep .tr-h span{color:var(--muted);font-size:13px}
@@ -524,7 +525,7 @@ input[type=text],input[type=email],input[type=tel],input[type=password],input[ty
 .tgmenu button{justify-content:flex-start;text-align:left}
 .uf-list{padding-right:6px}
 .fm-hide{display:none!important}
-.mon-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.mchip{font-size:.82rem;font-weight:500;padding:2px 10px;border-radius:999px;border:1px solid var(--line)}.mchip.ok{color:var(--green);border-color:color-mix(in srgb,var(--green) 45%,transparent)}.mchip.wait{opacity:.75}
+.mon-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.mchip{font-size:.82rem;font-weight:500;padding:2px 10px;border-radius:999px;border:1px solid var(--line)}.mchip.ok{color:var(--green);border-color:color-mix(in srgb,var(--green) 45%,transparent)}.mchip.wait{opacity:.75}.mchip.bad{color:var(--red,#dc2626);border-color:color-mix(in srgb,var(--red,#dc2626) 45%,transparent)}.mchip.off{color:var(--muted);font-weight:400}
 .vat-note{margin:8px 0;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--green) 10%,transparent);border:1px solid color-mix(in srgb,var(--green) 35%,transparent);font-size:.95rem}.vat-note.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);border-color:color-mix(in srgb,var(--warn) 55%,transparent)}.vat-note.bad{background:color-mix(in srgb,var(--bad) 16%,transparent);border-color:color-mix(in srgb,var(--bad) 55%,transparent)}.vat-bar{height:6px;border-radius:4px;background:color-mix(in srgb,var(--line) 70%,transparent);margin-top:6px;overflow:hidden}.vat-bar i{display:block;height:100%;background:currentColor;opacity:.7}
 .vat-note{position:relative;padding-right:96px}.vat-re{position:absolute;top:8px;right:10px;display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--muted);cursor:pointer;font:inherit;font-size:.75rem;font-weight:500;padding:2px 9px}.vat-re:hover{color:var(--fg);border-color:var(--muted)}.vat-re-i{font-size:.95rem;line-height:1;display:inline-block}.vat-re.spin .vat-re-i{animation:vatspin 1s linear infinite}@media(max-width:560px){.vat-note{padding-right:14px;padding-top:36px}}@keyframes vatspin{to{transform:rotate(360deg)}}
 .vat-alert{display:block;padding:12px 14px;border-radius:12px;text-decoration:none;color:inherit;font-weight:600}.vat-alert.warn{background:color-mix(in srgb,var(--warn) 22%,transparent);border:1px solid color-mix(in srgb,var(--warn) 60%,transparent)}.vat-alert.bad{background:color-mix(in srgb,var(--bad) 20%,transparent);border:1px solid color-mix(in srgb,var(--bad) 60%,transparent)}.vat-alert span{display:block;font-weight:400;font-size:.9rem;margin-top:2px}
@@ -7568,6 +7569,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       trialOfferLoad(),
       setup ? Promise.resolve({ data: null }) : sb.rpc('kn_ugd', { p_company: firmId }),   // коды УГД из последней принятой ФНО — строка у «Мониторинга КН»
     ]);
+    // «Мониторинг КН»: что прочитано сегодня — по каждому пункту (только у фирм, где робот подключён)
+    let knPts = null;
+    { const kr = robotsCatalog.find((r) => r.code === 'kn_monitoring');
+      if (!setup && kr && (on || []).some((x) => x.robot_id === kr.id && x.status === 'active')) { const { data } = await sb.rpc('kn_points_today', { p_company: firmId }); knPts = data || null; } }
     // галочки «отработано» по свежим отчётам — плашка зеленеет, когда всё отмечено
     const doneBy = {};
     { const ids = (lastEv || []).map((e) => e.id); if (ids.length) { const { data: em } = await sb.from('event_marks').select('event_id,item_key').in('event_id', ids); (em || []).forEach((m) => { (doneBy[m.event_id] = doneBy[m.event_id] || new Set()).add(m.item_key); }); } }
@@ -7671,10 +7676,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     Object.values(markBy).forEach((a) => a.sort((x, y) => keyRank(x.key) - keyRank(y.key) || (y.at > x.at ? 1 : -1)));
     const kzDay = (d) => new Date(d).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda', day: '2-digit', month: '2-digit', year: 'numeric' });
     const kzTime = (d) => new Date(d).toLocaleTimeString('ru-RU', { timeZone: 'Asia/Qyzylorda', hour: '2-digit', minute: '2-digit' });
-    const markLine = (m) => {
+    const markLine = (m, bare) => {
       // ✓ зелёная · дата (жирным) и время — впереди, чтобы сразу видно, на какое число · текст отметки
+      // bare — без даты и времени (время уже в чипе пункта «Мониторинга КН»)
       const d = el('div', 'small muted mark');
-      d.append(el('span', 'mark-ok', '✓'), ' ', el('b', null, kzDay(m.at)), ' ' + kzTime(m.at) + ' · ');
+      if (!bare) d.append(el('span', 'mark-ok', '✓'), ' ', el('b', null, kzDay(m.at)), ' ' + kzTime(m.at) + ' · ');
       const NO = /(к сдаче нет|документов и сообщений нет)/;
       const [head, ...rest] = String(m.label).split('\n');
       head.split(NO).forEach((t) => { if (NO.test(t)) d.append(el('b', null, t)); else if (t) d.append(t); });
@@ -7689,7 +7695,35 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     };
     // мониторинг за сегодня: сколько из трёх проверок уже отчитались
     const MON_NAME = { ls_request: 'Лицевой счёт', kn_check: 'Проверка КН', stat_check: 'Статистика' };
+    // «Мониторинг КН»: чип на каждый пункт работы робота сегодня (с сервера — kn_points_today)
+    const KN_NAME = { ls: 'Лицевой счёт', kgd: 'Сообщения КГД', notices: 'Уведомления', profile: 'Профиль', reports: 'Налоговые отчёты' };
+    const knLine = (kp, sched) => {
+      const pts = (kp && kp.points) || [], plan = pts.filter((x) => x.state !== 'off');
+      if (!plan.length) return null;
+      const day = dd(kp.date), short = (t) => t.length > 80 ? t.slice(0, 79) + '…' : t;
+      const late = (x) => x.state === 'wait' && kp.late;   // после последнего прохода (23:30) «ждём» — уже «не прочитано сегодня»
+      const ok = plan.filter((x) => x.state === 'ok').length, bad = plan.filter((x) => x.state === 'err' || late(x)).length;
+      const d = el('div', 'mon ' + (bad ? 'mon-bad' : ok === plan.length ? 'mon-done' : 'mon-run'));
+      d.append(el('div', null, (bad ? 'Проверка на ' + day + ': не прочитано ' + bad + ' из ' + plan.length : ok === plan.length ? '✓ Проверено на ' + day : '⏳ Проверка на ' + day + ' идёт: готово ' + ok + ' из ' + plan.length) + (sched ? ' · по расписанию' : '')));
+      const chips = el('div', 'mon-chips');
+      pts.forEach((x) => {
+        const n = KN_NAME[x.key] || x.key, note = x.note ? String(x.note) : '';
+        let cls, txt;
+        if (x.state === 'ok') { cls = 'ok'; txt = '✓ ' + n + ' · ' + kzTime(x.at); }
+        else if (x.state === 'err') { cls = 'bad'; txt = '✕ ' + n + ' · не прочитано' + (note ? ': ' + note : ''); }
+        else if (late(x)) { cls = 'bad'; txt = '✕ ' + n + ' · не прочитано сегодня' + (note ? ': ' + note : ''); }
+        else if (x.state === 'wait') {
+          cls = 'wait';
+          const req = x.req_at ? 'запрошен ' + (kzDay(x.req_at) === kzDay(new Date()) ? '' : kzDay(x.req_at).slice(0, 5) + ' ') + kzTime(x.req_at) + ', ' : '';
+          txt = '⏳ ' + n + ' · ' + req + 'ждём' + (note ? ': ' + note : '');
+        } else { cls = 'off'; txt = n + ' · не по плану сегодня' + (x.last_at ? ', последний раз ' + kzDay(x.last_at).slice(0, 5) : ''); }
+        const c = el('span', 'mchip ' + cls, short(txt)); if (txt.length > 80) c.title = txt; chips.append(c);
+      });
+      d.append(chips);
+      return d;
+    };
     const monLine = (list, sched, code) => {
+      if (code === 'kn_monitoring' && knPts) return knLine(knPts, sched);
       // у «Мониторинга КН» свои отметки (ЛС, проверка КН), у «Статистики» — своя
       const MON_KEYS = code === 'statistics' ? ['stat_check'] : code === 'kn_monitoring' ? ['ls_request', 'kn_check'] : [];
       // название робота — только в заголовке страницы (решение Жанны 05.12.2026): здесь «Проверено на …» без повтора
@@ -7896,7 +7930,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const lastSlot = el('div'); body.append(lastSlot);
         const runTop = el('div', 'stack runtop'); body.append(runTop);   // кнопка запуска и замечание — сразу под главной строкой
         // отметки «Счета/Доверенности» уже показаны в цветной плашке сверху — повторно не выводим
-        (markBy[rb.id] || []).filter((m) => !(res && ['invoices', 'poa', 'kaspi_sync', 'missing_docs'].includes(m.key)) && !(res && rb.code === 'statistics' && m.key === 'stat_check') && !(ml && MON_KEYS.includes(m.key)) && !(rb.code === 'esf_diagnostics' && m.key === 'diag')).forEach((m) => body.append(markLine(m)));
+        (markBy[rb.id] || []).filter((m) => !(res && ['invoices', 'poa', 'kaspi_sync', 'missing_docs'].includes(m.key)) && !(res && rb.code === 'statistics' && m.key === 'stat_check') && !(ml && MON_KEYS.includes(m.key)) && !(rb.code === 'esf_diagnostics' && m.key === 'diag')).forEach((m) => body.append(markLine(m, !!(ml && knPts && rb.code === 'kn_monitoring' && m.key === 'tax_check'))));
         // свежие отчёты прямо в карточке, под отметками: Проверка КН (галочки) → Лицевой счёт → Статистика
         const inline = el('div', 'stack'); inline.style.gap = '12px'; inline.style.marginTop = '8px'; body.append(inline);
         if (rb.code === 'kaspi_1c' && o.event && o.event.body) {
@@ -7941,16 +7975,20 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
               const [{ data: ms }] = await Promise.all([sb.from('event_marks').select('event_id,item_key').in('event_id', withMarks), loadNotes(withMarks)]);
               withMarks.forEach((id) => { evMarks[id] = new Set(); }); (ms || []).forEach((m) => evMarks[m.event_id].add(m.item_key));
             }
-            const sec = (e, block) => {
+            // «Лицевой счёт на ДД.ММ.ГГГГ» — дата сальдо из отчёта (details.date), нет — из заголовка, нет — дата отчёта
+            const lsDate = (e) => { const v = String((e.details || {}).date || ''), m = v.match(/^(\d{4})-(\d{2})-(\d{2})/);
+              if (m) return m[3] + '.' + m[2] + '.' + m[1]; if (/^\d{2}\.\d{2}\.\d{4}$/.test(v)) return v;
+              const t = String(e.title || '').match(/(\d{2}\.\d{2}\.\d{4})\s*$/); return t ? t[1] : kzDay(e.created_at); };
+            const sec = (e, block, head) => {
               const w = el('div', 'stack'); w.style.gap = '6px'; w.append(el('div', 'small', ''));
               const isToday = kzDay(e.created_at) === kzDay(new Date());
-              // дата и время уже в плашке итога / строке мониторинга — в заголовке их не повторяем
-              w.lastChild.append(el('b', null, isToday || res ? String(e.title || '').replace(/\s+на\s+\d{2}\.\d{2}\.\d{4}\s*$/, '') : e.title));
+              // дата и время уже в плашке итога / строке мониторинга — в заголовке их не повторяем (кроме даты сальдо ЛС — это содержание)
+              w.lastChild.append(el('b', null, head || (isToday || res ? String(e.title || '').replace(/\s+на\s+\d{2}\.\d{2}\.\d{4}\s*$/, '') : e.title)));
               if (!res && !ml) w.lastChild.append(' ', el('span', 'tiny muted', isToday ? kzTime(e.created_at) : fmt(e.created_at)));
               w.append(block); inline.append(w);
             };
             if (pick.kn_check) sec(pick.kn_check, knBlock(pick.kn_check.details || {}, pick.kn_check));
-            if (pick.ls_balances) sec(pick.ls_balances, lsBlock(pick.ls_balances.details || {}));
+            if (pick.ls_balances) sec(pick.ls_balances, lsBlock(pick.ls_balances.details || {}), 'Лицевой счёт на ' + lsDate(pick.ls_balances));
             if (pick.stat) sec(pick.stat, statBlock(pick.stat.details || {}, pick.stat));
             // счета и доверенности: итог уже в плашке — здесь только сама таблица, и только если в ней что-то есть
             const bare = (e, block) => { if (((e.details || {}).items || []).length) inline.append(block); };
@@ -9646,7 +9684,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-06.22';
+  const APP_VER = '2026-12-07.1';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

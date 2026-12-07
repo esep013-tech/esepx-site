@@ -335,8 +335,11 @@ declare d text;
 begin
   d := pg_get_functiondef('public.my_tasks()'::regprocedure);
   if position('''rpts'',' in d) = 0 then
-    if position('''robot'', case split_part(t.auto_key' in d) = 0 then raise exception 'my_tasks: не найдено место для признака rpts'; end if;
-    d := replace(d, '''robot'', case split_part(t.auto_key', '''rpts'', case when t.auto_key ~ ''^robot:(ls|kn|stat|diag|poa|docs):'' then split_part(t.auto_key, '':'', 2) end, ''robot'', case split_part(t.auto_key');
-    execute d;
+    -- нужного места нет — не ошибка: пропускаем (строки «не получено» в задаче тогда не появятся), остальные файлы применяются дальше
+    if position('''robot'', case split_part(t.auto_key' in d) = 0 then raise notice 'my_tasks: не найдено место для признака rpts — пропущено';
+    else
+      d := replace(d, '''robot'', case split_part(t.auto_key', '''rpts'', case when t.auto_key ~ ''^robot:(ls|kn|stat|diag|poa|docs):'' then split_part(t.auto_key, '':'', 2) end, ''robot'', case split_part(t.auto_key');
+      execute d;
+    end if;
   end if;
 end $$;

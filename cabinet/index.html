@@ -1991,6 +1991,87 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const t = $(id); const tok = (t._tok = (t._tok || 0) + 1); t.replaceChildren();
     return { append: (...n) => { if (t._tok === tok) t.append(...n); } };
   }
+  // ---------- перерисовка без прыжков (решение Жанны 07.12.2026: новые данные — сразу, но страница не подпрыгивает) ----------
+  // Пользователь сам крутил страницу (колесо, палец, клавиши) — прокрутку назад не возвращаем.
+  let calmUserAt = 0;
+  ['wheel', 'touchmove', 'keydown'].forEach((t) => addEventListener(t, () => { calmUserAt = Date.now(); }, { capture: true, passive: true }));
+  const calmLog = (m) => { if (IS_TEST) console.log('calm: ' + m); };   // на тесте видно в консоли, что перерисовано, а что пропущено
+  // данные те же, что уже на экране — блок не трогаем (тик раз в 30 с, опрос очереди и т. п.)
+  function calmSame(host, sig, name) { if (host && sig != null && host._sig === sig && host.childNodes.length) { calmLog('skip ' + name); return true; } return false; }
+  // что открыто и где прокручено внутри блока: раскрытые <details>, «Показать все» (data-o), прокрутка широких таблиц, поле с курсором
+  function calmSnap(host) {
+    const keyed = (list, kf) => { const seen = {}; return list.map((n) => { const k = kf(n); seen[k] = (seen[k] || 0) + 1; return [k + '#' + seen[k], n]; }); };
+    const sumK = (d) => { const s = d.querySelector(':scope > summary'); return d.dataset.k || (d.className + '|' + (s ? s.textContent.replace(/\s*\(\d+\)|\d+/g, '').trim().slice(0, 60) : '')); };
+    const inK = (n) => n.id || (n.tagName + '|' + n.className + '|' + (n.name || n.getAttribute('aria-label') || n.placeholder || n.type || ''));
+    const s = { det: new Set(), o: new Set(), sc: new Map(), foc: null };
+    keyed([...host.querySelectorAll('details')], sumK).forEach(([k, n]) => { if (n.open) s.det.add(k); });
+    keyed([...host.querySelectorAll('[data-o]')], (n) => n.className).forEach(([k, n]) => { if (n.dataset.o === '1') s.o.add(k); });
+    keyed([...host.querySelectorAll('div,section,ul')], (n) => n.className).forEach(([k, n]) => { if (n.scrollLeft || n.scrollTop) s.sc.set(k, [n.scrollLeft, n.scrollTop]); });
+    const a = document.activeElement;
+    if (a && host.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) {
+      const k = keyed([...host.querySelectorAll(a.tagName)], inK).find(([, n]) => n === a);
+      if (k) { let ss = null, se = null; try { ss = a.selectionStart; se = a.selectionEnd; } catch (e) { /* поле без курсора */ } s.foc = { k: k[0], tag: a.tagName, v: a.value, ss, se }; }
+    }
+    s.keyed = keyed; s.sumK = sumK; s.inK = inK;
+    return s;
+  }
+  function calmRestore(host, s) {
+    if (!s) return;
+    const { keyed } = s;
+    if (s.det.size) keyed([...host.querySelectorAll('details')], s.sumK).forEach(([k, n]) => { if (s.det.has(k) && !n.open) n.open = true; });
+    if (s.o.size) keyed([...host.querySelectorAll('[data-o]')], (n) => n.className).forEach(([k, n]) => { if (s.o.has(k) && n.dataset.o !== '1') n.click(); });
+    if (s.sc.size) keyed([...host.querySelectorAll('div,section,ul')], (n) => n.className).forEach(([k, n]) => { const v = s.sc.get(k); if (v) { n.scrollLeft = v[0]; n.scrollTop = v[1]; } });
+    if (s.foc) {
+      const f = keyed([...host.querySelectorAll(s.foc.tag)], s.inK).find(([k]) => k === s.foc.k);
+      if (f) { const n = f[1]; const ch = n.value !== s.foc.v && n.type !== 'checkbox' && n.type !== 'radio'; if (ch) n.value = s.foc.v; n.focus({ preventScroll: true });
+        try { if (s.foc.ss != null) n.setSelectionRange(s.foc.ss, s.foc.se); } catch (e) { /* поле без курсора */ }
+        if (ch) n.dispatchEvent(new Event('input', { bubbles: true })); }
+    }
+  }
+  // calm(id или элемент, { key, sig, name }) — начать перерисовку блока вместо fresh():
+  //   тот же блок уже на экране (key совпал) — новое собирается в скрытом черновике и встаёт на место одной заменой,
+  //   когда догрузились части (done(jobs), не дольше 3 с): без «пусто → выросло», без «Загрузка…»;
+  //   раскрытое, прокрутка таблиц и курсор в поле возвращаются; высота блока держится до замены, прокрутка страницы — на месте.
+  //   Первый показ (другая страница/фирма) — как fresh(): блок очищается сразу, высота держится, пока догружаются части.
+  //   sig — отпечаток данных; запоминается после отрисовки, чтобы в следующий раз сравнить (calmSame).
+  //   Возвращает { append, querySelector, live, done(jobs) }; append от устаревшей (параллельной) отрисовки игнорируется.
+  function calm(host0, opt) {
+    const host = typeof host0 === 'string' ? $(host0) : host0, o = opt || {};
+    const tok = (host._tok = (host._tok || 0) + 1);
+    const live = o.key != null && host._ck === o.key && host.childNodes.length > 0;
+    host._ck = o.key;
+    const y = window.scrollY, ua = calmUserAt, h0 = host.offsetHeight;
+    let target = host;
+    if (live) {
+      // черновик — перед блоком (поиск по id находит новые элементы), невидимый и той же ширины, чтобы размеры считались верно
+      target = el('div'); target.setAttribute('aria-hidden', 'true'); target.inert = true;
+      target.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;width:' + (host.clientWidth || 600) + 'px';
+      target.className = host.className; host.before(target);
+    } else { if (h0) host.style.minHeight = h0 + 'px'; host.replaceChildren(); }
+    const keepY = () => { if (calmUserAt === ua && Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y); };
+    let fin = false;
+    const finish = () => {
+      if (fin) return; fin = true;
+      if (host._tok !== tok) { if (target !== host) target.remove(); return; }
+      if (target !== host) {
+        const snap = calmSnap(host); host.style.minHeight = (host.offsetHeight || h0) + 'px';
+        host.replaceChildren(...target.childNodes); target.remove(); calmRestore(host, snap);
+      }
+      if (o.sig != null) host._sig = o.sig;
+      calmLog('draw ' + (o.name || host.id || ''));
+      keepY();
+      requestAnimationFrame(() => { if (host._tok === tok) host.style.minHeight = ''; keepY(); });
+    };
+    return {
+      live,
+      append: (...n) => { if (host._tok === tok) target.append(...n); },
+      querySelector: (q) => target.querySelector(q),
+      // jobs — обещания, которые догружают части блока; ждём их, но не дольше 3 с (дальше части дорисуются на месте)
+      done: (jobs) => { const j = (jobs || []).filter(Boolean); if (!j.length) { finish(); return Promise.resolve(); }
+        return Promise.race([Promise.allSettled(j), new Promise((r) => setTimeout(r, 3000))]).then(finish); },
+      cancel: () => { fin = true; if (target !== host) target.remove(); host.style.minHeight = ''; },
+    };
+  }
   // у ИП — ИИН, у ТОО/АО — БИН (по названию; если нет формы — по 5-й цифре номера: 4–6 = юрлицо)
   const binLbl = (f) => /^\s*(ип|индивидуальн)/i.test(f.name || '') || /^\s*индивидуальн/i.test(f.full_name || '') ? 'ИИН' : /^\s*(тоо|ао|товарищ|акционер)/i.test(f.name || '') ? 'БИН' : (/^\d{4}[456]/.test(f.bin || '') ? 'БИН' : 'ИИН');
   // ---------- группы фирм: личные (в настройках пользователя) и готовые (собираются сами по профилю фирмы) ----------
@@ -7550,8 +7631,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // каждый робот открывается отдельной страницей (#f-<фирма>/rb/<код>), а не раскрывается вниз (решение Жанны 24.11.2026)
   let rbPage = '';
   const runNotes = {};
-  async function renderRobots() {
+  // opt.live — фоновое обновление (живые данные, опрос очереди): данные те же — страницу не трогаем
+  async function renderRobots(opt) {
     clearTimeout(robotsPoll);
+    const bg = !!(opt && opt.live);
     const setup = !$('firm-team').hidden;   // профиль фирмы: выбор роботов; вкладка «Роботы»: только подключённые
     const BOX = setup ? 'robots-setup' : 'robots', MSG = setup ? 'rs-msg' : 'robots-msg';
     if (!setup) robotsEdit = false;
@@ -7711,10 +7794,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       return d;
     };
     if (!currentFirm || currentFirm.id !== firmId) return;
-    // без прыжков: держим высоту блока и прокрутку, пока карточки перерисовываются и догружают отчёты
-    const host = $(BOX), keepY = window.scrollY; host.style.minHeight = host.offsetHeight + 'px';
+    // без прыжков (07.12.2026): отпечаток всего, что рисуется; в фоне и без изменений — только обновить «ждёт … мин» у очереди
+    const host = $(BOX);
+    let sig = null; try { sig = JSON.stringify([on, acc, ov, marks, newEv, lastEv, trial, ugd, Object.entries(doneBy).map(([k, v]) => [k, [...v].sort()]), currentFirm, setup, rbPage, robotsEdit, runNotes, kzDay(new Date()), (robotsCatalog || []).length]); } catch (e) { sig = null; }
+    if (bg && calmSame(host, sig, BOX + (rbPage ? '/' + rbPage : ''))) {
+      host.querySelectorAll('[data-wt]').forEach((x) => { if (x._re) x.textContent = x._re(); });
+      if (host._pending && !robotsEdit && !setup) robotsPoll = setTimeout(robotsPollGo, 10000);
+      return;
+    }
     const jobs = [];
-    const box = fresh(BOX);
+    const box = calm(host, { key: firmId + '|' + BOX + '|' + rbPage, sig, name: BOX + (rbPage ? '/' + rbPage : '') });
     const have = new Set((acc || []).map((a) => a.kind));
     const info = {}; (on || []).forEach((x) => { info[x.robot_id] = x; });
     const over = {}; (ov || []).forEach((x) => { over[x.robot_id] = x; });
@@ -7864,10 +7953,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       }
     }
     if (!setup) {
-      if (rbPage) { const one = conn.find((rb) => rb.code === rbPage); if (!one) { host.style.minHeight = ''; location.hash = '#f-' + firmId; return; }
+      if (rbPage) { const one = conn.find((rb) => rb.code === rbPage); if (!one) { box.cancel(); location.hash = '#f-' + firmId; return; }
         conn.splice(0, conn.length, one); robotsOpen.clear(); $('rb-page-title').textContent = one.name; }
       else { // ссылка «к роботу» из сводки или сообщений — сразу на страницу этого робота
-        const want = conn.find((rb) => robotsOpen.has(rb.id)); robotsOpen.clear(); if (want) { host.style.minHeight = ''; location.hash = '#f-' + firmId + '/rb/' + want.code; return; } }
+        const want = conn.find((rb) => robotsOpen.has(rb.id)); robotsOpen.clear(); if (want) { box.cancel(); location.hash = '#f-' + firmId + '/rb/' + want.code; return; } }
     }
     let pending = false;
     // вкладка «Роботы»: сначала «Требует внимания», потом «Всё в порядке» — короткими карточками (решение Жанны 24.11.2026)
@@ -7968,11 +8057,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (r && (r.status === 'queued' || r.status === 'running')) pending = true;
         const lastShown = !((ml || res) && r && r.status === 'done') && !!(r && r.finished_at);   // время последней проверки уже в строке «Последняя проверка»
         if ((ml || res) && r && r.status === 'done') lastSlot.remove();
-        else lastSlot.replaceWith(el('div', 'tiny gapb ' + (r && r.status === 'error' ? 'err-text' : 'muted'), r
+        else { // строка ожидания: при опросе без новых данных обновляется только она («ждёт … мин»)
+          const lt = () => r
           ? (rb.executor === 'apps_script' ? 'Последний запуск · ' : 'Последняя проверка: на ' + dDate(r.check_date) + ' · ') + (RUN_TXT[r.status] || r.status) + (r.finished_at ? ', ' + fmt(r.finished_at)
             : r.status === 'queued' ? ' с ' + fmt(r.created_at) + ' (' + waitTxt(r.created_at) + ') — ' + (rb.executor === 'server' ? 'робот работает; как будет результат, вы получите сообщение' : rb.executor === 'apps_script' ? 'скрипт начнёт работу в течение минуты' : 'робот на компьютере ESEP возьмёт её, когда начнёт работу')
             : r.status === 'running' && r.started_at ? ' с ' + fmt(r.started_at) + ' (' + waitTxt(r.started_at) + ')' : '')
-          : 'Проверок ещё не было.'));
+          : 'Проверок ещё не было.';
+          const ls = el('div', 'tiny gapb ' + (r && r.status === 'error' ? 'err-text' : 'muted'), lt());
+          if (r && !r.finished_at && (r.status === 'queued' || r.status === 'running')) { ls.dataset.wt = '1'; ls._re = lt; }
+          lastSlot.replaceWith(ls); }
         if (o.event && !hasInline) {
           // итог уже в цветной плашке — тогда здесь только кнопка «Открыть отчёт», без повтора текста
           const last = el('div', res ? 'row' : 'last');
@@ -8118,8 +8211,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       } else if (!setup && !robotsEdit && newBy[rb.id]) t.append(el('span', 'nbadge rb-n', String(newBy[rb.id])));
       c.append(body); box.append(c);
     });
-    window.scrollTo(0, keepY);
-    Promise.allSettled(jobs).then(() => { host.style.minHeight = ''; window.scrollTo(0, keepY); });
 
     // кнопка «Изменить выбор роботов» — сразу под подключёнными, над доступными
     // (в режиме выбора «Сохранить / Отмена» остаются внизу — после галочек)
@@ -8181,7 +8272,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (robotsEdit) { box.append(hb); syncBar(); }
       robotsNext(enabled, st);
     }
-    if (pending && !robotsEdit && !setup) robotsPoll = setTimeout(() => { if (!$('firm-robots').hidden && !$('v-firm').hidden) renderRobots(); }, 10000);   // пока есть задание в очереди — обновляем сами каждые 10 с
+    box.done(jobs);   // новое встаёт на место одной заменой, когда догрузились отчёты
+    host._pending = pending;
+    if (pending && !robotsEdit && !setup) robotsPoll = setTimeout(robotsPollGo, 10000);   // пока есть задание в очереди — обновляем сами каждые 10 с
+  }
+  // опрос очереди: в фоне (данные те же — ничего не перерисовываем); пока человек печатает в поле — подождать
+  function robotsPollGo() {
+    if ($('firm-robots').hidden || $('v-firm').hidden) return;
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'checkbox') { robotsPoll = setTimeout(robotsPollGo, 10000); return; }
+    renderRobots({ live: true });
   }
   function robotsNext(enabled, st) {
     const names = robotsCatalog.filter((r) => enabled.has(r.id) && st[r.id] !== 'active').map((r) => '«' + r.name + '»');
@@ -12947,8 +13047,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!$('v-firms').hidden) renderFirms();
     else if (!$('v-firm').hidden && currentFirm) {
       if (!$('firm-feed').hidden) renderFeed();
-      else if (!$('firm-robots').hidden) renderRobots();
-      else if (!$('firm-team').hidden && !robotsDirty) { renderRobots(); if (typeof renderMembers === 'function') { renderMembers(); renderInvites(); } }
+      else if (!$('firm-robots').hidden) renderRobots({ live: true });
+      else if (!$('firm-team').hidden && !robotsDirty) { renderRobots({ live: true }); if (typeof renderMembers === 'function') { renderMembers(); renderInvites(); } }
     } else if (!$('v-admin').hidden) {
       if (!$('admin-users').hidden) { if (!usersBusy()) renderUsers(); } else if (!$('admin-err').hidden) renderErrors(); else if (!$('admin-run').hidden) renderRunList(); else if (!$('admin-tasks').hidden) renderAdmin(); else if (!$('admin-fb').hidden) renderFb(); else if (!$('admin-dash').hidden && !document.querySelector('#admin-dash details[open] input:focus')) renderDash();
     } else if (!$('v-history').hidden) renderHistory();

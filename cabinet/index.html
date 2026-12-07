@@ -1885,8 +1885,10 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     if (!user || !profile || Date.now() - featAt < 60000) return;
     featLoad().then((ch) => { if (!ch) return;
       if (typeof fgFirms !== 'undefined' && fgFirms) { $('bkh-card').hidden = !bankOn() || !fgFirms.length; $('ivh-card').hidden = !invOn() || !fgFirms.length; $('akh-card').hidden = !aktOn() || !fgFirms.length; }
-      $('ai-clip').hidden = !aiFileOn(); route(); }).catch(() => null);
+      $('ai-clip').hidden = !aiFileOn(); showKeep = true; Promise.resolve(route()).finally(() => { showKeep = false; }); }).catch(() => null);
   }
+  // перерисовка той же страницы после смены выключателей: без прокрутки наверх и без закрытия панели задач (07.12.2026)
+  let showKeep = false;
   setInterval(() => { if (document.visibilityState === 'visible') featRefresh(); }, 300000);
   let user = null, profile = null, robotsCatalog = null, feedFilter = 'new', currentFirm = null, focusEvent = null;
   // ---------- личные настройки экрана: любой отбор запоминается для пользователя (в профиле — на всех устройствах) ----------
@@ -1929,15 +1931,16 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   }
 
   function show(v) {
+    const same = showKeep && !$('v-' + v).hidden;
     $('loading').hidden = true;
     views.forEach((x) => { $('v-' + x).hidden = x !== v; });
     $('nav').hidden = !user || v === 'auth' || v === 'name' || v === 'welcome' || v === 'setpass';
     // «Главная» внутри кабинета ведёт на главную кабинета (сводка и фирмы), а не на сайт; до входа — на сайт
-    { const inCab = !$('nav').hidden; document.querySelector('.top .home').hidden = inCab; $('side-btn').hidden = !inCab; sideSet(false); }
+    { const inCab = !$('nav').hidden; document.querySelector('.top .home').hidden = inCab; $('side-btn').hidden = !inCab; if (!same) sideSet(false); }
     $('fb-bar').hidden = $('nav').hidden || v === 'admin';
-    { const on = !$('nav').hidden, was = document.body.classList.contains('has-tasks'); document.body.classList.toggle('has-tasks', on); document.body.classList.remove('tasks-open'); tkLayout(); if (on && !was) tasksLoad(); else if (on) tasksDraw(); }
+    { const on = !$('nav').hidden, was = document.body.classList.contains('has-tasks'); document.body.classList.toggle('has-tasks', on); if (!same) document.body.classList.remove('tasks-open'); tkLayout(); if (on && !was) tasksLoad(); else if (on) tasksDraw(); }
     navMark(v);
-    window.scrollTo(0, 0);
+    if (!same) window.scrollTo(0, 0);
   }
   // меню слева: какой пункт подсвечен — по адресу; на узком экране меню выезжает по кнопке ☰
   function navMark(v) {
@@ -1991,6 +1994,93 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function fresh(id) {
     const t = $(id); const tok = (t._tok = (t._tok || 0) + 1); t.replaceChildren();
     return { append: (...n) => { if (t._tok === tok) t.append(...n); } };
+  }
+  // ---------- перерисовка без прыжков (решение Жанны 07.12.2026: новые данные — сразу, но страница не подпрыгивает) ----------
+  // Пользователь сам крутил страницу (колесо, палец, клавиши) — прокрутку назад не возвращаем.
+  let calmUserAt = 0;
+  ['wheel', 'touchmove', 'keydown'].forEach((t) => addEventListener(t, () => { calmUserAt = Date.now(); }, { capture: true, passive: true }));
+  const calmLog = (m) => { if (IS_TEST) console.log('calm: ' + m); };   // на тесте видно в консоли, что перерисовано, а что пропущено
+  // данные те же, что уже на экране — блок не трогаем (тик раз в 30 с, опрос очереди и т. п.)
+  function calmSame(host, sig, name) { if (host && sig != null && host._sig === sig && host.childNodes.length) { calmLog('skip ' + name); return true; } return false; }
+  // что открыто и где прокручено внутри блока: раскрытые <details>, «Показать все» (data-o), прокрутка широких таблиц, поле с курсором
+  function calmSnap(host) {
+    const keyed = (list, kf) => { const seen = {}; return list.map((n) => { const k = kf(n); seen[k] = (seen[k] || 0) + 1; return [k + '#' + seen[k], n]; }); };
+    const sumK = (d) => { const s = d.querySelector(':scope > summary'); return d.dataset.k || (d.className + '|' + (s ? s.textContent.replace(/\s*\(\d+\)|\d+/g, '').trim().slice(0, 60) : '')); };
+    const inK = (n) => n.id || (n.tagName + '|' + n.className + '|' + (n.name || n.getAttribute('aria-label') || n.placeholder || n.type || ''));
+    const s = { det: new Set(), o: new Set(), sc: new Map(), foc: null };
+    keyed([...host.querySelectorAll('details')], sumK).forEach(([k, n]) => { if (n.open) s.det.add(k); });
+    keyed([...host.querySelectorAll('[data-o]')], (n) => n.className).forEach(([k, n]) => { if (n.dataset.o === '1') s.o.add(k); });
+    keyed([...host.querySelectorAll('div,section,ul')], (n) => n.className).forEach(([k, n]) => { if (n.scrollLeft || n.scrollTop) s.sc.set(k, [n.scrollLeft, n.scrollTop]); });
+    const a = document.activeElement;
+    if (a && host.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) {
+      const k = keyed([...host.querySelectorAll(a.tagName)], inK).find(([, n]) => n === a);
+      if (k) { let ss = null, se = null; try { ss = a.selectionStart; se = a.selectionEnd; } catch (e) { /* поле без курсора */ } s.foc = { k: k[0], tag: a.tagName, v: a.value, ss, se }; }
+    }
+    s.keyed = keyed; s.sumK = sumK; s.inK = inK;
+    return s;
+  }
+  function calmRestore(host, s) {
+    if (!s) return;
+    const { keyed } = s;
+    if (s.det.size) keyed([...host.querySelectorAll('details')], s.sumK).forEach(([k, n]) => { if (s.det.has(k) && !n.open) n.open = true; });
+    if (s.o.size) keyed([...host.querySelectorAll('[data-o]')], (n) => n.className).forEach(([k, n]) => { if (s.o.has(k) && n.dataset.o !== '1') n.click(); });
+    if (s.sc.size) keyed([...host.querySelectorAll('div,section,ul')], (n) => n.className).forEach(([k, n]) => { const v = s.sc.get(k); if (v) { n.scrollLeft = v[0]; n.scrollTop = v[1]; } });
+    if (s.foc) {
+      const f = keyed([...host.querySelectorAll(s.foc.tag)], s.inK).find(([k]) => k === s.foc.k);
+      if (f) { const n = f[1]; const ch = n.value !== s.foc.v && n.type !== 'checkbox' && n.type !== 'radio'; if (ch) n.value = s.foc.v; n.focus({ preventScroll: true });
+        try { if (s.foc.ss != null) n.setSelectionRange(s.foc.ss, s.foc.se); } catch (e) { /* поле без курсора */ }
+        if (ch) n.dispatchEvent(new Event('input', { bubbles: true })); }
+    }
+  }
+  // calm(id или элемент, { key, sig, name }) — начать перерисовку блока вместо fresh():
+  //   тот же блок уже на экране (key совпал) — новое собирается в скрытом черновике и встаёт на место одной заменой,
+  //   когда догрузились части (done(jobs), не дольше 3 с): без «пусто → выросло», без «Загрузка…»;
+  //   раскрытое, прокрутка таблиц и курсор в поле возвращаются; высота блока держится до замены, прокрутка страницы — на месте.
+  //   Первый показ (другая страница/фирма) — как fresh(): блок очищается сразу, высота держится, пока догружаются части.
+  //   sig — отпечаток данных; запоминается после отрисовки, чтобы в следующий раз сравнить (calmSame).
+  //   opt.anchor — селектор строк с data-k: строка, которую читают, остаётся на месте экрана (новое сверху не сдвигает её вниз).
+  //   Возвращает { append, querySelector, root, live, done(jobs), cancel() }; root — куда собирать; append от устаревшей (параллельной) отрисовки игнорируется.
+  function calm(host0, opt) {
+    const host = typeof host0 === 'string' ? $(host0) : host0, o = opt || {};
+    const tok = (host._tok = (host._tok || 0) + 1);
+    const live = o.key != null && host._ck === o.key && host.childNodes.length > 0;
+    host._ck = o.key;
+    let y = window.scrollY; const ua = calmUserAt, h0 = host.offsetHeight;
+    let target = host;
+    if (live) {
+      // черновик — перед блоком (поиск по id находит новые элементы), невидимый и той же ширины, чтобы размеры считались верно
+      target = el('div'); target.setAttribute('aria-hidden', 'true'); target.inert = true;
+      target.style.cssText = 'position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;width:' + (host.clientWidth || 600) + 'px';
+      target.className = host.className; host.before(target);
+    } else { if (h0) host.style.minHeight = h0 + 'px'; host.replaceChildren(); }
+    const keepY = () => { if (calmUserAt === ua && Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y); };
+    let fin = false, dead = false;
+    const finish = () => {
+      if (fin) return; fin = true;
+      if (host._tok !== tok) { if (target !== host) target.remove(); return; }
+      if (target !== host) {
+        // opt.anchor — то, что человек читает (первый видимый элемент с data-k), остаётся на том же месте экрана, даже если сверху добавилось новое
+        let anc = null;
+        if (o.anchor && calmUserAt === ua) for (const n of host.querySelectorAll(o.anchor)) { const r = n.getBoundingClientRect(); if (r.bottom > 0 && n.dataset.k) { anc = [n.dataset.k, r.top]; break; } }
+        const snap = calmSnap(host); host.style.minHeight = (host.offsetHeight || h0) + 'px';
+        host.replaceChildren(...target.childNodes); target.remove(); target = host; calmRestore(host, snap);
+        if (anc && window.scrollY > 0) { const n = [...host.querySelectorAll(o.anchor)].find((x) => x.dataset.k === anc[0]);
+          if (n) { const d = n.getBoundingClientRect().top - anc[1]; if (Math.abs(d) > 1) window.scrollTo(0, window.scrollY + d); y = window.scrollY; } }
+      }
+      if (o.sig != null) host._sig = o.sig;
+      calmLog('draw ' + (o.name || host.id || ''));
+      keepY();
+      requestAnimationFrame(() => { if (host._tok === tok) host.style.minHeight = ''; keepY(); });
+    };
+    return {
+      live, get root() { return target; },
+      append: (...n) => { if (host._tok === tok && !dead) target.append(...n); },
+      querySelector: (q) => target.querySelector(q),
+      // jobs — обещания, которые догружают части блока; ждём их, но не дольше 3 с (дальше части дорисуются на месте)
+      done: (jobs) => { const j = (jobs || []).filter(Boolean); if (!j.length) { finish(); return Promise.resolve(); }
+        return Promise.race([Promise.allSettled(j), new Promise((r) => setTimeout(r, 3000))]).then(finish); },
+      cancel: () => { fin = dead = true; if (target !== host) { target.remove(); target = host; } host.style.minHeight = ''; },
+    };
   }
   // у ИП — ИИН, у ТОО/АО — БИН (по названию; если нет формы — по 5-й цифре номера: 4–6 = юрлицо)
   const binLbl = (f) => /^\s*(ип|индивидуальн)/i.test(f.name || '') || /^\s*индивидуальн/i.test(f.full_name || '') ? 'ИИН' : /^\s*(тоо|ао|товарищ|акционер)/i.test(f.name || '') ? 'БИН' : (/^\d{4}[456]/.test(f.bin || '') ? 'БИН' : 'ИИН');
@@ -2538,7 +2628,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     applyPrefInputs();
     const ff = prefGet('firmsFold2'); if (ff != null && $('firms-fold')) $('firms-fold').open = ff;
   }
-  async function renderFirms() {
+  // opt.live — фоновое обновление (живые данные): блоки без изменений не перерисовываются
+  async function renderFirms(opt) {
+    const live = !!(opt && opt.live);
     backupTip();
     const tk = ($('firms-list')._q = ($('firms-list')._q || 0) + 1);
     const [{ data: firms }, { data: news }, { data: lastEv }, { data: trials }] = await Promise.all([
@@ -2552,17 +2644,20 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const trialOf = {}; (trials || []).forEach((t) => { trialOf[t.company_id] = t; });
     const lastAt = {};
     (lastEv || []).forEach((e) => { lastAt[e.company_id] = lastAt[e.company_id] || e.created_at; });
-    fgFirms = firms || []; fgBar(); if (user && typeof tasksDraw === 'function' && $('tk-list')) { try { tasksDraw(); } catch (e) { /* панель задач ещё не готова */ } } /* группы фирм в панели задач появляются, как только загрузились фирмы */ (fgFirms || []).forEach((f) => { const m = (f.memberships || []).find((x) => x.user_id === user.id); if (m) myRoles[f.id] = m.role; }); $('bkh-card').hidden = !bankOn() || !fgFirms.length; $('ivh-card').hidden = !invOn() || !fgFirms.length; $('akh-card').hidden = !aktOn() || !fgFirms.length;
-    renderWorkStats(); renderDone(); renderArchive(); loadVatLimit().then(renderTodo); homeLoad();
+    const fgWas = JSON.stringify(fgFirms); fgFirms = firms || []; fgBar(); if (user && typeof tasksDraw === 'function' && $('tk-list') && (!live || fgWas !== JSON.stringify(fgFirms))) { try { tasksDraw(); } catch (e) { /* панель задач ещё не готова */ } } /* группы фирм в панели задач появляются, как только загрузились фирмы */ (fgFirms || []).forEach((f) => { const m = (f.memberships || []).find((x) => x.user_id === user.id); if (m) myRoles[f.id] = m.role; }); $('bkh-card').hidden = !bankOn() || !fgFirms.length; $('ivh-card').hidden = !invOn() || !fgFirms.length; $('akh-card').hidden = !aktOn() || !fgFirms.length;
+    renderWorkStats(); renderDone(); renderArchive(); loadVatLimit().then(() => renderTodo({ live })); homeLoad();
     const { data: ws } = await sb.rpc('my_work_stats', { p_from: null });
     if ($('firms-list')._q !== tk) return;
-    const box = fresh('firms-list');
+    // без прыжков: те же данные — список не трогаем; новые — встают одной заменой, порядок применяется сразу (ответ Жанны 07.12.2026)
+    let fsig = null; try { fsig = JSON.stringify([firms, news, lastAt, trials, ws && ws.progress, recentGet()]); } catch (e) { fsig = null; }
+    if (live && calmSame($('firms-list'), fsig, 'firms-list')) return;
+    const box = calm('firms-list', { key: 'firms', sig: fsig, name: 'firms-list' });
     const cnt = {}; (news || []).forEach((r) => { cnt[r.company_id] = (cnt[r.company_id] || 0) + 1; });
     $('firms-empty').hidden = !!(firms && firms.length);
     renderMulti(firms || []);
     renderPeople(firms || []);
     $('firms-fold-sum').textContent = firms && firms.length ? 'всего ' + firms.length + (() => { const a = firms.filter((f) => cnt[f.id] || edsAlert(f.eds_valid_until)).length; return a ? ' · требуют внимания: ' + a : ' · новых сообщений нет'; })() + ' · таблица по фирмам: роботы и сообщения' : '';
-    if (!firms || !firms.length) return;
+    if (!firms || !firms.length) { box.done(); return; }
     const list = firms.map((f) => ({ f, n: cnt[f.id] || 0, ea: edsAlert(f.eds_valid_until) }));
     // наверх — у кого новые сообщения (больше — выше), затем ЭЦП на исходе, остальные по алфавиту
     list.sort((x, y) => (y.n > 0) - (x.n > 0) || y.n - x.n || (!!y.ea) - (!!x.ea) || x.f.name.localeCompare(y.f.name, 'ru'));
@@ -2645,6 +2740,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       tr.append(c1, c2, c3); return tr;
     }
     draw();
+    box.done();
   }
   // ---------- «Сделано»: что пользователь (и его люди — в фирмах, где он владелец / главбух / сопровождение) сделал за период
   const DONE_PER = [['today', 'Сегодня'], ['yesterday', 'Вчера'], ['week', 'Неделя'], ['month', 'Месяц'], ['all', 'Всё время'], ['custom', 'Период…']];
@@ -2924,7 +3020,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // три блока: «Информация» — порог НДС, сделано, работа роботов; «Что нужно сделать» — замечания и мои задачи; «Готово» — без замечаний
     const INFO = new Set(['vat', 'snr', 'done', 'work']), isInfo = (t) => INFO.has(t.k), isTodo = (t) => !isInfo(t) && (!t.ok || t.k === 'tasks');
     const sec = (box, title, list) => { box.replaceChildren(); if (list.length) { const g = el('div', 'home-kpi'); g.append(...list.map(tile)); box.append(el('h2', 'home-sec', title), g); } box.hidden = !fgFirms.length || !list.length; };
-    { const hf = $('home-firms'), cur = fgCur(); hf.replaceChildren();
+    const hfCur = fgCur(), hfList = hfCur && hfCur.ids && hfCur.ids.size ? fgFirms.filter((f) => hfCur.ids.has(f.id)).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true })) : [];
+    // плитки и строка выбранных фирм собираются заново, только если изменилось то, что на них написано (07.12.2026: без прыжков)
+    const paintTiles = () => {
+    { const hf = $('home-firms'), cur = hfCur; hf.replaceChildren();
       if (cur && cur.ids && cur.ids.size) { const list = fgFirms.filter((f) => cur.ids.has(f.id)).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
         hf.append(el('span', 'small muted lf-sel', 'Выбрано: ' + cur.name + ' · ' + list.length), ...list.map((f) => { const a = el('a', null, f.name); a.href = '#f-' + f.id; a.title = 'Открыть фирму'; return a; }));
         { const b = el('button', 'linkbtn small lf-open', 'Подключить робота к этим фирмам…'); b.type = 'button'; b.onclick = () => rbmOpen(null, list.map((f) => f.id)); hf.append(b); } }
@@ -2934,10 +3033,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     kb.hidden = !fgFirms.length || !kb.children.length;
     sec($('home-ok'), 'Готово', T.filter((t) => !isInfo(t) && !isTodo(t)));
     $('home-hint').hidden = !fgFirms.length;
+    };
     homeTiles = T;
     // «Требует решения»: сначала просроченное, потом важное от роботов, потом то, что сдавать в ближайшие 3 дня
-    nb.replaceChildren();
-    const row = (tag, cls, title, sub, btn, go, main) => { const r = el('div', 'need-r'), m = el('div', 'need-m'); m.append(el('b', null, title), el('span', 'small muted', sub));
+    const R = [], row = (...a) => R.push(a);
+    const rowEl = (tag, cls, title, sub, btn, go, main) => { const r = el('div', 'need-r'), m = el('div', 'need-m'); m.append(el('b', null, title), el('span', 'small muted', sub));
       const b = el('button', 'btn small' + (main ? '' : ' ghost'), btn); b.type = 'button'; b.onclick = go; r.append(el('span', 'need-tag ' + cls, tag), m, b); nb.append(r); };
     const names = (items) => { const n = [...new Set(items.map((i) => i.name).filter(Boolean))]; return n.length > 5 ? n.slice(0, 5).join(', ') + ' и ещё ' + (n.length - 5) : n.join(', '); };
     const openTask = (a) => () => { tkReveal('auto:' + a.id); };
@@ -2976,8 +3076,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const d3 = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE');
     au.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
       .forEach((x) => { const d = x.soon.map((i) => i.due).sort()[0]; row(d === today ? 'Сегодня' : 'Скоро', 'soon', x.a.title, (names(x.soon) || 'пунктов: ' + x.soon.length) + ' · срок ' + dRu(d), 'Открыть', openTask(x.a), false); });
-    if (nb.children.length) nb.prepend(el('h3', null, 'Требует решения'));
-    nb.hidden = !nb.children.length;
+    // отпечаток — всё, что написано на плитках и в строках (порядок, классы, числа, подписи); те же — ничего не трогаем
+    const sigT = JSON.stringify([fgFirms.length, T.map((t) => [t.k, t.cls, t.label, t.n, t.sub, t.ok]), hfCur ? hfCur.name : '', hfList.map((f) => [f.id, f.name]), prefGet('homeFirmsOpen', null)]);
+    const sigR = JSON.stringify([R.map((a) => a.filter((x) => typeof x !== 'function')), ((homeEv && homeEv.statReq) || []).map((f) => [f.id, f.kgd_card_at, f.stat_card_at, f.requisites])]);
+    if (kb._sig !== sigT || !kb._sig) { paintTiles(); kb._sig = sigT; calmLog('draw home-kpi'); } else calmLog('skip home-kpi');
+    if (nb._sig !== sigR) { nb.replaceChildren(); R.forEach((a) => rowEl(...a)); nb._sig = sigR; calmLog('draw home-need');
+      if (nb.children.length) nb.prepend(el('h3', null, 'Требует решения'));
+      nb.hidden = !nb.children.length; } else calmLog('skip home-need');
     $('home-todo-h').hidden = nb.hidden && kb.hidden;
     promoDraw();
     yeDraw();
@@ -3093,7 +3198,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (!found) hide('todo', true);
     }
     // свои списки: отчётность, важное, статистика, порог НДС; и «замечаний нет», если строки в сводке не оказалось
-    const hb = $('hd-list'); hb.replaceChildren();
+    // без прыжков: тот же блок — новое собирается рядом и встаёт одной заменой, прокрутка таблицы и раскрытое остаются
+    const hbC = calm($('hd-list'), { key: k, name: 'hd-list' }), hb = hbC.root;
     const fRow = (name, id, lines, tail) => { const d = el('div', 'hd-f'), a = el('a', null, name); a.href = '#f-' + id + (tail || ''); d.append(a); lines.forEach((l) => d.append(el('span', 'hd-i' + (l.cls ? ' ' + l.cls : ''), l.t || l))); hb.append(d); };
     const G = fgIds();
     if (k === 'rep') {
@@ -3164,13 +3270,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (!sf.length) hb.replaceChildren(el('div', 'small muted', 'Фирм на СНР на основе упрощённой декларации в этом отборе нет.'));
     } else if (inTodo && !found && k !== 'rep' && !(k === 'ls' && $('vat-box').querySelector('[data-k="ls"]'))) hb.append(el('div', 'small muted', k === 'tax' ? 'Срок сдачи налоговой отчётности сейчас не идёт — просроченного нет. Таблица по фирмам появится, когда откроется срок сдачи.' : 'По фирмам этого отбора замечаний нет.'));
     else if (k === 'ls' && !$('vat-box').querySelector('[data-k="ls"]')) hb.append(el('div', 'small muted', 'Лицевые счета по фирмам этого отбора ещё не проверялись.'));
-    hb.hidden = !k || !hb.children.length;
+    $('hd-list').hidden = !k || !hb.children.length;
+    hbC.done();
   }
-  async function renderTodo() { await renderTodo0(); homeDraw(); homeView(); }
+  // opt.live — фоновое обновление: данные сводки те же — сводку не пересобираем (раскрытые строки и высота на месте)
+  async function renderTodo(opt) { await renderTodo0(opt); homeDraw(); homeView(); }
   // платежи из КГД по долгам ЛС (кнопка ↻ в строке «Лицевые счета под контролем»); живут до закрытия вкладки
   let lsPay = {}, lsPayAt = null;
   try { const v = JSON.parse(sessionStorage.getItem('esep-ls-pay') || 'null'); if (v) { lsPay = v.p || {}; lsPayAt = v.at; } } catch (e) { /* без памяти */ }
-  async function renderTodo0() {
+  async function renderTodo0(opt) {
     const box = $('todo'); if (!box) return;
     const [{ data, error }, { data: vf0 }, { data: tw }, { data: gp }, { data: sgs }, { data: lsc0 }, { data: sf0 }, { data: so0 }, { data: th0 }] = await Promise.all([sb.rpc('my_todo'),
       sb.from('companies').select('id,name,tax_regime,vat_payer,vat_turnover,vat_turnover_at,vat_turnover_year,memberships!inner(user_id)').eq('memberships.user_id', user.id).eq('tax_regime', 'general').eq('vat_payer', false).is('archived_at', null), sb.rpc('my_tax_window'), sb.rpc('my_profile_gaps'), sb.rpc('my_tax_suggestions'), sb.rpc('my_ls_control'),
@@ -3180,6 +3288,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       sb.rpc('snr_oked_mine'),
       // какие фирмы под контролем порога: только с подключённым контролёром (подарком или куплен)
       sb.rpc('threshold_on_mine')]);
+    { const sig = JSON.stringify([data, error ? error.message : '', vf0, tw, gp, sgs, lsc0, sf0, so0, th0, fgSel(), lsPayAt, vatLimit, tkToday()]);
+      if (opt && opt.live && homeD && calmSame(box, sig, 'todo')) return;
+      box._sig = sig; calmLog('draw todo'); }
     let list = (error ? [] : data || []);
     let taxw = tw || [], gaps = gp || [], sugs = sgs || [];
     // выбрана группа фирм — сводка считается только по ней
@@ -7389,7 +7500,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return box;
   }
 
-  async function renderFeed() {
+  // opt.live — фоновое обновление: те же сообщения — ничего не трогаем; новые встают без сдвига того, что читаете
+  async function renderFeed(opt) {
     const tk = ($('feed')._q = ($('feed')._q || 0) + 1);
     let q = sb.from('events').select('*, robots(name,code)').eq('company_id', currentFirm.id).order('created_at', { ascending: false }).limit(100);
     if (feedFilter !== 'all') q = q.eq('status', feedFilter);
@@ -7397,10 +7509,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (per && feedFilter !== 'new') q = q.gte('created_at', new Date(Date.now() - per * 864e5).toISOString());
     const { data: evs } = await q;
     if ($('feed')._q !== tk) return;
-    const box = fresh('feed');
+    const fkey = currentFirm.id + '|' + feedFilter + '|' + per;
     if (!evs || !evs.length) {
+      const box = calm('feed', { key: fkey, sig: '[]', name: 'feed' });
       box.append(el('div', 'card empty', feedFilter === 'new' ? 'Новых сообщений нет. Роботы напишут сюда, когда что-то найдут.' : 'Здесь пока пусто.'));
-      return;
+      box.done(); return;
     }
     const doneIds = [...new Set(evs.map((e) => e.done_by).filter(Boolean))];
     const names = {};
@@ -7408,9 +7521,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const mIds = evs.filter((e) => e.task).map((e) => e.id);
     if (mIds.length) { const [{ data: ms }] = await Promise.all([sb.from('event_marks').select('event_id,item_key').in('event_id', mIds), loadNotes(mIds)]); mIds.forEach((id) => { evMarks[id] = new Set(); }); (ms || []).forEach((m) => evMarks[m.event_id].add(m.item_key)); }
     if ($('feed')._q !== tk) return;
+    // всё собирается после загрузки — без пустого блока, пока догружаются имена и отметки
+    let sig = null; try { sig = JSON.stringify([evs, names, mIds.map((id) => [id, [...(evMarks[id] || [])].sort()]), currentFirm.role, focusEvent]); } catch (e) { sig = null; }
+    if (opt && opt.live && $('feed')._ck === fkey && calmSame($('feed'), sig, 'feed')) return;
+    const box = calm('feed', { key: fkey, sig, name: 'feed', anchor: 'article[data-k]' });
     const canDone = can(currentFirm.role, 'mark');
     evs.forEach((ev) => {
-      const c = el('article', 'card ev ' + ev.severity + (ev.status === 'done' ? ' done' : '') + (ev.superseded_at ? ' old' : ''));
+      const c = el('article', 'card ev ' + ev.severity + (ev.status === 'done' ? ' done' : '') + (ev.superseded_at ? ' old' : '')); c.dataset.k = ev.id;
       const h = el('div', 'h');
       h.append(el('span', 't', ev.title));
       h.append(el('span', 'muted small', fmt(ev.created_at) + (ev.robots ? ' · ' + ev.robots.name : '')));
@@ -7450,6 +7567,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       c.append(r);
       box.append(c);
     });
+    box.done();
   }
   async function setStatus(id, status) {
     await sb.from('events').update({ status }).eq('id', id);
@@ -7551,8 +7669,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // каждый робот открывается отдельной страницей (#f-<фирма>/rb/<код>), а не раскрывается вниз (решение Жанны 24.11.2026)
   let rbPage = '';
   const runNotes = {};
-  async function renderRobots() {
+  // opt.live — фоновое обновление (живые данные, опрос очереди): данные те же — страницу не трогаем
+  async function renderRobots(opt) {
     clearTimeout(robotsPoll);
+    const bg = !!(opt && opt.live);
     const setup = !$('firm-team').hidden;   // профиль фирмы: выбор роботов; вкладка «Роботы»: только подключённые
     const BOX = setup ? 'robots-setup' : 'robots', MSG = setup ? 'rs-msg' : 'robots-msg';
     if (!setup) robotsEdit = false;
@@ -7745,10 +7865,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       return d;
     };
     if (!currentFirm || currentFirm.id !== firmId) return;
-    // без прыжков: держим высоту блока и прокрутку, пока карточки перерисовываются и догружают отчёты
-    const host = $(BOX), keepY = window.scrollY; host.style.minHeight = host.offsetHeight + 'px';
+    // без прыжков (07.12.2026): отпечаток всего, что рисуется; в фоне и без изменений — только обновить «ждёт … мин» у очереди
+    const host = $(BOX);
+    let sig = null; try { sig = JSON.stringify([on, acc, ov, marks, newEv, lastEv, trial, ugd, knPts, Object.entries(doneBy).map(([k, v]) => [k, [...v].sort()]), currentFirm, setup, rbPage, robotsEdit, runNotes, kzDay(new Date()), (robotsCatalog || []).length]); } catch (e) { sig = null; }
+    if (bg && calmSame(host, sig, BOX + (rbPage ? '/' + rbPage : ''))) {
+      host.querySelectorAll('[data-wt]').forEach((x) => { if (x._re) x.textContent = x._re(); });
+      if (host._pending && !robotsEdit && !setup) robotsPoll = setTimeout(robotsPollGo, 10000);
+      return;
+    }
     const jobs = [];
-    const box = fresh(BOX);
+    const box = calm(host, { key: firmId + '|' + BOX + '|' + rbPage, sig, name: BOX + (rbPage ? '/' + rbPage : '') });
     const have = new Set((acc || []).map((a) => a.kind));
     const info = {}; (on || []).forEach((x) => { info[x.robot_id] = x; });
     const over = {}; (ov || []).forEach((x) => { over[x.robot_id] = x; });
@@ -7898,10 +8024,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       }
     }
     if (!setup) {
-      if (rbPage) { const one = conn.find((rb) => rb.code === rbPage); if (!one) { host.style.minHeight = ''; location.hash = '#f-' + firmId; return; }
+      if (rbPage) { const one = conn.find((rb) => rb.code === rbPage); if (!one) { box.cancel(); location.hash = '#f-' + firmId; return; }
         conn.splice(0, conn.length, one); robotsOpen.clear(); $('rb-page-title').textContent = one.name; }
       else { // ссылка «к роботу» из сводки или сообщений — сразу на страницу этого робота
-        const want = conn.find((rb) => robotsOpen.has(rb.id)); robotsOpen.clear(); if (want) { host.style.minHeight = ''; location.hash = '#f-' + firmId + '/rb/' + want.code; return; } }
+        const want = conn.find((rb) => robotsOpen.has(rb.id)); robotsOpen.clear(); if (want) { box.cancel(); location.hash = '#f-' + firmId + '/rb/' + want.code; return; } }
     }
     let pending = false;
     // вкладка «Роботы»: сначала «Требует внимания», потом «Всё в порядке» — короткими карточками (решение Жанны 24.11.2026)
@@ -8006,11 +8132,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (r && (r.status === 'queued' || r.status === 'running')) pending = true;
         const lastShown = !((ml || res) && r && r.status === 'done') && !!(r && r.finished_at);   // время последней проверки уже в строке «Последняя проверка»
         if ((ml || res) && r && r.status === 'done') lastSlot.remove();
-        else lastSlot.replaceWith(el('div', 'tiny gapb ' + (r && r.status === 'error' ? 'err-text' : 'muted'), r
+        else { // строка ожидания: при опросе без новых данных обновляется только она («ждёт … мин»)
+          const lt = () => r
           ? (rb.executor === 'apps_script' ? 'Последний запуск · ' : 'Последняя проверка: на ' + dDate(r.check_date) + ' · ') + (RUN_TXT[r.status] || r.status) + (r.finished_at ? ', ' + fmt(r.finished_at)
             : r.status === 'queued' ? ' с ' + fmt(r.created_at) + ' (' + waitTxt(r.created_at) + ') — ' + (rb.executor === 'server' ? 'робот работает; как будет результат, вы получите сообщение' : rb.executor === 'apps_script' ? 'скрипт начнёт работу в течение минуты' : 'робот на компьютере ESEP возьмёт её, когда начнёт работу')
             : r.status === 'running' && r.started_at ? ' с ' + fmt(r.started_at) + ' (' + waitTxt(r.started_at) + ')' : '')
-          : 'Проверок ещё не было.'));
+          : 'Проверок ещё не было.';
+          const ls = el('div', 'tiny gapb ' + (r && r.status === 'error' ? 'err-text' : 'muted'), lt());
+          if (r && !r.finished_at && (r.status === 'queued' || r.status === 'running')) { ls.dataset.wt = '1'; ls._re = lt; }
+          lastSlot.replaceWith(ls); }
         if (o.event && !hasInline) {
           // итог уже в цветной плашке — тогда здесь только кнопка «Открыть отчёт», без повтора текста
           const last = el('div', res ? 'row' : 'last');
@@ -8156,8 +8286,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       } else if (!setup && !robotsEdit && newBy[rb.id]) t.append(el('span', 'nbadge rb-n', String(newBy[rb.id])));
       c.append(body); box.append(c);
     });
-    window.scrollTo(0, keepY);
-    Promise.allSettled(jobs).then(() => { host.style.minHeight = ''; window.scrollTo(0, keepY); });
 
     // кнопка «Изменить выбор роботов» — сразу под подключёнными, над доступными
     // (в режиме выбора «Сохранить / Отмена» остаются внизу — после галочек)
@@ -8219,7 +8347,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (robotsEdit) { box.append(hb); syncBar(); }
       robotsNext(enabled, st);
     }
-    if (pending && !robotsEdit && !setup) robotsPoll = setTimeout(() => { if (!$('firm-robots').hidden && !$('v-firm').hidden) renderRobots(); }, 10000);   // пока есть задание в очереди — обновляем сами каждые 10 с
+    box.done(jobs);   // новое встаёт на место одной заменой, когда догрузились отчёты
+    host._pending = pending;
+    if (pending && !robotsEdit && !setup) robotsPoll = setTimeout(robotsPollGo, 10000);   // пока есть задание в очереди — обновляем сами каждые 10 с
+  }
+  // опрос очереди: в фоне (данные те же — ничего не перерисовываем); пока человек печатает в поле — подождать
+  function robotsPollGo() {
+    if ($('firm-robots').hidden || $('v-firm').hidden) return;
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'checkbox') { robotsPoll = setTimeout(robotsPollGo, 10000); return; }
+    renderRobots({ live: true });
   }
   function robotsNext(enabled, st) {
     const names = robotsCatalog.filter((r) => enabled.has(r.id) && st[r.id] !== 'active').map((r) => '«' + r.name + '»');
@@ -9684,7 +9821,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-07.2';
+  const APP_VER = '2026-12-07.3';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11422,14 +11559,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   });
   const FB_ST = { new: 'Новое', in_work: 'В работе', done: 'Готово' };
   async function renderFb() {
-    const box = fresh('fb-list');
     let q = sb.from('feedback').select('id,kind,body,status,admin_note,created_at,user_id,company_id,companies(name)').order('created_at', { ascending: false }).limit(200);
     q = fbFilter === 'done' ? q.eq('status', 'done') : q.neq('status', 'done');
+    const tk = ($('fb-list')._q = ($('fb-list')._q || 0) + 1);
     const { data: rows, error } = await q;
+    const ids = [...new Set((rows || []).map((r) => r.user_id))]; const ppl = {};
+    if (!error && ids.length) { const { data: ps } = await sb.from('profiles').select('id,full_name,email,phone').in('id', ids); (ps || []).forEach((p) => { ppl[p.id] = p; }); }
+    if ($('fb-list')._q !== tk) return;
+    // без прыжков: блок пересобирается, когда всё уже загружено (07.12.2026)
+    const box = fresh('fb-list');
     if (error) { box.append(el('div', 'msg err', errText(error))); return; }
     if (!rows.length) { box.append(el('div', 'card empty', fbFilter === 'done' ? 'Пока пусто.' : 'Новых обращений нет.')); return; }
-    const ids = [...new Set(rows.map((r) => r.user_id))]; const ppl = {};
-    const { data: ps } = await sb.from('profiles').select('id,full_name,email,phone').in('id', ids); (ps || []).forEach((p) => { ppl[p.id] = p; });
     rows.forEach((r) => {
       const c = el('article', 'card ev' + (r.kind === 'complaint' ? ' critical' : ''));
       const h = el('div', 'h');
@@ -11459,7 +11599,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('at-tasks').onclick = () => { location.hash = '#admin/tasks'; };
   const num = (n) => Number(n || 0).toLocaleString('ru-RU');
   async function renderDash() {
-    const { data: d, error } = await sb.rpc('admin_stats');
+    // без прыжков: сначала всё загрузить, потом пересобрать — блоки не пустеют на время запросов (07.12.2026)
+    const [{ data: d, error }, { data: f7 }] = await Promise.all([sb.rpc('admin_stats'), sb.rpc('admin_firms_7d')]);
     const tiles = fresh('tiles');
     if (error || !d) { tiles.append(el('div', 'msg err', errText(error))); return; }
     $('at-count').textContent = d.robots_setup ? '(' + d.robots_setup + ')' : '';
@@ -11470,7 +11611,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const scrollTo = (id) => () => { if ($(id).tagName === 'DETAILS') $(id).open = true; $(id).scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     const toTasks = (f) => () => { adminFilter = f; document.querySelectorAll('#admin-filter button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.f === f)); location.hash = '#admin/tasks'; };
     T(num(d.users), 'пользователей зарегистрировано', [d.users_7d ? '+' + d.users_7d + ' за 7 дней' : null, d.invited ? 'приглашены, ждём регистрации: ' + d.invited : null].filter(Boolean).join(' · ') || null, '', d.invited ? () => { location.hash = '#admin/users'; setTimeout(() => { $('u-st').value = 'invited'; drawUsers(); }, 300); } : scrollTo('recent-card'));
-    const { data: f7 } = await sb.rpc('admin_firms_7d');
     T(num(d.firms), 'фирм в кабинетах', f7 ? '+' + f7 + ' за 7 дней' : null, '', scrollTo('firms-card'));
     T(num(d.robots_setup), 'роботов ждут настройки', null, d.robots_setup ? 'warn' : '', toTasks('setup'));
     T(num(d.errors_open || 0), 'ошибок роботов не разобрано', null, d.errors_open ? 'warn' : '', () => { location.hash = '#admin/errors'; });
@@ -11489,7 +11629,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const tr = el('div', 'track'); const a = el('i', 'a'); a.style.width = (r.active / max * 100) + '%'; const s2 = el('i', 's'); s2.style.width = ((r.chosen - r.active) / max * 100) + '%';
       tr.append(a, s2); b.append(tr); br.append(b);
     });
-    const af = fresh('all-firms');
     const { data: fl } = await sb.from('companies').select('id,name,bin,owner_id,created_at,short_no,notify_label,reports_suspended,reports_suspended_until,company_robots(status,robot_id,robots(name,sort_order)),company_accesses(kind)').is('archived_at', null).order('created_at', { ascending: false }).limit(500);
     const firms = fl || [];
     // все пользователи фирм (владелец и сотрудники) — чтобы искать по имени и почте любого из них
@@ -11573,9 +11712,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('af-q').oninput = drawFirms; rbSel.onchange = () => { prefSet('in:af-rb', rbSel.value); drawFirms(); }; $('af-st').onchange = drawFirms;
     drawFirms();
     renderKeys();
+    const { data: ab } = await sb.rpc('admin_badge'); const freshN = (ab && ab.new_users) || 0;
     const rc = fresh('recent');
     if (!d.recent.length) rc.append(el('span', 'muted', 'Пока никого.'));
-    const { data: ab } = await sb.rpc('admin_badge'); const freshN = (ab && ab.new_users) || 0;
     d.recent.forEach((u, k) => {
       const r = el('div', 'urow');
       const nmEl = el('span', null, u.name || 'Без имени'); if (k < freshN) nmEl.append(' ', el('span', 'nbadge', 'новый'));
@@ -11587,8 +11726,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (freshN) sb.rpc('admin_users_seen').then(() => updateBadges());
   }
   async function renderKeys() {
-    const box = fresh('keys');
     const { data: ks } = await sb.from('robot_keys').select('id,name,key_hint,created_at,last_used_at,revoked_at').order('created_at', { ascending: false });
+    const box = fresh('keys');
     const act = (ks || []).filter((k) => !k.revoked_at).length;
     $('keys-sum').textContent = act ? 'действует: ' + act : 'нет действующих ключей';
     (ks || []).forEach((k) => {
@@ -11643,8 +11782,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       box.append(c);
     });
   }
+  // без прыжков (07.12.2026): тот же отбор — новое собирается рядом и встаёт одной заменой, когда всё загружено
   async function renderAdmin() {
-    const box = fresh('admin-list'); msg($('admin-msg'), '', 'ok');
+    const box = calm('admin-list', { key: 'admin-list|' + adminFilter, name: 'admin-list' }); msg($('admin-msg'), '', 'ok');
+    try { await renderAdmin0(box); } finally { box.done(); }
+  }
+  async function renderAdmin0(box) {
     if (adminFilter === 'trials') return renderTrials(box);
     const { data: rows, error } = await sb.from('company_robots')
       .select('company_id,robot_id,status,is_trial,trial_until,created_at,activated_at,requested_by,companies(name,full_name,bin,owner_id),robots(name,needs_cloud_1c)')
@@ -11716,23 +11859,26 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // ---------- история действий ----------
   const H_KIND = { run: ['run'], done: ['done', 'undone', 'mark', 'unmark', 'seen'], invite: ['invite', 'invite_cancel', 'role', 'member_out'], robot: ['robot_on', 'robot_off', 'robot_ready', 'setting'], firm: ['firm_add', 'firm_edit'], admin: ['block', 'unblock', 'archive', 'restore', 'delete', 'reinvite', 'cancel_invite'] };
   let histRows = [], histFirmsLoaded = false;
-  async function renderHistory() {
+  // opt.live — живое обновление: без «Загрузка…», те же действия — список не трогаем, показанное «ещё» остаётся
+  async function renderHistory(opt) {
+    const live = !!(opt && opt.live);
     if (!histFirmsLoaded) {
       histFirmsLoaded = true;
       const { data: fs } = await sb.from('companies').select('id,name').order('name');
       (fs || []).forEach((f) => { const o = el('option', null, f.name); o.value = f.id; $('h-firm').append(o); });
       const hf = prefGet('in:h-firm', ''); if (hf && [...$('h-firm').options].some((o) => o.value === hf)) $('h-firm').value = hf;
     }
-    $('h-list').replaceChildren(el('span', 'small muted', 'Загрузка…'));
+    if (!live) { $('h-list').replaceChildren(el('span', 'small muted', 'Загрузка…')); $('h-list')._sig = null; }
     const { data, error } = await sb.rpc('activity_list', { p_company: $('h-firm').value || null, p_from: $('h-from').value || null, p_to: $('h-to').value || null, p_limit: 1000 });
-    if (error) { $('h-list').replaceChildren(el('div', 'msg err', errText(error))); return; }
+    if (error) { if (!live) $('h-list').replaceChildren(el('div', 'msg err', errText(error))); return; }
+    { const sig = JSON.stringify(data || []); if (live && calmSame($('h-list'), sig, 'h-list')) return; $('h-list')._sig = sig; }
     histRows = data || [];
     // список людей — из того, что пришло
     const cur = $('h-actor').value || prefGet('in:h-actor', ''), seen = {};
     histRows.forEach((r) => { if (r.actor) seen[r.actor] = r.me ? r.who + ' (вы)' : r.who; });
     $('h-actor').replaceChildren(el('option', null, 'Все люди')); $('h-actor').firstChild.value = '';
     Object.entries(seen).sort((a, b) => a[1].localeCompare(b[1], 'ru')).forEach(([id, n]) => { const o = el('option', null, n); o.value = id; o.selected = id === cur; $('h-actor').append(o); });
-    drawHistory();
+    drawHistory(live);
   }
   let histShow = 50;   // показываем по 50 действий, дальше — «Показать ещё»
   function drawHistory(more) {
@@ -11740,8 +11886,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const actor = $('h-actor').value, kinds = H_KIND[$('h-kind').value];
     const vis = histRows.filter((r) => (!actor || r.actor === actor) && (!kinds || kinds.includes(r.kind)));
     $('h-sum').textContent = vis.length ? 'Действий: ' + vis.length + (histRows.length >= 1000 ? ' (показаны последние 1000 — сузьте период)' : '') : '';
-    const box = $('h-list'); box.replaceChildren();
-    if (!vis.length) { box.append(el('span', 'small muted', 'Действий за этот период нет.')); return; }
+    const hc = calm('h-list', { key: 'h', name: 'h-list' }), box = hc.root;
+    if (!vis.length) { box.append(el('span', 'small muted', 'Действий за этот период нет.')); hc.done(); return; }
     let day = '';
     vis.slice(0, histShow).forEach((r) => {
       const d = new Date(r.at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -11757,6 +11903,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       b.onclick = () => { const y = window.scrollY; histShow += 50; drawHistory(true); window.scrollTo(0, y); };
       box.append(b);
     }
+    hc.done();
   }
   ['h-firm', 'h-from', 'h-to'].forEach((id) => { $(id).onchange = () => { if (id === 'h-firm') prefSet('in:h-firm', $(id).value); renderHistory(); }; });
   $('h-actor').onchange = () => { prefSet('in:h-actor', $('h-actor').value); drawHistory(); }; $('h-kind').onchange = () => drawHistory();
@@ -11994,12 +12141,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // значок задачи по смыслу названия (как 🤖 у задач от кабинета)
   const TK_ICONS = [[/^Роботы /i, '🤖'], [/заработн|зарплат/i, '💵'], [/налог|НДС|КПН|ФНО/i, '💰'], [/выписк/i, '🏦'], [/ЭСФ|ЭАВР/i, '🧾'], [/закрыти/i, '📘'], [/документ|оригинал|доверенност|поступлени/i, '📂']];
   const tkIcon = (title) => { const x = TK_ICONS.find(([re]) => re.test(title || '')); return x ? x[1] + ' ' : ''; };
-  const tkSoon = () => { clearTimeout(tkT); tkT = setTimeout(tasksLoad, 400); };
-  async function tasksLoad() {
+  const tkSoon = () => { clearTimeout(tkT); tkT = setTimeout(() => tasksLoad({ live: true }), 400); };
+  // opt.live — живое обновление и тик раз в 30 с: задачи те же (и ничего не стало просроченным) — панель и Главную не трогаем
+  let tkSig = '';
+  async function tasksLoad(opt) {
     if (!user) return;
     const [{ data, error }, { data: au }] = await Promise.all([sb.rpc('my_tasks'), sb.rpc('my_auto_tasks')]); if (error) return;
+    const raw = JSON.stringify([data, au]);
     // есть крайний срок: без срока или когда начало уже наступило — задача живёт до крайнего срока («с 01.11 · крайний срок 25.11»)
-    { const td = tkToday(); tasks = (data || []).map((t) => { t.due0 = t.due; { const co = t.co_ids || []; if (co.length) { t.team = [t.assignee, ...(t.co || [])].join(', '); if (co.includes(user.id)) t.assignee_id = user.id; } } if (t.deadline) { if (!t.due) Object.assign(t, { due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); else if (t.due <= td && t.deadline > t.due) Object.assign(t, { start: t.due, due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); } return t; }); } autoTasks = au || []; tasksDraw(); if (tkTab === 'rep') tkRepLoad(); if (!$('v-firms').hidden) homeDraw();
+    { const td = tkToday(), nx = (data || []).map((t) => { t.due0 = t.due; { const co = t.co_ids || []; if (co.length) { t.team = [t.assignee, ...(t.co || [])].join(', '); if (co.includes(user.id)) t.assignee_id = user.id; } } if (t.deadline) { if (!t.due) Object.assign(t, { due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); else if (t.due <= td && t.deadline > t.due) Object.assign(t, { start: t.due, due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); } return t; });
+      const sig = raw + '|' + td + '|' + nx.filter((t) => tkLate(t, td)).map((t) => t.id).join();
+      if (opt && opt.live && sig === tkSig) { calmLog('skip tasks'); return; }
+      tkSig = sig; tasks = nx; } calmLog('draw tasks'); autoTasks = au || []; tasksDraw(); if (tkTab === 'rep') tkRepLoad(); if (!$('v-firms').hidden) homeDraw();
   }
   // перерисовка списка задач не должна прокручивать его наверх (отметка пункта чек-листа, фирмы и т.п.)
   function tasksDraw() {
@@ -12975,22 +13128,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // страховочный «тик» раз в 30 с только обновляет цифры, страницу не перерисовывает (иначе она прыгает)
     if (only.includes('tick') || only.includes('wake') || only.includes('wake-long')) { checkAlive(); if (liveCh && liveCh.state && !/^join/.test(liveCh.state)) { try { sb.removeChannel(liveCh); } catch (e) {} liveCh = null; liveStart(); } const a0 = document.activeElement; if (!(a0 && /^(INPUT|TEXTAREA)$/.test(a0.tagName) && a0.type !== 'checkbox')) tkSoon(); }
     if (only.length && only.every((x) => x === 'tick' || x === 'wake')) return;
-    // перерисовка без прыжков: держим высоту и прокрутку, пока блоки догружаются
-    const mainEl = document.querySelector('main'), keepY = window.scrollY;
-    if (mainEl) { mainEl.style.minHeight = mainEl.offsetHeight + 'px'; clearTimeout(liveRefresh._t); liveRefresh._t = setTimeout(() => { mainEl.style.minHeight = ''; }, 2500); }
-    [80, 400].forEach((ms) => setTimeout(() => { if (Math.abs(window.scrollY - keepY) > 2) window.scrollTo(0, keepY); }, ms));
+    // без прыжков: высоту, прокрутку и раскрытое держит каждый блок сам (calm), общий возврат прокрутки по таймеру убран (07.12.2026)
     const a = document.activeElement;
     const busy = (a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== 'checkbox') || $('fb-dialog').open;
     if (busy) { liveT = setTimeout(() => liveRefresh(t), 3000); return; }
     // обновляем то, что сейчас на экране — на всех страницах кабинета
-    if (!$('v-firms').hidden) renderFirms();
+    if (!$('v-firms').hidden) renderFirms({ live: true });
     else if (!$('v-firm').hidden && currentFirm) {
-      if (!$('firm-feed').hidden) renderFeed();
-      else if (!$('firm-robots').hidden) renderRobots();
-      else if (!$('firm-team').hidden && !robotsDirty) { renderRobots(); if (typeof renderMembers === 'function') { renderMembers(); renderInvites(); } }
+      if (!$('firm-feed').hidden) renderFeed({ live: true });
+      else if (!$('firm-robots').hidden) renderRobots({ live: true });
+      else if (!$('firm-team').hidden && !robotsDirty) { renderRobots({ live: true }); if (typeof renderMembers === 'function') { renderMembers(); renderInvites(); } }
     } else if (!$('v-admin').hidden) {
       if (!$('admin-users').hidden) { if (!usersBusy()) renderUsers(); } else if (!$('admin-err').hidden) renderErrors(); else if (!$('admin-run').hidden) renderRunList(); else if (!$('admin-tasks').hidden) renderAdmin(); else if (!$('admin-fb').hidden) renderFb(); else if (!$('admin-dash').hidden && !document.querySelector('#admin-dash details[open] input:focus')) renderDash();
-    } else if (!$('v-history').hidden) renderHistory();
+    } else if (!$('v-history').hidden) renderHistory({ live: true });
   }
   // вернулись на вкладку: страницу не перерисовываем (иначе она на глазах прыгает) — только цифры и связь; если отсутствовали дольше 10 минут — обновляем целиком (решение Жанны 26.11.2026)
   let hidAt = 0;

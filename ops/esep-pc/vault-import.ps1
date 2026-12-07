@@ -1,10 +1,9 @@
 ﻿# Разовый перенос паролей из Access («Список партнеров» в Database1.accdb) в хранилище, коллекция «ЭЦП фирм».
-# Решение Жанны 06.12.2026 (вопрос 4а): все пароли из Access — ЭЦП, 1С, ЭСФ, банки… — в хранилище.
+# Решение Жанны 07.12.2026 (заменяет 06.12 вопрос 4а): переносим только ЭЦП (путь, пароль) и пароли ЭСФ, Енбек, госзакупа.
 # Читает Access напрямую (OleDb), без CSV на диске. Для каждой строки с БИН/ИИН из 12 цифр:
 #   записи нет — создаёт «<Наименование компании> — <БИН>»; запись есть — только ДОПИСЫВАЕТ пустые поля, заполненное не меняет.
-# Столбцы: «Пароль ЭЦП» → пароль записи; «Путь к эцп» → «Путь к ЭЦП»; «URL» → «URL 1С»; «ТооИп», «Наименование компании» — как есть;
-# все остальные непустые столбцы (кроме «Код»/«ID» и «Chat ID») → свои поля с тем же названием; в названии «парол», «pass», «пин»,
-# «секрет» — скрытое поле. На экран — только счёт записей и БИН (без паролей и путей).
+# Столбцы (решение Жанны 07.12.2026): «Пароль ЭЦП» → пароль записи; «Путь к эцп» → «Путь к ЭЦП»; «Пароль ЭСФ», «Пароль енбек КЗ», «Пароль гос закупа» — скрытые поля; остальное из Access не переносится;
+# ТооИп — по названию фирмы. На экран — только счёт записей и БИН (без паролей и путей).
 # Запуск (PowerShell под пользователем User на компьютере ESEP):
 #   powershell -ExecutionPolicy Bypass -File C:\ESEP\vault\vault-import.ps1 -DryRun     # сначала: только посчитать, хранилище не трогать
 #   powershell -ExecutionPolicy Bypass -File C:\ESEP\vault\vault-import.ps1             # перенос
@@ -50,7 +49,9 @@ $cToo  = Find-Col '^\s*ТооИп\s*$'
 if (-not $cBin) { throw "В таблице «$Table» нет столбца с БИН/ИИН" }
 $known = @($cBin, $cName, $cPath, $cPass, $cUrl, $cToo) | Where-Object { $_ }
 $skip = '^\s*(Код|ID|Chat ID)\s*$'
-$extraCols = @($cols | Where-Object { $known -notcontains $_ -and $_ -notmatch $skip })
+# Решение Жанны 07.12.2026: из Access переносим только путь и пароль ЭЦП, пароли ЭСФ, Енбек и госзакупа
+$onlyExtra = '^\s*(Пароль ЭСФ|Пароль енбек КЗ|Пароль гос закупа)\s*$'
+$extraCols = @($cols | Where-Object { $known -notcontains $_ -and $_ -notmatch $skip -and $_ -match $onlyExtra })
 
 function Get-Cell($Row, $Col) { if (-not $Col) { return '' }; $v = $Row[$Col]; if ($v -is [DBNull] -or $null -eq $v) { return '' }; return ([string]$v).Trim() }
 
@@ -65,7 +66,7 @@ foreach ($row in $dt.Rows) {
   } else { $dup++ }
   $e = $byBin[$bin]
   if (-not $e.name) { $e.name = Get-Cell $row $cName }
-  $map = @{ 'Пароль ЭЦП' = $cPass; 'Путь к ЭЦП' = $cPath; 'URL 1С' = $cUrl; 'ТооИп' = $cToo }
+  $map = @{ 'Пароль ЭЦП' = $cPass; 'Путь к ЭЦП' = $cPath }
   foreach ($k in $map.Keys) { $v = Get-Cell $row $map[$k]; if ($v -and -not $e.values[$k]) { $e.values[$k] = $v } }
   foreach ($c in $extraCols) {
     $v = Get-Cell $row $c

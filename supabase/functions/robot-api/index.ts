@@ -15,7 +15,7 @@
 // v14: Мониторинг КН — недельный цикл по фирме:
 // kn_day   {robot:'kn_monitoring'} -> {run, run_day, firms_left} — есть ли сегодня работа (день проверки и не все фирмы готовы)
 // kn_plan  {robot:'kn_monitoring', bin, force?} -> {ls_request, ls_process, kn, reports:[{form,period_text,due}], done}
-// kn_step  {robot, bin, step:'ls_request'|'ls'|'kn'|'reports', status:'done'|'wait'|'error', note?}
+// kn_step  {robot, bin, step:'ls_request'|'ls'|'kn'|'reports'|'kgd'|'notices'|'profile', status:'done'|'wait'|'error', note?}
 // tax_docs {robot, bin, rows:[{столбец:значение}] | JSON-строка} -> разбор «Мои документы», итог в tax_filings,
 //          тихая отметка tax_check, сообщение — только если срок прошёл или осталось ≤ 7 дней
 // v22: sync_done {robot:'esf_diagnostics', onec_url|bin|company_id} -> задание серверной проверке по фирме (после синхронизации UiPath)
@@ -47,6 +47,10 @@
 // 06.12.2026: vault_firms {} -> {count, firms:[{bin,name}]} — все действующие фирмы (не в архиве, БИН 12 цифр) для хранилища паролей ЭЦП
 //      (задание ops/esep-pc/vault-sync.ps1). Только ключ робота, поле robot не нужно (служебное, «роботом» у фирм не появляется).
 //      Только БИН и короткое название — без адреса 1С, Chat ID, логинов (решение Жанны 06.12.2026).
+// v29: пункты проверки «Мониторинга КН» (что прочитано сегодня — чипы на странице робота, public.kn_points / kn_points_today):
+//      kn_step — ещё шаги kgd («Сообщения от КГД»), notices (уведомления), profile (профиль); прежние ls_request/ls/kn/reports — как раньше
+//      в kn_step и дополнительно в kn_point, новые — только в kn_point (kn_step SQL их не знает). requisites от kn_monitoring:
+//      сохранён → profile done, пустой профиль → profile error; tax_docs → reports done. Только фирма из заявки, как в v24.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -241,6 +245,13 @@ async function reqFirms(p: Record<string, unknown>, robot: any, robotCode: strin
     if (mq) { ids = ids.filter((id) => id === mq.company_id); if (!ids.length) return { res: json({ ok: false, error: 'Сейчас идёт обновление другой фирмы (запуск из фирмы — только эта фирма) — не записано' }, 409) }; }
   }
   return { ids, bin };
+}
+
+// v29: последнее состояние пункта проверки «Мониторинга КН» (public.kn_points) — для чипов на странице робота.
+// Ошибку записи не роняем: пункт — только показ; вернёт текст ошибки или null.
+async function knPoint(company: string, step: string, status: string, note: string | null = null): Promise<string | null> {
+  const { error } = await db.rpc('kn_point', { p_company: company, p_step: step, p_status: status, p_note: note });
+  return error ? error.message : null;
 }
 
 // конец периода и предыдущий период по ключу '2026-Q3' / '2026-H1' / '2025-Y'
@@ -442,7 +453,11 @@ Deno.serve(async (req) => {
       const ids0 = await firmIds(p, robot.id);
       const { data: own0 } = ids0 && ids0.length ? await db.from('companies').select('bin').eq('id', ids0[0]).maybeSingle() : { data: null };
       const parsed = kgdCard(src, String(own0?.bin ?? '').replace(/\D/g, ''));
-      if (!parsed.pairs && !parsed.tables) return json({ ok: true, updated: 0, note: 'Пустой профиль (items) — пропущено' });
+      if (!parsed.pairs && !parsed.tables) {
+        // v29: пункт «Профиль» — не прочитан (только фирма заявки, если идёт запуск из фирмы)
+        if (ids0 && ids0.length) { const mq = await manualQueue(robotCode); if (!mq || mq.company_id === ids0[0]) await knPoint(ids0[0], 'profile', 'error', 'на странице профиля ничего не найдено'); }
+        return json({ ok: true, updated: 0, note: 'Пустой профиль (items) — пропущено' });
+      }
       const sc = await reqFirms(p, robot, robotCode, parsed.card.bin, 'кабинета налогоплательщика');
       if ('res' in sc) return sc.res;
       // названия ОКЭД без названия — по справочнику public.oked
@@ -459,6 +474,7 @@ Deno.serve(async (req) => {
         ((data as any)?.filled ?? []).forEach((k: string) => { if (!filled.includes(k)) filled.push(k); });
         ((data as any)?.changes ?? []).forEach((k: string) => { if (!changes.includes(k)) changes.push(k); });
         tasks += Number((data as any)?.tasks ?? 0);
+        await knPoint(id, 'profile', 'done');   // v29: пункт «Профиль» прочитан
       }
       return json({ ok: true, updated: sc.ids.length, filled, changes, tasks, recognized: Object.keys(parsed.card).filter((k) => k !== 'bin'),
         kind: parsed.card.kind, oked: (parsed.card.oked ?? []).length, kkm: (parsed.card.kkm ?? []).length });
@@ -583,10 +599,17 @@ Deno.serve(async (req) => {
       }
       if (p.action === 'kn_step') {
         const step = String(p.step ?? ''), st = String(p.status ?? 'done');
-        if (!['ls_request', 'ls', 'kn', 'reports'].includes(step)) return json({ ok: false, error: 'step: ls_request, ls, kn или reports' }, 400);
+        // v29: kgd, notices, profile — только пункты проверки (kn_point), в цикл КН (kn_step) не идут
+        const OLD = ['ls_request', 'ls', 'kn', 'reports'], NEW = ['kgd', 'notices', 'profile'];
+        if (![...OLD, ...NEW].includes(step)) return json({ ok: false, error: 'step: ls_request, ls, kn, reports, kgd, notices или profile' }, 400);
         if (!['done', 'wait', 'error'].includes(st)) return json({ ok: false, error: 'status: done, wait или error' }, 400);
-        const { error } = await db.rpc('kn_step', { p_company: companyId, p_step: step, p_status: st, p_note: p.note ? String(p.note).slice(0, 400) : null });
-        if (error) return json({ ok: false, error: error.message }, 500);
+        const note = p.note ? String(p.note).slice(0, 400) : null;
+        if (OLD.includes(step)) {
+          const { error } = await db.rpc('kn_step', { p_company: companyId, p_step: step, p_status: st, p_note: note });
+          if (error) return json({ ok: false, error: error.message }, 500);
+        }
+        const pe = await knPoint(companyId, step, st, note);
+        if (pe && NEW.includes(step)) return json({ ok: false, error: pe }, 500);
         return json({ ok: true });
       }
       // tax_docs: таблица «Мои документы → Налоговая отчётность» как есть (rows: [{столбец: значение}] или JSON-строка)
@@ -668,6 +691,7 @@ Deno.serve(async (req) => {
           body, details: { kind: 'tax_check', items: result } });
       }
       await db.rpc('kn_step', { p_company: companyId, p_step: 'reports', p_status: 'done', p_note: null });
+      await knPoint(companyId, 'reports', 'done');   // v29: пункт «Налоговые отчёты» прочитан
       return json({ ok: true, rows: rows.length, recognized: docs.length, checked: result.length, accepted: accN, late: late.length, soon: soon.length, result });
     }
 

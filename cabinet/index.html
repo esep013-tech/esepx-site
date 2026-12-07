@@ -12013,6 +12013,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // задача во весь экран: длинный чек-лист удобнее отрабатывать в большом окне — пункты в несколько колонок, без прокрутки узкой панели
   let tkFullId = '', tkInFull = false;
   const tkPhone = () => window.innerWidth <= 820;   // на телефоне задача в панели не раскрывается — открывается сразу на весь экран
+  // 07.12.2026 (замечание Жанны): «⤢ Развернуть» не раскрывает задачу в панели — после «Свернуть ✕» она снова свёрнута, как была
   function tkFullDraw() {
     const dlg = $('tk-full'), body = $('tk-full-body');
     if (tkFullSec && !tkFullId) { const sec = el('div', 'tk-full-sec'); tkInFull = true; try { sec.append(...tkFullSec.rows()); } finally { tkInFull = false; }
@@ -12021,8 +12022,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!tkFullId) { if (dlg.open) dlg.close(); return; }
     const isAuto = tkFullId.startsWith('auto:'), today = tkToday();
     let node = null;
-    if (isAuto) { const a0 = autoTasks.find((x) => 'auto:' + x.id === tkFullId); if (a0) { const left = a0.items.filter((x) => !x.done), ds = left.map((x) => x.due).filter(Boolean).sort(); tkOpen.add(tkFullId); tkInFull = true; try { node = tkAutoRow({ ...a0, left: left.length, due: ds[0] || null }); } finally { tkInFull = false; } } }
-    else { const t = tasks.find((x) => x.id === tkFullId); if (t) { tkOpen.add(t.id); tkInFull = true; try { const g = el('div', 'tk-full-grid'), lf = el('div', 'tk-full-l'); lf.append(tkRow(t)); g.append(lf, tkChat(t)); node = g; } finally { tkInFull = false; } } }
+    if (isAuto) { const a0 = autoTasks.find((x) => 'auto:' + x.id === tkFullId); if (a0) { const left = a0.items.filter((x) => !x.done), ds = left.map((x) => x.due).filter(Boolean).sort(), had = tkOpen.has(tkFullId); tkOpen.add(tkFullId); tkInFull = true; try { node = tkAutoRow({ ...a0, left: left.length, due: ds[0] || null }); } finally { tkInFull = false; if (!had) tkOpen.delete(tkFullId); } } }
+    else { const t = tasks.find((x) => x.id === tkFullId); if (t) { const had = tkOpen.has(t.id); tkOpen.add(t.id); tkInFull = true; try { const g = el('div', 'tk-full-grid'), lf = el('div', 'tk-full-l'); lf.append(tkRow(t)); g.append(lf, tkChat(t)); node = g; } finally { tkInFull = false; if (!had) tkOpen.delete(t.id); } } }
     if (!node) { tkFullId = ''; if (dlg.open) dlg.close(); return; }
     const sl = body.querySelector('.tk-full-l'), top = sl ? sl.scrollTop : 0, btop = body.scrollTop; body.replaceChildren(node); { const nl = body.querySelector('.tk-full-l'); if (nl) nl.scrollTop = top; } if (!dlg.open) dlg.showModal(); body.scrollTop = btop;
   }

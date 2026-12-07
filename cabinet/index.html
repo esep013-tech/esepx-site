@@ -12374,7 +12374,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function tkBody(text) {
     const d = el('div', 'tk-body'), re = /\[([^\]]+)\]\((#[^\s)]+|https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>«»]+[^\s<>«».,;:!?)])/g; let i = 0, m;
     while ((m = re.exec(text))) { if (m.index > i) d.append(text.slice(i, m.index)); const href = m[2] || m[3], a = el('a', null, m[1] || m[3]); a.href = href;
-      if (/^https?:/.test(href)) { a.target = '_blank'; a.rel = 'noopener'; } a.onclick = (e) => e.stopPropagation(); d.append(a); i = re.lastIndex; }
+      if (/^https?:/.test(href)) { a.target = '_blank'; a.rel = 'noopener'; }
+      // ссылка на место кабинета из задачи в большом окне: окно закрыть, иначе переход не виден (замечание Жанны 07.12.2026)
+      a.onclick = (e) => { e.stopPropagation(); const dl = $('tk-full'); if (href.startsWith('#') && dl && dl.open) { tkFullId = ''; tkFullSec = null; dl.close(); } }; d.append(a); i = re.lastIndex; }
     if (i < text.length) d.append(text.slice(i)); return d;
   }
   function tkCmLine(t, c) {

@@ -4068,10 +4068,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // подсказка в шапке фирмы: тем, кто меняет реквизиты, — «Отметить» / «Снять отметку»; при отметке тем, кто подключает роботов, — что остальные роботы работают
   // На странице робота «Мониторинг кабинета налогоплательщика» шапка фирмы скрыта — та же подсказка «Отметить / Снять отметку» под заголовком робота
   // (туда ведёт строка «Статус» из «Требует решения», 09.12.2026)
+  // после «Отметить» / «Снять отметку» на странице робота подсказка не исчезает молча — на её месте итог (suspNote), как в шапке фирмы
   function knpHintDraw(f) {
-    const rbBox = $('rb-knp-hint'); if (rbBox) { rbBox.replaceChildren(); rbBox.hidden = true; }
+    const rbBox = $('rb-knp-hint'), was = !!(rbBox && rbBox.dataset.fid === (f && f.id) && !rbBox.hidden);
+    if (rbBox) { rbBox.replaceChildren(); rbBox.hidden = true; rbBox.dataset.fid = ''; }
     knpHintFill($('firm-knp-hint'), f, true);
-    if (rbBox && rbPage === 'kn_monitoring') knpHintFill(rbBox, f, false);
+    if (rbBox && rbPage === 'kn_monitoring') {
+      knpHintFill(rbBox, f, false);
+      if (rbBox.hidden && was) { const sn = suspNote(f); rbBox.append(el('div', null, '✓ ' + (sn || 'Отметка «Сдача отчётности приостановлена» снята'))); rbBox.hidden = false; }
+      if (!rbBox.hidden) rbBox.dataset.fid = f.id;
+    }
   }
   function knpHintFill(box, f, withRobots) {
     if (!box) return; box.replaceChildren(); box.hidden = true;
@@ -8201,8 +8207,22 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (res && !ml && rb.code === 'statistics' && rb.run_mode === 'schedule') { const ra = res.querySelector('.res-at'); if (ra) ra.append(' · по расписанию'); }
         const lastSlot = el('div'); body.append(lastSlot);
         const runTop = el('div', 'stack runtop'); body.append(runTop);   // кнопка запуска и замечание — сразу под главной строкой
+        let r = o.run;
+        // роботы без заданий (Статистика, ЛС) пишут отчёт или тихую отметку — если они свежее ошибки, показываем их.
+        // «Статистика» по расписанию берёт фирмы без задания robot_runs — её отчёт или отметка «Статистика проверена» свежее прошлого
+        // готового задания (например, «↻ Обновить сейчас») → это и есть последняя проверка, на конец прошлого месяца (09.12.2026)
+        const isStat = rb.code === 'statistics';
+        const acts = [o.event && o.event.created_at, ...(markBy[rb.id] || []).filter((m) => !isStat || m.key === 'stat_check').map((m) => m.at)].filter(Boolean).sort();
+        const lastAct = acts[acts.length - 1];
+        const rTime = r && (r.finished_at || r.created_at);
+        const actNewer = !!(lastAct && rTime && new Date(lastAct) > new Date(rTime));
+        const statDate = (t) => { const [y, m] = new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' }).split('-').map(Number); return new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10); };
+        const byAct = !!lastAct && (!r || (actNewer && (r.status === 'error' || (isStat && r.status === 'done'))));
+        if (byAct) r = { status: 'done', check_date: isStat ? statDate(lastAct) : lastAct.slice(0, 10), finished_at: lastAct };
+        // шапку «Последняя проверка» дала отметка «Статистика проверена» — сама отметка ниже без ✓, даты и времени (только текст «отчётов к сдаче нет»)
+        const headMark = isStat && !res && !ml && byAct && lastAct !== (o.event && o.event.created_at) ? lastAct : '';
         // отметки «Счета/Доверенности» уже показаны в цветной плашке сверху — повторно не выводим
-        (markBy[rb.id] || []).filter((m) => !(res && ['invoices', 'poa', 'kaspi_sync', 'missing_docs'].includes(m.key)) && !(res && rb.code === 'statistics' && m.key === 'stat_check') && !(ml && MON_KEYS.includes(m.key)) && !(rb.code === 'esf_diagnostics' && m.key === 'diag')).forEach((m) => body.append(markLine(m, !!(ml && knPts && rb.code === 'kn_monitoring' && m.key === 'tax_check'))));
+        (markBy[rb.id] || []).filter((m) => !(res && ['invoices', 'poa', 'kaspi_sync', 'missing_docs'].includes(m.key)) && !(res && rb.code === 'statistics' && m.key === 'stat_check') && !(ml && MON_KEYS.includes(m.key)) && !(rb.code === 'esf_diagnostics' && m.key === 'diag')).forEach((m) => body.append(markLine(m, !!(ml && knPts && rb.code === 'kn_monitoring' && m.key === 'tax_check') || (!!headMark && m.key === 'stat_check' && m.at === headMark))));
         // свежие отчёты прямо в карточке, под отметками: Проверка КН (галочки) → Лицевой счёт → Статистика
         const inline = el('div', 'stack'); inline.style.gap = '12px'; inline.style.marginTop = '8px'; body.append(inline);
         if (rb.code === 'kaspi_1c' && o.event && o.event.body) {
@@ -8269,17 +8289,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             if (pick.missing_docs) bare(pick.missing_docs, mdBlock(pick.missing_docs.details || {}, pick.missing_docs));
           })());
         }
-        let r = o.run;
-        // роботы без заданий (Статистика, ЛС) пишут отчёт или тихую отметку — если они свежее ошибки, показываем их.
-        // «Статистика» по расписанию берёт фирмы без задания robot_runs — её отчёт или отметка «Статистика проверена» свежее прошлого
-        // готового задания (например, «↻ Обновить сейчас») → это и есть последняя проверка, на конец прошлого месяца (09.12.2026)
-        const isStat = rb.code === 'statistics';
-        const acts = [o.event && o.event.created_at, ...(markBy[rb.id] || []).filter((m) => !isStat || m.key === 'stat_check').map((m) => m.at)].filter(Boolean).sort();
-        const lastAct = acts[acts.length - 1];
-        const rTime = r && (r.finished_at || r.created_at);
-        const actNewer = !!(lastAct && rTime && new Date(lastAct) > new Date(rTime));
-        const statDate = (t) => { const [y, m] = new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' }).split('-').map(Number); return new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10); };
-        if (lastAct && (!r || (actNewer && (r.status === 'error' || (isStat && r.status === 'done'))))) r = { status: 'done', check_date: isStat ? statDate(lastAct) : lastAct.slice(0, 10), finished_at: lastAct };
         if (r && (r.status === 'queued' || r.status === 'running')) pending = true;
         const lastShown = !((ml || res) && r && r.status === 'done') && !!(r && r.finished_at);   // время последней проверки уже в строке «Последняя проверка»
         if ((ml || res) && r && r.status === 'done') lastSlot.remove();

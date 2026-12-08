@@ -381,6 +381,42 @@ robot-api: `gost_*` — только ключ `scope='robot'` (ключ ящик
 ## Тест
 (тестировщик: критерии ✅/❌ с доказательствами)
 
+### Тест (тестировщик, 08.12)
+**Вердикт: вернуть программисту — 1 дефект в кабинете (статус «Принят, срок проверяется» не показывается). Остальное годно.**
+Проверено на esep-test (`ovupvwfxkueisrdputys`) и test.esepx.kz (версия 2026-12-09.ecp.rekv, APP_VER = version.json = app_version). Без компьютера ESEP; NCALayer, UiPath, PowerShell не проверялись.
+
+SQL (транзакции с откатом, ТОО «Демо Строй» и ИП «Демо Маркет»):
+- ✅ pending ok: gost_check_list → mode=pending; gost_checked ok → status ok, file с владельцем и сроком + checked, prev=null, replaced_at, eds_valid_until=2028-01-01, secret_log «replaced», `result=ok, replaced=true`. Повтор → `already=true`, список после — пусто.
+- ✅ active ok: list → mode=active; ok → need_check убран, checked=true, срок в профиль, secret_log «accepted».
+- ✅ bad_password (pending): status=error, error_text «пароль не подходит к ключу», file = прежний (old.p12, 2027-06-01) + `gost_rejected:pending`, prev=null, eds_valid_until прежний.
+- ✅ wrong_owner: ТОО с чужим БИН → «ключ выписан на БИН 111…, а фирма — 9901…»; ИП + ключ ТОО на ИП-руководителя (owner_bin=БИН ТОО, owner_iin=ИИН ИП) → wrong_owner; ИП с ключом без БИН и верным ИИН → ok.
+- ✅ expired → error «срок ключа закончился 01.12.2026». ✅ not_yet → временная (status не менялся, tries=1, check_error «not_yet…»). ✅ vault_nothing → временная.
+- ✅ 3 временные: на 3-й `task=true`, одна задача «Проверить ГОСТ-ключ фирмы … и переключить» (1 админ, 1 фирма, auto_key ecp:gost:…), 4-я временная — задачу не дублирует (`task=false`, всего 1); затем ok закрывает задачу (status=done).
+- ✅ inbox_done: pending (`pending:true`) → status=check, задач нет (user_tasks +0); «ключа не было» (need_check) → status ok + file.need_check, в gost_check_list mode=active, задач +0; RSA с `checked`, без need_check → срок в eds_valid_until=2027-09-01, в списке проверки нет.
+- ✅ secret_inbox_tick: ГОСТ в ожидании 30 ч → +1 задача; 2 повторных тика → всё ещё +1 (без дублей); 1 час → задач нет. Ограничение secret_log_action_check в базе содержит check_try (upload, accepted, error, replaced, expired_wait, check_try); запись check_try в журнал прошла.
+- ✅ права: gost_check_list / gost_checked / inbox_done — anon и authenticated «permission denied for function», service_role — доступ есть; private.* без прав у всех, кроме владельца; все security definer с search_path=''. admin_ecp_gost_done / admin_inbox_status — не-админам «Только для администратора ESEP» (Руководитель, Оператор 1С, claudetest), администратору — работают (admin_inbox_status.gost: режим, tries, check_error).
+- ✅ после всех сценариев firm_secrets/secret_log/user_tasks были пусты (откат работает).
+
+robot-api:
+- ✅ без ключа 401 (два POST gost_list/gost_checked, edge-логи: response.status_code 401, версия функции 31). С неверным ключом в среде не проверить (из браузера CORS, из bash прокси закрыт для supabase.co).
+- ⚠ не проверено: ключ почтового ящика → 403 и действующий ключ робота → ответ. Ключей в robot_keys на тесте нет совсем, временные не заводил. По коду (index.ts: `!inboxAct && scope !== 'robot'` → 403) ключ ящика к gost_* не подходит. Жанне: при проверке на компьютере ESEP выпустить ключ робота в «Управление» → «Ключи для роботов» и сделать gost_list.
+- ✅ `deno test robot-api/gost_test.ts` — 4 passed; ✅ `node ops/esep-pc/gost_check_test.mjs` — «всё верно: 7».
+
+Кабинет (test.esepx.kz, сессия esep013+claudetest = Главный бухгалтер/Владелец; состояния подставлял UPDATE-ами):
+- ✅ check + prev: «Ключ: GOST512_demo.p12 · срок проверит компьютер ESEP / … / ⏳ Проверяется ESEP — обычно до часа; роботы пока работают с прежним ключом (действует по 01.06.2027)».
+- ❌ **need_check (status=ok, file.need_check='true')**: показывается «✓ Принят в хранилище ESEP 08.12.2026», а не «✓ Принят, срок проверяется — обычно до часа»; в строке «Ключ» тоже нет «срок проверяется». Причина: `secStatus` (cabinet/index.html ~8561–8568) — ветка `r.status === 'ok'` стоит раньше ветки с `need_check`, и она недостижима (need_check всегда при status='ok'). Проверено на двух фирмах (ТОО «Демо Строй», ИП «Демо Маркет»). Исправить: проверку need_check поставить перед `status === 'ok'`.
+- ✅ ok: «действует с 01.01.2026 по 01.01.2028», владелец, «✓ Принят в хранилище ESEP 08.12.2026».
+- ✅ error pending: «⚠ Не принят: пароль не подходит к ключу — загрузите заново» + «Ключ: old.p12 · действует по 01.06.2027» + «Роботы работают с прежним ключом, новый не принят.»; error active: то же без ключа + «Без ключа роботы фирмы не входят на порталы — загрузите ключ заново.»
+- ✅ левое выравнивание (по computed style только кнопка «Заменить ключ» с text-align:center — это кнопка), бегунков нет (overflow-y visible, max-height none), статус одной строкой. Мелочь: у статуса check «срок проверит компьютер ESEP» в строке «Ключ» и «⏳ Проверяется ESEP» — две близких фразы (не блокирует).
+- ✅ роли (RPC firm_secrets_get под JWT): владелец/главбух/сопровождение — mask «••••••» и len; Руководитель — mask=null, имя прежнего ключа скрыто (prev только valid_to); Оператор 1С — mask=null и len=null (у чужой фирмы пусто). Кнопка «Заменить ключ» и маска — только `can(role,'req_edit')` = owner/chief_accountant/service, у Руководителя и Оператора 1С их нет (по коду и по данным RPC; в браузере под этими ролями не входил — паролей нет).
+- ⚠ «Управление» → «Ошибки» (#admin/errors) в браузере не открыть: сессия claudetest — не администратор (маршрут возвращает на «Главную»), входа под esep013 нет. Проверено через RPC admin_inbox_status под JWT администратора: gost = [{mode:pending, tries:2, check_error:'portal_down: нет ответа'}, {mode:active, tries:0}] и чтением кода inboxAdminDraw: «🔑 ГОСТ-ключ на проверке: … · проверяется роботом, попыток N — <ошибка>», кнопка «Ключ проверен и переключён» → admin_ecp_gost_done (под админом выполнилась, под остальными — отказ). В тексте ошибки код латиницей (`portal_down`), как отметил контролёр.
+- ✅ «Что нового»: запись 2026-12-09 (2 строки, вторая «(админ)»), версия 2026-12-09.ecp.rekv совпадает в APP_VER, version.json, app_version (номер сменили соседние слияния; выпускающему — перепроверить).
+- ✅ рядом не сломалось (под claudetest): «Главная» грузится, у ИП «Демо Маркет» открываются «Контроль выданных счетов на оплату», «Расчёты с контрагентами» (225 000 / 144 000), «Доверенности под контролем» (не отработано 2, просрочено 2); ошибок JS нет, внутренних бегунков нет.
+
+Не проверено (нужен компьютер ESEP / Жанна): NCALayer и gost-check.html (в т.ч. `&mode=common`), vault-gost.ps1 / vault-common / vault-read / vault-inbox (синтаксис PS 5.1 и 7, перенос файлов, мьютекс), процесс UiPath, реальный ГОСТ-ключ ИП «БС ЕСЕП» (верный/неверный пароль, чужой ключ, ключ ТОО на ИП), отсутствие паролей в журналах, повтор после обрыва (`already`), robot-api с настоящим ключом робота (200, 403 для ключа ящика), сообщение админу в Telegram (на тесте секрета нет), вход под Руководителем/Оператором 1С и под администратором в браузере.
+
+Тестовые данные: SQL-сценарии откатывались. Для проверки кабинета оставил две строки firm_secrets (ТОО «Демо Строй» — status check, tries 2; ИП «Демо Маркет» — need_check) — удалить DELETE не удалось (клиент отменил подтверждение). Убрать: `delete from public.firm_secrets where company_id in ('be8a9621-d7ca-4300-b5a0-9b3f1a0d87e1','873afc1e-ebfc-45c6-97f9-a9cbebe3a3d7');` eds_valid_until у обеих фирм — null (как было). secret_log, user_tasks, secret_inbox — без следов.
+
 ## Жанна
 Решения 08.12.2026: 16:34 — «автоматизируем проверку ЭЦП ключа»; «можно в UiPath отдельную последовательность — проверять и вносить срок»;
 16:35 — «можно NCALayer, он стоит на компьютере ESEP; выбери любой вариант». Выбран вход роботом UiPath через NCALayer (см. «Подходы»).

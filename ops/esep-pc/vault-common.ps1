@@ -448,18 +448,18 @@ function Move-EsepEcpFiles([string]$From, [string]$To) {
 # сверяется только он (ключ ТОО на ИП-руководителя — не ключ ИП), БИН нет → ИИН владельца (ИП); срок не истёк; ещё не начал действовать — not_yet.
 # → @{ Code = 'ok' | 'wrong_owner' | 'expired' | 'not_yet' | 'robot_error'; Text = … }
 function Test-EsepGostCert([string]$Bin, $Cert) {
-  $ob = ([string]$Cert.owner_bin) -replace '\D', ''; $oi = ([string]$Cert.owner_iin) -replace '\D', ''
+  $ob = ([string]$Cert['owner_bin']) -replace '\D', ''; $oi = ([string]$Cert['owner_iin']) -replace '\D', ''
   if ($Bin.Length -ne 12) { return @{ Code = 'robot_error'; Text = 'у фирмы нет БИН/ИИН' } }
   $mine = if ($ob) { $ob -eq $Bin } else { $oi -eq $Bin }
   if (-not $mine) {
     $who = if ($ob.Length -eq 12) { "БИН $ob" } elseif ($oi.Length -eq 12) { "ИИН $oi (ключ физического лица, без БИН организации)" } else { 'неизвестного владельца' }
     return @{ Code = 'wrong_owner'; Text = "ключ выписан на $who, а фирма — $Bin" }
   }
-  $to = [string]$Cert.valid_to
+  $to = [string]$Cert['valid_to']
   if ($to -notmatch '^\d{4}-\d{2}-\d{2}$') { return @{ Code = 'robot_error'; Text = 'нет срока ключа' } }
   $today = [DateTime]::UtcNow.AddHours(5).ToString('yyyy-MM-dd')
   if ([string]::CompareOrdinal($to, $today) -lt 0) { return @{ Code = 'expired'; Text = ('срок ключа закончился ' + ($to -replace '^(\d{4})-(\d{2})-(\d{2})$', '$3.$2.$1')) } }
-  $from = [string]$Cert.valid_from
+  $from = [string]$Cert['valid_from']
   if ($from -match '^\d{4}-\d{2}-\d{2}$' -and [string]::CompareOrdinal($from, $today) -gt 0) { return @{ Code = 'not_yet'; Text = ('ключ начнёт действовать ' + ($from -replace '^(\d{4})-(\d{2})-(\d{2})$', '$3.$2.$1')) } }
   return @{ Code = 'ok'; Text = '' }
 }

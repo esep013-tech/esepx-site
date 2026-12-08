@@ -46,9 +46,10 @@ grant execute on function public.auto_task_order(uuid, text, jsonb) to authentic
 
 -- my_auto_tasks: у строки фирмы — given: поручения по ней (id задачи, имена исполнителя и соисполнителей, сделано ли).
 -- Видят все, у кого эта строка задачи кабинета (люди фирмы); только имена. Открыть поручение кабинет даёт, только если оно есть в «моих задачах».
--- Тело my_auto_tasks есть только в базе — вставка фрагмента между 'who', who и ) order by due nulls last; повтор заменяет фрагмент; нет места — notice.
+-- Тело my_auto_tasks есть только в базе — вставка фрагмента между 'who', who и ) order by due nulls last; повтор заменяет фрагмент;
+-- нет места, чужое поле между опорами или тело не собралось — notice, без ошибки. Кабинет без given/also работает (|| []).
 do $$
-declare d text; a text := '''who'', who'; g text := ') order by due nulls last'; i int; j int;
+declare d text; cur text; a text := '''who'', who'; g text := ') order by due nulls last'; i int; j int;
   frag text := ', ''given'', (select coalesce(jsonb_agg(jsonb_build_object(''id'', ut.id, ''done'', ut.status = ''done'','
     || ' ''n'', (select string_agg(coalesce(nullif(btrim(p.full_name), ''''), ''Без имени''), '', '' order by p.id = ut.assignee_id desc, p.full_name)'
     || '        from public.profiles p where p.id = ut.assignee_id or p.id = any(ut.co_ids))) order by o.created_at desc), ''[]''::jsonb)'
@@ -59,6 +60,10 @@ begin
   if d is null then raise notice 'my_auto_tasks: функция не найдена — пропущено'; return; end if;
   i := position(a in d); j := position(g in d);
   if i = 0 or j = 0 or j < i then raise notice 'my_auto_tasks: не найдено место для given — пропущено'; return; end if;
+  -- между опорами — пусто или наш прежний фрагмент 'given'; иное не вырезаем (замечание контролёра 08.12)
+  cur := btrim(substr(d, i + length(a), j - i - length(a)), E' \n\t\r');
+  if cur <> '' and cur not like ', ''given''%' then raise notice 'my_auto_tasks: между опорами чужое поле — given не поставлено'; return; end if;
   d := left(d, i + length(a) - 1) || frag || substr(d, j);
-  execute d;
+  begin execute d;
+  exception when others then raise notice 'my_auto_tasks: given не поставлено — %', sqlerrm; end;
 end $$;

@@ -76,9 +76,10 @@ begin
     raise exception 'Данные зашифрованы неверно — обновите страницу и попробуйте снова';
   end if;
   if length(p_env::text) > 65536 then raise exception 'Файл ключа слишком большой'; end if;
-  -- маска: столько знаков, сколько в пароле; открыты только первый и последний (у паролей до 2 знаков — только звёздочки)
+  -- маска: столько знаков, сколько в пароле; открыты только первый и последний (у паролей до 2 знаков — только звёздочки);
+  -- первый / последний знак пароля сам может быть «*»
   if p_len is null or p_len < 1 or p_len > 128 or char_length(coalesce(p_mask, '')) <> p_len
-     or not (p_mask ~ '^\*+$' or (p_len >= 3 and p_mask ~ '^[^*]\*+[^*]$')) then
+     or not ((p_len <= 2 and p_mask ~ '^\*+$') or (p_len >= 3 and p_mask ~ '^.\*+.$')) then
     raise exception 'Маска пароля неверная';
   end if;
   -- в meta — только несекретные поля, короткие строки
@@ -95,7 +96,12 @@ begin
   -- незабранный конверт той же фирмы и вида заменяется (шифротекст стирается, строка остаётся с пометкой «заменён»)
   update private.secret_inbox set status = 'error', env = null, done_at = now(), error_code = 'replaced', error_text = 'заменён новой загрузкой'
     where company_id = p_company and kind = p_kind and status in ('wait','taken');
-  insert into private.secret_inbox(company_id, kind, kid, env, meta, created_by) values (p_company, p_kind, p_kid, p_env, v_meta, auth.uid()) returning id into v_id;
+  begin
+    insert into private.secret_inbox(company_id, kind, kid, env, meta, created_by) values (p_company, p_kind, p_kid, p_env, v_meta, auth.uid()) returning id into v_id;
+  exception when unique_violation then
+    -- одновременная загрузка (две вкладки): вторая не проходит
+    raise exception 'Это уже загружается из другой вкладки или другим пользователем — обновите страницу и проверьте статус';
+  end;
 
   select * into v_old from public.firm_secrets where company_id = p_company and kind = p_kind;
   insert into public.firm_secrets as s (company_id, kind, mask, len, file, prev, status, error_text, uploaded_by, uploaded_at, accepted_at, replaced_at)
@@ -123,7 +129,10 @@ begin
       'kind', s.kind,
       'mask', case when v_edit then s.mask end,
       'len', case when v_edit then s.len end,
-      'file', s.file, 'prev', s.prev, 'status', s.status, 'error_text', s.error_text,
+      -- ИИН и ФИО владельца ключа — только тем, кто меняет реквизиты; остальным — срок
+      'file', case when v_edit then s.file else s.file - 'owner_iin' - 'owner_bin' - 'owner_name' end,
+      'prev', case when v_edit or s.prev is null then s.prev else jsonb_build_object('file', jsonb_build_object('valid_to', s.prev->'file'->'valid_to')) end,
+      'status', s.status, 'error_text', s.error_text,
       'uploaded_at', s.uploaded_at, 'uploaded_by', p.full_name, 'accepted_at', s.accepted_at, 'replaced_at', s.replaced_at) order by s.kind)
     from public.firm_secrets s left join public.profiles p on p.id = s.uploaded_by
     where s.company_id = p_company and (v_edit or s.kind = 'ecp')), '[]'::jsonb);
@@ -290,9 +299,13 @@ begin
   select pg_get_functiondef(p.oid) into d from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'my_auto_tasks' limit 1;
   if d is not null and position('my.eds_valid_until <= today.d + 7)' in d) > 0 then
     execute replace(d, 'my.eds_valid_until <= today.d + 7)', 'my.eds_valid_until <= today.d + 30)');
+  elsif d is null or position('my.eds_valid_until <= today.d + 30)' in d) = 0 then
+    raise notice 'my_auto_tasks: строка срока ЭЦП (+ 7) не найдена — порог 30 дней поставить вручную';
   end if;
   select pg_get_functiondef(p.oid) into d from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'notify_digest_data' limit 1;
   if d is not null and position('c.eds_valid_until <= d + 14' in d) > 0 then
     execute replace(d, 'c.eds_valid_until <= d + 14', 'c.eds_valid_until <= d + 30');
+  elsif d is null or position('c.eds_valid_until <= d + 30' in d) = 0 then
+    raise notice 'notify_digest_data: строка срока ЭЦП (+ 14) не найдена — порог 30 дней поставить вручную';
   end if;
 end $$;

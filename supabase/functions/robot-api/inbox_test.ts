@@ -4,9 +4,9 @@ import { inboxAdminText, inboxCode, inboxFile } from './inbox.ts';
 const eq = (a: unknown, b: unknown) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error('ожидалось ' + y + ', получено ' + x); };
 
 Deno.test('ответ компьютера: только несекретные поля, даты и ИИН/БИН приводятся', () => {
-  eq(inboxFile({ name: ' AUTH_RSA256_x.p12 ', valid_from: '01.02.2026', valid_to: '2027-02-01T10:00:00', owner_iin: '880101300022', owner_bin: '12345',
+  eq(inboxFile({ pending: 'true', name: ' AUTH_RSA256_x.p12 ', valid_from: '01.02.2026', valid_to: '2027-02-01T10:00:00', owner_iin: '880101300022', owner_bin: '12345',
     password: 'секрет', path: 'C:\\ESEP\\ЭЦП\\880101300022\\a.p12', b64: 'AAAA', checked: true }),
-    { name: 'AUTH_RSA256_x.p12', valid_from: '2026-02-01', valid_to: '2027-02-01', owner_iin: '880101300022', checked: true });
+    { name: 'AUTH_RSA256_x.p12', valid_from: '2026-02-01', valid_to: '2027-02-01', owner_iin: '880101300022', checked: true, pending: 'true' });
 });
 
 Deno.test('пустой и неверный ответ', () => { eq(inboxFile(null), {}); eq(inboxFile([1, 2]), {}); eq(inboxFile('x'), {}); });
@@ -17,4 +17,5 @@ Deno.test('сообщение администратору — без назва
   eq(inboxAdminText({ kind: 'ecp', replaced: false, valid_to: '2027-02-01' }, 'Фирма №3'), 'Фирма №3: принят новый ключ ЭЦП (до 01.02.2027) — в хранилище ESEP.');
   eq(inboxAdminText({ kind: 'ecp', replaced: true, valid_to: null }, 'Фирма №3'), 'Фирма №3: заменён ключ ЭЦП — в хранилище ESEP.');
   eq(inboxAdminText({ kind: 'esf' }, 'Фирма №3'), '');
+  eq(inboxAdminText({ kind: 'ecp', pending: true }, 'Фирма №3'), 'Фирма №3: загружен ГОСТ-ключ ЭЦП — компьютер ESEP его не проверил; проверить и переключить (задача в кабинете).');
 });

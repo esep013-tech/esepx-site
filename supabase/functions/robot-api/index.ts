@@ -53,6 +53,8 @@
 //      срок ЭЦП → companies.eds_valid_until; администратору — «Фирма №N: принят / заменён ключ ЭЦП»;
 //      inbox_error {id, code, text} — bad_password | wrong_owner | expired | bad_file | not_found_vault | bad_env — окончательно (клиенту «Не принят»),
 //      иначе (vault_down и пр.) — конверт снова ждёт, видно в «Управление → Ошибки».
+//      Только ключом с robot_keys.scope = 'inbox' (обычный ключ робота — 403; ключ ящика для других действий — 403).
+//      file.pending = 'true' — ГОСТ-ключ не проверен, прежний остаётся действующим, администраторам — задача (решение Жанны 08.12.2026).
 // v29: пункты проверки «Мониторинга КН» (что прочитано сегодня — чипы на странице робота, public.kn_points / kn_points_today):
 //      kn_step — ещё шаги kgd («Сообщения от КГД»), notices (уведомления), profile (профиль); прежние ls_request/ls/kn/reports — как раньше
 //      в kn_step и дополнительно в kn_point, новые — только в kn_point (kn_step SQL их не знает). requisites от kn_monitoring:
@@ -283,11 +285,15 @@ Deno.serve(async (req) => {
     if (req.method !== 'POST') return json({ ok: false, error: 'Используйте POST' }, 405);
     const key = req.headers.get('x-robot-key') ?? '';
     if (!key.startsWith('esep_')) return json({ ok: false, error: 'Нет ключа x-robot-key' }, 401);
-    const { data: valid } = await db.rpc('robot_api_check_key', { p_key: key });
-    if (!valid) return json({ ok: false, error: 'Ключ не подходит или отозван' }, 401);
+    // 08.12.2026: вид ключа — 'robot' (роботы, задания компьютера ESEP) или 'inbox' (только почтовый ящик ЭЦП, решение Жанны)
+    const { data: scope } = await db.rpc('robot_api_key_scope', { p_key: key });
+    if (!scope) return json({ ok: false, error: 'Ключ не подходит или отозван' }, 401);
 
     let p: Record<string, unknown>;
     try { p = await req.json(); } catch { return json({ ok: false, error: 'Тело запроса должно быть JSON' }, 400); }
+    const inboxAct = p.action === 'inbox_take' || p.action === 'inbox_done' || p.action === 'inbox_error';
+    if (inboxAct && scope !== 'inbox') return json({ ok: false, error: 'Почтовый ящик ЭЦП — только ключом компьютера ESEP («Управление» → «Ключи для роботов»)' }, 403);
+    if (!inboxAct && scope !== 'robot') return json({ ok: false, error: 'Ключ почтового ящика ЭЦП подходит только для inbox_take / inbox_done / inbox_error' }, 403);
 
     // 06.12.2026: хранилище паролей ЭЦП — список действующих фирм (только БИН и название); не робот, поле robot не нужно
     if (p.action === 'vault_firms') {
@@ -312,7 +318,7 @@ Deno.serve(async (req) => {
       const { data, error } = await db.rpc('inbox_done', { p_id: id, p_file: inboxFile(p.file) });
       if (error) return json({ ok: false, error: error.message }, 500);
       console.log('robot-api inbox_done', id, data?.kind ?? '', data?.ok ?? '');
-      if (data?.ok && data.kind === 'ecp') {
+      if (data?.ok && data.kind === 'ecp') {   // принят новый / заменён ключ или ГОСТ-ключ ждёт проверки (pending)
         // служебное сообщение администратору; на тесте нет TELEGRAM_BOT_TOKEN — только запись о попытке в журнал функции
         try {
           const firm = await firmRef(db, String(data.company_id));

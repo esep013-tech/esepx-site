@@ -25,6 +25,7 @@ $script:EsepVault = [ordered]@{
   CredApi      = 'ESEP-Vault-API'      # Диспетчер учётных данных: пользователь = client_id, пароль = client_secret служебной учётки
   CredMaster   = 'ESEP-Vault-Master'   # пользователь = почта служебной учётки, пароль = её мастер-пароль
   CredRobotKey = Get-EsepVaultSetting 'ESEP_VAULT_ROBOTKEY' 'ESEP-RobotKey'   # пользователь = robot, пароль = ключ robot-api (esep_…)
+  CredInboxKey = Get-EsepVaultSetting 'ESEP_VAULT_INBOXKEY' 'ESEP-InboxKey'   # ключ почтового ящика ЭЦП (отдельный, только inbox_*)
   Api          = Get-EsepVaultSetting 'ESEP_VAULT_API' 'https://db.esepx.kz/functions/v1/robot-api'
   Mutex        = 'Global\ESEP-Vault-bw' # bw не любит, когда его запускают двое сразу (задание и робот)
   EcpDir       = Get-EsepVaultSetting 'ESEP_VAULT_ECPDIR' 'C:\ESEP\ЭЦП'   # файлы ключей: <папка>\<БИН>\, старые — <БИН>\архив\<дата>\
@@ -353,9 +354,10 @@ function Move-EsepEcpToArchive([string]$Dir) {
   }
   return $moved
 }
-# Вызов robot-api с ключом робота: {action, …} → ответ (ошибка — исключение)
-function Invoke-EsepRobotApi([hashtable]$Body, [int]$TimeoutSec = 60) {
-  $key = Get-EsepCred $script:EsepVault.CredRobotKey
+# Вызов robot-api: {action, …} → ответ (ошибка — исключение). -Cred — запись Диспетчера учётных данных (по умолчанию ключ робота)
+function Invoke-EsepRobotApi([hashtable]$Body, [int]$TimeoutSec = 60, [string]$Cred = '') {
+  if (-not $Cred) { $Cred = $script:EsepVault.CredRobotKey }
+  $key = Get-EsepCred $Cred
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   $b = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Body -Depth 6 -Compress))
   $r = Invoke-RestMethod -Method Post -Uri $script:EsepVault.Api -Headers @{ 'x-robot-key' = $key.Secret } -ContentType 'application/json; charset=utf-8' -Body $b -TimeoutSec $TimeoutSec

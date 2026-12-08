@@ -4,12 +4,15 @@
 # AAD = company_id|kind|kid) → проверить фирму → ключ ЭЦП: открыть паролем, проверить владельца и срок, положить файл в
 # C:\ESEP\ЭЦП\<БИН>\ (старый — в архив), записать пароль и «Путь к ЭЦП» в запись фирмы, файл — вложением;
 # пароль портала — в поле записи (старое значение — в истории) → подтвердить кабинету (inbox_done / inbox_error).
+# Ключ к robot-api — отдельный ключ почтового ящика (Диспетчер учётных данных «ESEP-InboxKey», решение Жанны 08.12.2026);
+# ключ робота «ESEP-RobotKey» — только для строки в «Ошибках».
+# ГОСТ-ключ, который Windows не открывает: у фирмы уже есть ключ — сохраняется «не проверен», прежний остаётся (см. README, шаг 7).
 # Открытый текст — только в памяти; временных файлов вне папки ключей нет. В журнал — только БИН, вид и код результата.
-# Только PowerShell 7 (в Windows PowerShell 5.1 нет AES-GCM).
+# Только PowerShell 7.4+ (AesGcm с размером тега; в Windows PowerShell 5.1 AES-GCM нет).
 #   -DryRun   забрать и проверить, но в хранилище не писать и кабинету не отвечать (конверты вернутся через 15 минут)
 #   -Limit    сколько конвертов за раз (по умолчанию 20)
 #   -ErrorRobot  код робота для строки в «Управление» → «Ошибки» (своего «робота» у хранилища нет)
-#Requires -Version 7.2
+#Requires -Version 7.4
 param([switch]$DryRun, [int]$Limit = 20, [string]$ErrorRobot = 'kn_monitoring')
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'vault-common.ps1')
@@ -99,7 +102,7 @@ function Get-SafeFileName([string]$Name) {
 
 $lock = $null; $vault = $null; $code = 0; $done = 0; $bad = 0; $later = 0
 try {
-  $r = Invoke-EsepRobotApi @{ action = 'inbox_take'; limit = $Limit }
+  $r = Invoke-EsepRobotApi @{ action = 'inbox_take'; limit = $Limit } -Cred $script:EsepVault.CredInboxKey
   $items = @($r.items)
   if (-not $items.Count) { exit 0 }
   $lock = Enter-EsepVaultLock
@@ -124,16 +127,52 @@ try {
         $fname = Get-SafeFileName ([string]$o.file.name)
         $file = if ($info) { $info } else { @{ alg = 'ГОСТ'; checked = 'false' } }
         $file.name = $fname
-        if (-not $DryRun) {
+        # ГОСТ-ключ, который не проверить (решение Жанны 08.12.2026): у фирмы уже есть ключ — старый НЕ заменяем, новый — «не проверен»
+        # (отдельные поля и папка), администратору — задача в кабинете (inbox_done с pending); ключа ещё нет — новый сразу действующий
+        $pending = (-not $info) -and $vi -and ((Get-EsepItemPassword $vi) -or (Get-EsepItemField $vi 'Путь к ЭЦП'))
+        if ($pending) { $file.pending = 'true' }
+        if (-not $DryRun -and $pending) {
+          $gdir = Join-Path (Join-Path $script:EsepVault.EcpDir $bin) 'не проверен'
+          if (-not (Test-Path -LiteralPath $gdir)) { New-Item -ItemType Directory -Path $gdir -Force | Out-Null }
+          $hash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes))
+          $same = @(Get-ChildItem -LiteralPath $gdir -File | Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $hash }) | Select-Object -First 1
+          $gpath = if ($same) { $same.FullName } else { Join-Path $gdir $fname }
+          if (-not $same) { [IO.File]::WriteAllBytes($gpath, $bytes) }
+          if (Set-EsepVaultSecret $vault $vi @{ 'Пароль ГОСТ-ключа (не проверен)' = $secret; 'Путь к ГОСТ-ключу (не проверен)' = $gpath }) {
+            Add-EsepItemNote $vi ('Загружен ГОСТ-ключ ' + (Split-Path $gpath -Leaf) + ' ' + (Get-Date -Format 'dd.MM.yyyy') + ' — не проверен, роботы работают со старым ключом')
+            Save-EsepVaultItem $vault $vi
+          }
+          $att = @(); if ($vi.PSObject.Properties['attachments'] -and $vi.attachments) { $att = @($vi.attachments) }
+          if (-not ($att | Where-Object { [string]$_.fileName -eq (Split-Path $gpath -Leaf) -and [string]$_.size -eq [string]$bytes.Length })) { Add-EsepVaultAttachment $vault ([string]$vi.id) $gpath }
+        } elseif (-not $DryRun) {
+          # порядок (замечание контролёра 08.12.2026): файл — во временную папку внутри папки ключей фирмы → запись в хранилище
+          # (пароль, путь, вложение) → только потом старый ключ в архив и новый на место. Сбой хранилища — ничего не перенесено,
+          # повтор не архивирует новый файл и не пишет ложное «ЭЦП заменена»; тот же файл (по SHA-256) уже на месте — не трогаем.
           $dir = Join-Path $script:EsepVault.EcpDir $bin
           if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-          $moved = @(Move-EsepEcpToArchive $dir)
-          $path = Join-Path $dir $fname
-          [IO.File]::WriteAllBytes($path, $bytes)
-          if ($moved.Count) { Add-EsepItemNote $vi ('ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + ($moved -join ', ') + ' — в архиве (' + (Join-Path $dir 'архив') + ')') }
+          $hash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes))
+          $same = @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Extension -match '^\.(p12|pfx)$' -and (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $hash }) | Select-Object -First 1
+          $path = if ($same) { $same.FullName } else { Join-Path $dir $fname }
+          $stage = Join-Path (Join-Path $dir 'новый') $fname
+          if (-not $same) {
+            New-Item -ItemType Directory -Path (Split-Path $stage) -Force | Out-Null
+            [IO.File]::WriteAllBytes($stage, $bytes)
+          }
           Set-EsepVaultSecret $vault $vi @{ 'Пароль ЭЦП' = $secret; 'Путь к ЭЦП' = $path } | Out-Null
-          if ($moved.Count) { Save-EsepVaultItem $vault $vi }
-          Add-EsepVaultAttachment $vault ([string]$vi.id) $path
+          # вложение: такое же (имя и размер) уже есть — второй раз не добавляем
+          $att = @(); if ($vi.PSObject.Properties['attachments'] -and $vi.attachments) { $att = @($vi.attachments) }
+          if (-not ($att | Where-Object { [string]$_.fileName -eq (Split-Path $path -Leaf) -and [string]$_.size -eq [string]$bytes.Length })) {
+            Add-EsepVaultAttachment $vault ([string]$vi.id) $(if ($same) { $path } else { $stage })
+          }
+          if (-not $same) {
+            $moved = @(Move-EsepEcpToArchive $dir)
+            Move-Item -LiteralPath $stage -Destination $path -Force
+            Remove-Item -LiteralPath (Split-Path $stage) -Force -ErrorAction SilentlyContinue
+            if ($moved.Count) {
+              Add-EsepItemNote $vi ('ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + ($moved -join ', ') + ' — в архиве (' + (Join-Path $dir 'архив') + ')')
+              Save-EsepVaultItem $vault $vi
+            }
+          }
         }
       } else {
         $m = $Map[$kind]; if (-not $m) { Fail 'bad_env' "неизвестный вид $kind" }
@@ -142,7 +181,7 @@ try {
         if (-not $DryRun) { Set-EsepVaultSecret $vault $vi $vals | Out-Null }
       }
       if ($DryRun) { Write-EsepVaultLog $log ("проверка: $bin $kind — расшифрован" + $(if ($kind -eq 'ecp') { ', ключ ' + $(if ($file.checked -eq 'true') { 'RSA, до ' + $file.valid_to } else { 'не читается .NET (ГОСТ)' }) } else { '' })); continue }
-      Invoke-EsepRobotApi @{ action = 'inbox_done'; id = [string]$it.id; file = $file } | Out-Null
+      Invoke-EsepRobotApi @{ action = 'inbox_done'; id = [string]$it.id; file = $file } -Cred $script:EsepVault.CredInboxKey | Out-Null
       Write-EsepVaultLog $log ("принято: $bin $kind")
       $done++
     } catch {
@@ -151,7 +190,7 @@ try {
       if ($Final -contains $c) { $bad++ } else { $later++ }
       Write-EsepVaultLog $log ("не принято: $bin $kind — $c" + $(if ($Final -contains $c) { '' } else { ': ' + $t }))
       if (-not $DryRun) {
-        try { Invoke-EsepRobotApi @{ action = 'inbox_error'; id = [string]$it.id; code = $c; text = $(if ($c -in @('wrong_owner', 'expired') -or $Final -notcontains $c) { $t } else { '' }) } | Out-Null } catch { }
+        try { Invoke-EsepRobotApi @{ action = 'inbox_error'; id = [string]$it.id; code = $c; text = $(if ($c -in @('wrong_owner', 'expired') -or $Final -notcontains $c) { $t } else { '' }) } -Cred $script:EsepVault.CredInboxKey | Out-Null } catch { }
         if ($Final -notcontains $c) { Send-EsepVaultError ('почтовый ящик: ' + $bin + ' ' + $kind + ' — ' + $t) $ErrorRobot }
       }
     } finally {

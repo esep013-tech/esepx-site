@@ -955,7 +955,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div id="f-bulk" class="card stack" hidden>
       <div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">Загрузить фирмы списком</h2><button class="btn ghost small" type="button" id="bulk-close">Закрыть</button></div>
       <ol class="small" style="margin:0;padding-left:20px;line-height:1.6">
-        <li>Скачайте шаблон Excel и заполните: одна строка — одна фирма. Обязательно только краткое наименование, остальное можно дополнить потом в профиле фирмы.</li>
+        <li>Скачайте шаблон Excel и заполните: одна строка — одна фирма. Обязательно — БИН/ИИН (12 цифр), у ИП — «Есть работники», при облачной 1С — её адрес; остальное по желанию. Цвета столбцов — как в «Реквизитах», подсказки — на листе «Как заполнять».</li>
         <li>Загрузите заполненный файл — кабинет проверит каждую строку и покажет ошибки.</li>
         <li>Нажмите «Добавить». Строки с ошибками не добавятся: исправьте их в файле и загрузите его ещё раз — уже добавленные фирмы не задвоятся.</li>
         <li>Кабинет предложит сразу сверить новые фирмы с госпорталами — полное наименование, НДС, дату регистрации, адрес и руководителя заполнять в шаблоне не нужно.</li>
@@ -3733,17 +3733,24 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 
   // ---------- массовая загрузка фирм ----------
   const BULK_COLS = [
-    // только обязательное (решение Жанны 01.12.2026): БИН/ИИН, «Есть работники» (для ИП), адрес облачной 1С — для 1С-роботов.
-    // Название — по желанию (нет — возьмём из КГД); режим, НДС, дата регистрации, адрес и руководитель приходят со сверки с госпорталами
-    ['bin', 'БИН / ИИН *', 16], ['name', 'Краткое наименование', 34], ['has_employees', 'Есть работники *', 15],
-    ['onec_url', 'Адрес облачной 1С', 40],
-    // по желанию — то, что вносите вы (с госпорталов и от роботов приходит само, в шаблоне не нужно)
-    ['kbe', 'КБе', 8], ['addr_fact', 'Фактический адрес', 40], ['dir_pos', 'Должность руководителя', 32], ['dir_phone', 'Телефон руководителя', 18], ['dir_email', 'E-mail руководителя', 24],
-    ['acc_name', 'Бухгалтер / контактное лицо', 26], ['acc_phone', 'Телефон контактного лица', 18], ['acc_email', 'E-mail контактного лица', 24],
-    ['bank_name', 'Банк (основной счёт)', 22], ['bank_bik', 'БИК', 12], ['bank_iik', 'ИИК (счёт)', 24]];
+    // только то, что вносит человек (решения Жанны 01.12 и 08.12.2026): «обязательно» и «по желанию»; что заполняет робот — в шаблоне не нужно.
+    // [ключ, заголовок, ширина, столбец «Реквизитов моих фирм»] — группа и цвет столбца берутся оттуда же (rqSrc, RQ_GRP_CLR): один источник с «Реквизитами»
+    ['bin', 'БИН / ИИН *', 16, 'БИН / ИИН'], ['has_employees', 'Есть работники *', 15, 'Есть работники'], ['onec_url', 'Адрес облачной 1С', 40, '1С: адрес базы'],
+    ['name', 'Краткое наименование', 30, null], ['addr_fact', 'Фактический адрес', 36, 'Фактический адрес'], ['dir_pos', 'Должность руководителя', 26, 'Должность (как в договорах)'],
+    ['dir_phone', 'Телефон руководителя', 18, 'Телефон руководителя'], ['dir_email', 'E-mail руководителя', 24, 'E-mail руководителя'],
+    ['acc_name', 'Бухгалтер / контактное лицо', 26, 'Бухгалтер / контактное лицо'], ['acc_phone', 'Телефон контактного лица', 18, 'Телефон контактного лица'], ['acc_email', 'E-mail контактного лица', 24, 'E-mail контактного лица']];
+  // подсказки к заголовкам (примечание Excel — красный уголок у ячейки)
+  const BULK_NOTE = { bin: 'Обязательно. 12 цифр без пробелов, например 123456789012. Ячейка текстовая — нули в начале ИИН не пропадут.',
+    has_employees: 'Для ИП обязательно: Да или Нет (выберите из списка). У ТОО можно не заполнять — работник есть всегда (директор).',
+    onec_url: 'Если у фирмы облачная 1С — ссылка, по которой открывается база, начинается с https://. Нужна роботам, которые работают с 1С. Нет облачной 1С — оставьте пустым.',
+    name: 'По желанию. Пусто — кабинет возьмёт название из КГД по БИН/ИИН (ТОО «…», ИП …).',
+    addr_fact: 'По желанию. Где фирма работает на самом деле, если не совпадает с юридическим адресом.', dir_pos: 'По желанию. Как в договорах, например «Директор».',
+    dir_phone: 'По желанию. Например +7 701 123 45 67.', dir_email: 'По желанию.', acc_name: 'По желанию. Кто отвечает за бухгалтерию в фирме.', acc_phone: 'По желанию.', acc_email: 'По желанию.' };
   const BULK_RQ = ['kbe', 'addr_fact', 'dir_pos', 'dir_phone', 'dir_email', 'acc_name', 'acc_phone', 'acc_email'], BULK_REQ = new Set(['bin', 'has_employees']);
   // старые шаблоны: эти колонки ещё читаем, если они есть в файле
-  const BULK_OLD = [['full_name', 'Полное наименование'], ['vat_payer', 'Плательщик НДС'], ['tax_regime', 'Налоговый режим']];
+  // (КБе и основной счёт — до 08.12.2026 были в шаблоне, теперь их заполняет робот; если вписаны в старый шаблон — по-прежнему сохраняем)
+  const BULK_OLD = [['full_name', 'Полное наименование'], ['vat_payer', 'Плательщик НДС'], ['tax_regime', 'Налоговый режим'],
+    ['kbe', 'КБе'], ['bank_name', 'Банк (основной счёт)'], ['bank_bik', 'БИК'], ['bank_iik', 'ИИК (счёт)']];
   // отметка робота: любой знак (✓, х, +, 1, да) — подключить; пусто, «нет», 0 — не подключать
   const bulkMark = (x) => { const t = String(x || '').trim().toLowerCase(); if (!t) return null; return !['нет', 'no', '0', 'false', '-', '—'].includes(t); };
   const BULK_REGIME = { 'общеустановленный': 'general', 'оур': 'general', 'упрощённая декларация': 'simplified', 'упрощенная декларация': 'simplified', 'упрощёнка': 'simplified', 'упрощенка': 'simplified',
@@ -3758,37 +3765,68 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // роботы — отдельной колонкой на каждого (в Excel нельзя выбрать несколько значений в одной ячейке): «Да» — подключить
   let bulkRobots = null;
   const bulkRobotList = async () => bulkRobots || (bulkRobots = ((await sb.from('robots').select('id,code,name,needs_cloud_1c,sort_order').eq('is_active', true).order('sort_order')).data || []));
+  // строки 1–3 — заголовок с логотипом, группы столбцов (цвета «Реквизитов моих фирм»), названия столбцов; данные — с 4-й строки
+  const BULK_HEAD = 3;
   async function bulkBook(rows) {
-    // шаблон (rows не передан) или файл с ошибками (rows — строки с колонкой «Ошибки»)
+    // шаблон (rows не передан) или файл с ошибками (rows — { v, rv, errs }: значения по ключам столбцов и роботов)
     const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP';
-    const ws = wb.addWorksheet('Фирмы', { views: [{ state: 'frozen', ySplit: 1 }] });
-    const RB = await bulkRobotList();
-    const cols = BULK_COLS.concat(RB.map((r) => ['rb_' + r.code, r.name, 7]), rows ? [['err', 'Ошибки — исправьте и загрузите файл снова', 60]] : []);
-    ws.columns = cols.map(([k, h, w]) => ({ key: k, header: h, width: w }));
-    ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }; ws.getRow(1).height = 30;
-    // названия роботов — вертикально, чтобы колонки-отметки были узкими и текст помещался в шапку
-    ws.getRow(1).height = Math.min(200, Math.max(60, ...RB.map((r) => r.name.length * 6.5)));
-    ws.getRow(1).eachCell((c, i) => { const rb = i > BULK_COLS.length && !(i === cols.length && rows);
-      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: i <= BULK_COLS.length && BULK_REQ.has(BULK_COLS[i - 1][0]) ? 'FF2E7D32' : i === cols.length && rows ? 'FFC62828' : rb ? 'FF1565C0' : 'FF37474F' } };
-      c.alignment = rb ? { textRotation: 90, vertical: 'bottom', horizontal: 'center', wrapText: true } : { vertical: 'middle', wrapText: true }; });
-    RB.forEach((r, i) => { ws.getColumn(BULK_COLS.length + 1 + i).alignment = { horizontal: 'center', vertical: 'middle' }; });
-    ws.getColumn('bin').numFmt = '@';
+    const ws = wb.addWorksheet('Фирмы', { views: [{ state: 'frozen', xSplit: 1, ySplit: BULK_HEAD }], pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+    const RB = await bulkRobotList(), argb = (h) => 'FF' + h.slice(1).toUpperCase();
+    // в файле с ошибками — и столбцы старого шаблона, если в них что-то было (чтобы не потерять при повторной загрузке)
+    const OLD = rows ? BULK_OLD.filter(([k]) => rows.some((r) => r.v && r.v[k])) : [];
+    // столбец: [ключ, заголовок, ширина, группа]; группы: req / opt — как в «Реквизитах», rb — роботы (по желанию), old, err
+    const cols = BULK_COLS.map(([k, h, w, t]) => [k, h, w, rqSrc(t)]).concat(OLD.map(([k, h]) => [k, h, 20, 'old']), RB.map((r) => ['rb_' + r.code, r.name, 6, 'rb']), rows ? [['err', 'Ошибки — исправьте и загрузите файл снова', 60, 'err']] : []);
+    const GT = { req: RQ_GRP_TXT.req, opt: RQ_GRP_TXT.opt, rb: 'Подключить роботов — по желанию', old: 'Из вашего файла (старый шаблон)', err: 'Ошибки' };
+    const GC = { req: RQ_GRP_CLR.req, opt: RQ_GRP_CLR.opt, rb: RQ_GRP_CLR.opt, old: RQ_GRP_CLR.opt, err: ['#ffdede', '#c62828'] };
+    const spans = []; cols.forEach((c) => { if (spans.length && spans[spans.length - 1][0] === c[3]) spans[spans.length - 1][1]++; else spans.push([c[3], 1]); });
     const N = Math.max(500, (rows || []).length + 50);
-    const list = (col, vals) => { for (let r = 2; r <= N; r++) ws.getCell(col + r).dataValidation = { type: 'list', allowBlank: true, formulae: ['"' + vals.join(',') + '"'], showErrorMessage: true, errorTitle: 'Выберите из списка', error: 'Выберите значение из списка' }; };
-    list('C', ['Да', 'Нет']);
-    (rows || []).forEach((r) => { const x = ws.addRow(r.raw.concat([r.errs.join('; ')])); x.getCell(cols.length).font = { color: { argb: 'FFC62828' } }; x.getCell(1).numFmt = '@'; });
-    const h = wb.addWorksheet('Как заполнять');
-    h.columns = [{ width: 26 }, { width: 90 }];
-    [['Как заполнять', ''], ['', ''], ['Одна строка', 'одна фирма. Пустые строки пропускаются. Первую строку (заголовки) не меняйте.'],
-      ['БИН / ИИН *', 'обязательно, 12 цифр. Ячейка текстовая — нули в начале ИИН не пропадут. Одна и та же фирма в кабинете ESEP может быть только одна.'],
-      ['Краткое наименование', 'по желанию. Пусто — кабинет возьмёт название из КГД по БИН/ИИН (ТОО «…», ИП …).'],
-      ['Есть работники *', 'Да / Нет — обязательно для ИП: от этого зависит список налоговых отчётов. У ТОО и других юрлиц работники есть всегда (директор) — можно не заполнять.'],
-      ['Адрес облачной 1С', 'ссылка, по которой открывается база, начинается с https://. Нужен для роботов, которые работают с 1С'],
-      ['Остальные серые колонки', 'по желанию: КБе, фактический адрес, контакты руководителя и бухгалтера, основной банковский счёт. Можно оставить пустыми и заполнить потом в «Реквизитах». Режим, НДС, дату регистрации, юр. адрес, руководителя и ОКЭД заполнять не нужно — придут со сверки с госпорталами.'],
-      ['Роботы', 'синие узкие колонки — по одной на робота. Поставьте отметку (✓, х, + или 1) — робот подключится к фирме; пусто — не подключать. Роботам с 1С нужна облачная 1С и её адрес. Подключённый робот начнёт работать после настройки доступов (в карточке фирмы будет видно, что ему нужно).'],
-      ['Чего в шаблоне нет', 'полное наименование, НДС, дата регистрации, адрес, руководитель, вид деятельности — их не нужно заполнять: после загрузки нажмите на странице «Реквизиты» кнопку «Сверить все с госпорталами» — кабинет возьмёт их из КГД и реестра юрлиц.'],
-      ['', ''], ['После загрузки', 'роботов можно добавить или убрать в карточке фирмы. Запустить робота сразу по многим фирмам — во вкладке «Запуск и отчёты».']]
-      .forEach((r, i) => { const x = h.addRow(r); if (i === 0) x.font = { bold: true, size: 14 }; else x.getCell(1).font = { bold: true }; x.getCell(2).alignment = { wrapText: true }; });
+    // столбцы — до оформления ячеек (свойства столбца ExcelJS переписывают стиль его ячеек): всё по левому краю, ширина — по заголовку и данным
+    cols.forEach(([k, h, w, g], i) => { const col = ws.getColumn(i + 1); col.key = k;
+      const data = (rows || []).map((r) => String(k === 'err' ? r.errs.join('; ') : g === 'rb' ? (r.rv || {})[k.slice(3)] || '' : (r.v || {})[k] || '').length);
+      col.width = g === 'rb' ? w : Math.min(60, Math.max(w, ...h.split(' ').map((x) => x.length + 3), ...data.map((x) => x + 2)));
+      col.alignment = { horizontal: 'left', vertical: 'top', wrapText: g !== 'rb' }; if (g !== 'rb') col.numFmt = '@'; });
+    // строка 1 — логотип и заголовок с подсказкой; строка 2 — группы; строка 3 — названия столбцов
+    ws.getRow(1).height = 48;
+    { const t = ws.getCell(1, 2); ws.mergeCells(1, 2, 1, Math.max(2, BULK_COLS.length));
+      t.value = { richText: [{ text: rows ? 'ESEP — фирмы с ошибками' : 'ESEP — загрузка фирм в кабинет', font: { bold: true, size: 14 } },
+        { text: '\nОдна строка — одна фирма, заполняйте с ' + (BULK_HEAD + 1) + '-й строки. Как заполнять — лист «Как заполнять» и подсказки у заголовков (наведите на ячейку с красным уголком).', font: { size: 9, color: { argb: 'FF555555' } } }] };
+      t.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true }; }
+    { const gRow = ws.getRow(2), hRow = ws.getRow(BULK_HEAD); let c0 = 1;
+      spans.forEach(([g, n]) => { gRow.getCell(c0).value = GT[g]; if (n > 1) ws.mergeCells(2, c0, 2, c0 + n - 1); c0 += n; });
+      cols.forEach(([k, h, , g], i) => { const [bg, bd] = GC[g]; hRow.getCell(i + 1).value = h;
+        [2, BULK_HEAD].forEach((rn) => { const c = ws.getCell(rn, i + 1); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(bg) } };
+          c.border = { bottom: { style: rn === 2 ? 'medium' : 'thin', color: { argb: argb(bd) } }, left: { style: 'thin', color: { argb: 'FFCCCCCC' } } };
+          c.font = { bold: true, color: { argb: 'FF222222' }, size: rn === 2 ? 9 : 10 };
+          c.alignment = rn === BULK_HEAD && g === 'rb' ? { textRotation: 90, horizontal: 'left', vertical: 'bottom', wrapText: true } : { horizontal: 'left', vertical: 'middle', wrapText: true }; });
+        const rb = g === 'rb' ? RB.find((r) => 'rb_' + r.code === k) : null;
+        const note = rb ? 'По желанию. Поставьте ✓, х, + или 1 — робот «' + rb.name + '» подключится к фирме; пусто — не подключать.' + (rb.needs_cloud_1c ? ' Роботу нужна облачная 1С — заполните «Адрес облачной 1С».' : '') : BULK_NOTE[k];
+        if (note) hRow.getCell(i + 1).note = note; });
+      ws.getRow(2).height = 24;
+      hRow.height = Math.min(200, Math.max(36, ...RB.map((r) => r.name.length * 6.5))); }
+    { const lg = await rqLogo(); if (lg) { const id = wb.addImage({ base64: lg, extension: 'png' }); ws.addImage(id, { tl: { col: 0.15, row: 0.1 }, ext: { width: 54, height: 54 } }); } }
+    // «Есть работники» — выбор из списка
+    { const L = ws.getColumn('has_employees').letter; for (let r = BULK_HEAD + 1; r <= N; r++) ws.getCell(L + r).dataValidation = { type: 'list', allowBlank: true, formulae: ['"Да,Нет"'], showErrorMessage: true, errorTitle: 'Выберите из списка', error: 'Выберите Да или Нет' }; }
+    // строки — сразу под шапкой (addRow дописал бы после 500 строк с выбором из списка)
+    (rows || []).forEach((r, n) => { const x = ws.getRow(BULK_HEAD + 1 + n);
+      cols.forEach(([k, , , g], i) => { x.getCell(i + 1).value = k === 'err' ? r.errs.join('; ') : g === 'rb' ? (r.rv || {})[k.slice(3)] || '' : (r.v || {})[k] || ''; });
+      x.getCell(cols.length).font = { color: { argb: 'FFC62828' } }; });
+    const h = wb.addWorksheet('Как заполнять', { views: [{ showGridLines: false }] });
+    h.columns = [{ width: 30 }, { width: 100 }];
+    const T = [['Как заполнять шаблон', ''], ['', ''],
+      ['Одна строка — одна фирма', 'Заполняйте лист «Фирмы» с ' + (BULK_HEAD + 1) + '-й строки. Пустые строки пропускаются. Строки 1–' + BULK_HEAD + ' (заголовок и названия столбцов) не меняйте.', ''],
+      [RQ_GRP_TXT.req, 'БИН / ИИН — 12 цифр без пробелов. Есть работники — Да / Нет: для ИП обязательно, у ТОО можно не заполнять. Адрес облачной 1С — если у фирмы облачная 1С: ссылка, по которой открывается база (https://…); нет облачной 1С — пусто.', 'req'],
+      [RQ_GRP_TXT.opt, 'Краткое наименование (пусто — возьмём из КГД), фактический адрес, должность и контакты руководителя, бухгалтер или контактное лицо. Можно оставить пустыми и заполнить потом в «Реквизитах».', 'opt'],
+      ['Подключить роботов — по желанию', 'Узкие столбцы справа — по одному на робота. Отметка ✓, х, + или 1 — подключить; пусто — не подключать. Роботам с 1С нужен адрес облачной 1С. Робот начнёт работать после настройки доступов — в карточке фирмы будет видно, что ему нужно.', 'opt'],
+      [RQ_GRP_TXT.robot, 'Этих столбцов в шаблоне нет: полное наименование, режим, НДС, дата регистрации, юридический адрес, руководитель, ОКЭД, КБе, банковские счета. После загрузки кабинет предложит «Сверить с госпорталами» — возьмёт их из КГД и реестра юрлиц, остальное принесут роботы.', 'robot'],
+      ['', ''],
+      ['Пример: ТОО', 'БИН / ИИН: 123456789012 · Есть работники: пусто · Адрес облачной 1С: https://… (ссылка на базу) · Краткое наименование: пусто — возьмём из КГД', ''],
+      ['Пример: ИП', 'БИН / ИИН: 850101300123 · Есть работники: Нет · Адрес облачной 1С: пусто · Краткое наименование: ИП Иванов', ''],
+      ['', ''], ['После загрузки', 'Кабинет проверит файл и покажет ошибки — исправьте их в Excel и загрузите снова. Роботов можно добавить или убрать в карточке фирмы.', '']];
+    T.forEach(([a, b, g], i) => { const x = h.addRow([a, b]); x.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+      if (i === 0) { x.font = { bold: true, size: 14 }; x.height = 44; x.alignment = { horizontal: 'left', vertical: 'middle' }; } else x.getCell(1).font = { bold: true };
+      if (g) { const [bg, bd] = RQ_GRP_CLR[g]; x.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(bg) } }; x.getCell(1).border = { left: { style: 'thick', color: { argb: argb(bd) } } }; } });
+    { const lg = await rqLogo(); if (lg) { const id = wb.addImage({ base64: lg, extension: 'png' }); h.addImage(id, { tl: { col: 1.75, row: 0.05 }, ext: { width: 54, height: 54 } }); } }
+    h.getCell('A1').alignment = { horizontal: 'left', vertical: 'middle', indent: 0 };
     return new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   }
   $('bulk-open').onclick = () => { $('f-bulk').hidden = false; $('f-firm').hidden = true; $('f-bulk').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
@@ -3806,16 +3844,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // колонки ищем по заголовку — порядок можно менять
       const pos = {}; const norm = (t) => t.toLowerCase().replace(/[*ё]/g, (c) => c === 'ё' ? 'е' : '').replace(/\s+/g, ' ').trim();
       const RB = await bulkRobotList(); const rpos = {};
-      ws.getRow(1).eachCell((c, i) => { const t = norm(bCell(c.value)); const k = BULK_COLS.concat(BULK_OLD).find(([, h]) => norm(h) === t); if (k) pos[k[0]] = i;
+      // строка с названиями столбцов: в шаблоне с 08.12.2026 — третья (над ней заголовок и группы), в старых — первая
+      let hdr = 0; for (let n = 1; n <= 8 && !hdr; n++) ws.getRow(n).eachCell((c) => { if (norm(bCell(c.value)) === norm('БИН / ИИН')) hdr = n; });
+      ws.getRow(hdr || 1).eachCell((c, i) => { const t = norm(bCell(c.value)); const k = BULK_COLS.concat(BULK_OLD).find(([, h]) => norm(h) === t); if (k) pos[k[0]] = i;
         const rb = RB.find((r) => [r.name, 'Робот: ' + r.name, RB_SHORT[r.code] || ''].some((h) => h && norm(h) === t)); if (rb) rpos[rb.code] = i; });
-      if (!pos.bin) throw new Error('Не нашла колонку «БИН / ИИН» в первой строке. Скачайте шаблон и заполните его — заголовки менять нельзя.');
+      if (!pos.bin) throw new Error('Не нашла столбец «БИН / ИИН» в шапке листа. Скачайте шаблон и заполните его — заголовки менять нельзя.');
       ws.eachRow((r, n) => {
-        if (n === 1) return;
+        if (n <= (hdr || 1)) return;
         const v = {}; BULK_COLS.concat(BULK_OLD).forEach(([k]) => { v[k] = pos[k] ? bCell(r.getCell(pos[k]).value).trim() : ''; });
         const rv = {}; RB.forEach((rb) => { rv[rb.code] = rpos[rb.code] ? bCell(r.getCell(rpos[rb.code]).value).trim() : ''; });
-        if (BULK_COLS.every(([k]) => !v[k])) return;
+        if (BULK_COLS.concat(BULK_OLD).every(([k]) => !v[k])) return;
         if (pos.bin && typeof r.getCell(pos.bin).value === 'number') v.bin = String(r.getCell(pos.bin).value).padStart(12, '0'); // Excel съел нули в начале ИИН
-        rows.push({ n, raw: BULK_COLS.map(([k]) => v[k]).concat(RB.map((rb) => rv[rb.code])), v, rv, errs: [], warns: [], rec: null, robots: [] });
+        rows.push({ n, v, rv, errs: [], warns: [], rec: null, robots: [] });
       });
       if (!rows.length) throw new Error('В файле нет ни одной заполненной строки.');
       if (rows.length > 1000) throw new Error('За один раз — не больше 1000 фирм. Разделите файл на части.');
@@ -3902,7 +3942,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       };
       act.append(go);
     }
-    const errRows = rows.filter((r) => r.errs.length || r.fail).map((r) => ({ raw: r.raw, errs: r.errs.length ? r.errs : [r.fail] }));
+    const errRows = rows.filter((r) => r.errs.length || r.fail).map((r) => ({ v: r.v, rv: r.rv, errs: r.errs.length ? r.errs : [r.fail] }));
     if (errRows.length) {
       const dl = el('button', 'btn ghost small', '⬇ Скачать строки с ошибками'); dl.type = 'button';
       dl.onclick = async () => { try { bulkSave(await bulkBook(errRows), 'ESEP — фирмы с ошибками.xlsx'); } catch (e) { msg($('bulk-msg'), e.message, 'err'); } };
@@ -10299,7 +10339,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-08.15';
+  const APP_VER = '2026-12-08.17';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

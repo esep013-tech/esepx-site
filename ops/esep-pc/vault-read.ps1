@@ -5,7 +5,9 @@
 # Разблокирует хранилище один раз, читает коллекцию «ЭЦП фирм», сразу блокирует. Пароли остаются только в памяти процесса робота:
 # ничего не пишет на диск и в журнал. Возвращает один объект System.Data.DataTable.
 #   -Bin  только эти БИН (запуск из фирмы — только эта фирма)
-param([string[]]$Bin = @())
+#   -Pending  для «Проверки ключа ЭЦП» (ops/uipath/README-gost.md): «Путь к эцп» и «Пароль ЭЦП» — из полей «Путь к ГОСТ-ключу (не проверен)» /
+#             «Пароль ГОСТ-ключа (не проверен)», если они заполнены; иначе (ГОСТ-ключ уже действующий) — обычные
+param([string[]]$Bin = @(), [switch]$Pending)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'vault-common.ps1')
 
@@ -32,6 +34,10 @@ try {
     $r['БИН/ИИН'] = $b
     $r['Путь к эцп'] = Get-EsepItemField $it 'Путь к ЭЦП'
     $r['Пароль ЭЦП'] = Get-EsepItemPassword $it
+    if ($Pending -and (Get-EsepItemField $it $script:EsepGostPath)) {
+      $r['Путь к эцп'] = Get-EsepItemField $it $script:EsepGostPath
+      $r['Пароль ЭЦП'] = Get-EsepItemField $it $script:EsepGostPass
+    }
     $r['URL'] = Get-EsepItemField $it 'URL 1С'
     $r['Chat ID'] = ''
     $r['ТооИп'] = $too

@@ -126,13 +126,15 @@ if (/^test\./.test(location.hostname)) { try { var nr = document.createElement('
     var up = mk('to-top', 'Наверх', 'M12 19V5M5 12l7-7 7 7', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
     var dn = mk('to-top to-bot', 'Вниз', 'M12 5v14M5 12l7 7 7-7', function () { window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }); });
     var upd = function () {
+      raf = 0;
       var h = window.innerHeight, rest = document.documentElement.scrollHeight - window.scrollY - h;
       up.classList.toggle('show', window.scrollY > Math.max(400, h * 0.8));
       dn.classList.toggle('show', rest > Math.max(300, h * 0.5));
     };
-    window.addEventListener('scroll', upd, { passive: true }); window.addEventListener('resize', upd);
-    // высота страницы меняется и без прокрутки (переход между разделами кабинета, раскрытие списков)
-    if (window.ResizeObserver) new ResizeObserver(upd).observe(document.body);
+    // не чаще раза за кадр: высота страницы меняется и без прокрутки (переход между разделами кабинета, раскрытие списков, анимации)
+    var raf = 0, later = function () { if (!raf) raf = requestAnimationFrame(upd); };
+    window.addEventListener('scroll', later, { passive: true }); window.addEventListener('resize', later);
+    if (window.ResizeObserver) new ResizeObserver(later).observe(document.body);
     upd();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', toTop); else toTop();

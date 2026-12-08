@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <!-- Служебная страница компьютера ESEP: проверка ключа ЭЦП через NCALayer (карточка docs/tasks/2026-12-08-gost-avtoproverka.md,
      решение Жанны 08.12.2026 17:29 — без входа на госпортал). Открывается ТОЛЬКО локальным файлом на компьютере ESEP
-     (C:\ESEP\esep-pc\gost-check.html?bin=<БИН>), на сайт не выкладывается.
+     (C:\ESEP\vault\gost-check.html?bin=<БИН>), на сайт не выкладывается.
      Что делает: просит NCALayer подписать служебную строку (CMS); файл ключа и пароль вводит робот UiPath в окне NCALayer —
      страница их не видит и не получает. Из подписи страница берёт сертификат и показывает: ИИН (SERIALNUMBER=IIN…), БИН организации
      (OU=BIN…), владельца, срок «с … по …», издателя, алгоритм. Никуда ничего не отправляет: сеть страницы — только NCALayer
      на этом компьютере (Content-Security-Policy ниже), внешних скриптов нет.
-     Для робота (Get Text по id): r-done = 1 когда готово; r-code = ok | wrong_owner | expired | canceled | ncalayer | bad_answer;
+     Для робота (Get Text по id): r-done = 1 когда готово; r-code = ok | wrong_owner | expired | not_yet | canceled | ncalayer | bad_answer;
      r-json — всё одной строкой JSON для vault-gost.ps1 -Cert. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src wss://127.0.0.1:13579 wss://localhost:13579; img-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex, nofollow">
@@ -179,16 +179,18 @@
     if (typeof atob === 'function') { const bin = atob(t); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
     return new Uint8Array(Buffer.from(t, 'base64'));
   }
-  // итог для робота: владелец (ИИН у ИП, БИН организации у ТОО) = БИН/ИИН фирмы, срок не истёк (сервер проверит ещё раз)
+  // итог для робота: владелец = фирма, срок действует (сервер проверит ещё раз). В ключе есть БИН организации (OU=BIN) — сверяется только он
+  // (ключ ТОО, выписанный на ИП-руководителя, — не ключ ИП); БИН нет — ИИН владельца (ИП). not_yet — ключ ещё не начал действовать (временная)
   function verdict(info, firmBin, today) {
     const bin = String(firmBin || '').replace(/\D/g, '');
     if (bin.length !== 12) return { code: 'no_bin', text: 'не указан БИН/ИИН фирмы (12 цифр)' };
-    if (info.bin !== bin && info.iin !== bin) {
+    if (info.bin ? info.bin !== bin : info.iin !== bin) {
       const who = info.bin ? 'БИН ' + info.bin : info.iin ? 'ИИН ' + info.iin + ' (ключ физического лица, без БИН организации)' : 'неизвестного владельца';
       return { code: 'wrong_owner', text: 'ключ выписан на ' + who + ', а фирма — ' + bin };
     }
     if (!info.to) return { code: 'bad_answer', text: 'в сертификате нет срока' };
     if (info.to < today) return { code: 'expired', text: 'срок ключа закончился ' + info.to.split('-').reverse().join('.') };
+    if (info.from && info.from > today) return { code: 'not_yet', text: 'ключ начнёт действовать ' + info.from.split('-').reverse().join('.') };
     return { code: 'ok', text: 'ключ подходит: владелец — эта фирма, действует по ' + info.to.split('-').reverse().join('.') };
   }
   root.EsepCert = { node, kids, parseCms, cert, verdict, b64bytes, nice, algName };

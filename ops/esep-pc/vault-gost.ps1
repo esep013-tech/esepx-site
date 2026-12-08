@@ -8,7 +8,8 @@
 #        другое (ncalayer, canceled, robot_error, portal_down …) — временная неудача: хранилище не трогается, кабинет считает попытки.
 #        ok перепроверяется (владелец = фирма, срок) — иначе wrong_owner / expired. Порядок: сначала хранилище, потом кабинет
 #        (robot-api gost_checked); кабинет не ответил — итог ждёт в <logs>\gost-pending\ и уходит при следующем -List.
-#        Выводит одну строку: «ok» | «already» | «nothing» | «skip» (временная неудача) | «error: …» — и в журнал то же, без паролей.
+#        Выводит одну строку: «ok» | «already» | «nothing» (в записи нет этого ключа — в кабинет временная неудача vault_nothing) |
+#        «skip» (временная неудача) | «error: …» — и в журнал то же, без паролей.
 # Совместим с Windows PowerShell 5.1 (UiPath) и PowerShell 7. Общий мьютекс хранилища — как у vault-read.ps1 и vault-inbox.ps1.
 param([switch]$List, [string]$Bin = '', [string]$Result = '', [string]$Cert = '', [string]$Text = '', [string]$ErrorRobot = 'statistics')
 $ErrorActionPreference = 'Stop'
@@ -112,7 +113,7 @@ try {
       $vi = @(Get-EsepVaultItems $vault) | Where-Object { (Get-EsepItemBin $_) -eq $Bin } | Select-Object -First 1
       if (-not $vi) { throw 'в хранилище нет записи фирмы' }
       if ($code -eq 'ok') {
-        $out = if ($mode -eq 'pending') { Switch-EsepEcpPending $vault $vi $Bin $fileName } else { Confirm-EsepEcpActive $vault $vi ([string]$cert['valid_to']) }
+        $out = if ($mode -eq 'pending') { Switch-EsepEcpPending $vault $vi $Bin $fileName } else { Confirm-EsepEcpActive $vault $vi ([string]$cert['valid_to']) $fileName }
       } else {
         $out = Reject-EsepEcpPending $vault $vi $Bin $mode $code $fileName
       }
@@ -129,6 +130,13 @@ try {
       Exit-EsepVaultLock $lock
     }
     Write-EsepVaultLog $log ("$Bin $mode $code — хранилище: $out")
+    if ($out -eq 'nothing') {
+      # в записи нет непроверенного ключа (и итог не записан раньше) — проверяли, скорее всего, действующий ключ: итог не засчитываем,
+      # в кабинет — временная неудача (после 3 попыток — задача администратору; замечание контролёра 08.12.2026)
+      [void](Send-GostChecked $Bin 'vault_nothing' @{} 'в хранилище нет непроверенного ключа этой фирмы')
+      Write-Output 'nothing'
+      return
+    }
   } else {
     $out = 'skip'
     Write-EsepVaultLog $log ("$Bin $mode $code — временная неудача, хранилище не трогаем")

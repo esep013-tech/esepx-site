@@ -10,8 +10,12 @@ alter table public.firm_secrets add column if not exists check_tries int not nul
 alter table public.firm_secrets add column if not exists check_at timestamptz;
 alter table public.firm_secrets add column if not exists check_error text;
 
-alter table public.secret_log drop constraint if exists secret_log_action_check;
-alter table public.secret_log add constraint secret_log_action_check check (action in ('upload','accepted','error','replaced','expired_wait','check_try'));
+-- ошибка здесь не должна останавливать весь файл на сервере (sync.sh — одна транзакция): только notice
+do $$ begin
+  alter table public.secret_log drop constraint if exists secret_log_action_check;
+  alter table public.secret_log add constraint secret_log_action_check check (action in ('upload','accepted','error','replaced','expired_wait','check_try'));
+exception when others then raise notice 'secret_log_action_check не пересоздан: %', sqlerrm;
+end $$;
 
 -- ---------- задача администраторам «Проверить ГОСТ-ключ … и переключить» (одна на фирму и загрузку) ----------
 create or replace function private.ecp_gost_task(p_company uuid, p_reason text)
@@ -111,14 +115,21 @@ begin
   v_mode := case when s.status = 'check' then 'pending' else 'active' end;
   select regexp_replace(coalesce(bin, ''), '\D', '', 'g') into v_bin from public.companies where id = p_company;
   if p_ok then
-    -- ещё раз на сервере: владелец (ИИН у ИП, БИН организации у ТОО) и срок
-    if coalesce(p_file->>'owner_bin', '') <> v_bin and coalesce(p_file->>'owner_iin', '') <> v_bin then
+    -- ещё раз на сервере: владелец и срок. В ключе есть БИН организации — сверяется только он (ключ ТОО на ИП-руководителя — не ключ ИП),
+    -- БИН нет — ИИН владельца (ИП)
+    if length(coalesce(v_bin, '')) <> 12 then
+      p_ok := false; v_code := 'robot_error'; p_text := 'у фирмы нет БИН/ИИН';
+    elsif (coalesce(p_file->>'owner_bin', '') <> '' and p_file->>'owner_bin' <> v_bin)
+       or (coalesce(p_file->>'owner_bin', '') = '' and coalesce(p_file->>'owner_iin', '') <> v_bin) then
       p_ok := false; v_code := 'wrong_owner';
       p_text := 'ключ выписан на ' || coalesce('БИН ' || nullif(p_file->>'owner_bin', ''), 'ИИН ' || nullif(p_file->>'owner_iin', ''), 'неизвестного владельца') || ', а фирма — ' || v_bin;
     elsif coalesce(p_file->>'valid_to', '') !~ '^\d{4}-\d{2}-\d{2}$' then
       p_ok := false; v_code := 'robot_error'; p_text := 'нет срока ключа';
     elsif (p_file->>'valid_to')::date < (now() at time zone 'Asia/Almaty')::date then
       p_ok := false; v_code := 'expired'; p_text := 'срок ключа закончился ' || to_char((p_file->>'valid_to')::date, 'DD.MM.YYYY');
+    elsif coalesce(p_file->>'valid_from', '') ~ '^\d{4}-\d{2}-\d{2}$' and (p_file->>'valid_from')::date > (now() at time zone 'Asia/Almaty')::date then
+      -- ещё не начал действовать — временная неудача (проверка повторится)
+      p_ok := false; v_code := 'not_yet'; p_text := 'ключ начнёт действовать ' || to_char((p_file->>'valid_from')::date, 'DD.MM.YYYY');
     end if;
   end if;
   if p_ok then
@@ -225,7 +236,7 @@ begin
     'gost', coalesce((select jsonb_agg(jsonb_build_object('company_id', s.company_id, 'name', c.name, 'file', s.file->>'name', 'at', s.accepted_at,
                 'mode', case when s.status = 'check' then 'pending' else 'active' end, 'tries', s.check_tries, 'check_at', s.check_at, 'check_error', s.check_error)
               order by s.accepted_at)
-              from public.firm_secrets s join public.companies c on c.id = s.company_id
+              from public.firm_secrets s join public.companies c on c.id = s.company_id and c.archived_at is null
               where s.kind = 'ecp' and (s.status = 'check' or (s.status = 'ok' and coalesce(s.file->>'need_check', '') = 'true'))), '[]'::jsonb));
 end $$;
 revoke all on function public.admin_inbox_status() from public, anon;

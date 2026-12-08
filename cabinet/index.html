@@ -754,6 +754,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 .need-r{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}.need-m{display:flex;flex-direction:column;gap:1px;flex:1 1 280px;min-width:0}.need-m b{font-weight:700;font-size:14px}
 .need-tag{font-size:11px;font-weight:700;border-radius:6px;padding:3px 8px;white-space:nowrap;border:1px solid var(--line)}.need-tag.bad{background:color-mix(in srgb,var(--bad) 18%,transparent);border-color:color-mix(in srgb,var(--bad) 55%,transparent)}.need-tag.warn{background:color-mix(in srgb,var(--warn) 22%,transparent);border-color:color-mix(in srgb,var(--warn) 55%,transparent)}
 #tasks.flash{outline:2px solid var(--violet);outline-offset:2px}
+#firm-ecp.ecp-flash{outline:2px solid var(--violet);outline-offset:2px;transition:outline-color .3s}
 /* загрузка документов на главной — компактно: название и кнопка, без пояснений */
 #v-firms .home-robo{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin-left:auto}#v-firms .home-robo>.card{display:flex;flex-direction:column;gap:6px;padding:0;margin:0;border:0;background:none;box-shadow:none;max-width:320px}#v-firms .home-robo>.card>b,#v-firms .home-robo>.card>.small.muted{display:none}#v-firms .home-robo>.card.on{outline:2px dashed var(--green);outline-offset:3px;border-radius:12px}
 .nav-foot{margin-top:auto;display:flex;flex-direction:column;gap:2px}.nav-foot::before{content:'';display:block;height:1px;background:var(--line);margin:14px 0 8px}
@@ -2031,7 +2032,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // очищает блок и отдаёт «append», который игнорирует устаревшие (параллельные) отрисовки
   function fresh(id) {
     const t = $(id); const tok = (t._tok = (t._tok || 0) + 1); t.replaceChildren();
-    return { append: (...n) => { if (t._tok === tok) t.append(...n); } };
+    return { append: (...n) => { if (t._tok === tok) t.append(...n); }, prepend: (...n) => { if (t._tok === tok) t.prepend(...n); } };
   }
   // ---------- перерисовка без прыжков (решение Жанны 07.12.2026: новые данные — сразу, но страница не подпрыгивает) ----------
   // Пользователь сам крутил страницу (колесо, палец, клавиши) — прокрутку назад не возвращаем.
@@ -2996,7 +2997,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { data: srq } = await sb.from('companies').select('id,name,full_name,bin,vat_payer,reports_suspended,reports_suspended_until,requisites,registry,stat_card,stat_card_at,kgd_card,kgd_card_at,memberships!inner(role,user_id)').eq('memberships.user_id', user.id).or('stat_card.not.is.null,kgd_card.not.is.null').is('archived_at', null);
     // ключ ЭЦП или пароль портала не принят компьютером ESEP — у тех, кто меняет реквизиты (почтовый ящик, 08.12.2026)
     const { data: sce } = await sb.rpc('my_secret_errors');
-    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [], secErr: Array.isArray(sce) ? sce : [] }; homeDraw(); homeView();
+    // нет ключа ЭЦП, а подключённым роботам он нужен (в том числе ждут настройки и пробные) — у тех, кто меняет реквизиты (08.12.2026)
+    const { data: ecm } = await sb.rpc('my_ecp_missing');
+    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [], secErr: Array.isArray(sce) ? sce : [], ecpMiss: Array.isArray(ecm) ? ecm : [] }; homeDraw(); homeView();
   }
   function homeDraw() {
     const kb = $('home-kpi'), nb = $('home-need'); if (!kb || !user) return;
@@ -3114,7 +3117,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         (df.length ? 'есть отличия' : 'заполнились сами — сверьте') + ' · ' + [f.kgd_card ? 'кабинет налогоплательщика · ' + knpAt(f) : '', f.stat_card ? 'статистика · ' + statAt(f) : ''].filter(Boolean).join(' / '), 'Проверить', () => rgHomeOpen(f, m.role), false);
     });
     // срок ЭЦП (решение Жанны 08.12.2026: везде за 30 дней) — тем, кто меняет реквизиты: «загрузите новый» → «Настройки фирмы», блок «ЭЦП»
-    const goEcp = (fid, part) => () => { location.hash = '#f-' + fid + '/team'; setTimeout(() => { const t = $(part || 'firm-ecp'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 700); };
+    const goEcp = (fid, part) => () => { if (part && part !== 'firm-ecp') { location.hash = '#f-' + fid + '/team'; setTimeout(() => { const t = $(part); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 700); } else location.hash = '#f-' + fid + '/team/ecp'; };
     fgFirms.filter((f) => f.eds_valid_until && (!G || G.has(f.id)) && can(((f.memberships || []).find((x) => x.user_id === me) || {}).role, 'req_edit')).forEach((f) => {
       const end = new Date(f.eds_valid_until + 'T23:59:59+05:00'), days = Math.ceil((end - new Date()) / 864e5); if (days > 30) return;
       const ds = dRu(f.eds_valid_until);
@@ -3123,8 +3126,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
     ((homeEv && homeEv.secErr) || []).filter((x) => !G || G.has(x.company_id)).forEach((x) => {
       const ecp = x.kind === 'ecp';
-      row(ecp ? 'ЭЦП' : 'Пароль', 'warn', x.name + ': ' + (ecp ? 'ключ ЭЦП' : 'пароль ' + (SEC_NAME[x.kind] || x.kind)) + ' не принят — загрузите заново', (x.error_text || 'компьютер ESEP не принял') + (x.at ? ' · загружен ' + fmt(x.at) : ''), ecp ? 'Загрузить' : 'Задать', goEcp(x.company_id, ecp ? 'firm-ecp' : 'rq-acc'), false);
+      row(ecp ? 'ЭЦП' : 'Пароль', 'warn', x.name + ': ' + (ecp ? 'ключ ЭЦП' : 'пароль ' + (SEC_NAME[x.kind] || x.kind)) + ' не принят — загрузите заново', (x.error_text || 'компьютер ESEP не принял') + (x.at ? ' · загружен ' + fmt(x.at) : ''), ecp ? 'Загрузить' : 'Внести', goEcp(x.company_id, ecp ? 'firm-ecp' : 'rq-acc'), false);
     });
+    // нет ключа ЭЦП, а роботам он нужен (решение Жанны 08.12.2026): строка на фирму; больше 5 фирм — одна строка с перечнем.
+    // Если у фирмы уже «ключ ЭЦП не принят» — эту не показываем
+    { const errE = new Set(((homeEv && homeEv.secErr) || []).filter((x) => x.kind === 'ecp').map((x) => x.company_id));
+      const L = ((homeEv && homeEv.ecpMiss) || []).filter((x) => (!G || G.has(x.company_id)) && !errE.has(x.company_id));
+      const rbs = (x) => (x.robots || []).map((r) => '«' + r.name + '»').join(', ');
+      if (L.length > 5) row('ЭЦП', 'warn', 'Нет ключа ЭЦП: ' + L.length + ' ' + plural(L.length, 'фирма', 'фирмы', 'фирм') + ' — загрузите', names(L) + ' · без ключа роботы не войдут в кабинет налогоплательщика и на порталы', 'Загрузить', goEcp(L[0].company_id), false);
+      else L.forEach((x) => row('ЭЦП', 'warn', x.name + ': нет ключа ЭЦП — загрузите', 'без него не работают: ' + rbs(x) + (x.suspended && (x.robots || []).some((r) => r.code === 'kn_monitoring' || r.code === 'statistics') ? ' · сдача отчётности приостановлена, но «Мониторинг кабинета налогоплательщика» и «Статистика» работают' : ''), 'Загрузить', goEcp(x.company_id), false)); }
     const d3 = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE');
     au.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
       .forEach((x) => { const d = x.soon.map((i) => i.due).sort()[0]; row(d === today ? 'Сегодня' : 'Скоро', 'soon', x.a.title, (names(x.soon) || 'пунктов: ' + x.soon.length) + ' · срок ' + dRu(d), 'Открыть', openTask(x.a), false); });
@@ -7664,7 +7674,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         else s = st.busy || st.position > 1 ? '⏳ В очереди №' + (st.position || 1) + ' — начнётся после текущей работы робота' : '⏳ В очереди: робот начнёт в течение минуты';
       } else if (st && st.status === 'started') s = st.mode === 'requisites' ? '▶ Робот берёт реквизиты из ' + reqFrom + '…' : '▶ Робот обновляет данные фирмы…';
       else if (st && (st.status === 'error' || st.status === 'cancelled')) { s = '⚠ Обновление не получилось: ' + (st.note || 'робот не ответил'); cls = 'small err-text'; }
-      else if (st && st.status === 'done' && st.finished_at && !opt.quietDone) s = (st.mode === 'requisites' ? '✓ Реквизиты из ' + reqFrom + ' обновлены ' : '✓ Обновлено ') + fmt(st.finished_at);
+      else if (st && st.status === 'done' && st.finished_at && !opt.quietDone) s = (st.mode === 'requisites' ? '✓ Реквизиты из ' + reqFrom + ' сверены ' : '✓ Обновлено ') + fmt(st.finished_at);
       // заявка «только реквизиты» от «⟳ Сверить с госпорталами» — так и пишем, чтобы не путать с проверкой КН или отчётов в статистику
       if (reqQ()) s += ' (только реквизиты для сверки с госпорталами; нажмите — будет полная проверка)';
       if (st && st.error) { s = st.error; cls = 'small err-text'; }
@@ -7716,6 +7726,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   let rbPage = '';
   const runNotes = {};
   // opt.live — фоновое обновление (живые данные, опрос очереди): данные те же — страницу не трогаем
+  // роботы, которым нужен ключ ЭЦП (ecp_robot_codes — то же правило, что у напоминания «нет ключа ЭЦП»). Если в доступах робота ЭЦП не видна
+  // (у «Диагностики поступлений и реализаций» — только 1С), ключ показывается отдельным пунктом-информацией, на готовность доступов не влияет (Жанна 08.12.2026 18:04)
+  let ecpCodes = null;
+  const ecpInfo = (rb) => ecpCodes && ecpCodes.has(rb.code) && !(rb.needs_access || []).some((k) => k === 'tax_cabinet' || k === 'stat_cabinet' || k === 'esf') ? 'ключ ЭЦП (для ИС ЭСФ)' : '';
   async function renderRobots(opt) {
     clearTimeout(robotsPoll);
     const bg = !!(opt && opt.live);
@@ -7723,6 +7737,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const BOX = setup ? 'robots-setup' : 'robots', MSG = setup ? 'rs-msg' : 'robots-msg';
     if (!setup) robotsEdit = false;
     if (!robotsCatalog) { const { data } = await sb.from('robots').select('*').eq('is_active', true).order('sort_order'); robotsCatalog = data || []; }
+    if (!ecpCodes) { const { data } = await sb.rpc('ecp_robot_codes'); ecpCodes = new Set(Array.isArray(data) ? data : []); }
     const firmId = currentFirm.id;
     const [{ data: on }, { data: acc }, { data: ov }, { data: marks }, { data: newEv }, { data: lastEv }, { data: trial }, , { data: ugd }] = await Promise.all([
       sb.from('company_robots').select('robot_id,enabled,status,is_trial,trial_until,settings,gift,paid_until,paid_off_at').eq('company_id', firmId),
@@ -7739,6 +7754,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let knPts = null;
     { const kr = robotsCatalog.find((r) => r.code === 'kn_monitoring');
       if (!setup && kr && (on || []).some((x) => x.robot_id === kr.id && x.status === 'active')) { const { data } = await sb.rpc('kn_points_today', { p_company: firmId }); knPts = data || null; } }
+    // страница робота, которому нужен ключ ЭЦП: нет ключа — одна плашка со ссылкой на блок «ЭЦП» (08.12.2026)
+    const ecpSt = !setup && rbPage ? await ecpState(firmId) : null;
     // галочки «отработано» по свежим отчётам — плашка зеленеет, когда всё отмечено
     const doneBy = {};
     { const ids = (lastEv || []).map((e) => e.id); if (ids.length) { const { data: em } = await sb.from('event_marks').select('event_id,item_key').in('event_id', ids); (em || []).forEach((m) => { (doneBy[m.event_id] = doneBy[m.event_id] || new Set()).add(m.item_key); }); } }
@@ -7913,7 +7930,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!currentFirm || currentFirm.id !== firmId) return;
     // без прыжков (07.12.2026): отпечаток всего, что рисуется; в фоне и без изменений — только обновить «ждёт … мин» у очереди
     const host = $(BOX);
-    let sig = null; try { sig = JSON.stringify([on, acc, ov, marks, newEv, lastEv, trial, ugd, knPts, Object.entries(doneBy).map(([k, v]) => [k, [...v].sort()]), currentFirm, setup, rbPage, robotsEdit, runNotes, kzDay(new Date()), (robotsCatalog || []).length]); } catch (e) { sig = null; }
+    let sig = null; try { sig = JSON.stringify([on, acc, ov, marks, newEv, lastEv, trial, ugd, knPts, Object.entries(doneBy).map(([k, v]) => [k, [...v].sort()]), currentFirm, setup, rbPage, robotsEdit, runNotes, kzDay(new Date()), (robotsCatalog || []).length, ecpSt]); } catch (e) { sig = null; }
     if (bg && calmSame(host, sig, BOX + (rbPage ? '/' + rbPage : ''))) {
       host.querySelectorAll('[data-wt]').forEach((x) => { if (x._re) x.textContent = x._re(); });
       if (host._pending && !robotsEdit && !setup) robotsPoll = setTimeout(robotsPollGo, 10000);
@@ -8039,7 +8056,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const c = el('div', 'card robot solo'), b = el('div'), t = el('div', 't', rb.name);
           if (rb.needs_cloud_1c) t.append(el('span', 'tag', 'облачная 1С'));
           b.append(t, el('div', 'small', rb.finds || rb.description || ''));
-          const need = (rb.needs_access || []).map((k) => ACCESS[k] || k);
+          const need = (rb.needs_access || []).map((k) => ACCESS[k] || k); if (ecpInfo(rb)) need.push(ecpInfo(rb));
           if (need.length) b.append(el('div', 'small muted', 'Для работы нужно: ' + need.join(', ')));
           if (rb.trial_ok === false) {
             const h = el('div', 'small hint1c'); h.append('Не входит в пробный: настраивается под каждую фирму — ');
@@ -8071,7 +8088,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     if (!setup) {
       if (rbPage) { const one = conn.find((rb) => rb.code === rbPage); if (!one) { box.cancel(); location.hash = '#f-' + firmId; return; }
-        conn.splice(0, conn.length, one); robotsOpen.clear(); $('rb-page-title').textContent = one.name; }
+        conn.splice(0, conn.length, one); robotsOpen.clear(); $('rb-page-title').textContent = one.name;
+        if (ecpSt && ecpSt.need && (ecpSt.robots || []).some((r) => r.code === one.code)) {
+          // название робота и время проверки — в заголовке и карточке; здесь только «нет ключа» и кто загружает
+          const pb = el('div', 'prep'); pb.style.marginBottom = '10px';
+          pb.append('⚠ Нет ключа ЭЦП — робот не сможет войти в ' + (one.code === 'statistics' ? 'кабинет респондента статистики' : one.code === 'esf_diagnostics' ? 'ИС ЭСФ' : 'кабинет налогоплательщика') + '. ');
+          if (ecpSt.can_edit) { const a = el('a', null, 'Загрузить ключ ЭЦП'); a.href = '#f-' + firmId + '/team/ecp'; pb.append(a); }
+          else pb.append('Ключ ЭЦП загружают владелец, главный бухгалтер или сопровождение фирмы.');
+          box.append(pb);
+        } }
       else { // ссылка «к роботу» из сводки или сообщений — сразу на страницу этого робота
         const want = conn.find((rb) => robotsOpen.has(rb.id)); robotsOpen.clear(); if (want) { box.cancel(); location.hash = '#f-' + firmId + '/rb/' + want.code; return; } }
     }
@@ -8382,6 +8407,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       } else if (need.length) {
         body.append(el('div', 'small ' + (ready ? 'ok-text' : 'muted'), (ready ? 'Доступы уже настроены: ' : 'Нужен доступ: ') + need.map((k) => ACCESS[k]).join(', ')));
       }
+      if (ecpInfo(rb)) body.append(el('div', 'small muted', 'Также нужен ' + ecpInfo(rb) + ' — загружается в «Настройках фирмы», блок «ЭЦП».'));
       c.append(body); box.append(c);
     });
     if (!setup && !rbPage) {   // на странице одного робота чужие отметки не показываем
@@ -8475,6 +8501,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { data: acc } = await sb.from('company_accesses').select('kind').eq('company_id', fid);
     const have = new Set((acc || []).map((a) => a.kind)), miss = [...need].filter((k) => !have.has(k));
     s3t.textContent = miss.length ? 'администратор ESEP свяжется с вами, чтобы настроить: ' + miss.map((k) => ACCESS[k] || k).join(', ') + ' (вход по ЭЦП фирмы).' : 'уже настроены ✓';
+    // нет ключа ЭЦП у ESEP, а выбранным роботам он нужен — загрузить сразу (08.12.2026)
+    const es = await ecpState(fid);
+    if (es && es.need && (es.robots || []).some((r) => codes.includes(r.code))) {
+      s3t.replaceChildren('загрузите ключ ЭЦП фирмы — без него роботы не войдут в кабинеты: ');
+      if (es.can_edit) { const a = el('a', null, '«ЭЦП»'); a.href = '#f-' + fid + '/team/ecp'; a.onclick = () => d.close(); s3t.append(a); }
+      else s3t.append('его загружают владелец, главный бухгалтер или сопровождение фирмы');
+      s3t.append('.');
+    }
   }
 
   // ---------- профиль фирмы и люди ----------
@@ -8549,47 +8583,66 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // статус строки: ждёт приёма / принят / не принят
   function secStatus(r) {
     if (!r) return null;
+    // ключа не было, ГОСТ уже действует, срок и пароль проверяются — раньше общего «Принят» (замечание тестировщика 08.12.2026)
+    if (r.status === 'ok' && r.file && r.file.need_check === 'true') return el('span', 'small warn-text', '✓ Принят, срок проверяется — обычно до часа');
     if (r.status === 'ok') return el('span', 'small ok-text', '✓ Принят в хранилище ESEP' + (r.accepted_at ? ' ' + new Date(r.accepted_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }) : ''));
     if (r.status === 'error') return el('span', 'small err-text', '⚠ Не принят: ' + (r.error_text || 'ошибка') + ' — загрузите заново');
-    // ГОСТ-ключ, который компьютер ESEP не смог проверить (решение Жанны 08.12.2026): прежний ключ действует, пока ESEP не проверит новый
-    if (r.status === 'check') return el('span', 'small warn-text', '✓ Принят, ждёт проверки ESEP' + (r.accepted_at ? ' (с ' + new Date(r.accepted_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }) + ')' : '') + ' — роботы пока работают с прежним ключом' + (r.prev && r.prev.file && r.prev.file.valid_to ? ' (действует по ' + secDmy(r.prev.file.valid_to) + ')' : ''));
+    // ГОСТ-ключ проверяет компьютер ESEP сам — «Проверка ключа ЭЦП» каждые 30 мин в рабочее время (решения Жанны 08.12.2026):
+    // прежний ключ действует, пока новый не проверен; ключа не было — новый уже действует, проверяются срок и пароль
+    if (r.status === 'check') return el('span', 'small warn-text', '⏳ Проверяется ESEP — обычно до часа; роботы пока работают с прежним ключом' + (r.prev && r.prev.file && r.prev.file.valid_to ? ' (действует по ' + secDmy(r.prev.file.valid_to) + ')' : ''));
     return el('span', 'small warn-text', '⏳ Ждёт приёма — компьютер ESEP заберёт в течение нескольких минут');
   }
   const secWho = (r) => r && r.uploaded_at ? 'Загружен ' + fullTime(r.uploaded_at) + (r.uploaded_by ? ', ' + r.uploaded_by : '') : '';
   // блок «ЭЦП» в «Настройках фирмы»: файл, срок «с … по …», владелец, маска пароля, кто и когда загрузил, статус; кнопка — у тех, кто меняет реквизиты
+  // #f-<id>/team/ecp: экран — на блок «ЭЦП», короткая подсветка (08.12.2026)
+  function ecpReveal() {
+    const t = $('firm-ecp'); if (!t) return;
+    t.scrollIntoView({ behavior: 'smooth', block: 'start' }); t.classList.add('ecp-flash'); setTimeout(() => t.classList.remove('ecp-flash'), 1800);
+  }
+  // роботы фирмы, которым нужен ключ ЭЦП, и есть ли ключ у ESEP (firm_ecp_state: без секретов — да/нет, дата отчёта хранилища, названия роботов)
+  async function ecpState(fid) { const { data } = await sb.rpc('firm_ecp_state', { p_company: fid }); return data || null; }
+  const ecpRbNames = (st) => ((st && st.robots) || []).map((r) => '«' + r.name + '»').join(', ');
   async function renderEcp(f) {
     const box = $('ecp-body'); if (!box) return;
     msg($('ecp-msg'), '', 'ok');
-    const S = await secLoad(f.id); if (!currentFirm || currentFirm.id !== f.id) return;
+    const [S, E] = await Promise.all([secLoad(f.id), ecpState(f.id)]); if (!currentFirm || currentFirm.id !== f.id) return;
     // администратор ESEP в фирме — обычный пользователь своей роли (без роли в фирме — только просмотр)
     const ed = can(f.role, 'req_edit'), r = S.ecp, F = (r && r.file) || {};
     box.replaceChildren();
     const line = (t, cls) => { const d = el('div', cls || 'small', t); box.append(d); return d; };
     if (!r) {
       line(f.eds_valid_until ? 'Срок ЭЦП: действует до ' + secDmy(f.eds_valid_until) + ' (по данным робота «Статистика» или ключа в хранилище ESEP)' : 'Срок ЭЦП пока неизвестен.');
-      line(ed ? 'Ключ ЭЦП в хранилище ESEP ещё не передан — загрузите файл ключа и пароль: роботы входят по нему в кабинет налогоплательщика и на порталы.' : 'Ключ ЭЦП в хранилище ESEP ещё не передан.', 'small muted');
+      // ключ, переданный раньше (не через кабинет), — по отчёту компьютера ESEP о хранилище (08.12.2026)
+      if (E && E.vault_at) line('✓ Ключ ЭЦП есть в хранилище ESEP (передан раньше) · проверено ' + new Date(E.vault_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }), 'small ok-text');
+      else {
+        line(ed ? 'Ключ ЭЦП в хранилище ESEP ещё не передан — загрузите файл ключа и пароль: роботы входят по нему в кабинет налогоплательщика и на порталы.' : 'Ключ ЭЦП в хранилище ESEP ещё не передан.', 'small muted');
+        if (E && E.robots && E.robots.length && !E.known) line('Нужен для роботов: ' + ecpRbNames(E) + '.', 'small warn-text');
+      }
     } else {
       const to = F.valid_to || (r.status === 'ok' ? f.eds_valid_until : '');
-      line('Ключ: ' + (F.name || 'файл ключа') + (F.valid_from || to ? ' · действует' + (F.valid_from ? ' с ' + secDmy(F.valid_from) : '') + (to ? ' по ' + secDmy(to) : '') : F.checked === 'false' || F.alg === 'ГОСТ' ? ' · срок проверит компьютер ESEP' : ''));
+      line('Ключ: ' + (F.name || 'файл ключа') + (F.valid_from || to ? ' · действует' + (F.valid_from ? ' с ' + secDmy(F.valid_from) : '') + (to ? ' по ' + secDmy(to) : '') : (F.checked === 'false' || F.alg === 'ГОСТ') && r.status === 'wait' ? ' · срок проверит компьютер ESEP' : ''));   // при проверке и need_check про срок — одна фраза в статусе
       if (ed && (F.owner_name || F.owner_iin)) line('Владелец: ' + [F.owner_name, F.owner_iin ? 'ИИН ' + F.owner_iin : ''].filter(Boolean).join(', ') + (F.owner_bin && F.org ? ' (сотрудник ' + F.org + ')' : ''), 'small muted');
       if (ed && r.mask) { const d = line('Пароль: '); d.append(el('code', null, r.mask), el('span', 'tiny muted', ' · ' + r.len + ' ' + plural(r.len, 'знак', 'знака', 'знаков'))); }
       if (secWho(r)) line(secWho(r), 'small muted');
       const st = secStatus(r); if (st) box.append(st);
       // при «ждёт проверки ESEP» про прежний ключ уже сказано в статусе — второй строки нет
       if ((r.status === 'wait' || r.status === 'error') && r.prev && r.prev.file) line('Роботы работают с прежним ключом' + (r.prev.file.valid_to ? ' (действует до ' + secDmy(r.prev.file.valid_to) + ')' : '') + ', пока новый не принят.', 'tiny muted');
+      // ГОСТ-ключ не прошёл проверку ESEP: был прежний — он и работает (в строке «Ключ» — он); не было — роботы фирмы без ключа
+      if (r.status === 'error' && F.gost_rejected === 'pending') line('Роботы работают с прежним ключом, новый не принят.', 'tiny muted');
+      if (r.status === 'error' && F.gost_rejected === 'active') line('Без ключа роботы фирмы не входят на порталы — загрузите ключ заново.', 'tiny muted');
     }
     if (ed) {
-      const b = el('button', 'btn small', r ? 'Заменить ключ' : 'Загрузить ключ ЭЦП'); b.type = 'button'; b.onclick = () => secOpen(f, 'ecp');
+      const b = el('button', 'btn small', r || (E && E.vault_at) ? 'Заменить ключ' : 'Загрузить ключ ЭЦП'); b.type = 'button'; b.onclick = () => secOpen(f, 'ecp', null, !!(E && E.vault_at));
       const w = el('div', 'row'); w.append(b); box.append(w);
     } else line('Ключ ЭЦП загружают владелец, главный бухгалтер или сопровождение фирмы.', 'tiny muted');
     line('🔒 Ключ и пароль шифруются у вас в браузере и хранятся в зашифрованном хранилище ESEP в Казахстане; в кабинете видна только маска пароля. КНП — вход по этому ключу и паролю.', 'tiny muted');
   }
   // окно загрузки: ключ ЭЦП (файл + пароль) или пароль портала (одно поле). extra — логин / почта / телефон портала (несекретное, для записи в хранилище)
   let secCtx = null;
-  function secOpen(f, kind, extra) {
+  function secOpen(f, kind, extra, rep) {   // rep — у ESEP уже есть ключ, переданный раньше (окно называется как кнопка: «Заменить ключ»)
     secCtx = { f, kind, extra: extra || {}, step: 'input', read: null };
     const isEcp = kind === 'ecp', S = secCache[f.id] || {}, had = S[kind];
-    $('sec-title').textContent = isEcp ? (had ? 'Заменить ключ ЭЦП' : 'Загрузить ключ ЭЦП') : 'Пароль: ' + SEC_NAME[kind];
+    $('sec-title').textContent = isEcp ? (had || rep ? 'Заменить ключ ЭЦП' : 'Загрузить ключ ЭЦП') : 'Пароль: ' + SEC_NAME[kind];
     $('sec-firm').textContent = f.name + (f.bin ? ' · ' + binLbl(f) + ' ' + f.bin : '');
     $('sec-file-l').hidden = !isEcp; $('sec-file').value = ''; $('sec-pass').value = '';
     $('sec-pass-t').textContent = isEcp ? 'Пароль к ключу ЭЦП' : 'Пароль ' + SEC_NAME[kind];
@@ -8634,7 +8687,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             el('div', 'small', 'Действует с ' + secDmy(c.valid_from) + ' по ' + secDmy(c.valid_to)),
             el('div', 'small muted', 'Пароль: ' + E.mask(pwd) + ' (' + Array.from(pwd).length + ' ' + plural(Array.from(pwd).length, 'знак', 'знака', 'знаков') + ')'),
             el('b', 'small', 'Верно?'));
-        } else ck.append(el('div', 'small', 'Ключ ГОСТ в браузере не читается — срок и пароль проверит компьютер ESEP. Если пароль не подойдёт, здесь появится «Не принят».'), el('div', 'small muted', 'Пароль: ' + E.mask(pwd)));
+        } else ck.append(el('div', 'small', 'Ключ ГОСТ в браузере не читается — пароль, владельца и срок проверит компьютер ESEP, обычно в течение часа. Если не подойдёт, здесь появится «Не принят».'), el('div', 'small muted', 'Пароль: ' + E.mask(pwd)));
         ck.hidden = false; $('sec-file-l').hidden = true; $('sec-pass-l').hidden = true; $('sec-back').hidden = false;
         go.textContent = C.read ? 'Да, сохранить' : 'Отправить в ESEP'; say('', 'ok');
         return;
@@ -9459,12 +9512,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // столбцы таблицы: стандартные поля, порталы (каждый портал — свой тег), свои порталы и свои поля всех фирм
   const rqDmy = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v.split('-').reverse().join('.') : (v || '');
   // ячейка — текст по строкам: строка с RQ_B — жирная (основной ОКЭД, основной счёт), с RQ_M — мелкая серая (откуда и когда проверено, откуда придёт).
-  // Один вид на экране, в печати, PDF и Excel (решение Жанны 08.12.2026); в поиске и сортировке метки не участвуют.
-  // RQ_E в жирной строке — конец жирной части: «47110 — Розничная торговля» жирным, пометка «— 🔴 запрещён для СНР…» после неё — обычным
-  const RQ_B = '\u0001', RQ_M = '\u0002', RQ_E = '\u0003';
-  const rqPlain = (v) => String(v == null ? '' : v).replace(/[\u0001-\u0003]/g, '');
-  const rqParts = (v) => String(v == null ? '' : v).split('\n').filter((l) => l !== '').map((l) => { const b = l[0] === RQ_B, x = l.replace(/^[\u0001\u0002]/, ''), k = b ? x.indexOf(RQ_E) : -1;
-    return { t: x.replace(/\u0003/g, ''), b, m: l[0] === RQ_M, bt: k < 0 ? x.replace(/\u0003/g, '') : x.slice(0, k), rt: k < 0 ? '' : x.slice(k + 1).replace(/\u0003/g, '') }; });
+  // Один вид на экране, в печати, PDF и Excel (решение Жанны 08.12.2026); в поиске и сортировке метки не участвуют
+  const RQ_B = '\u0001', RQ_M = '\u0002';
+  const rqPlain = (v) => String(v == null ? '' : v).replace(/[\u0001\u0002]/g, '');
+  const rqParts = (v) => String(v == null ? '' : v).split('\n').filter((l) => l !== '').map((l) => ({ t: l.replace(/^[\u0001\u0002]/, ''), b: l[0] === RQ_B, m: l[0] === RQ_M }));
   const rqJoin = (...L) => L.flat().filter(Boolean).join('\n');
   // «КНП, проверено 07.12.2026» — источник и дата значения, как в строке «Источники» карточки фирмы
   const rqFrom = (g) => g ? RQ_M + GOV_SRC[g.src] + (g.at ? ', проверено ' + govDmy(g.at) : '') : '';
@@ -9502,7 +9553,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     add('ЭЦП действует до', 'ЭЦП', (f) => rqDmy(f.eds_valid_until), true);
     add('ЭЦП: когда проверено', 'ЭЦП', (f) => f.eds_checked_at ? rqDmy(String(f.eds_checked_at).slice(0, 10)) : '');
     add('ЭЦП: ключ в хранилище ESEP', 'ЭЦП', (f) => { const r = (rqSec.get(f.id) || {}).ecp; if (!r) return 'не передан';
-      return (r.status === 'ok' ? '✓ принят' : r.status === 'error' ? '⚠ не принят' : r.status === 'check' ? '✓ принят, ждёт проверки ESEP' : '⏳ ждёт приёма') + (r.mask ? ', пароль ' + r.mask + ' (' + r.len + ' ' + plural(r.len, 'знак', 'знака', 'знаков') + ')' : ''); });
+      return (r.status === 'ok' ? (r.file && r.file.need_check === 'true' ? '✓ принят, срок проверяется' : '✓ принят') : r.status === 'error' ? '⚠ не принят' : r.status === 'check' ? '⏳ проверяется ESEP' : '⏳ ждёт приёма') + (r.mask ? ', пароль ' + r.mask + ' (' + r.len + ' ' + plural(r.len, 'знак', 'знака', 'знаков') + ')' : ''); });
     add('1С: адрес базы', '1С', (f) => f.onec_url || (f.onec_type === 'local' ? 'локальная (на компьютере)' : ''));
     add('Есть работники', 'Сотрудники', (f) => f.has_employees == null ? '' : f.has_employees ? 'есть работники' : 'без работников');
     // «Сдача отчётности» и «Налоговые формы» — один столбец (ответ Жанны 08.12.2026, вопрос 3)
@@ -9523,7 +9574,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (!L.length) return RQ_M + govWait(f, 'oked');
       const more = !govIP(f) && L.length < 2 && !(f.kgd_card || rqRob(f, 'kn_monitoring')) ? RQ_M + 'дополнительные ОКЭД придут с роботом «Мониторинг КН»' : '';
       const src = g && (!Q.length || okedCode(Q[0]) === okedCode(g.v[0])) ? rqFrom(g) : Q.length && g ? RQ_M + 'введено вручную' : '';
-      return rqJoin(L.map((o, i) => (i ? '' : RQ_B) + okedText([o]) + (i ? '' : RQ_E) + okBan(f, o)), more, src); }, true);
+      return rqJoin(L.map((o, i) => (i ? '' : RQ_B) + okedText([o]) + (okBan(f, o) ? '\n' + okBan(f, o).replace(/^ — /, '') : '')), more, src); }, true);
     // основной счёт — жирным, без слова «(основной)» (ответ Жанны 08.12.2026, вопрос 6)
     add('Банковские счета', 'Банк', (f) => lines(R(f).banks, (o) => (o[3] ? RQ_B : '') + [o[0], o[1] ? 'БИК ' + o[1] : '', o[2] ? 'ИИК ' + o[2] : '', o[5] || ''].filter(Boolean).join(', ')));
     add('ККМ', 'ККМ', (f) => { const Q = (R(f).kkm || []).filter((r) => r && r.some(Boolean)), K = (f.kgd_card || {}).kkm;
@@ -9576,9 +9627,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       d.head.forEach((h, i) => { const col = ws.getColumn(i + 1); col.width = Math.min(60, Math.max(12, h.length + 2, ...d.rows.map((r) => Math.max(...rqPlain(r[i]).split('\n').map((x) => x.length)) + 2))); col.alignment = { vertical: 'top', horizontal: 'left', wrapText: true }; col.numFmt = '@'; });
       rows.forEach((row) => { row.getCell(1).font = { bold: true }; });
       // жирное (основной ОКЭД, основной счёт) и мелкое серое (откуда проверено) — тем же видом, что на экране
-      d.rows.forEach((r, n) => r.forEach((v, i) => { if (!/[\u0001\u0002]/.test(v)) return; const P = rqParts(v), nl = (k) => k < P.length - 1 ? '\n' : '';
-        rows[n].getCell(i + 1).value = { richText: P.flatMap((p, k) => p.b ? [{ text: p.bt + (p.rt ? '' : nl(k)), font: { bold: true } }, ...(p.rt ? [{ text: p.rt + nl(k), font: {} }] : [])]
-          : [{ text: p.t + nl(k), font: p.m ? { size: 9, color: { argb: 'FF777777' } } : {} }]) }; }));
+      d.rows.forEach((r, n) => r.forEach((v, i) => { if (!/[\u0001\u0002]/.test(v)) return; const P = rqParts(v);
+        rows[n].getCell(i + 1).value = { richText: P.map((p, k) => ({ text: p.t + (k < P.length - 1 ? '\n' : ''), font: p.b ? { bold: true } : p.m ? { size: 9, color: { argb: 'FF777777' } } : {} })) }; }));
       ws.mergeCells(2, 1, 3, 1); { let c0 = 2; spans.forEach(([, n]) => { if (n > 1) ws.mergeCells(2, c0, 2, c0 + n - 1); c0 += n; }); }
       [2, 3].forEach((rn) => { const c = ws.getCell(rn, 1); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEEEEE' } }; });
       { let c0 = 2; spans.forEach(([g, n]) => { const [bg, bd] = RQ_GRP_CLR[g]; for (let k = 0; k < n; k++) [2, 3].forEach((rn) => { const c = ws.getCell(rn, c0 + k); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(bg) } }; c.border = { bottom: { style: rn === 2 ? 'medium' : 'thin', color: { argb: argb(bd) } }, left: { style: 'thin', color: { argb: 'FFCCCCCC' } } }; }); c0 += n; }); }
@@ -9594,7 +9644,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function rqPdfDoc(d, logo, today) {
     const parts = rqChunks(d), ttl = 'Реквизиты моих фирм — ' + today;
     const cell = (v) => { const P = rqParts(noEmojiKeep(v)); if (!P.length) return { text: '—', color: '#999' };
-      return { stack: P.map((p) => p.b ? { text: [{ text: p.bt, bold: true }, ...(p.rt ? [{ text: p.rt }] : [])], fontSize: 8.5, color: '#111' } : { text: p.t, fontSize: p.m ? 7 : 8.5, color: p.m ? '#777' : '#111' }) }; };
+      return { stack: P.map((p) => ({ text: p.t, bold: p.b, fontSize: p.m ? 7 : 8.5, color: p.m ? '#777' : '#111' })) }; };
     const content = [];
     parts.forEach((pc, k) => {
       const heads = pc.map((i) => d.head[i]), spans = rqSpans(heads);
@@ -9621,7 +9671,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // «🖨 Печать» (HTML): строка заголовка с логотипом и шапка — в thead, браузер повторяет их на каждой странице; номер страницы — внизу слева (@page, Chrome/Edge)
   $('rq-pdf').onclick = () => { const d = rqExpRows(); if (!d || !d.rows.length) return;
     const e = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const cellH = (v) => { const P = rqParts(v); return P.length ? P.map((p) => p.b ? '<b>' + e(p.bt) + '</b>' + e(p.rt) : p.m ? '<small>' + e(p.t) + '</small>' : e(p.t)).join('<br>') : '<span class="no">—</span>'; };
+    const cellH = (v) => { const P = rqParts(v); return P.length ? P.map((p) => p.b ? '<b>' + e(p.t) + '</b>' : p.m ? '<small>' + e(p.t) + '</small>' : e(p.t)).join('<br>') : '<span class="no">—</span>'; };
     const parts = rqChunks(d), today = rqToday(), ttl = 'Реквизиты моих фирм — ' + today;
     const css = '@page{size:A4 landscape;margin:10mm 10mm 14mm;@bottom-left{content:"' + ttl + ' · стр. " counter(page) " из " counter(pages);font:9px Arial,sans-serif;color:#555}}body{font:11px/1.4 Arial,sans-serif;color:#111}.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto;break-after:auto}table{border-collapse:collapse;width:100%;table-layout:fixed}thead{display:table-header-group}tr{page-break-inside:avoid;break-inside:avoid}th,td{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere}th{background:#eee}td.f,th.f{width:22%;font-weight:700}th.g{font-size:10px;text-transform:uppercase;letter-spacing:.03em}th.t{border:0;background:none;padding:0 0 6px;font-size:15px}th.t img{float:right;height:36px;width:auto;margin-left:12px}th.t .p{display:block;font-size:11px;font-weight:400;color:#555}small{font-size:9px;color:#777}.no{color:#999}'
       + Object.entries(RQ_GRP_CLR).map(([g, [bg, bd]]) => 'th.c-' + g + '{background:' + bg + '}th.g.c-' + g + '{border-bottom:2px solid ' + bd + '}').join('')
@@ -9644,7 +9694,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function rqTd(v, key) {
     const P = rqParts(v), td = el('td', P.length ? null : 'muted', P.length ? null : '—'), cut = P.filter((p) => !p.m).length > RQ_CUT + 1, hid = [];
     let n = 0;
-    P.forEach((p) => { const d = el('div', p.m ? 'tiny muted' : null); if (p.b) d.append(el('b', null, p.bt), p.rt); else d.textContent = p.t;
+    P.forEach((p) => { const d = el('div', p.m ? 'tiny muted' : null); if (p.b) d.append(el('b', null, p.t)); else d.textContent = p.t;
       if (cut && !p.m && ++n > RQ_CUT) { d.classList.add('rq-hid'); hid.push(p.t); } td.append(d); });
     if (cut) {
       td.classList.add('rq-cut'); td.dataset.hid = hid.join(' | ').toLowerCase().replace(/\s+/g, ' ');
@@ -10242,7 +10292,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-08.rekv2';
+  const APP_VER = '2026-12-08.16';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11711,7 +11761,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const firms = {};
     if (ids.length) { const { data: cs } = await sb.from('companies').select('id,name').in('id', ids); (cs || []).forEach((c) => { firms[c.id] = c.name; }); }
     const box = fresh('err-list');
-    if (errFilter === 'open') inboxAdminDraw(box);
+    if (errFilter === 'open') { inboxAdminDraw(box); ecpAdminDraw(box); }
     // выбор нескольких ошибок: «Отметить все», «Прочитано» (в «Разобраны» / обратно), «Удалить» — навсегда, с подтверждением
     const bulk = $('err-bulk'), sel = () => [...$('err-list').querySelectorAll('input.err-ck:checked')].map((c) => c.value);
     const upd = () => { const n = sel().length, all = $('err-list').querySelectorAll('input.err-ck').length; $('err-read').disabled = $('err-del').disabled = !n; $('err-n').textContent = n ? 'выбрано: ' + n + ' из ' + all : 'показано: ' + all + (all >= 100 ? ' (первые 100)' : ''); $('err-all').textContent = n && n === all ? 'Снять отметки' : 'Отметить все'; };
@@ -11747,16 +11797,41 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (d.temp_error) row.append(el('div', 'small err-text', 'Последняя временная ошибка компьютера ESEP: ' + d.temp_error));
     row.append(el('div', 'small muted', (d.last_take ? 'Последний раз забирал ' + fmt(d.last_take) + ' · ' : '') + 'ключ компьютера ESEP: ' + (k0 ? k0.kid + ', отпечаток ' + String(k0.fp || '').replace(/(.{4})(?=.)/g, '$1 ') : 'не задан — приём выключен') + (d.kids ? '' : ' · в базе ключ не разрешён (inbox_kids)')));
     if (k0 && !Number(d.inbox_keys)) row.append(el('div', 'small err-text', 'Нет ключа почтового ящика — «Управление» → «Ключи для роботов» → «Ключ компьютера ESEP — почтовый ящик ЭЦП» (README, шаг 7).'));
-    // ГОСТ-ключи, которые ждут проверки ESEP: проверить вход, переключить в хранилище, указать срок и отметить
+    // ГОСТ-ключи на проверке: проверяет компьютер ESEP сам («Проверка ключа ЭЦП»); кнопка — запасной ручной путь (README шаг 7)
     gost.forEach((g) => {
       const w = el('div', 'row small'); w.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
       const a = el('a', null, g.name); a.href = '#f-' + g.company_id + '/team';
       const dt = el('input'); dt.type = 'date'; dt.title = 'Срок нового ключа: действует до'; dt.style.width = 'auto';
       const b = el('button', 'btn small', 'Ключ проверен и переключён'); b.type = 'button';
       b.onclick = async () => { b.disabled = true; const { error: e2 } = await sb.rpc('admin_ecp_gost_done', { p_company: g.company_id, p_valid_to: dt.value || null }); if (e2) { alert(errText(e2)); b.disabled = false; return; } w.replaceChildren(el('span', 'ok-text', '✓ ' + g.name + ': ключ переключён')); };
-      w.append(el('span', 'warn-text', '🔑 ГОСТ-ключ ждёт проверки:'), a, el('span', 'muted', (g.file || '') + (g.at ? ' · ' + fmt(g.at) : '')), el('span', 'muted', 'действует до'), dt, b);
+      const tries = Number(g.tries) || 0;
+      // код ошибки компьютера ESEP — по-русски (как в robot-api gostCodeRu), пояснение после кода — как есть
+      const GOST_RU = { ncalayer: 'NCALayer не ответил', canceled: 'окно NCALayer закрыто без подписи', bad_answer: 'непонятный ответ NCALayer', robot_error: 'ошибка робота',
+        vault_error: 'ошибка хранилища ESEP', vault_nothing: 'в хранилище нет непроверенного ключа', not_yet: 'ключ ещё не начал действовать', portal_down: 'портал не отвечает', no_bin: 'не указан БИН', temp: 'временная ошибка' };
+      const ce = String(g.check_error || ''), cm = ce.match(/^([a-z_]+)(?::\s*(.*))?$/), ceRu = cm ? (GOST_RU[cm[1]] || cm[1]) + (cm[2] ? ': ' + cm[2] : '') : ce;
+      w.append(el('span', tries >= 3 ? 'err-text' : 'warn-text', '🔑 ГОСТ-ключ на проверке' + (g.mode === 'active' ? ' (уже действует)' : '') + ':'), a,
+        el('span', 'muted', (g.file || '') + (g.at ? ' · ' + fmt(g.at) : '') + ' · проверяется роботом' + (tries ? ', попыток ' + tries + (ceRu ? ' — ' + ceRu : '') : '')),
+        el('span', 'muted', 'действует до'), dt, b);
       row.append(w);
     });
+    box.prepend(row);
+  }
+  // «Нет ключа ЭЦП у N фирм» (только администратор ESEP, только чтение; 08.12.2026): роботам с ЭЦП нужен ключ, а у ESEP его нет —
+  // ни в кабинете, ни в отчёте хранилища (vault-sync.ps1); закрывающиеся фирмы не считаются. Ссылка — сразу на блок «ЭЦП» фирмы
+  async function ecpAdminDraw(box) {
+    const { data: d, error } = await sb.rpc('admin_ecp_missing'); if (error || !d) return;
+    const L = Array.isArray(d.firms) ? d.firms : [], last = d.vault_last ? new Date(d.vault_last) : null, stale = !last || Date.now() - last > 2 * 864e5;
+    if (!L.length && !stale) return;
+    const row = el('div', 'errrow');
+    row.append(el('div', null, L.length ? '🔑 Нет ключа ЭЦП у ' + L.length + ' ' + plural(L.length, 'фирмы', 'фирм', 'фирм') + ' — роботам с ЭЦП он нужен'
+      : '🔑 ' + (last ? 'Отчёт хранилища ESEP о ключах устарел (' + fmt(d.vault_last) + ')' : 'Отчёта хранилища ESEP о ключах ещё нет')));
+    row.append(el('div', stale ? 'small err-text' : 'small muted', last ? 'Отчёт хранилища ESEP о ключах — ' + fmt(d.vault_last) + (stale ? ': старше 2 суток, напоминания клиентам на «Главной» сейчас молчат (компьютер ESEP выключен или vault-sync.ps1 не обновлён)' : '')
+      : 'Компьютер ESEP ещё не прислал отчёт о ключах в хранилище (vault-sync.ps1) — напоминания клиентам на «Главной» молчат'));
+    if (L.length) {
+      const w = el('div', 'small'); w.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px 12px';
+      L.forEach((x) => { const a = el('a', null, x.name); a.href = '#f-' + x.company_id + '/team/ecp'; a.title = (x.robots || []).map((r) => r.name).join(', '); w.append(a); });
+      row.append(w);
+    }
     box.prepend(row);
   }
   $('at-run').onclick = () => { location.hash = '#admin/runs'; };
@@ -11949,7 +12024,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const dur = r.started_at && r.finished_at ? (new Date(r.finished_at) - new Date(r.started_at)) / 1000 : null;
       const dtxt = (sec) => sec < 60 ? Math.round(sec) + ' с' : Math.floor(sec / 60) + ' мин ' + Math.round(sec % 60) + ' с';
       const tm = dur != null ? ' · ⏱ ' + dtxt(dur) + (r.company_ids.length ? ' · в среднем ' + dtxt(dur / r.company_ids.length) + ' на фирму' : '') : '';
-      row.append(el('span', 'small muted', (r.source === 'schedule' ? 'по расписанию' : r.source === 'service' ? 'служебный запуск ESEP' : 'вручную') + ' · фирм: ' + r.company_ids.length + ' · ' + fmt(r.created_at) + tm));
+      // задание заявки «только реквизиты» (⟳ Сверить с госпорталами) — не проверка отчётов: так и подписываем
+      const reqOnly = /^сверка с госпорталами: только реквизиты/.test(r.note || '');
+      row.append(el('span', 'small muted', (r.source === 'schedule' ? 'по расписанию' : r.source === 'service' ? 'служебный запуск ESEP' : 'вручную') + (reqOnly ? ' · только реквизиты (сверка с госпорталами)' : '') + ' · фирм: ' + r.company_ids.length + ' · ' + fmt(r.created_at) + tm));
       if (runsProg[r.id]) { const b = runBar(runsProg[r.id], { after: renderRunList }); b.dataset.run = r.id; b.style.gridColumn = '1 / -1'; row.append(b); }
       const sw = el('button', 'linkbtn small', 'Сводка ▾'); sw.type = 'button'; row.append(sw);
       const sv = el('div', 'runsum'); sv.hidden = true; row.append(sv);
@@ -12481,6 +12558,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       openFirm(m[1], 'team').then(() => setTimeout(() => { const c = $('tax-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 300));
       return;
     }
+    // #f-<id>/team/ecp — «Настройки фирмы» сразу на блоке «ЭЦП» (ссылки из «Требует решения», страницы робота, задач; 08.12.2026)
+    if (m && m[2] === 'team' && m[3] === 'ecp') { setTeamPart('prof'); openFirm(m[1], 'team').then(() => setTimeout(ecpReveal, 300)); return; }
     if (m) { setTeamPart(m[2] === 'team' ? (m[3] || 'prof') : 'prof'); openFirm(m[1], m[2] || 'robots'); return; }
     homeKey = h.indexOf('home/') === 0 ? decodeURIComponent(h.slice(5)) : '';
     setFmPart(h === 'people' ? 'people' : h === 'runall' ? 'run' : h === 'req' ? 'req' : h === 'firms' ? 'firms' : 'home');

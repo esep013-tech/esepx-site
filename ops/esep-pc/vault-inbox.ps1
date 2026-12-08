@@ -6,7 +6,8 @@
 # пароль портала — в поле записи (старое значение — в истории) → подтвердить кабинету (inbox_done / inbox_error).
 # Ключ к robot-api — отдельный ключ почтового ящика (Диспетчер учётных данных «ESEP-InboxKey», решение Жанны 08.12.2026);
 # ключ робота «ESEP-RobotKey» — только для строки в «Ошибках».
-# ГОСТ-ключ, который Windows не открывает: у фирмы уже есть ключ — сохраняется «не проверен», прежний остаётся (см. README, шаг 7).
+# ГОСТ-ключ, который Windows не открывает: у фирмы уже есть ключ — сохраняется «не проверен», прежний остаётся; ключа не было — сразу
+# действующий с need_check. Оба проверяет «Проверка ключа ЭЦП» (vault-gost.ps1, README шаг 8).
 # Открытый текст — только в памяти; временных файлов вне папки ключей нет. В журнал — только БИН, вид и код результата.
 # Только PowerShell 7.4+ (AesGcm с размером тега; в Windows PowerShell 5.1 AES-GCM нет).
 #   -DryRun   забрать и проверить, но в хранилище не писать и кабинету не отвечать (конверты вернутся через 15 минут)
@@ -65,15 +66,31 @@ function Open-Envelope($It) {
   }
 }
 
-# ключ ЭЦП: открыть паролем, владелец и срок → {Cert, Info}
-function Test-EcpKey([byte[]]$Bytes, [string]$Password, [string]$Bin) {
+# ключ ГОСТ РК: имя файла GOST…/GOSTKNCA_… или в файле есть номер алгоритма НУЦ РК (OID 1.2.398.3.10… — байты 2A 83 0E 03 0A)
+function Test-GostLike([byte[]]$Bytes, [string]$Name) {
+  if ([IO.Path]::GetFileName([string]$Name) -match '^GOST') { return $true }
+  $pat = [byte[]](0x2A, 0x83, 0x0E, 0x03, 0x0A)
+  for ($i = 0; $i -le $Bytes.Length - $pat.Length; $i++) {
+    if ($Bytes[$i] -ne 0x2A) { continue }
+    $hit = $true
+    for ($j = 1; $j -lt $pat.Length; $j++) { if ($Bytes[$i + $j] -ne $pat[$j]) { $hit = $false; break } }
+    if ($hit) { return $true }
+  }
+  return $false
+}
+
+# ключ ЭЦП: открыть паролем, владелец и срок → сведения или $null (Windows не читает — проверит «Проверка ключа ЭЦП»)
+# «Пароль не подходит» от Windows окончательный только для ключа, который не похож на ГОСТ: на ГОСТ-ключе Windows может ответить
+# так же, не зная алгоритма контейнера — такой ключ идёт в проверку роботом (карточка 2026-12-08-gost-avtoproverka)
+function Test-EcpKey([byte[]]$Bytes, [string]$Password, [string]$Bin, [string]$Name = '') {
   $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet
   try { $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($Bytes, $Password, $flags) }
   catch {
     # 0x80070056 — «указан неверный сетевой пароль»: пароль не подходит к ключу
     $h = $_.Exception.HResult; $inner = $_.Exception.InnerException
-    if ($h -eq -2147024810 -or ($inner -and $inner.HResult -eq -2147024810) -or $_.Exception.Message -match 'password|парол') { Fail 'bad_password' 'пароль не подходит к ключу' }
-    return $null   # не читается .NET (ГОСТ, Kalkan) — срок и пароль проверит робот при первом входе (этап 3: KalkanCrypt)
+    $badPass = $h -eq -2147024810 -or ($inner -and $inner.HResult -eq -2147024810) -or $_.Exception.Message -match 'password|парол'
+    if ($badPass -and -not (Test-GostLike $Bytes $Name)) { Fail 'bad_password' 'пароль не подходит к ключу' }
+    return $null   # не читается .NET (ГОСТ, Kalkan) — пароль, владельца и срок проверит «Проверка ключа ЭЦП» (NCALayer)
   }
   try {
     $s = $c.Subject
@@ -123,14 +140,16 @@ try {
       if ($kind -eq 'ecp') {
         $bytes = [Convert]::FromBase64String([string]$o.file.b64)
         if ($bytes.Length -lt 100 -or $bytes.Length -gt 32768) { Fail 'bad_file' 'файл ключа неверного размера' }
-        $info = Test-EcpKey $bytes $secret $bin
+        $info = Test-EcpKey $bytes $secret $bin ([string]$o.file.name)
         $fname = Get-SafeFileName ([string]$o.file.name)
-        $file = if ($info) { $info } else { @{ alg = 'ГОСТ'; checked = 'false' } }
+        # alg «ГОСТ» — только по имени файла или номеру алгоритма НУЦ РК в файле; иначе «не читается»
+        $file = if ($info) { $info } else { @{ alg = $(if (Test-GostLike $bytes ([string]$o.file.name)) { 'ГОСТ' } else { 'не читается' }); checked = 'false' } }
         $file.name = $fname
-        # ГОСТ-ключ, который не проверить (решение Жанны 08.12.2026): у фирмы уже есть ключ — старый НЕ заменяем, новый — «не проверен»
-        # (отдельные поля и папка), администратору — задача в кабинете (inbox_done с pending); ключа ещё нет — новый сразу действующий
+        # ключ, который Windows не проверила (решение Жанны 08.12.2026): у фирмы уже есть ключ — старый НЕ заменяем, новый — «не проверен»
+        # (отдельные поля и папка, inbox_done с pending); ключа ещё нет — новый сразу действующий (need_check). Оба проверяет
+        # «Проверка ключа ЭЦП» (vault-gost.ps1 + UiPath + NCALayer); задача администратору — только если проверка не удалась
         $pending = (-not $info) -and $vi -and ((Get-EsepItemPassword $vi) -or (Get-EsepItemField $vi 'Путь к ЭЦП'))
-        if ($pending) { $file.pending = 'true' }
+        if ($pending) { $file.pending = 'true' } elseif (-not $info) { $file.need_check = 'true' }
         if (-not $DryRun -and $pending) {
           $gdir = Join-Path (Join-Path $script:EsepVault.EcpDir $bin) 'не проверен'
           if (-not (Test-Path -LiteralPath $gdir)) { New-Item -ItemType Directory -Path $gdir -Force | Out-Null }
@@ -199,7 +218,7 @@ try {
         foreach ($k in @('email', 'phone', 'login')) { if ($m.ContainsKey($k) -and $o.PSObject.Properties[$k] -and [string]$o.$k) { $vals[$m[$k]] = [string]$o.$k } }
         if (-not $DryRun) { Set-EsepVaultSecret $vault $vi $vals | Out-Null }
       }
-      if ($DryRun) { Write-EsepVaultLog $log ("проверка: $bin $kind — расшифрован" + $(if ($kind -eq 'ecp') { ', ключ ' + $(if ($file.checked -eq 'true') { 'RSA, до ' + $file.valid_to } else { 'не читается .NET (ГОСТ)' }) } else { '' })); continue }
+      if ($DryRun) { Write-EsepVaultLog $log ("проверка: $bin $kind — расшифрован" + $(if ($kind -eq 'ecp') { ', ключ ' + $(if ($file.checked -eq 'true') { 'RSA, до ' + $file.valid_to } else { 'не читается .NET (' + $file.alg + ') — проверит «Проверка ключа ЭЦП»' }) } else { '' })); continue }
       Invoke-EsepRobotApi @{ action = 'inbox_done'; id = [string]$it.id; file = $file } -Cred $script:EsepVault.CredInboxKey | Out-Null
       Write-EsepVaultLog $log ("принято: $bin $kind")
       $done++

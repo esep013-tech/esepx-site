@@ -1765,7 +1765,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div id="sec-check" class="stack" style="gap:4px" hidden></div>
     <div id="sec-msg" class="msg" hidden></div>
     <div class="row"><button class="btn small" type="submit" id="sec-go">Сохранить</button><button class="btn ghost small" type="button" id="sec-back" hidden>Нет, выбрать другой</button></div>
-    <p class="tiny muted" style="margin:0">🔒 Пароль и файл ключа шифруются у вас в браузере и уходят в зашифрованное хранилище ESEP в Казахстане. Кабинет их не видит и не хранит — только маску пароля (первый и последний знак) и срок ключа.</p>
+    <p class="tiny muted" style="margin:0" id="sec-note">🔒 Пароль и файл ключа шифруются у вас в браузере и уходят в зашифрованное хранилище ESEP в Казахстане. Кабинет их не видит и не хранит — только маску пароля (первый и последний знак) и срок ключа.</p>
   </form>
 </dialog>
 <dialog id="nom-dlg" style="width:min(560px,calc(100vw - 24px));max-height:92vh;overflow:auto">
@@ -8540,7 +8540,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (r.status === 'ok') return el('span', 'small ok-text', '✓ Принят в хранилище ESEP' + (r.accepted_at ? ' ' + new Date(r.accepted_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }) : ''));
     if (r.status === 'error') return el('span', 'small err-text', '⚠ Не принят: ' + (r.error_text || 'ошибка') + ' — загрузите заново');
     // ГОСТ-ключ, который компьютер ESEP не смог проверить (решение Жанны 08.12.2026): прежний ключ действует, пока ESEP не проверит новый
-    if (r.status === 'check') return el('span', 'small warn-text', '✓ Принят, ждёт проверки ESEP' + (r.accepted_at ? ' (с ' + new Date(r.accepted_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }) + ')' : '') + ' — роботы пока работают с прежним ключом');
+    if (r.status === 'check') return el('span', 'small warn-text', '✓ Принят, ждёт проверки ESEP' + (r.accepted_at ? ' (с ' + new Date(r.accepted_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }) + ')' : '') + ' — роботы пока работают с прежним ключом' + (r.prev && r.prev.file && r.prev.file.valid_to ? ' (действует по ' + secDmy(r.prev.file.valid_to) + ')' : ''));
     return el('span', 'small warn-text', '⏳ Ждёт приёма — компьютер ESEP заберёт в течение нескольких минут');
   }
   const secWho = (r) => r && r.uploaded_at ? 'Загружен ' + fullTime(r.uploaded_at) + (r.uploaded_by ? ', ' + r.uploaded_by : '') : '';
@@ -8584,6 +8584,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('sec-warn').hidden = !(isEcp && had && had.status === 'ok');
     $('sec-warn').textContent = 'Старый ключ уйдёт в архив хранилища ESEP, роботы перейдут на новый после приёма.';
     $('sec-check').hidden = true; $('sec-check').replaceChildren(); $('sec-back').hidden = true;
+    $('sec-note').textContent = isEcp ? '🔒 Пароль и файл ключа шифруются у вас в браузере и уходят в зашифрованное хранилище ESEP в Казахстане. Кабинет их не видит и не хранит — только маску пароля (первый и последний знак) и срок ключа.'
+      : '🔒 Пароль шифруется у вас в браузере и уходит в зашифрованное хранилище ESEP в Казахстане. Кабинет его не видит и не хранит — только маску (первый и последний знак).';
     $('sec-go').textContent = isEcp ? 'Проверить ключ' : 'Сохранить'; $('sec-go').disabled = false;
     msg($('sec-msg'), '', 'ok');
     $('sec-dlg').showModal(); (isEcp ? $('sec-file') : $('sec-pass')).focus();

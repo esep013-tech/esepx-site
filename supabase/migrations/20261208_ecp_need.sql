@@ -26,13 +26,25 @@ end $$;
 drop trigger if exists guard_ecp_vault on public.companies;
 create trigger guard_ecp_vault before insert or update on public.companies for each row execute function private.guard_ecp_vault();
 
+-- одно правило «роботу нужен ключ ЭЦП» (код и доступы каталога)
+create or replace function private.robot_needs_ecp(p_code text, p_access text[])
+returns boolean language sql immutable set search_path = '' as $$
+  select coalesce(p_access, '{}'::text[]) && array['tax_cabinet', 'stat_cabinet', 'esf']::text[] or p_code = 'esf_diagnostics';
+$$;
+
+-- коды действующих роботов, которым нужен ключ ЭЦП — для кабинета («Для работы нужно: … ключ ЭЦП (для ИС ЭСФ)», только информация)
+create or replace function public.ecp_robot_codes()
+returns text[] language sql stable security definer set search_path = '' as $$
+  select coalesce(array_agg(r.code order by r.sort_order), '{}'::text[]) from public.robots r where r.is_active and private.robot_needs_ecp(r.code, r.needs_access);
+$$;
+
 -- подключённые и включённые роботы фирмы, которые входят по ЭЦП: [{code, name}] по порядку каталога
 create or replace function private.ecp_robots(p_company uuid)
 returns jsonb language sql stable security definer set search_path = '' as $$
   select coalesce(jsonb_agg(jsonb_build_object('code', r.code, 'name', r.name) order by r.sort_order, r.name), '[]'::jsonb)
   from public.company_robots cr join public.robots r on r.id = cr.robot_id
   where cr.company_id = p_company and cr.enabled and r.is_active
-    and (coalesce(r.needs_access, '{}'::text[]) && array['tax_cabinet', 'stat_cabinet', 'esf']::text[] or r.code = 'esf_diagnostics');
+    and private.robot_needs_ecp(r.code, r.needs_access);
 $$;
 
 -- ключ ЭЦП у ESEP есть (загружен через кабинет, лежит в хранилище или робот недавно прочитал его срок)
@@ -52,7 +64,8 @@ returns boolean language sql stable security definer set search_path = '' as $$
     where c.id = p_company
       and coalesce(x->>'name', '') ~* '(статус|ликвидац)'
       and coalesce(x->>'value', '') ~* '(ликвидац|прекращ|закрыт|снят)'
-      and not (coalesce(x->>'to', '') ~ '^\d{4}-\d{2}-\d{2}$' and (x->>'to')::date <= (now() at time zone 'Asia/Almaty')::date));
+      -- срок «по» прошёл — строка уже не текущая; сравнение строкой (кривая дата вроде 2026-02-30 функцию не роняет)
+      and not (coalesce(x->>'to', '') ~ '^\d{4}-\d{2}-\d{2}$' and (x->>'to') <= to_char(now() at time zone 'Asia/Almaty', 'YYYY-MM-DD')));
 $$;
 
 -- компьютер ESEP прислал отчёт о ключах в хранилище за последние 2 суток
@@ -61,6 +74,9 @@ returns boolean language sql stable security definer set search_path = '' as $$
   select coalesce((select max(ecp_vault_at) from public.companies) > now() - interval '2 days', false);
 $$;
 
+revoke all on function private.robot_needs_ecp(text, text[]) from public, anon, authenticated;
+revoke all on function public.ecp_robot_codes() from public, anon;
+grant execute on function public.ecp_robot_codes() to authenticated;
 revoke all on function private.ecp_robots(uuid) from public, anon, authenticated;
 revoke all on function private.ecp_known(uuid) from public, anon, authenticated;
 revoke all on function private.ecp_closing(uuid) from public, anon, authenticated;
@@ -71,8 +87,11 @@ create or replace function public.my_ecp_missing()
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 begin
   if auth.uid() is null or not private.ecp_vault_live() then return '[]'::jsonb; end if;
-  return coalesce((select jsonb_agg(jsonb_build_object('company_id', q.id, 'name', q.name, 'robots', q.robots, 'suspended', q.reports_suspended) order by q.name)
-    from (select c.id, c.name, c.reports_suspended, private.ecp_robots(c.id) robots
+  return coalesce((select jsonb_agg(jsonb_build_object('company_id', q.id, 'name', q.name, 'robots', q.robots, 'suspended', q.susp) order by q.name)
+    from (select c.id, c.name, private.ecp_robots(c.id) robots,
+                 -- приостановлена с учётом срока «до» (как fgSuspended в кабинете)
+                 coalesce(c.reports_suspended, false) and (c.reports_suspended_until is null
+                   or c.reports_suspended_until >= (now() at time zone 'Asia/Almaty')::date) susp
             from public.companies c
            where c.archived_at is null
              and exists (select 1 from public.memberships m where m.company_id = c.id and m.user_id = auth.uid())

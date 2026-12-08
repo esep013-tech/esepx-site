@@ -27,3 +27,9 @@
 - «Оставить» помнится только в этом браузере.
 
 ## Сделано
+- Коммит 583ce33 (dev/nastroyki-formy): `cabinet/index.html` (разметка `#tax-add`: «+ Добавить», скрытый `#tax-pick` с `#tax-sel` и «Отмена»; `TAX_FIT`/`taxMiss` перед `renderTax`; подсказка «Убрать?/Оставить»; фильтр списка), `cabinet/version.json` и `APP_VER` — черновая `2026-12-09.1`, `cabinet/changelog.json` (запись 2026-12-09), GUIDE в `supabase/functions/assistant/index.ts` (обе строки «Настройки фирмы» — описание «Налоговой отчётности»).
+- test: слияние 3c13ed1 (конфликт только в `version.json` — строка этой доработки первой, строки test сохранены; при выпуске в main notes будут только из main + эта).
+- esep-test: функция `assistant` v95 загрузчиком с 3c13ed1, verify_jwt = true (как было). SQL-файлов нет.
+- Демо-данные esep-test: ТОО «Демо Сервис» (неплательщик НДС, ОУР) — добавлена ФНО 300.00 в список, чтобы проверить подсказку «Убрать?».
+- Проверил сам: `node --check` всех встроенных скриптов `cabinet/index.html` (dev и после слияния в test), `deno check` assistant, JSON `version.json`/`changelog.json` разбираются; `firm_tax_status` по «Демо Сервис» — 300.00 в состоянии overdue (подсказка видна, не скрыта как «before»). В браузере не проверял.
+- Сигнал версии (`app_version`) — при выпуске в main отдельным файлом миграции.

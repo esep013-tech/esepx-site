@@ -48,6 +48,9 @@
 // 06.12.2026: vault_firms {} -> {count, firms:[{bin,name}]} — все действующие фирмы (не в архиве, БИН 12 цифр) для хранилища паролей ЭЦП
 //      (задание ops/esep-pc/vault-sync.ps1). Только ключ робота, поле robot не нужно (служебное, «роботом» у фирм не появляется).
 //      Только БИН и короткое название — без адреса 1С, Chat ID, логинов (решение Жанны 06.12.2026).
+// 08.12.2026: vault_report {bins:[БИН…]} -> {ok, marked} — компьютер ESEP (vault-sync.ps1) сообщает, у каких фирм ключ ЭЦП есть в хранилище
+//      (пароль записи и «Путь к ЭЦП» или вложение .p12/.pfx) → companies.ecp_vault_at = now(). Только БИН, без паролей и путей; ключ робота,
+//      поле robot не нужно. БИН, которых нет в отчёте, не трогаются. Напоминание «нет ключа ЭЦП» в кабинете — пока нет свежего отчёта, молчит.
 // 08.12.2026: почтовый ящик ЭЦП и паролей порталов (ops/esep-pc/vault-inbox.ps1, логика — inbox.ts), только ключ почтового ящика, без поля robot:
 //      inbox_take {limit?} -> {count, items:[{id, company_id, bin, name, short_no, kind, kid, env, meta}]} — конверты (шифротекст), повтор через 15 мин без ответа;
 //      inbox_done {id, file:{name, valid_from, valid_to, owner_iin, owner_bin, owner_name, org, alg}} — принято: шифротекст стёрт, у фирмы «Принят»,
@@ -70,7 +73,7 @@ import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
 import { normText, normModeOf } from '../_shared/text_norm.ts';
 import { kgdCard } from './knp.ts';
-import { vaultFirms } from './vault.ts';
+import { vaultBins, vaultFirms } from './vault.ts';
 import { inboxAdminText, inboxCode, inboxFile } from './inbox.ts';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
@@ -311,6 +314,15 @@ Deno.serve(async (req) => {
       const firms = vaultFirms(cs ?? []);
       console.log('robot-api vault_firms', firms.length);
       return json({ ok: true, count: firms.length, firms });
+    }
+    // 08.12.2026: у каких фирм ключ ЭЦП есть в хранилище (vault-sync.ps1) — только БИН; не робот, поле robot не нужно
+    if (p.action === 'vault_report') {
+      const bins = vaultBins(p.bins);
+      if (!bins) return json({ ok: false, error: 'bins — список БИН' }, 400);
+      const { data, error } = await db.rpc('vault_report', { p_bins: bins });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api vault_report', bins.length, data?.marked ?? '');
+      return json({ ok: true, count: bins.length, marked: data?.marked ?? 0 });
     }
     // 08.12.2026: почтовый ящик ЭЦП и паролей порталов — только компьютер ESEP (ops/esep-pc/vault-inbox.ps1); не робот, поле robot не нужно.
     // Конверт сервер не расшифровывает; в журнал функции — только id, вид и код результата, без содержимого.

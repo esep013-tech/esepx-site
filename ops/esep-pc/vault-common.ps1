@@ -303,6 +303,29 @@ function Get-EsepCabinetFirms {
   return @($r.firms)
 }
 
+# БИН фирм, у которых в хранилище есть ключ ЭЦП: запись не в корзине, есть пароль записи (пароль ЭЦП) и «Путь к ЭЦП»
+# или вложение .p12/.pfx. Только БИН — пароли и пути наружу не уходят (решение Жанны 08.12.2026, карточка ecp-napominanie).
+function Get-EsepVaultEcpBins($Items) {
+  $bins = @{}
+  foreach ($it in @($Items)) {
+    if ($null -eq $it) { continue }
+    if ($it.PSObject.Properties['deletedDate'] -and $it.deletedDate) { continue }
+    $b = Get-EsepItemBin $it
+    if (-not $b -or -not (Get-EsepItemPassword $it)) { continue }
+    $file = [bool](Get-EsepItemField $it 'Путь к ЭЦП')
+    if (-not $file -and $it.PSObject.Properties['attachments'] -and $it.attachments) {
+      $file = [bool](@($it.attachments) | Where-Object { [string]$_.fileName -match '\.(p12|pfx)$' } | Select-Object -First 1)
+    }
+    if ($file) { $bins[$b] = $true }
+  }
+  return @($bins.Keys | Sort-Object)
+}
+
+# robot-api vault_report: кабинет отмечает у этих фирм «ключ ЭЦП есть в хранилище ESEP» → {count, marked}
+function Send-EsepVaultReport([string[]]$Bins) {
+  return (Invoke-EsepRobotApi @{ action = 'vault_report'; bins = @($Bins) } 60)
+}
+
 # Ошибка во «Управление» → «Ошибки» (robot-api error). Одинаковый текст — не чаще раза в 6 часов.
 function Send-EsepVaultError([string]$Text, [string]$Robot = 'kn_monitoring') {
   try {

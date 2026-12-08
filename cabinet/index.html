@@ -8262,11 +8262,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           })());
         }
         let r = o.run;
-        // роботы без заданий (Статистика, ЛС) пишут отчёт или тихую отметку — если они свежее ошибки, показываем их
-        const acts = [o.event && o.event.created_at, ...(markBy[rb.id] || []).map((m) => m.at)].filter(Boolean).sort();
+        // роботы без заданий (Статистика, ЛС) пишут отчёт или тихую отметку — если они свежее ошибки, показываем их.
+        // «Статистика» по расписанию берёт фирмы без задания robot_runs — её отчёт или отметка «Статистика проверена» свежее прошлого
+        // готового задания (например, «↻ Обновить сейчас») → это и есть последняя проверка, на конец прошлого месяца (09.12.2026)
+        const isStat = rb.code === 'statistics';
+        const acts = [o.event && o.event.created_at, ...(markBy[rb.id] || []).filter((m) => !isStat || m.key === 'stat_check').map((m) => m.at)].filter(Boolean).sort();
         const lastAct = acts[acts.length - 1];
         const rTime = r && (r.finished_at || r.created_at);
-        if (lastAct && (!r || (r.status === 'error' && new Date(lastAct) > new Date(rTime)))) r = { status: 'done', check_date: lastAct.slice(0, 10), finished_at: lastAct };
+        const actNewer = !!(lastAct && rTime && new Date(lastAct) > new Date(rTime));
+        const statDate = (t) => { const [y, m] = new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' }).split('-').map(Number); return new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10); };
+        if (lastAct && (!r || (actNewer && (r.status === 'error' || (isStat && r.status === 'done'))))) r = { status: 'done', check_date: isStat ? statDate(lastAct) : lastAct.slice(0, 10), finished_at: lastAct };
         if (r && (r.status === 'queued' || r.status === 'running')) pending = true;
         const lastShown = !((ml || res) && r && r.status === 'done') && !!(r && r.finished_at);   // время последней проверки уже в строке «Последняя проверка»
         if ((ml || res) && r && r.status === 'done') lastSlot.remove();

@@ -1252,7 +1252,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div id="tax-list" class="stack" style="gap:6px"></div>
         <div class="stack tax-add-box" id="tax-add">
           <div><button class="btn ghost small" type="button" id="tax-add-btn">+ Добавить</button></div>
-          <div class="row" id="tax-pick" hidden><select id="tax-sel" aria-label="Какую форму добавить"></select><button class="linkbtn" type="button" id="tax-pick-x">Отмена</button></div>
+          <div class="row" id="tax-pick" hidden><select id="tax-sel" aria-label="Какую форму добавить"></select><button class="btn small" type="button" id="tax-pick-ok" disabled>Добавить выбранную</button><button class="linkbtn" type="button" id="tax-pick-x">Отмена</button></div>
           <div><button class="btn small" type="button" id="tax-save">Сохранить</button></div>
         </div>
         <div id="tax-msg" class="msg" hidden></div>
@@ -8615,6 +8615,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('fp-vat').value = f.vat_payer == null ? '' : String(f.vat_payer);
     $('fp-vat-date').value = ((f.requisites || {}).f || {}).vat_date || ''; $('fp-vat-date-wrap').hidden = $('fp-vat').value !== 'true';
   }
+  // ИП или ТОО: по названию, полному наименованию или ИИН (5-я цифра 0–3)
+  const firmIsIp = (f) => /^\s*ИП(\s|$)/i.test(f.name || '') || /^\s*индивидуальн/i.test(f.full_name || '') || (/^\d{12}$/.test(f.bin || '') && '0123'.includes(f.bin[4]));
   async function renderTeam() {
     ['fp-msg','members-msg','invite-msg'].forEach((id) => msg($(id), '', 'ok'));
     $('fp-name').value = currentFirm.name || '';
@@ -8623,7 +8625,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('fp-vat').onchange = () => { $('fp-vat-date-wrap').hidden = $('fp-vat').value !== 'true'; };
     $('fp-emp').value = currentFirm.has_employees == null ? '' : String(currentFirm.has_employees);
     // у ТОО работники есть всегда — поле показываем только у ИП
-    const isIp = /^\s*ИП(\s|$)/i.test(currentFirm.name || '') || /^\s*индивидуальн/i.test(currentFirm.full_name || '') || (/^\d{12}$/.test(currentFirm.bin || '') && '0123'.includes(currentFirm.bin[4]));
+    const isIp = firmIsIp(currentFirm);
     $('fp-emp').closest('label').hidden = !isIp;
     $('fp-1c').value = currentFirm.onec_type || '';
     $('fp-1curl').value = currentFirm.onec_url || '';
@@ -10514,17 +10516,22 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     maybe: ['warn', 'к сдаче, если был ввоз'], none: ['', 'отчёта нет — значит, ввоза не было'],
     before: ['', 'не проверяем — контроль сдачи начинается с 3 кв. 2026'] };
   // подходит ли форма фирме по реквизитам (НДС, режим, работники): null — подходит или данных нет; иначе [для кого форма, что у фирмы]
+  // только при явном противоречии: розничный налог, КФХ, самозанятый, «Другой» и пустой режим — как «данных нет»
   const TAX_FIT = {
     '300.00': (f) => f.vat_payer === false && ['для плательщиков НДС', 'фирма не плательщик НДС'],
-    '910.00': (f) => f.tax_regime && f.tax_regime !== 'simplified' && ['для упрощённой декларации', 'у фирмы другой налоговый режим'],
-    '100.00': (f) => f.tax_regime && f.tax_regime !== 'general' && ['для общеустановленного режима', 'у фирмы другой налоговый режим'],
-    '220.00': (f) => f.tax_regime && f.tax_regime !== 'general' && ['для общеустановленного режима', 'у фирмы другой налоговый режим'],
+    '910.00': (f) => f.tax_regime === 'general' && ['для упрощённой декларации', 'у фирмы общеустановленный режим'],
+    '100.00': (f) => f.tax_regime === 'simplified' && ['для общеустановленного режима', 'у фирмы упрощённая декларация'],
+    '220.00': (f) => f.tax_regime === 'simplified' && ['для общеустановленного режима', 'у фирмы упрощённая декларация'],
     '200.00': (f) => f.has_employees === false && ['для фирм с работниками', 'у фирмы работников нет'] };
   const taxMiss = (f, code) => (f && TAX_FIT[code] && TAX_FIT[code](f)) || null;
+  // в выборе: ТОО — 100.00, ИП — 220.00
+  const taxOther = (f, code) => (code === '100.00' && firmIsIp(f)) || (code === '220.00' && !firmIsIp(f));
   async function renderTax() {
     const canEd = ['owner','chief_accountant','service'].includes(currentFirm.role);
     if (!taxForms) { const { data } = await sb.from('tax_forms').select('code,name,note').eq('is_active', true).order('sort'); taxForms = data || []; }
-    const [{ data: st }, { data: sug }] = await Promise.all([sb.rpc('firm_tax_status', { p_company: currentFirm.id }), sb.rpc('firm_tax_suggestions', { p_company: currentFirm.id })]);
+    const [{ data: st }, { data: sug }, { data: seen }] = await Promise.all([sb.rpc('firm_tax_status', { p_company: currentFirm.id }), sb.rpc('firm_tax_suggestions', { p_company: currentFirm.id }),
+      sb.from('tax_form_seen').select('form_code').eq('company_id', currentFirm.id).not('acc_period_key', 'is', null)]);
+    const knpAcc = new Set((seen || []).map((x) => x.form_code));   // формы, по которым в КНП есть принятая декларация
     taxPicks = (st || []).map((r) => r.form_code); taxSaved = taxPicks.join(',');
     const byCode = {}; (st || []).forEach((r) => { byCode[r.form_code] = r; });
     const draw = () => {
@@ -10561,7 +10568,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       let kept = []; try { kept = JSON.parse(localStorage.getItem(keepK) || '[]'); } catch (e) { kept = []; }
       if (canEd) taxPicks.forEach((code) => {
         const m = taxMiss(currentFirm, code);
-        if (!m || kept.includes(code) || (byCode[code] && byCode[code].state === 'before')) return;
+        // данные КНП главнее отметки в реквизитах: есть принятая декларация этой формы — не спрашиваем
+        if (!m || kept.includes(code) || knpAcc.has(code) || (byCode[code] && ['before', 'accepted'].includes(byCode[code].state))) return;
         const row = el('div', 'tax-sug');
         row.append(el('div', 'small', '💡 ФНО ' + code + ' — форма ' + m[0] + ', а по реквизитам ' + m[1] + '. Убрать?'));
         const b = el('div', 'row'); b.style.gap = '6px';
@@ -10585,10 +10593,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       });
       // список выбора — только после «+ Добавить» и только формы, которые подходят фирме по реквизитам; по умолчанию ничего не выбрано
       const sel = $('tax-sel'); sel.replaceChildren(); const ph = el('option', null, '— выберите форму —'); ph.value = ''; sel.append(ph);
-      taxForms.filter((f) => !taxPicks.includes(f.code) && !taxMiss(currentFirm, f.code)).forEach((f) => { const o = el('option', null, f.code + ' — ' + f.name); o.value = f.code; o.title = f.note || ''; sel.append(o); });
+      taxForms.filter((f) => !taxPicks.includes(f.code) && !taxMiss(currentFirm, f.code) && !taxOther(currentFirm, f.code)).forEach((f) => { const o = el('option', null, f.code + ' — ' + f.name); o.value = f.code; o.title = f.note || ''; sel.append(o); });
       sel.value = ''; $('tax-pick').hidden = true;
       $('tax-add').hidden = !canEd;
-      $('tax-add-btn').disabled = sel.options.length < 2;
+      $('tax-add-btn').disabled = sel.options.length < 2; $('tax-pick-ok').disabled = true;
       $('tax-save').disabled = taxPicks.join(',') === taxSaved;
       $('tax-save').hidden = true;
       if (taxPicks.join(',') !== taxSaved && canEd) $('tax-save').onclick();   // изменили список — сохраняем сразу
@@ -10599,9 +10607,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       msg($('tax-msg'), add ? 'ФНО ' + form + ' добавлена' : 'Больше не предлагаем ФНО ' + form, 'ok');
       renderTax(); renderTodo();
     };
-    $('tax-add-btn').onclick = () => { const p = $('tax-pick'); p.hidden = !p.hidden; $('tax-sel').value = ''; if (!p.hidden) $('tax-sel').focus(); };
+    $('tax-add-btn').onclick = () => { const p = $('tax-pick'); p.hidden = !p.hidden; $('tax-sel').value = ''; $('tax-pick-ok').disabled = true; if (!p.hidden) $('tax-sel').focus(); };
     $('tax-pick-x').onclick = () => { $('tax-pick').hidden = true; };
-    $('tax-sel').onchange = () => { const v = $('tax-sel').value; $('tax-pick').hidden = true; if (v && !taxPicks.includes(v)) { taxPicks.push(v); taxPicks.sort((a, b) => taxForms.findIndex((f) => f.code === a) - taxForms.findIndex((f) => f.code === b)); draw(); } };
+    $('tax-sel').onchange = () => { $('tax-pick-ok').disabled = !$('tax-sel').value; };
+    $('tax-pick-ok').onclick = () => { const v = $('tax-sel').value; if (!v) return; $('tax-pick').hidden = true; if (v && !taxPicks.includes(v)) { taxPicks.push(v); taxPicks.sort((a, b) => taxForms.findIndex((f) => f.code === a) - taxForms.findIndex((f) => f.code === b)); draw(); } };
     $('tax-save').onclick = async () => {
       $('tax-save').disabled = true;
       const { error } = await sb.rpc('set_company_tax_forms', { p_company: currentFirm.id, p_codes: taxPicks });

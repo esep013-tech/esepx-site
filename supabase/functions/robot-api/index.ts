@@ -72,13 +72,18 @@
 //      gost_list {} -> {count, items:[{company_id, bin, name, short_no, file_name, mode:'pending'|'active', uploaded_at, tries, check_at}]}
 //      gost_checked {bin, result:'ok'|код, cert:{iin, bin, owner, org, from, to, issuer, alg, serial}, text?} — ok перепроверяется
 //      (владелец = фирма, срок), окончательные коды bad_password | wrong_owner | expired | revoked | bad_file, остальное — временная неудача.
+// 08.12.2026 22:57 (решение Жанны): процесс UiPath «Проверка ключа ЭЦП» не используется — ключ принимается, только если браузер прочитал его
+//      целиком, компьютер ESEP кладёт его сразу. gost_list / gost_checked остаются для ручной страницы. Ключи прежней схемы (check / need_check),
+//      у которых браузер уже прочитал сертификат, доводит vault-inbox.ps1 ключом почтового ящика:
+//      inbox_gost_list {} -> {count, items:[{company_id, bin, name, short_no, file_name, mode:'pending'|'active', cert:{valid_from, valid_to, owner_iin, owner_bin, owner_name, org, alg}}]}
+//      inbox_gost_done {bin} — хранилище переключено → gost_checked(ok) с сертификатом из кабинета (сервер ещё раз сверяет владельца и срок).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
 import { normText, normModeOf } from '../_shared/text_norm.ts';
 import { kgdCard } from './knp.ts';
 import { vaultBins, vaultFirms } from './vault.ts';
-import { inboxAdminText, inboxCode, inboxFile } from './inbox.ts';
+import { inboxAdminText, inboxCode, inboxFile, inboxGostText } from './inbox.ts';
 import { gostAdminText, gostCert, gostVerdict } from './gost.ts';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
@@ -308,9 +313,9 @@ Deno.serve(async (req) => {
 
     let p: Record<string, unknown>;
     try { p = await req.json(); } catch { return json({ ok: false, error: 'Тело запроса должно быть JSON' }, 400); }
-    const inboxAct = p.action === 'inbox_take' || p.action === 'inbox_done' || p.action === 'inbox_error';
+    const inboxAct = p.action === 'inbox_take' || p.action === 'inbox_done' || p.action === 'inbox_error' || p.action === 'inbox_gost_list' || p.action === 'inbox_gost_done';
     if (inboxAct && scope !== 'inbox') return json({ ok: false, error: 'Почтовый ящик ЭЦП — только ключом компьютера ESEP («Управление» → «Ключи для роботов»)' }, 403);
-    if (!inboxAct && scope !== 'robot') return json({ ok: false, error: 'Ключ почтового ящика ЭЦП подходит только для inbox_take / inbox_done / inbox_error' }, 403);
+    if (!inboxAct && scope !== 'robot') return json({ ok: false, error: 'Ключ почтового ящика ЭЦП подходит только для inbox_take / inbox_done / inbox_error / inbox_gost_list / inbox_gost_done' }, 403);
 
     // 06.12.2026: хранилище паролей ЭЦП — список действующих фирм (только БИН и название); не робот, поле robot не нужно
     if (p.action === 'vault_firms') {
@@ -361,6 +366,38 @@ Deno.serve(async (req) => {
       const { data, error } = await db.rpc('inbox_error', { p_id: id, p_code: code, p_text: String(p.text ?? '').slice(0, 500) });
       if (error) return json({ ok: false, error: error.message }, 500);
       console.log('robot-api inbox_error', id, code, data?.final ?? '');
+      return json(data ?? { ok: false });
+    }
+    // 08.12.2026 22:57: ключи прежней схемы, прочитанные браузером, — компьютер ESEP переключает сам (vault-inbox.ps1, ключ почтового ящика)
+    if (p.action === 'inbox_gost_list') {
+      const { data, error } = await db.rpc('inbox_gost_list');
+      if (error) return json({ ok: false, error: error.message }, 500);
+      const items = Array.isArray(data) ? data : [];
+      console.log('robot-api inbox_gost_list', items.length);
+      return json({ ok: true, count: items.length, items });
+    }
+    if (p.action === 'inbox_gost_done') {
+      const bin = String(p.bin ?? '').replace(/\D/g, '');
+      if (bin.length !== 12) return json({ ok: false, error: 'Нужен bin — 12 цифр' }, 400);
+      const { data: list, error: le } = await db.rpc('inbox_gost_list');
+      if (le) return json({ ok: false, error: le.message }, 500);
+      const firm = (Array.isArray(list) ? list : []).find((x: any) => String(x.bin ?? '').replace(/\D/g, '') === bin);
+      // фирмы нет в списке — уже переключено (повтор) или загружен новый ключ: ничего не делаем
+      if (!firm) return json({ ok: true, already: true, note: 'Фирма не ждёт переключения ключа — пропущено' });
+      const file = gostCert(firm.cert);
+      const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+      const v = gostVerdict(bin, 'ok', file, today);
+      // сертификат в кабинете не подошёл (владелец, срок) — не переключаем, остаётся ручной путь администратора
+      if (!v.ok) return json({ ok: false, error: 'Ключ не переключён: ' + (v.text || v.code) });
+      const { data, error } = await db.rpc('gost_checked', { p_company: firm.company_id, p_ok: true, p_file: file, p_code: null, p_text: null });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api inbox_gost_done', firm.short_no ?? '', data?.result ?? '', data?.code ?? '');
+      if (data?.result === 'ok') {
+        try {
+          const r = await tgAdminSend(db, inboxGostText(data, await firmRef(db, String(firm.company_id))), 'f-' + firm.company_id + '/team');
+          console.log('robot-api inbox_gost_done tg_admin', r.sent, r.errors.join('; ').slice(0, 200));
+        } catch (e) { console.log('robot-api inbox_gost_done tg_admin error', String((e as Error).message || e).slice(0, 200)); }
+      }
       return json(data ?? { ok: false });
     }
     // 09.12.2026: автопроверка ГОСТ-ключа ЭЦП — компьютер ESEP (служебное, как vault_firms; поле robot не нужно)

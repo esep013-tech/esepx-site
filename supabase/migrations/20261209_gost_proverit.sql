@@ -5,7 +5,8 @@
 --   gost_check с фирмой — только эта фирма (аргумент процесса in_БИН → vault-gost.ps1 -List -Bin); без фирмы («Проверить все») — in_БИН = ''.
 --   Заявки gost_check — только администратор ESEP; пользователям фирмы не показываются (uipath_queue_state, RLS).
 -- Повторяемо: drop constraint if exists + add, create or replace без смены сигнатур, те же права. Тела — из последних версий
--- (20261208_stat_tolko_rekvizity.sql, 20261206_kn_pervym.sql, 20261209_gost_check.sql, базы esep-test); изменённые места помечены «gost_check».
+-- (20261208_stat_tolko_rekvizity.sql, 20261206_kn_pervym.sql, 20261209_gost_check.sql, 20261205_queue_close_run.sql, базы esep-test); изменённые места помечены «gost_check».
+-- public.admin_badge не трогаем (боевое тело не сверено): число ключей на проверке кабинет берёт из admin_inbox_status.
 
 -- ---------- таблица: новый код робота, заявка «все» без фирмы ----------
 -- ошибка здесь не должна останавливать весь файл на сервере (одна транзакция): только notice
@@ -264,22 +265,53 @@ end $$;
 revoke all on function public.admin_inbox_status() from public, anon;
 grant execute on function public.admin_inbox_status() to authenticated;
 
--- ---------- счётчики «Управления»: + ключи ЭЦП на проверке (тело — из базы, добавлено только gost) ----------
-create or replace function public.admin_badge()
- returns jsonb language plpgsql stable security definer set search_path to '' as $function$
-declare v_seen timestamptz;
+-- ---------- сторож очереди: в Telegram — «Проверка ключа ЭЦП», а не gost_check (тело — из 20261205_queue_close_run.sql, изменено только имя робота) ----------
+create or replace function private.uipath_queue_kick()
+ returns int language plpgsql security definer set search_path to '' as $function$
+declare v_key text; v_url text; v_txt text := ''; r record;
 begin
-  if not private.is_admin() then return null; end if;
-  select coalesce(users_seen_at, now() - interval '7 days') into v_seen from public.platform_admins where user_id = auth.uid();
-  return jsonb_build_object(
-    'feedback', (select count(*) from public.feedback where status = 'new'),
-    'setup', (select count(*) from public.company_robots where status = 'setup' and enabled),
-    'errors', (select count(*) from public.robot_runs where status = 'error' and resolved_at is null),
-    'new_users', (select count(*) from public.profiles p where p.id <> auth.uid() and not private.is_pending(p.id) and private.joined_at(p.id) > v_seen),
-    'gost', (select count(*) from public.firm_secrets s join public.companies c on c.id = s.company_id and c.archived_at is null
-              where s.kind = 'ecp' and (s.status = 'check' or (s.status = 'ok' and coalesce(s.file->>'need_check', '') = 'true'))));
+  v_key := private.uipath_setting('server_robot_key');
+  v_url := nullif(private.uipath_setting('functions_url'), '');
+  -- сторож: запуск не дошёл до робота (нет номера задания) дольше 2 ч — ошибка; задание с номером закрывает queue_kick по его
+  -- состоянию, сторож — только страховка через 8 ч (как у синхронизации с ИС ЭСФ в боевом: taken_at + 8 ч);
+  -- ждёт в очереди дольше 6 ч — робот был недоступен
+  for r in update public.uipath_queue q set status = 'error', finished_at = now(),
+                   note = case when q.job_id is null then 'робот на компьютере ESEP не принял запуск за 2 часа' else 'робот на компьютере ESEP не закончил за 8 часов' end
+            where q.status = 'started' and not q.fake
+              and ((q.job_id is null and q.started_at < now() - interval '2 hours') or q.started_at < now() - interval '8 hours')
+            returning q.id, q.company_id, q.robot_code, q.job_id loop
+    perform private.uipath_queue_sync_close(r.id, case when r.job_id is null then 'робот не принял запуск за 2 часа' else 'робот не закончил за 8 часов' end);
+    perform private.uipath_queue_run_close(r.id, 'error', case when r.job_id is null then 'робот не принял запуск за 2 часа' else 'робот не закончил за 8 часов' end);
+    v_txt := v_txt || E'\n• ' || coalesce((select name from public.companies where id = r.company_id), 'все фирмы') || ' — '
+                  || coalesce((select name from public.robots where code = r.robot_code), case when r.robot_code = 'gost_check' then 'Проверка ключа ЭЦП' end, r.robot_code)
+                  || case when r.job_id is null then ': не принял запуск за 2 часа' else ': не закончил за 8 часов' end;
+  end loop;
+  -- заглушка теста, которую никто не закрыл (функция не вызывалась) — снять
+  update public.uipath_queue set status = 'error', finished_at = now(), note = 'заглушка теста не закрыла заявку'
+   where status = 'started' and fake and started_at < now() - interval '2 hours';
+  for r in update public.uipath_queue q set status = 'cancelled', finished_at = now(), note = 'робот на компьютере ESEP был недоступен 6 часов — заявка снята, нажмите «Обновить сейчас» ещё раз'
+            where q.status = 'queued' and q.created_at < now() - interval '6 hours' returning q.id, q.company_id, q.robot_code loop
+    perform private.uipath_queue_run_close(r.id, 'cancelled', 'не начат за 6 часов');
+    v_txt := v_txt || E'\n• ' || coalesce((select name from public.companies where id = r.company_id), 'все фирмы') || ' — '
+                  || coalesce((select name from public.robots where code = r.robot_code), case when r.robot_code = 'gost_check' then 'Проверка ключа ЭЦП' end, r.robot_code) || ': не начат за 6 часов, снят';
+  end loop;
+  -- администратору в Telegram — только где это включено (боевой: uipath_queue_tg = 'true'); в тесте не пишем
+  if v_txt <> '' and v_key is not null and v_url is not null and coalesce(private.uipath_setting('uipath_queue_tg'), '') = 'true' then
+    perform net.http_post(url := v_url || '/tg-send',
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-server-key', v_key),
+      body := jsonb_build_object('admin_text', '⚠ Очередь робота на компьютере ESEP' || v_txt || E'\nПроверьте, что компьютер ESEP включён и робот подключён. Управление → Запуски.'),
+      timeout_milliseconds := 5000);
+  end if;
+  if not exists (select 1 from public.uipath_queue where status = 'started')
+     and not exists (select 1 from public.uipath_queue where status = 'queued' and (not_before is null or not_before <= now())) then
+    return 0;
+  end if;
+  if v_key is null or v_url is null then return 0; end if;
+  perform net.http_post(url := v_url || '/orchestrator',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-server-key', v_key),
+    body := jsonb_build_object('action', 'queue_kick'), timeout_milliseconds := 30000);
+  return 1;
 end $function$;
-revoke all on function public.admin_badge() from public, anon;
-grant execute on function public.admin_badge() to authenticated;
+revoke all on function private.uipath_queue_kick() from public, anon, authenticated;
 
 notify pgrst, 'reload schema';

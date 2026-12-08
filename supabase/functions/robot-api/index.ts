@@ -47,6 +47,12 @@
 // 06.12.2026: vault_firms {} -> {count, firms:[{bin,name}]} — все действующие фирмы (не в архиве, БИН 12 цифр) для хранилища паролей ЭЦП
 //      (задание ops/esep-pc/vault-sync.ps1). Только ключ робота, поле robot не нужно (служебное, «роботом» у фирм не появляется).
 //      Только БИН и короткое название — без адреса 1С, Chat ID, логинов (решение Жанны 06.12.2026).
+// 08.12.2026: почтовый ящик ЭЦП и паролей порталов (ops/esep-pc/vault-inbox.ps1, логика — inbox.ts), только ключ робота, без поля robot:
+//      inbox_take {limit?} -> {count, items:[{id, company_id, bin, name, short_no, kind, kid, env, meta}]} — конверты (шифротекст), повтор через 15 мин без ответа;
+//      inbox_done {id, file:{name, valid_from, valid_to, owner_iin, owner_bin, owner_name, org, alg}} — принято: шифротекст стёрт, у фирмы «Принят»,
+//      срок ЭЦП → companies.eds_valid_until; администратору — «Фирма №N: принят / заменён ключ ЭЦП»;
+//      inbox_error {id, code, text} — bad_password | wrong_owner | expired | bad_file | not_found_vault | bad_env — окончательно (клиенту «Не принят»),
+//      иначе (vault_down и пр.) — конверт снова ждёт, видно в «Управление → Ошибки».
 // v29: пункты проверки «Мониторинга КН» (что прочитано сегодня — чипы на странице робота, public.kn_points / kn_points_today):
 //      kn_step — ещё шаги kgd («Сообщения от КГД»), notices (уведомления), profile (профиль); прежние ls_request/ls/kn/reports — как раньше
 //      в kn_step и дополнительно в kn_point, новые — только в kn_point (kn_step SQL их не знает). requisites от kn_monitoring:
@@ -57,6 +63,8 @@ import { robotOn } from '../_shared/robot_on.ts';
 import { normText, normModeOf } from '../_shared/text_norm.ts';
 import { kgdCard } from './knp.ts';
 import { vaultFirms } from './vault.ts';
+import { inboxAdminText, inboxCode, inboxFile } from './inbox.ts';
+import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -288,6 +296,40 @@ Deno.serve(async (req) => {
       const firms = vaultFirms(cs ?? []);
       console.log('robot-api vault_firms', firms.length);
       return json({ ok: true, count: firms.length, firms });
+    }
+    // 08.12.2026: почтовый ящик ЭЦП и паролей порталов — только компьютер ESEP (ops/esep-pc/vault-inbox.ps1); не робот, поле robot не нужно.
+    // Конверт сервер не расшифровывает; в журнал функции — только id, вид и код результата, без содержимого.
+    if (p.action === 'inbox_take') {
+      const { data, error } = await db.rpc('inbox_take', { p_limit: Math.max(1, Math.min(100, Number(p.limit) || 20)) });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      const items = Array.isArray(data) ? data : [];
+      console.log('robot-api inbox_take', items.length);
+      return json({ ok: true, count: items.length, items });
+    }
+    if (p.action === 'inbox_done') {
+      const id = String(p.id ?? '');
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ ok: false, error: 'Нужен id конверта' }, 400);
+      const { data, error } = await db.rpc('inbox_done', { p_id: id, p_file: inboxFile(p.file) });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api inbox_done', id, data?.kind ?? '', data?.ok ?? '');
+      if (data?.ok && data.kind === 'ecp') {
+        // служебное сообщение администратору; на тесте нет TELEGRAM_BOT_TOKEN — только запись о попытке в журнал функции
+        try {
+          const firm = await firmRef(db, String(data.company_id));
+          const r = await tgAdminSend(db, inboxAdminText(data, firm), 'f-' + data.company_id + '/team');
+          console.log('robot-api inbox_done tg_admin', r.sent, r.errors.join('; ').slice(0, 200));
+        } catch (e) { console.log('robot-api inbox_done tg_admin error', String((e as Error).message || e).slice(0, 200)); }
+      }
+      return json(data ?? { ok: false });
+    }
+    if (p.action === 'inbox_error') {
+      const id = String(p.id ?? '');
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ ok: false, error: 'Нужен id конверта' }, 400);
+      const code = inboxCode(p.code);
+      const { data, error } = await db.rpc('inbox_error', { p_id: id, p_code: code, p_text: String(p.text ?? '').slice(0, 500) });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api inbox_error', id, code, data?.final ?? '');
+      return json(data ?? { ok: false });
     }
     const robotCode = String(p.robot ?? '');
     const { data: robot } = await db.from('robots').select('id,name,executor,paused_at').eq('code', robotCode).maybeSingle();

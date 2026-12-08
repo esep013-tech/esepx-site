@@ -12626,10 +12626,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (i < text.length) d.append(text.slice(i)); return d;
   }
   // текст задачи: суть — обычным текстом, инструкция («Откройте…», «Нажмите…», «Отметьте…») — отдельным блоком «Как сделать» (замечание Жанны 08.12.2026: сливались)
+  // делится только текст задач кабинета и роботов (признак ak из my_tasks); ручные задачи — без деления (замечание тестировщика 08.12.2026)
   // граница — первая строка-инструкция после сути; если перевода строки нет — первое предложение-инструкция внутри сути
   const TK_HOW = '(?:Откройте|Нажмите|Отметьте|Зайдите|Перейдите|Проверьте|Сверьте|Настройте|Подключите|Загрузите|Внесите|Заполните|Укажите|Выберите|Чтобы|Как сделать|Что сделать)(?=[\\s,:—]|$)';
   const TK_HOW_LINE = new RegExp('^\\s*' + TK_HOW), TK_HOW_IN = new RegExp('[.!?»)]\\s+(?=' + TK_HOW + ')');
-  function tkBody(text) {
+  function tkBody(text, plain) {
+    if (plain) return tkLinks(el('div', 'tk-body'), String(text || ''));
     const d = el('div', 'tk-body'), ls = String(text || '').split('\n'); let k = ls.findIndex((v, j) => j > 0 && TK_HOW_LINE.test(v)), top, how = '';
     if (k > 0) { top = ls.slice(0, k).join('\n').replace(/\s+$/, ''); how = ls.slice(k).join('\n').trim(); }
     else { const m = TK_HOW_IN.exec(ls[0]); if (m) { top = ls[0].slice(0, m.index + 1); how = [ls[0].slice(m.index + m[0].length)].concat(ls.slice(1)).join('\n').trim(); } else top = String(text || ''); }
@@ -12743,7 +12745,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (tkInFull || (tkOpen.has(t.id) && !tkPhone())) {
       const x = el('div', 'tk-x');
       { const mm = tkMemo(t.title, t.due); if (mm && t.status !== 'done') { const d = el('div', 'msg tip', '💡 ' + mm); d.style.margin = '0 0 6px'; x.append(d); } }
-      if (t.body) x.append(tkBody(t.body));
+      if (t.body) x.append(tkBody(t.body, !t.ak));   // суть и «Как сделать» — только у задач кабинета и роботов; ручная — как написал автор
       if (t.gov && t.status !== 'done') x.append(tkGov(t));   // «Реквизиты от роботов»: пункты сверки и решение прямо в задаче (07.12.2026)
       // регламент задачи — отдельным блоком: шаги по порядку; постановщик может изменить
       if (t.reg) { const rb = el('div', 'tk-reg'), hd = el('div', 'tk-reg-h'); hd.append(el('b', null, '📋 Регламент'));

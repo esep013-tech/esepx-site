@@ -12595,14 +12595,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const m = el('div', 'tk-m');
     if (a.due) m.append(el('span', 'due' + (late ? ' bad' : a.due === today ? ' today' : ''), a.due === today ? 'сегодня' : 'до ' + dRu(a.due)));
     // с кем задача (замечание Жанны 08.12.2026): «Вы» и остальные люди общих фирм, у кого та же задача кабинета (also из my_auto_tasks)
-    const who = tkWho({ ak: true, aid: user.id, also: a.also || [], src: '' });
-    { const sp = el('span', null, who.ppl); sp.title = 'С кем задача: у кого из людей ваших фирм та же задача кабинета'; m.append(el('span', null, (a.kind === 'stat' ? 'отчёты: ' : 'фирмы: ') + (a.items.length - a.left) + ' из ' + a.items.length), sp, el('span', null, 'поставил кабинет')); }
+    const who = tkWho({ ak: true, aid: user.id, also: a.also || [], src: '' }), open = tkInFull || (tkOpen.has(id) && !tkPhone());
+    m.append(el('span', null, (a.kind === 'stat' ? 'отчёты: ' : 'фирмы: ') + (a.items.length - a.left) + ' из ' + a.items.length));
+    if (!open) { const sp = el('span', null, who.ppl); sp.title = 'С кем задача: ' + who.all; m.append(sp, el('span', null, 'поставил кабинет')); }   // раскрыта — то же строкой «Исполнители»
     main.append(m); if (!tkInFull) main.onclick = () => { if (tkPhone()) { tkFullId = id; tasksDraw(); return; } if (tkOpen.has(id)) tkOpen.delete(id); else tkOpen.add(id); tasksDraw(); }; else main.style.cursor = 'default';
     r.append(ic, main);
     if (tkInFull || (tkOpen.has(id) && !tkPhone())) {
       const x = el('div', 'tk-x'), fb = el('div', 'tk-firms tk-col');   // фирмы — в один столбик: галочка · фирма · срок (08.12.2026)
       if (tkInFull) { const ar = el('div', 'tk-act'); ar.append(tkFullBtn(id)); x.append(ar); }
-      x.append(el('div', 'tk-who small muted', 'Исполнители: ' + who.ppl + ' · поставил: кабинет'));
+      x.append(el('div', 'tk-who small muted', 'Исполнители: ' + who.all + ' · поставил: кабинет'));
       // «Поручить…» (решение Жанны 08.12.2026, вариант Б): обычная задача исполнителю и соисполнителям из людей фирм задачи; задача кабинета остаётся как есть
       { const left = a.items.filter((it) => !it.done); if (left.length) { const pr = el('div', 'row small'); pr.style.cssText = 'gap:8px;margin:0 0 6px'; const b = el('button', 'linkbtn', '👤 Поручить…'); b.type = 'button';
         b.title = 'Поставить обычную задачу по несделанным фирмам — исполнителю и соисполнителям из людей этих фирм'; b.onclick = (e) => { e.stopPropagation(); tkOrder(a, left); }; pr.append(b); x.append(pr); } }
@@ -12777,9 +12778,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (t.ak && t.aid === me) { add('Вы'); (t.also || []).forEach(add); }
     else { add(t.aid === me ? 'Вы' : t.assignee); if ((t.co_ids || []).includes(me)) add('Вы'); (t.co_who || []).forEach((c) => add(c.id === me ? 'Вы' : c.n)); }   // «Вы» — по id (тёзки), co_who из my_tasks
     const i = n.indexOf('Вы'); if (i > 0) { n.splice(i, 1); n.unshift('Вы'); }
-    const ppl = n.length > 1 ? n.slice(0, -1).join(', ') + ' и ' + n[n.length - 1] : n[0] || '';
+    const all = n.length > 1 ? n.slice(0, -1).join(', ') + ' и ' + n[n.length - 1] : n[0] || '';
+    const ppl = n.length > 4 ? n.slice(0, 3).join(', ') + ' и ещё ' + (n.length - 3) : all;   // в строке под названием — коротко; весь список — в раскрытой задаче (all)
     const by = t.ak ? (TK_SRC[t.src] || 'кабинет') : t.created_by === me ? 'Вы' : t.creator;
-    return { ppl, me: n[0] === 'Вы', by, byMe: !t.ak && t.created_by === me };
+    return { ppl, all, me: n[0] === 'Вы', by, byMe: !t.ak && t.created_by === me };
   }
   function tkRow(t) {
     const me = user.id, creator = t.created_by === me, today = tkToday();
@@ -12801,9 +12803,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (t.deadline && !t.dlOnly && t.deadline !== t.due) m.append(el('span', 'due' + (t.status !== 'done' && t.deadline < today ? ' bad' : t.status !== 'done' && t.deadline === today ? ' today' : ''), 'крайний ' + (t.deadline === today ? 'сегодня' : dRu(t.deadline)) + (t.deadline_time ? ' до ' + t.deadline_time : '')));
     if (t.plan) m.append(el('span', null, '⏱ ' + tkMin(Number(t.plan))));
     if (t.firms.length === 1) m.append(el('span', null, t.firms[0].name)); else if (t.firms.length) m.append(el('span', null, 'фирмы: ' + (t.firms.length - left) + ' из ' + t.firms.length));
-    const who = tkWho(t);
-    { const sp = el('span', null, (t.team ? 'общая: ' : who.me ? '' : '→ ') + who.ppl); sp.title = t.team ? 'Одна задача на всех: пункты и фирмы отмечает любой из исполнителей' : 'С кем задача'; m.append(sp); }
-    if (!who.byMe) m.append(el('span', null, 'поставил' + (t.ak ? ' ' : '(а) ') + who.by));
+    const who = tkWho(t), open = tkInFull || (tkOpen.has(t.id) && !tkPhone());   // раскрыта — «с кем» и «поставил» только строкой «Исполнители»
+    if (!open) { const sp = el('span', null, (t.team ? 'общая: ' : who.me ? '' : '→ ') + who.ppl); sp.title = t.team ? 'Одна задача на всех: пункты и фирмы отмечает любой из исполнителей' : 'С кем задача: ' + who.all; m.append(sp); }
+    if (!open && !who.byMe) m.append(el('span', null, 'поставил' + (t.ak ? ' ' : '(а) ') + who.by));
     if (t.repeat) { const rp = el('span', null, '↻'); rp.title = 'Повтор: ' + tkRepText(t.repeat + ':' + (t.every || 1), t.due0 || t.due).trim(); m.append(rp); }
     if (TK_ST[t.status]) m.append(el('span', 'st', TK_ST[t.status]));
     { const nc = (t.comments || []).filter((c) => c.item !== 'sys').length, nn = tkNewCm(t); if (nc) { const sp = el('span', nn ? 'tk-cm-n new' : 'tk-cm-n', '💬 ' + (nn ? nn + ' нов.' : nc)); sp.title = nn ? 'Новых комментариев: ' + nn : 'Комментариев: ' + nc; m.append(sp); } }
@@ -12811,7 +12813,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     r.append(ck, main);
     if (tkInFull || (tkOpen.has(t.id) && !tkPhone())) {
       const x = el('div', 'tk-x');
-      x.append(el('div', 'tk-who small muted', 'Исполнители: ' + who.ppl + ' · ' + (who.byMe ? 'поставили Вы' : 'поставил' + (t.ak ? ': ' : '(а): ') + who.by)));
+      x.append(el('div', 'tk-who small muted', 'Исполнители: ' + (t.team ? 'общая: ' : '') + who.all + ' · ' + (who.byMe ? 'поставили Вы' : 'поставил' + (t.ak ? ': ' : '(а): ') + who.by)));
       { const mm = tkMemo(t.title, t.due); if (mm && t.status !== 'done') { const d = el('div', 'msg tip', '💡 ' + mm); d.style.margin = '0 0 6px'; x.append(d); } }
       if (t.body) x.append(tkBody(t.body, !t.ak));   // суть и «Как сделать» — только у задач кабинета и роботов; ручная — как написал автор
       if (t.gov && t.status !== 'done') x.append(tkGov(t));   // «Реквизиты от роботов»: пункты сверки и решение прямо в задаче (07.12.2026)

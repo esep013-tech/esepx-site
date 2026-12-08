@@ -3,12 +3,12 @@
 # под пользователем Windows User: закрытый ключ RSA 4096 создаётся в хранилище ключей Windows (CNG, Microsoft Software Key
 # Storage Provider), НЕЭКСПОРТИРУЕМЫЙ, защищён DPAPI пользователя. Резервной копии закрытого ключа нет сознательно:
 # потеря компьютера = только незабранные конверты (клиенты загрузят заново), хранилище целое.
-# Запуск — PowerShell 7 (pwsh), под пользователем User, один раз (смена — раз в год или при подозрении):
+# Запуск — PowerShell 7.4+ (pwsh), под пользователем User, один раз (смена — раз в год или при подозрении):
 #   pwsh -NoProfile -File C:\ESEP\vault\inbox-keygen.ps1          → боевой ключ  ESEP-Inbox-<ГГГГ-ММ-ДД>
 #   pwsh -NoProfile -File C:\ESEP\vault\inbox-keygen.ps1 -Test    → тестовый ключ ESEP-Inbox-test-<ГГГГ-ММ-ДД>
 # Печатает строку для cabinet/inbox-key.json (или inbox-key-test.json) и отпечаток — его Жанна сверяет в «Управление → Ошибки».
 # Закрытый ключ наружу не выдаётся никогда.
-#Requires -Version 7.2
+#Requires -Version 7.4
 param([switch]$Test, [string]$Kid = '')
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Ключ создаётся только на компьютере ESEP (Windows)' }

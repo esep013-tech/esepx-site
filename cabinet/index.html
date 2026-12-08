@@ -1340,7 +1340,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <summary><h2>Ключи для роботов</h2><span class="small muted" id="keys-sum"></span></summary>
         <div class="stack" style="margin-top:12px">
         <p class="small muted" style="margin:0">Ключ нужен роботу (UiPath), чтобы брать список фирм и писать сообщения в кабинет. Ключ показывается один раз — сохраните его в Orchestrator как Credential/Asset. Если ключ утёк — отзовите и создайте новый.</p>
-        <div class="row"><input type="text" id="key-name" placeholder="название, например: UiPath Orchestrator" style="flex:1;min-width:200px"><button class="btn small" type="button" id="key-new">Создать ключ</button></div>
+        <div class="row"><input type="text" id="key-name" placeholder="название, например: UiPath Orchestrator" style="flex:1;min-width:200px"><button class="btn small" type="button" id="key-new">Создать ключ</button><button class="btn ghost small" type="button" id="key-new-inbox" title="Отдельный ключ для задания «почтовый ящик» на компьютере ESEP: работает только с ключами ЭЦП и паролями, загруженными в кабинете">Ключ компьютера ESEP — почтовый ящик ЭЦП</button></div>
         <div id="key-show" class="msg ok" hidden></div>
         <div id="keys" class="stack" style="gap:0"></div>
         </div>
@@ -8537,8 +8537,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // статус строки: ждёт приёма / принят / не принят
   function secStatus(r) {
     if (!r) return null;
-    if (r.status === 'ok') return el('span', 'small ok-text', '✓ Принят в хранилище ESEP' + (r.accepted_at ? ' ' + new Date(r.accepted_at).toLocaleDateString('ru-RU') : ''));
+    if (r.status === 'ok') return el('span', 'small ok-text', '✓ Принят в хранилище ESEP' + (r.accepted_at ? ' ' + new Date(r.accepted_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }) : ''));
     if (r.status === 'error') return el('span', 'small err-text', '⚠ Не принят: ' + (r.error_text || 'ошибка') + ' — загрузите заново');
+    // ГОСТ-ключ, который компьютер ESEP не смог проверить (решение Жанны 08.12.2026): прежний ключ действует, пока ESEP не проверит новый
+    if (r.status === 'check') return el('span', 'small warn-text', '✓ Принят, ждёт проверки ESEP' + (r.accepted_at ? ' (с ' + new Date(r.accepted_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }) + ')' : '') + ' — роботы пока работают с прежним ключом');
     return el('span', 'small warn-text', '⏳ Ждёт приёма — компьютер ESEP заберёт в течение нескольких минут');
   }
   const secWho = (r) => r && r.uploaded_at ? 'Загружен ' + fullTime(r.uploaded_at) + (r.uploaded_by ? ', ' + r.uploaded_by : '') : '';
@@ -8552,7 +8554,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     box.replaceChildren();
     const line = (t, cls) => { const d = el('div', cls || 'small', t); box.append(d); return d; };
     if (!r) {
-      line(f.eds_valid_until ? 'Срок ЭЦП: действует до ' + secDmy(f.eds_valid_until) + ' (записал робот «Статистика»)' : 'Срок ЭЦП пока неизвестен.');
+      line(f.eds_valid_until ? 'Срок ЭЦП: действует до ' + secDmy(f.eds_valid_until) + ' (по данным робота «Статистика» или ключа в хранилище ESEP)' : 'Срок ЭЦП пока неизвестен.');
       line(ed ? 'Ключ ЭЦП в хранилище ESEP ещё не передан — загрузите файл ключа и пароль: роботы входят по нему в кабинет налогоплательщика и на порталы.' : 'Ключ ЭЦП в хранилище ESEP ещё не передан.', 'small muted');
     } else {
       const to = F.valid_to || (r.status === 'ok' ? f.eds_valid_until : '');
@@ -8666,7 +8668,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     rows.forEach((r) => {
       const p = RQ_ACC_TAG[String(r[0] || '').trim().toLowerCase()], d = p && RQ_ACCESS.find((x) => x[0] === p), fk = d && d[2][0][0], v = String(r[1] || '').trim();
       if (!d) { rest.push(r); return; }
-      if (!v) return;
+      // строка без логина («доступ есть») не теряется: пока в «Доступах» по порталу пусто — остаётся в «Других порталах»
+      if (!v) { if (!(acc[p] && acc[p][fk])) rest.push(r); return; }
       acc[p] = acc[p] || {};
       if (!acc[p][fk]) acc[p][fk] = v; else if (acc[p][fk] !== v) rest.push(r);
     });
@@ -9127,7 +9130,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       ['Дата регистрации', govDmy(v.reg_date || gvv('reg_date')), null, 'reg_date'],
       ['КБе', withTag(kbe + ' — ' + (RQ_KBE_SECTOR[kbe[1]] || ''), rqKse(f) ? 'по КСЭ из статистики' : 'считается сам'), null, null, kbeNote],
       ['Размерность (КРП)', S && S.krp ? S.krp + (S.krp_own && S.krp_own !== S.krp ? ' (без филиалов: ' + S.krp_own + ')' : '') : '', null, null, null, statSw],
-      ['ЭЦП', f.eds_valid_until ? withTag('действует до ' + govDmy(f.eds_valid_until) + (f.eds_checked_at ? ', проверено ' + govDmy(f.eds_checked_at) : ''), 'робот «Статистика»') : '', null, null, null, 'срок запишет робот «Статистика»'],
+      ['ЭЦП', f.eds_valid_until ? withTag('действует до ' + govDmy(f.eds_valid_until) + (f.eds_checked_at ? ', проверено ' + govDmy(f.eds_checked_at) : ''), 'робот «Статистика» / ключ ЭЦП') : '', null, null, null, 'срок запишет робот «Статистика» или ключ, загруженный в блоке «ЭЦП»'],
     ]);
     { const fl = f.registry ? rgFlags(R) : []; if (fl.length) box.append(el('div', 'rq-flags', '⚠ ' + fl.join(' · '))); }
     // статус из кабинета налогоплательщика и рядом отметка «Сдача отчётности приостановлена» (решение Жанны 06.12.2026 13:48):
@@ -11557,11 +11560,23 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { data: d, error } = await sb.rpc('admin_inbox_status'); if (error || !d) return;
     let kf = null; try { const r = await fetch(INBOX_KEY, { cache: 'no-store' }); kf = r.ok ? await r.json() : null; } catch (_) { kf = null; }
     const k0 = kf && Array.isArray(kf.keys) ? kf.keys[0] : null, wait = Number(d.wait) || 0, old = Number(d.old) || 0;
-    if (!wait && !k0 && !d.kids) return;
+    const gost = Array.isArray(d.gost) ? d.gost : [];
+    if (!wait && !k0 && !d.kids && !gost.length) return;
     const row = el('div', 'errrow');
     row.append(el('div', old ? 'err-text' : null, (old ? '⚠ ' : '📮 ') + 'Почтовый ящик ЭЦП: ждут приёма — ' + wait + (old ? ', дольше 6 ч — ' + old + ' (компьютер ESEP выключен или нет связи)' : '') + (d.oldest ? ' · самый старый с ' + fmt(d.oldest) : '')));
     if (d.temp_error) row.append(el('div', 'small err-text', 'Последняя временная ошибка компьютера ESEP: ' + d.temp_error));
     row.append(el('div', 'small muted', (d.last_take ? 'Последний раз забирал ' + fmt(d.last_take) + ' · ' : '') + 'ключ компьютера ESEP: ' + (k0 ? k0.kid + ', отпечаток ' + String(k0.fp || '').replace(/(.{4})(?=.)/g, '$1 ') : 'не задан — приём выключен') + (d.kids ? '' : ' · в базе ключ не разрешён (inbox_kids)')));
+    if (k0 && !Number(d.inbox_keys)) row.append(el('div', 'small err-text', 'Нет ключа почтового ящика — «Управление» → «Ключи для роботов» → «Ключ компьютера ESEP — почтовый ящик ЭЦП» (README, шаг 7).'));
+    // ГОСТ-ключи, которые ждут проверки ESEP: проверить вход, переключить в хранилище, указать срок и отметить
+    gost.forEach((g) => {
+      const w = el('div', 'row small'); w.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
+      const a = el('a', null, g.name); a.href = '#f-' + g.company_id + '/team';
+      const dt = el('input'); dt.type = 'date'; dt.title = 'Срок нового ключа: действует до'; dt.style.width = 'auto';
+      const b = el('button', 'btn small', 'Ключ проверен и переключён'); b.type = 'button';
+      b.onclick = async () => { b.disabled = true; const { error: e2 } = await sb.rpc('admin_ecp_gost_done', { p_company: g.company_id, p_valid_to: dt.value || null }); if (e2) { alert(errText(e2)); b.disabled = false; return; } w.replaceChildren(el('span', 'ok-text', '✓ ' + g.name + ': ключ переключён')); };
+      w.append(el('span', 'warn-text', '🔑 ГОСТ-ключ ждёт проверки:'), a, el('span', 'muted', (g.file || '') + (g.at ? ' · ' + fmt(g.at) : '')), el('span', 'muted', 'действует до'), dt, b);
+      row.append(w);
+    });
     box.prepend(row);
   }
   $('at-run').onclick = () => { location.hash = '#admin/runs'; };
@@ -11978,13 +11993,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (freshN) sb.rpc('admin_users_seen').then(() => updateBadges());
   }
   async function renderKeys() {
-    const { data: ks } = await sb.from('robot_keys').select('id,name,key_hint,created_at,last_used_at,revoked_at').order('created_at', { ascending: false });
+    const { data: ks } = await sb.from('robot_keys').select('id,name,key_hint,created_at,last_used_at,revoked_at,scope').order('created_at', { ascending: false });
     const box = fresh('keys');
     const act = (ks || []).filter((k) => !k.revoked_at).length;
     $('keys-sum').textContent = act ? 'действует: ' + act : 'нет действующих ключей';
     (ks || []).forEach((k) => {
       const r = el('div', 'urow');
-      r.append(el('span', null, k.name + ' · …' + k.key_hint), el('span', 'small ' + (k.revoked_at ? 'muted' : 'ok-text'), k.revoked_at ? 'отозван' : 'действует'));
+      r.append(el('span', null, k.name + ' · …' + k.key_hint + (k.scope === 'inbox' ? ' · только почтовый ящик ЭЦП' : '')), el('span', 'small ' + (k.revoked_at ? 'muted' : 'ok-text'), k.revoked_at ? 'отозван' : 'действует'));
       r.append(el('span', 'small muted', 'создан ' + fmt(k.created_at) + (k.last_used_at ? ' · последний раз ' + fmt(k.last_used_at) : ' · ещё не использовался')));
       if (!k.revoked_at) {
         const b = el('button', 'btn ghost small', 'Отозвать'); b.type = 'button';
@@ -11995,8 +12010,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
     if (!ks || !ks.length) box.append(el('span', 'small muted', 'Ключей пока нет.'));
   }
-  $('key-new').onclick = async () => {
-    const { data: key, error } = await sb.rpc('admin_new_robot_key', { p_name: $('key-name').value });
+  // «Ключ компьютера ESEP — почтовый ящик ЭЦП» (решение Жанны 08.12.2026): отдельный ключ только для inbox_take / inbox_done / inbox_error
+  $('key-new-inbox').onclick = () => keyNew('admin_new_inbox_key');
+  $('key-new').onclick = () => keyNew('admin_new_robot_key');
+  async function keyNew(fn) {
+    const { data: key, error } = await sb.rpc(fn, { p_name: $('key-name').value });
     if (error) { msg($('key-show'), errText(error), 'err'); return; }
     const box = $('key-show'); box.replaceChildren(); box.className = 'msg ok stack'; box.hidden = false;
     box.append(el('div', null, 'Новый ключ — скопируйте сейчас, больше он показан не будет:'));
@@ -12006,7 +12024,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     box.append(code, cp);
     $('key-name').value = '';
     renderKeys();
-  };
+  }
   // Управление → «Пробные»: фирма, БИН, клиент, даты, сколько дней осталось; продлить на 7 дней, сделать платным
   async function renderTrials(box) {
     const { data, error } = await sb.rpc('admin_trials');
@@ -12590,7 +12608,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         l.append(d); fb.append(l);
       });
       x.append(fb, el('div', 'tiny muted', a.kind === 'ls' ? 'Задачу ставит кабинет за 3 дня до дня X — по фирмам с роботом «Мониторинг КН». Подготовьте ноутбук и ключи и запустите робота в ночь на день X. Когда робот возьмёт лицевой счёт, фирма уйдёт из задачи сама; если не взял — задача останется красной.'
-        : a.kind === 'eds' ? 'Задачу ставит кабинет за 7 дней до конца срока ключа. Когда робот увидит новый срок ЭЦП, фирма уйдёт из задачи сама.'
+        : a.kind === 'eds' ? 'Задачу ставит кабинет за 30 дней до конца срока ключа. Когда кабинет узнает новый срок ЭЦП (новый ключ принят в хранилище ESEP или его увидел робот), фирма уйдёт из задачи сама.'
         : a.kind === 'fno' ? 'Задачу ставит кабинет с начала срока сдачи — по фирмам, где эта форма указана. Когда робот увидит «принят», фирма уйдёт из задачи сама.'
         : 'Отчёты из последней проверки робота «Статистика». Срок задачи — самый ранний из несданных. Галочки те же, что «Сдано» в отчёте робота.'));
       tkHideBar(x); r.append(x);

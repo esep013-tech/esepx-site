@@ -88,6 +88,10 @@
   проверить на компьютере ESEP (команда ниже).
 
 На тесте: отменённая `dev/gost-proverit-iz-upravleniya` снята с `test` отдельным коммитом (её кабинет, SQL-файл, Main.xaml, `_shared/uipath.ts`, `vault-gost.ps1`).
+Выкладка на тест: `test` = 55a2dd9 (1b49d10 — снятие отменённой ветки, 55a2dd9 — слияние `dev/gost-bez-uipath`; конфликты версии и «Что нового» — версия 2026-12-09.7,
+мои строки сверху записи 2026-12-09). Функции в esep-test загрузчиком с 55a2dd9: `robot-api` (v32, verify_jwt false), `assistant` (v99, verify_jwt true),
+`orchestrator` (v8 — вернуть `_shared/uipath.ts` без отменённой ветки). На тесте `deno test robot-api` — 15 passed. HTTP-вызов robot-api из среды программиста
+недоступен (прокси) — проверка ключом ящика остаётся тестировщику.
 
 Осталось Жанне на компьютере ESEP (после «в бой»; для теста — те же файлы с переменными теста):
 1. Скопировать `vault-inbox.ps1` и `vault-common.ps1` из `ops/esep-pc` в `C:\ESEP\vault` и проверить синтаксис:

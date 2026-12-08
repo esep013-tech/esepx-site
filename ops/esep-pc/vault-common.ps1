@@ -205,12 +205,12 @@ function Get-EsepItemField($Item, [string]$Name) {
 # БИН записи: поле «БИН», иначе имя пользователя (12 цифр) → строка или ''
 function Get-EsepItemBin($Item) {
   $b = (Get-EsepItemField $Item 'БИН') -replace '\D', ''
-  if ($b.Length -ne 12 -and $Item.PSObject.Properties['login'] -and $Item.login) { $b = ([string]$Item.login.username) -replace '\D', '' }
+  if ($b.Length -ne 12 -and $Item.PSObject.Properties['login'] -and $Item.login -and $Item.login.PSObject.Properties['username']) { $b = ([string]$Item.login.username) -replace '\D', '' }
   if ($b.Length -eq 12) { return $b } else { return '' }
 }
 
 function Get-EsepItemPassword($Item) {
-  if ($Item.PSObject.Properties['login'] -and $Item.login -and $Item.login.password) { return [string]$Item.login.password }
+  if ($Item.PSObject.Properties['login'] -and $Item.login -and $Item.login.PSObject.Properties['password'] -and $Item.login.password) { return [string]$Item.login.password }
   return ''
 }
 
@@ -314,7 +314,7 @@ function Get-EsepVaultEcpBins($Items) {
     if (-not $b -or -not (Get-EsepItemPassword $it)) { continue }
     $file = [bool](Get-EsepItemField $it 'Путь к ЭЦП')
     if (-not $file -and $it.PSObject.Properties['attachments'] -and $it.attachments) {
-      $file = [bool](@($it.attachments) | Where-Object { [string]$_.fileName -match '\.(p12|pfx)$' } | Select-Object -First 1)
+      $file = [bool](@($it.attachments) | Where-Object { $_.PSObject.Properties['fileName'] -and [string]$_.fileName -match '\.(p12|pfx)$' } | Select-Object -First 1)
     }
     if ($file) { $bins[$b] = $true }
   }

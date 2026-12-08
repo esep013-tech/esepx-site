@@ -590,7 +590,7 @@ body:not(.tasks-open) #tasks-back,body:not(.has-tasks) #tasks,body:not(.has-task
 .tk.done .tk-ck{background:var(--green);border-color:var(--green);color:#fff}.tk.review .tk-ck{border-color:var(--violet);color:var(--violet)}
 .tk-main{min-width:0;cursor:pointer}.tk-th{display:flex;gap:6px;align-items:flex-start}.tk-th .tk-t{flex:1 1 auto;min-width:0}.tk-exp{flex:none;border:1px solid var(--line);background:var(--bg);color:var(--muted);border-radius:999px;padding:1px 9px;font:inherit;font-size:11.5px;cursor:pointer;white-space:nowrap}.tk-exp:hover{color:var(--fg);border-color:var(--violet)}.tk-fi{display:grid;gap:4px;min-width:0;align-content:start}.tk-reg{border:1px solid var(--line);border-left:3px solid var(--violet);border-radius:12px;padding:8px 12px;font-size:13px;background:var(--bg)}.tk-reg-h{display:flex;gap:10px;align-items:baseline;justify-content:space-between}.tk-reg ol{margin:6px 0 0;padding-left:20px;display:grid;gap:3px}.tk-reg-ed{display:grid;gap:6px;border:1px solid var(--line);border-radius:16px;padding:12px 14px}.tk-reg-ed textarea{width:100%}.tk-grp{grid-column:1/-1;font-size:12.5px;font-weight:700;color:var(--muted);margin:8px 0 2px;padding-bottom:3px;border-bottom:1px solid var(--line)}.tk-grp.our{color:var(--violet)}.tk-grp:first-child{margin-top:0}.tk-fi[hidden]{display:none}.tk-fi>.tk-cm-w{margin:0 0 4px 26px}.tk-t{font-weight:600;overflow-wrap:anywhere}.tk.done .tk-t{text-decoration:line-through;color:var(--muted);font-weight:500}
 .tk-m{display:flex;flex-wrap:wrap;gap:3px 8px;font-size:12px;color:var(--muted);margin-top:2px}.tk-m .due.bad{color:var(--bad);font-weight:700}.tk-m .due.today{color:var(--warn);font-weight:700}.tk-m .st{color:var(--violet);font-weight:600}
-.tk-x{grid-column:2;margin-top:6px;display:grid;gap:8px}.tk-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.tk-x{grid-column:2;margin-top:6px;display:grid;gap:8px}.tk-body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;text-align:left}.tk-how{margin-top:8px;padding:2px 0 2px 10px;border-left:3px solid var(--violet);font-size:12px;line-height:1.45;color:var(--muted)}.tk-how>b{display:block;font-size:11.5px;font-weight:700;color:var(--fg);margin-bottom:2px}.tk-how a{color:var(--violet)}
 .tk-firms{display:grid;gap:4px}.tk-fl{margin-left:auto;display:inline-flex;gap:8px;flex-shrink:0;font-size:12px}.tk-fl a{color:var(--muted);text-decoration:underline dotted;text-underline-offset:2px}.tk-fl a:hover{color:var(--fg)}.tk-firms label{display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer}.tk-firms label.on span{text-decoration:line-through;color:var(--muted)}
 .tk-act{display:flex;flex-wrap:wrap;gap:6px}.tk-act-top{margin:0 0 8px}#tk-full-body .tk-act-top{position:sticky;top:-14px;z-index:3;background:var(--bg-2);padding:8px 0;border-bottom:1px solid var(--line)}.tk-act button{font:600 12px var(--body);border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:none;color:var(--fg);cursor:pointer}.tk-act button.main{border-color:var(--green);color:var(--green)}.tk-act button.del{color:var(--bad)}
 .tk-g.auto{color:var(--green)}.tk.auto{border-style:dashed}.tk-ic{font-size:15px;line-height:22px;text-align:center}
@@ -12424,13 +12424,26 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let box = row.querySelector('.inv-txt'); if (!box) { box = el('textarea', 'inv-txt'); box.readOnly = true; box.rows = 7; box.style.cssText = 'width:100%;grid-column:1/-1;margin-top:6px;font:13px/1.4 var(--body);border-radius:10px;padding:8px;border:1px solid var(--line);background:var(--bg-2);color:var(--fg);resize:vertical'; row.append(box); }
     box.value = text; box.hidden = false; if (!ok) { box.focus(); box.select(); }
   }
-  function tkBody(text) {
-    const d = el('div', 'tk-body'), re = /\[([^\]]+)\]\((#[^\s)]+|https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>«»]+[^\s<>«».,;:!?)])/g; let i = 0, m;
+  // ссылки [текст](#раздел) и https://… в тексте — в узел d (текст задачи, подсказка «Как сделать», шаги регламента)
+  function tkLinks(d, text) {
+    const re = /\[([^\]]+)\]\((#[^\s)]+|https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>«»]+[^\s<>«».,;:!?)])/g; let i = 0, m;
     while ((m = re.exec(text))) { if (m.index > i) d.append(text.slice(i, m.index)); const href = m[2] || m[3], a = el('a', null, m[1] || m[3]); a.href = href;
       if (/^https?:/.test(href)) { a.target = '_blank'; a.rel = 'noopener'; }
       // ссылка на место кабинета из задачи в большом окне: окно закрыть, иначе переход не виден (замечание Жанны 07.12.2026)
       a.onclick = (e) => { e.stopPropagation(); const dl = $('tk-full'); if (href.startsWith('#') && dl && dl.open) { tkFullId = ''; tkFullSec = null; dl.close(); } }; d.append(a); i = re.lastIndex; }
     if (i < text.length) d.append(text.slice(i)); return d;
+  }
+  // текст задачи: суть — обычным текстом, инструкция («Откройте…», «Нажмите…», «Отметьте…») — отдельным блоком «Как сделать» (замечание Жанны 08.12.2026: сливались)
+  // граница — первая строка-инструкция после сути; если перевода строки нет — первое предложение-инструкция внутри сути
+  const TK_HOW = '(?:Откройте|Нажмите|Отметьте|Зайдите|Перейдите|Проверьте|Сверьте|Настройте|Подключите|Загрузите|Внесите|Заполните|Укажите|Выберите|Чтобы|Как сделать|Что сделать)(?=[\\s,:—]|$)';
+  const TK_HOW_LINE = new RegExp('^\\s*' + TK_HOW), TK_HOW_IN = new RegExp('[.!?»)]\\s+(?=' + TK_HOW + ')');
+  function tkBody(text) {
+    const d = el('div', 'tk-body'), ls = String(text || '').split('\n'); let k = ls.findIndex((v, j) => j > 0 && TK_HOW_LINE.test(v)), top, how = '';
+    if (k > 0) { top = ls.slice(0, k).join('\n').replace(/\s+$/, ''); how = ls.slice(k).join('\n').trim(); }
+    else { const m = TK_HOW_IN.exec(ls[0]); if (m) { top = ls[0].slice(0, m.index + 1); how = [ls[0].slice(m.index + m[0].length)].concat(ls.slice(1)).join('\n').trim(); } else top = String(text || ''); }
+    tkLinks(d, top);
+    if (how) { const h = el('div', 'tk-how'); h.append(el('b', null, 'Как сделать')); tkLinks(h, how.replace(/^(?:Как|Что) сделать\s*[:.—-]?\s*/, '')); d.append(h); }
+    return d;
   }
   function tkCmLine(t, c) {
     const l = el('div', 'tk-cm' + (c.mine ? ' mine' : '') + (!c.mine && c.at > tkSeenAt(t.id) ? ' new' : ''));
@@ -12543,8 +12556,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // регламент задачи — отдельным блоком: шаги по порядку; постановщик может изменить
       if (t.reg) { const rb = el('div', 'tk-reg'), hd = el('div', 'tk-reg-h'); hd.append(el('b', null, '📋 Регламент'));
         if (t.created_by === user.id) { const ed = el('button', 'linkbtn', 'изменить'); ed.type = 'button'; ed.onclick = () => { taskDialog(t); setTimeout(() => { $('tk-reg').scrollIntoView({ block: 'center' }); $('tk-reg').focus(); }, 60); }; hd.append(ed); }
-        // ссылки [«…»](#…) и https://… в шагах регламента кликабельны — тем же разбором, что текст задачи (tkBody)
-        const ol = el('ol'); String(t.reg).split(/\n+/).map((v) => v.trim()).filter(Boolean).forEach((v) => { const li = el('li'); li.append(...tkBody(v).childNodes); ol.append(li); }); rb.append(hd, ol); x.append(rb); }
+        // ссылки [«…»](#…) и https://… в шагах регламента кликабельны — тем же разбором, что текст задачи (tkLinks)
+        const ol = el('ol'); String(t.reg).split(/\n+/).map((v) => v.trim()).filter(Boolean).forEach((v) => { const li = el('li'); tkLinks(li, v); ol.append(li); }); rb.append(hd, ol); x.append(rb); }
       // чек-лист задачи: отмечают исполнитель и постановщик
       if ((t.checklist || []).length) {
         const cb = el('div', 'tk-firms'), dn = t.checklist.filter((u) => u.done).length; cb.append(el('div', 'small muted', 'Чек-лист: ' + dn + ' из ' + t.checklist.length));

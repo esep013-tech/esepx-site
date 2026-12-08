@@ -1,8 +1,4 @@
-﻿<Activity mc:Ignorable="sap sap2010" x:Class="Main" xmlns="http://schemas.microsoft.com/netfx/2009/xaml/activities" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:sap="http://schemas.microsoft.com/netfx/2009/xaml/activities/presentation" xmlns:sap2010="http://schemas.microsoft.com/netfx/2010/xaml/activities/presentation" xmlns:scg="clr-namespace:System.Collections.Generic;assembly=System.Private.CoreLib" xmlns:sco="clr-namespace:System.Collections.ObjectModel;assembly=System.Private.CoreLib" xmlns:s="clr-namespace:System;assembly=System.Private.CoreLib" xmlns:sd="clr-namespace:System.Data;assembly=System.Data.Common" xmlns:ui="http://schemas.uipath.com/workflow/activities" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <VisualBasic.Settings>
-    <x:Null />
-  </VisualBasic.Settings>
-  <sap2010:WorkflowViewState.IdRef>ActivityBuilder_1</sap2010:WorkflowViewState.IdRef>
+<Activity mc:Ignorable="sap sap2010" x:Class="Main" VisualBasic.Settings="{x:Null}" sap2010:WorkflowViewState.IdRef="ActivityBuilder_1" xmlns="http://schemas.microsoft.com/netfx/2009/xaml/activities" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:s="clr-namespace:System;assembly=System.Private.CoreLib" xmlns:sap="http://schemas.microsoft.com/netfx/2009/xaml/activities/presentation" xmlns:sap2010="http://schemas.microsoft.com/netfx/2010/xaml/activities/presentation" xmlns:scg="clr-namespace:System.Collections.Generic;assembly=System.Private.CoreLib" xmlns:sco="clr-namespace:System.Collections.ObjectModel;assembly=System.Private.CoreLib" xmlns:ui="http://schemas.uipath.com/workflow/activities" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <TextExpression.NamespacesForImplementation>
     <sco:Collection x:TypeArguments="x:String">
       <x:String>System.Activities</x:String>
@@ -19,6 +15,10 @@
       <x:String>UiPath.Core</x:String>
       <x:String>UiPath.Core.Activities</x:String>
       <x:String>System.IO</x:String>
+      <x:String>GlobalVariablesNamespace</x:String>
+      <x:String>GlobalConstantsNamespace</x:String>
+      <x:String>System.Reflection</x:String>
+      <x:String>UiPath.Shared.Telemetry</x:String>
     </sco:Collection>
   </TextExpression.NamespacesForImplementation>
   <TextExpression.ReferencesForImplementation>
@@ -42,10 +42,572 @@
       <AssemblyReference>UiPath.UIAutomation.Activities</AssemblyReference>
       <AssemblyReference>System.Diagnostics.Process</AssemblyReference>
       <AssemblyReference>System.ComponentModel.Primitives</AssemblyReference>
+      <AssemblyReference>UiPath.UiAutomation.Activities</AssemblyReference>
+      <AssemblyReference>System.Reflection.DispatchProxy</AssemblyReference>
+      <AssemblyReference>System.Reflection.Metadata</AssemblyReference>
+      <AssemblyReference>System.Reflection.TypeExtensions</AssemblyReference>
     </sco:Collection>
   </TextExpression.ReferencesForImplementation>
-  <!-- «Проверка ключа ЭЦП» (ops/uipath/README-gost.md; решение Жанны 08.12.2026: без входа на госпортал — C:\ESEP\vault\gost-check.html + NCALayer).
-       Скрипты хранилища вызываются внешним PowerShell 7 (pwsh.exe): встроенный PowerShell UiPath не загружает vault-common.ps1 (нет папки ref).
-       Пароль ключа — только в памяти и в Type Into, в журнал и в командную строку не попадает (vault-read отдаёт его через stdout). Расписание: каждые 30 мин 9–18. -->
-  <Sequence DisplayName="Проверка ключа ЭЦП" sap2010:WorkflowViewState.IdRef="Sequence_73"><Sequence.Variables><Variable x:TypeArguments="x:String" Name="бины" /><Variable x:TypeArguments="x:String" Name="бин" /><Variable x:TypeArguments="x:String" Name="путь" /><Variable x:TypeArguments="x:String" Name="пароль" /><Variable x:TypeArguments="x:String" Name="код" /><Variable x:TypeArguments="x:String" Name="текст" /><Variable x:TypeArguments="x:String" Name="итог" /><Variable x:TypeArguments="x:String" Name="ответ" /><Variable x:TypeArguments="x:Boolean" Name="естьФайл" /><Variable x:TypeArguments="x:Boolean" Name="естьПароль" /><Variable x:TypeArguments="x:Boolean" Name="неверный" /><Variable x:TypeArguments="x:Boolean" Name="естьПодписать" /><Variable x:TypeArguments="x:Boolean" Name="готово" /></Sequence.Variables><ui:InvokeCode Code="Dim cmd As String = &quot;$r = &amp; &#x27;C:\ESEP\vault\vault-gost.ps1&#x27; -List; $rows = @($r | ForEach-Object { if ($_ -is [Data.DataTable]) { $_.Rows } else { $_ } } | Where-Object { $_ -is [Data.DataRow] }); foreach ($x in $rows) { &#x27;ROW|&#x27; + ([string]$x[&#x27;БИН&#x27;]).Trim() + &#x27;|&#x27; + ([string]$x[&#x27;Режим&#x27;]).Trim() }&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;C:\Program Files\PowerShell\7\pwsh.exe&quot;)&#xA;psi.Arguments = &quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand &quot; &amp; Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(&quot;[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = &#x27;Stop&#x27;; &quot; &amp; cmd))&#xA;psi.UseShellExecute = False : psi.RedirectStandardOutput = True : psi.RedirectStandardError = True : psi.CreateNoWindow = True&#xA;psi.StandardOutputEncoding = System.Text.Encoding.UTF8 : psi.StandardErrorEncoding = System.Text.Encoding.UTF8&#xA;Dim outText As String = &quot;&quot;, errText As String = &quot;&quot;&#xA;Using p As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)&#xA;  Dim t = p.StandardError.ReadToEndAsync()&#xA;  outText = p.StandardOutput.ReadToEnd()&#xA;  p.WaitForExit(600000)&#xA;  errText = t.Result&#xA;End Using&#xA;Dim bins As New System.Collections.Generic.List(Of String)&#xA;For Each l As String In outText.Split({vbLf}, StringSplitOptions.RemoveEmptyEntries)&#xA;  Dim s As String = l.Trim()&#xA;  If s.StartsWith(&quot;ROW|&quot;) Then&#xA;    Dim b As String = System.Text.RegularExpressions.Regex.Replace(s.Split(&quot;|&quot;c)(1), &quot;\D&quot;, &quot;&quot;)&#xA;    If b.Length = 12 Then bins.Add(b)&#xA;  End If&#xA;Next&#xA;бины = String.Join(&quot;;&quot;, bins)&#xA;If errText.Trim() &lt;&gt; &quot;&quot; Then Console.WriteLine(&quot;vault-gost -List: &quot; &amp; Left(errText.Trim(), 300))" DisplayName="Фирмы на проверке (vault-gost.ps1 -List)" sap2010:WorkflowViewState.IdRef="InvokeCode_74"><ui:InvokeCode.Arguments><OutArgument x:TypeArguments="x:String" x:Key="бины">[бины]</OutArgument></ui:InvokeCode.Arguments></ui:InvokeCode><If Condition="[String.IsNullOrWhiteSpace(бины)]" DisplayName="Есть ключи на проверке?" sap2010:WorkflowViewState.IdRef="If_77"><If.Then><Sequence DisplayName="Да" sap2010:WorkflowViewState.IdRef="Sequence_78"><ui:LogMessage DisplayName="Log Message" Level="Info" Message="[&quot;Проверка ключа ЭЦП: ключей на проверке нет&quot;]" sap2010:WorkflowViewState.IdRef="LogMessage_75" /></Sequence></If.Then><If.Else><Sequence DisplayName="Нет" sap2010:WorkflowViewState.IdRef="Sequence_79"><ui:LogMessage DisplayName="Log Message" Level="Info" Message="[&quot;Проверка ключа ЭЦП: на проверке &quot; + бины]" sap2010:WorkflowViewState.IdRef="LogMessage_76" /><ForEach x:TypeArguments="x:String" DisplayName="Каждая фирма на проверке" Values="[бины.Split({&quot;;&quot;c}, StringSplitOptions.RemoveEmptyEntries)]" sap2010:WorkflowViewState.IdRef="ForEach`1_66"><ActivityAction x:TypeArguments="x:String"><ActivityAction.Argument><DelegateInArgument x:TypeArguments="x:String" Name="b" /></ActivityAction.Argument><Sequence DisplayName="Фирма" sap2010:WorkflowViewState.IdRef="Sequence_67"><Assign DisplayName="бин" sap2010:WorkflowViewState.IdRef="Assign_68"><Assign.To><OutArgument x:TypeArguments="x:String">[бин]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[b]</InArgument></Assign.Value></Assign><TryCatch DisplayName="Проверить ключ фирмы" sap2010:WorkflowViewState.IdRef="TryCatch_69"><TryCatch.Try><Sequence DisplayName="Проверка" sap2010:WorkflowViewState.IdRef="Sequence_70"><Assign DisplayName="код" sap2010:WorkflowViewState.IdRef="Assign_44"><Assign.To><OutArgument x:TypeArguments="x:String">[код]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="текст" sap2010:WorkflowViewState.IdRef="Assign_45"><Assign.To><OutArgument x:TypeArguments="x:String">[текст]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="итог" sap2010:WorkflowViewState.IdRef="Assign_46"><Assign.To><OutArgument x:TypeArguments="x:String">[итог]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="путь" sap2010:WorkflowViewState.IdRef="Assign_47"><Assign.To><OutArgument x:TypeArguments="x:String">[путь]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="пароль" sap2010:WorkflowViewState.IdRef="Assign_48"><Assign.To><OutArgument x:TypeArguments="x:String">[пароль]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;&quot;]</InArgument></Assign.Value></Assign><ui:LogMessage DisplayName="Log Message" Level="Info" Message="[&quot;Проверка ключа ЭЦП: фирма &quot; + бин]" sap2010:WorkflowViewState.IdRef="LogMessage_49" /><ui:InvokeCode Code="Dim b As String = System.Text.RegularExpressions.Regex.Replace(бин, &quot;\D&quot;, &quot;&quot;)&#xA;Dim cmd As String = &quot;$r = &amp; &#x27;C:\ESEP\vault\vault-read.ps1&#x27; -Bin &#x27;&quot; &amp; b &amp; &quot;&#x27; -Pending; $rows = @($r | ForEach-Object { if ($_ -is [Data.DataTable]) { $_.Rows } else { $_ } } | Where-Object { $_ -is [Data.DataRow] }); if ($rows.Count -gt 0) { &#x27;PATH|&#x27; + [string]$rows[0][&#x27;Путь к эцп&#x27;]; &#x27;PASS|&#x27; + [string]$rows[0][&#x27;Пароль ЭЦП&#x27;] }&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;C:\Program Files\PowerShell\7\pwsh.exe&quot;)&#xA;psi.Arguments = &quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand &quot; &amp; Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(&quot;[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = &#x27;Stop&#x27;; &quot; &amp; cmd))&#xA;psi.UseShellExecute = False : psi.RedirectStandardOutput = True : psi.RedirectStandardError = True : psi.CreateNoWindow = True&#xA;psi.StandardOutputEncoding = System.Text.Encoding.UTF8 : psi.StandardErrorEncoding = System.Text.Encoding.UTF8&#xA;Dim outText As String = &quot;&quot;, errText As String = &quot;&quot;&#xA;Using p As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)&#xA;  Dim t = p.StandardError.ReadToEndAsync()&#xA;  outText = p.StandardOutput.ReadToEnd()&#xA;  p.WaitForExit(600000)&#xA;  errText = t.Result&#xA;End Using&#xA;путь = &quot;&quot; : пароль = &quot;&quot;&#xA;For Each l As String In outText.Split({vbLf}, StringSplitOptions.RemoveEmptyEntries)&#xA;  Dim s As String = l.TrimEnd(ChrW(13))&#xA;  If s.StartsWith(&quot;PATH|&quot;) Then путь = s.Substring(5).Replace(&quot;&quot;&quot;&quot;, &quot;&quot;).Trim()&#xA;  If s.StartsWith(&quot;PASS|&quot;) Then пароль = s.Substring(5)&#xA;Next&#xA;If путь = &quot;&quot; AndAlso errText.Trim() &lt;&gt; &quot;&quot; Then Console.WriteLine(&quot;vault-read: &quot; &amp; Left(errText.Trim(), 300))" DisplayName="Хранилище: путь и пароль непроверенного ключа (vault-read -Pending)" sap2010:WorkflowViewState.IdRef="InvokeCode_50"><ui:InvokeCode.Arguments><InArgument x:TypeArguments="x:String" x:Key="бин">[бин]</InArgument><OutArgument x:TypeArguments="x:String" x:Key="путь">[путь]</OutArgument><OutArgument x:TypeArguments="x:String" x:Key="пароль">[пароль]</OutArgument></ui:InvokeCode.Arguments></ui:InvokeCode><If Condition="[String.IsNullOrWhiteSpace(путь) OrElse Not File.Exists(путь)]" DisplayName="Ключа нет в хранилище?" sap2010:WorkflowViewState.IdRef="If_53"><If.Then><Sequence DisplayName="Да" sap2010:WorkflowViewState.IdRef="Sequence_54"><Assign DisplayName="код" sap2010:WorkflowViewState.IdRef="Assign_51"><Assign.To><OutArgument x:TypeArguments="x:String">[код]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;robot_error&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="текст" sap2010:WorkflowViewState.IdRef="Assign_52"><Assign.To><OutArgument x:TypeArguments="x:String">[текст]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;нет файла ключа в хранилище&quot;]</InArgument></Assign.Value></Assign></Sequence></If.Then><If.Else><Sequence DisplayName="Нет" sap2010:WorkflowViewState.IdRef="Sequence_55"><ui:InvokeCode Code="Dim url As String = &quot;file:///C:/ESEP/vault/gost-check.html?bin=&quot; &amp; бин &amp; &quot;&amp;auto=1&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;chrome.exe&quot;, &quot;--new-window &quot;&quot;&quot; &amp; url &amp; &quot;&quot;&quot;&quot;)&#xA;psi.UseShellExecute = True&#xA;System.Diagnostics.Process.Start(psi)" DisplayName="Открыть страницу проверки" sap2010:WorkflowViewState.IdRef="InvokeCode_1"><ui:InvokeCode.Arguments><InArgument x:TypeArguments="x:String" x:Key="бин">[бин]</InArgument></ui:InvokeCode.Arguments></ui:InvokeCode><ui:UiElementExists DisplayName="Окно выбора файла NCALayer?" Exists="[естьФайл]" sap2010:WorkflowViewState.IdRef="UiElementExists_2"><ui:UiElementExists.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="5b1abac0-0bfc-4afd-bc19-c2a488959a7e" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Открыть файл&#x27; /&gt;&lt;java name=&#x27;Имя файла:&#x27; role=&#x27;text&#x27; /&gt;" TimeoutMS="30000"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:UiElementExists.Target></ui:UiElementExists><If Condition="[естьФайл]" DisplayName="If" sap2010:WorkflowViewState.IdRef="If_5"><If.Then><Sequence DisplayName="Да" sap2010:WorkflowViewState.IdRef="Sequence_6"><ui:TypeInto ClickBeforeTyping="True" DelayBefore="{x:Null}" DelayBetweenKeys="{x:Null}" DelayMS="{x:Null}" EmptyField="True" Activate="True" AlterIfDisabled="False" DisplayName="Имя файла" sap2010:WorkflowViewState.IdRef="TypeInto_3" SendWindowMessages="False" SimulateType="True" Text="[путь]"><ui:TypeInto.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="b66df28e-49ab-4b11-b38e-be6e429d5390" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Открыть файл&#x27; /&gt;&lt;java name=&#x27;Имя файла:&#x27; role=&#x27;text&#x27; /&gt;"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:TypeInto.Target></ui:TypeInto><ui:Click AlterIfDisabled="{x:Null}" DelayBefore="{x:Null}" DelayMS="{x:Null}" SendWindowMessages="{x:Null}" SimulateClick="{x:Null}" ClickType="CLICK_SINGLE" DisplayName="Открыть (файл)" sap2010:WorkflowViewState.IdRef="Click_4" KeyModifiers="None" MouseButton="BTN_LEFT"><ui:Click.CursorPosition><ui:CursorPosition Position="Center"><ui:CursorPosition.OffsetX><InArgument x:TypeArguments="x:Int32" /></ui:CursorPosition.OffsetX><ui:CursorPosition.OffsetY><InArgument x:TypeArguments="x:Int32" /></ui:CursorPosition.OffsetY></ui:CursorPosition></ui:Click.CursorPosition><ui:Click.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="7e380add-4940-4d80-a0c7-83fc96777199" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Открыть файл&#x27; /&gt;&lt;java name=&#x27;Открыть&#x27; role=&#x27;push button&#x27; /&gt;"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:Click.Target></ui:Click></Sequence></If.Then></If><ui:UiElementExists DisplayName="Окно пароля NCALayer?" Exists="[естьПароль]" sap2010:WorkflowViewState.IdRef="UiElementExists_7"><ui:UiElementExists.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="12802ca3-9177-4c29-8fa3-75ecd4dcdf3c" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Формирование ЭЦП в формате CMS&#x27; /&gt;&lt;java cls=&#x27;JPasswordField&#x27; role=&#x27;password text&#x27; /&gt;" TimeoutMS="30000"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:UiElementExists.Target></ui:UiElementExists><If Condition="[естьПароль]" DisplayName="If" sap2010:WorkflowViewState.IdRef="If_40"><If.Then><Sequence DisplayName="Да" sap2010:WorkflowViewState.IdRef="Sequence_41"><ui:TypeInto ClickBeforeTyping="True" DelayBefore="{x:Null}" DelayBetweenKeys="{x:Null}" DelayMS="{x:Null}" EmptyField="True" Activate="True" AlterIfDisabled="False" DisplayName="Пароль ключа" sap2010:WorkflowViewState.IdRef="TypeInto_8" SendWindowMessages="False" SimulateType="True" Text="[пароль]"><ui:TypeInto.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="39af0510-f331-479a-a430-e65d55d4f1ba" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Формирование ЭЦП в формате CMS&#x27; /&gt;&lt;java cls=&#x27;JPasswordField&#x27; role=&#x27;password text&#x27; /&gt;"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:TypeInto.Target></ui:TypeInto><ui:Click AlterIfDisabled="{x:Null}" DelayBefore="{x:Null}" DelayMS="{x:Null}" SendWindowMessages="{x:Null}" SimulateClick="{x:Null}" ClickType="CLICK_SINGLE" DisplayName="Открыть (пароль)" sap2010:WorkflowViewState.IdRef="Click_9" KeyModifiers="None" MouseButton="BTN_LEFT"><ui:Click.CursorPosition><ui:CursorPosition Position="Center"><ui:CursorPosition.OffsetX><InArgument x:TypeArguments="x:Int32" /></ui:CursorPosition.OffsetX><ui:CursorPosition.OffsetY><InArgument x:TypeArguments="x:Int32" /></ui:CursorPosition.OffsetY></ui:CursorPosition></ui:Click.CursorPosition><ui:Click.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="2fc8f2db-9460-4fd3-8903-c95e412bf552" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Формирование ЭЦП в формате CMS&#x27; /&gt;&lt;java name=&#x27;Открыть&#x27; role=&#x27;push button&#x27; /&gt;"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:Click.Target></ui:Click><ui:UiElementExists DisplayName="Неверный пароль?" Exists="[неверный]" sap2010:WorkflowViewState.IdRef="UiElementExists_10"><ui:UiElementExists.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="9bf8a1c0-0271-4f0d-8985-1cad6e20900d" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Формирование ЭЦП в формате CMS&#x27; /&gt;&lt;java name=&#x27;Неверный пароль*&#x27; /&gt;" TimeoutMS="5000"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:UiElementExists.Target></ui:UiElementExists><If Condition="[неверный]" DisplayName="If" sap2010:WorkflowViewState.IdRef="If_35"><If.Then><Sequence DisplayName="Да" sap2010:WorkflowViewState.IdRef="Sequence_36"><Assign DisplayName="код" sap2010:WorkflowViewState.IdRef="Assign_11"><Assign.To><OutArgument x:TypeArguments="x:String">[код]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;bad_password&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="текст" sap2010:WorkflowViewState.IdRef="Assign_12"><Assign.To><OutArgument x:TypeArguments="x:String">[текст]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;пароль не подходит к ключу&quot;]</InArgument></Assign.Value></Assign><ui:Click AlterIfDisabled="{x:Null}" DelayBefore="{x:Null}" DelayMS="{x:Null}" SendWindowMessages="{x:Null}" SimulateClick="{x:Null}" ClickType="CLICK_SINGLE" DisplayName="Отмена" ContinueOnError="True" sap2010:WorkflowViewState.IdRef="Click_13" KeyModifiers="None" MouseButton="BTN_LEFT"><ui:Click.CursorPosition><ui:CursorPosition Position="Center"><ui:CursorPosition.OffsetX><InArgument x:TypeArguments="x:Int32" /></ui:CursorPosition.OffsetX><ui:CursorPosition.OffsetY><InArgument x:TypeArguments="x:Int32" /></ui:CursorPosition.OffsetY></ui:CursorPosition></ui:Click.CursorPosition><ui:Click.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="c0102c73-4dc8-4130-a940-b3b90f7feb61" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Формирование ЭЦП в формате CMS&#x27; /&gt;&lt;java name=&#x27;Отмена&#x27; role=&#x27;push button&#x27; /&gt;"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:Click.Target></ui:Click></Sequence></If.Then><If.Else><Sequence DisplayName="Нет" sap2010:WorkflowViewState.IdRef="Sequence_37"><ui:UiElementExists DisplayName="Кнопка «Подписать»?" Exists="[естьПодписать]" sap2010:WorkflowViewState.IdRef="UiElementExists_14"><ui:UiElementExists.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="71c22186-a0ef-4295-a68a-166b32cc00d4" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Формирование ЭЦП в формате CMS&#x27; /&gt;&lt;java name=&#x27;Подписать&#x27; role=&#x27;push button&#x27; /&gt;" TimeoutMS="30000"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:UiElementExists.Target></ui:UiElementExists><If Condition="[естьПодписать]" DisplayName="If" sap2010:WorkflowViewState.IdRef="If_32"><If.Then><Sequence DisplayName="Да" sap2010:WorkflowViewState.IdRef="Sequence_33"><ui:Click AlterIfDisabled="{x:Null}" DelayBefore="{x:Null}" DelayMS="{x:Null}" SendWindowMessages="{x:Null}" SimulateClick="{x:Null}" ClickType="CLICK_SINGLE" DisplayName="Подписать" sap2010:WorkflowViewState.IdRef="Click_15" KeyModifiers="None" MouseButton="BTN_LEFT"><ui:Click.CursorPosition><ui:CursorPosition Position="Center"><ui:CursorPosition.OffsetX><InArgument x:TypeArguments="x:Int32" /></ui:CursorPosition.OffsetX><ui:CursorPosition.OffsetY><InArgument x:TypeArguments="x:Int32" /></ui:CursorPosition.OffsetY></ui:CursorPosition></ui:Click.CursorPosition><ui:Click.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="654eef8a-cf88-46e3-ab8a-feeee421d73b" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Формирование ЭЦП в формате CMS&#x27; /&gt;&lt;java name=&#x27;Подписать&#x27; role=&#x27;push button&#x27; /&gt;"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:Click.Target></ui:Click><ui:UiElementExists DisplayName="Страница получила итог?" Exists="[готово]" sap2010:WorkflowViewState.IdRef="UiElementExists_16"><ui:UiElementExists.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="dc74cff6-e284-4d44-b86f-cf0ae3c2438d" Selector="&lt;html app=&#x27;chrome.exe&#x27; title=&#x27;ESEP — проверка ключа ЭЦП*&#x27; /&gt;&lt;webctrl id=&#x27;r-done&#x27; innertext=&#x27;1&#x27; /&gt;" TimeoutMS="60000"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:UiElementExists.Target></ui:UiElementExists><If Condition="[готово]" DisplayName="If" sap2010:WorkflowViewState.IdRef="If_26"><If.Then><Sequence DisplayName="Да" sap2010:WorkflowViewState.IdRef="Sequence_27"><ui:GetValue ContinueOnError="True" DisplayName="Итог (код)" sap2010:WorkflowViewState.IdRef="GetValue_17"><ui:GetValue.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="553d0401-5b02-4995-8c0c-74199e198d2a" Selector="&lt;html app=&#x27;chrome.exe&#x27; title=&#x27;ESEP — проверка ключа ЭЦП*&#x27; /&gt;&lt;webctrl id=&#x27;r-code&#x27; /&gt;" TimeoutMS="5000"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:GetValue.Target><ui:GetValue.Value><OutArgument x:TypeArguments="x:String">[код]</OutArgument></ui:GetValue.Value></ui:GetValue><ui:GetValue ContinueOnError="True" DisplayName="Итог для робота" sap2010:WorkflowViewState.IdRef="GetValue_18"><ui:GetValue.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="b214a16d-f720-4c83-a442-c584c6d628a9" Selector="&lt;html app=&#x27;chrome.exe&#x27; title=&#x27;ESEP — проверка ключа ЭЦП*&#x27; /&gt;&lt;webctrl id=&#x27;r-json&#x27; /&gt;" TimeoutMS="5000"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:GetValue.Target><ui:GetValue.Value><OutArgument x:TypeArguments="x:String">[итог]</OutArgument></ui:GetValue.Value></ui:GetValue><ui:GetValue ContinueOnError="True" DisplayName="Пояснение" sap2010:WorkflowViewState.IdRef="GetValue_19"><ui:GetValue.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="aaca28cc-fdcc-4352-9835-6f8c84868b3e" Selector="&lt;html app=&#x27;chrome.exe&#x27; title=&#x27;ESEP — проверка ключа ЭЦП*&#x27; /&gt;&lt;webctrl id=&#x27;r-text&#x27; /&gt;" TimeoutMS="5000"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:GetValue.Target><ui:GetValue.Value><OutArgument x:TypeArguments="x:String">[текст]</OutArgument></ui:GetValue.Value></ui:GetValue><If Condition="[String.IsNullOrWhiteSpace(код)]" DisplayName="If" sap2010:WorkflowViewState.IdRef="If_22"><If.Then><Sequence DisplayName="Да" sap2010:WorkflowViewState.IdRef="Sequence_23"><Assign DisplayName="код" sap2010:WorkflowViewState.IdRef="Assign_20"><Assign.To><OutArgument x:TypeArguments="x:String">[код]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;ncalayer&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="текст" sap2010:WorkflowViewState.IdRef="Assign_21"><Assign.To><OutArgument x:TypeArguments="x:String">[текст]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;страница не отдала итог&quot;]</InArgument></Assign.Value></Assign></Sequence></If.Then></If></Sequence></If.Then><If.Else><Sequence DisplayName="Нет" sap2010:WorkflowViewState.IdRef="Sequence_28"><Assign DisplayName="код" sap2010:WorkflowViewState.IdRef="Assign_24"><Assign.To><OutArgument x:TypeArguments="x:String">[код]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;ncalayer&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="текст" sap2010:WorkflowViewState.IdRef="Assign_25"><Assign.To><OutArgument x:TypeArguments="x:String">[текст]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;страница не получила подпись&quot;]</InArgument></Assign.Value></Assign></Sequence></If.Else></If></Sequence></If.Then><If.Else><Sequence DisplayName="Нет" sap2010:WorkflowViewState.IdRef="Sequence_34"><Assign DisplayName="код" sap2010:WorkflowViewState.IdRef="Assign_29"><Assign.To><OutArgument x:TypeArguments="x:String">[код]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;ncalayer&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="текст" sap2010:WorkflowViewState.IdRef="Assign_30"><Assign.To><OutArgument x:TypeArguments="x:String">[текст]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;окно выбора ключа не появилось&quot;]</InArgument></Assign.Value></Assign><ui:Click AlterIfDisabled="{x:Null}" DelayBefore="{x:Null}" DelayMS="{x:Null}" SendWindowMessages="{x:Null}" SimulateClick="{x:Null}" ClickType="CLICK_SINGLE" DisplayName="Отмена" ContinueOnError="True" sap2010:WorkflowViewState.IdRef="Click_31" KeyModifiers="None" MouseButton="BTN_LEFT"><ui:Click.CursorPosition><ui:CursorPosition Position="Center"><ui:CursorPosition.OffsetX><InArgument x:TypeArguments="x:Int32" /></ui:CursorPosition.OffsetX><ui:CursorPosition.OffsetY><InArgument x:TypeArguments="x:Int32" /></ui:CursorPosition.OffsetY></ui:CursorPosition></ui:Click.CursorPosition><ui:Click.Target><ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="6cfb3f12-7eb8-4f5c-96e5-c4a19a35e6f9" Selector="&lt;wnd app=&#x27;java*.exe&#x27; cls=&#x27;SunAwtDialog&#x27; title=&#x27;Формирование ЭЦП в формате CMS&#x27; /&gt;&lt;java name=&#x27;Отмена&#x27; role=&#x27;push button&#x27; /&gt;"><ui:Target.WaitForReady><InArgument x:TypeArguments="ui:WaitForReady" /></ui:Target.WaitForReady></ui:Target></ui:Click.Target></ui:Click></Sequence></If.Else></If></Sequence></If.Else></If></Sequence></If.Then><If.Else><Sequence DisplayName="Нет" sap2010:WorkflowViewState.IdRef="Sequence_42"><Assign DisplayName="код" sap2010:WorkflowViewState.IdRef="Assign_38"><Assign.To><OutArgument x:TypeArguments="x:String">[код]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;ncalayer&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="текст" sap2010:WorkflowViewState.IdRef="Assign_39"><Assign.To><OutArgument x:TypeArguments="x:String">[текст]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;окно NCALayer не появилось&quot;]</InArgument></Assign.Value></Assign></Sequence></If.Else></If><ui:InvokeCode ContinueOnError="True" Code="For Each p As System.Diagnostics.Process In System.Diagnostics.Process.GetProcessesByName(&quot;chrome&quot;)&#xA;  Try&#xA;    If p.MainWindowTitle.StartsWith(&quot;ESEP — проверка ключа ЭЦП&quot;) Then p.CloseMainWindow()&#xA;  Catch&#xA;  End Try&#xA;Next" DisplayName="Закрыть страницу проверки" sap2010:WorkflowViewState.IdRef="InvokeCode_43"><ui:InvokeCode.Arguments></ui:InvokeCode.Arguments></ui:InvokeCode></Sequence></If.Else></If><Assign DisplayName="пароль" sap2010:WorkflowViewState.IdRef="Assign_56"><Assign.To><OutArgument x:TypeArguments="x:String">[пароль]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;&quot;]</InArgument></Assign.Value></Assign><ui:InvokeCode Code="Dim q As Func(Of String, String) = Function(x) If(x, &quot;&quot;).Replace(vbCr, &quot; &quot;).Replace(vbLf, &quot; &quot;).Replace(&quot;&#x27;&quot;, &quot;&#x27;&#x27;&quot;)&#xA;Dim b As String = System.Text.RegularExpressions.Regex.Replace(бин, &quot;\D&quot;, &quot;&quot;)&#xA;Dim cmd As String = &quot;&amp; &#x27;C:\ESEP\vault\vault-gost.ps1&#x27; -Bin &#x27;&quot; &amp; b &amp; &quot;&#x27; -Result &#x27;&quot; &amp; q(код) &amp; &quot;&#x27; -Cert &#x27;&quot; &amp; q(итог) &amp; &quot;&#x27; -Text &#x27;&quot; &amp; q(Left(If(текст, &quot;&quot;), 300)) &amp; &quot;&#x27;&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;C:\Program Files\PowerShell\7\pwsh.exe&quot;)&#xA;psi.Arguments = &quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand &quot; &amp; Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(&quot;[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = &#x27;Stop&#x27;; &quot; &amp; cmd))&#xA;psi.UseShellExecute = False : psi.RedirectStandardOutput = True : psi.RedirectStandardError = True : psi.CreateNoWindow = True&#xA;psi.StandardOutputEncoding = System.Text.Encoding.UTF8 : psi.StandardErrorEncoding = System.Text.Encoding.UTF8&#xA;Dim outText As String = &quot;&quot;, errText As String = &quot;&quot;&#xA;Using p As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)&#xA;  Dim t = p.StandardError.ReadToEndAsync()&#xA;  outText = p.StandardOutput.ReadToEnd()&#xA;  p.WaitForExit(600000)&#xA;  errText = t.Result&#xA;End Using&#xA;ответ = (outText.Trim() &amp; If(errText.Trim() &lt;&gt; &quot;&quot;, &quot; | &quot; &amp; Left(errText.Trim(), 300), &quot;&quot;)).Trim()" DisplayName="Итог в хранилище и кабинет (vault-gost.ps1)" sap2010:WorkflowViewState.IdRef="InvokeCode_57"><ui:InvokeCode.Arguments><InArgument x:TypeArguments="x:String" x:Key="бин">[бин]</InArgument><InArgument x:TypeArguments="x:String" x:Key="код">[код]</InArgument><InArgument x:TypeArguments="x:String" x:Key="итог">[итог]</InArgument><InArgument x:TypeArguments="x:String" x:Key="текст">[текст]</InArgument><OutArgument x:TypeArguments="x:String" x:Key="ответ">[ответ]</OutArgument></ui:InvokeCode.Arguments></ui:InvokeCode><ui:LogMessage DisplayName="Log Message" Level="Info" Message="[&quot;Проверка ключа ЭЦП: &quot; + бин + &quot; — &quot; + код + &quot; → &quot; + ответ]" sap2010:WorkflowViewState.IdRef="LogMessage_58" /></Sequence></TryCatch.Try><TryCatch.Catches><Catch x:TypeArguments="s:Exception" sap2010:WorkflowViewState.IdRef="Catch`1_71"><ActivityAction x:TypeArguments="s:Exception"><ActivityAction.Argument><DelegateInArgument x:TypeArguments="s:Exception" Name="exception" /></ActivityAction.Argument><Sequence DisplayName="Ошибка фирмы" sap2010:WorkflowViewState.IdRef="Sequence_72"><ui:LogMessage DisplayName="Log Message" Level="Warn" Message="[&quot;Проверка ключа ЭЦП: ошибка по фирме &quot; + бин + &quot; — &quot; + exception.Message]" sap2010:WorkflowViewState.IdRef="LogMessage_59" /><Assign DisplayName="пароль" sap2010:WorkflowViewState.IdRef="Assign_60"><Assign.To><OutArgument x:TypeArguments="x:String">[пароль]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;&quot;]</InArgument></Assign.Value></Assign><ui:InvokeCode ContinueOnError="True" Code="For Each p As System.Diagnostics.Process In System.Diagnostics.Process.GetProcessesByName(&quot;chrome&quot;)&#xA;  Try&#xA;    If p.MainWindowTitle.StartsWith(&quot;ESEP — проверка ключа ЭЦП&quot;) Then p.CloseMainWindow()&#xA;  Catch&#xA;  End Try&#xA;Next" DisplayName="Закрыть страницу проверки" sap2010:WorkflowViewState.IdRef="InvokeCode_61"><ui:InvokeCode.Arguments></ui:InvokeCode.Arguments></ui:InvokeCode><Assign DisplayName="код" sap2010:WorkflowViewState.IdRef="Assign_62"><Assign.To><OutArgument x:TypeArguments="x:String">[код]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[&quot;robot_error&quot;]</InArgument></Assign.Value></Assign><Assign DisplayName="текст" sap2010:WorkflowViewState.IdRef="Assign_63"><Assign.To><OutArgument x:TypeArguments="x:String">[текст]</OutArgument></Assign.To><Assign.Value><InArgument x:TypeArguments="x:String">[Left(exception.Message, 200)]</InArgument></Assign.Value></Assign><ui:InvokeCode ContinueOnError="True" Code="Dim q As Func(Of String, String) = Function(x) If(x, &quot;&quot;).Replace(vbCr, &quot; &quot;).Replace(vbLf, &quot; &quot;).Replace(&quot;&#x27;&quot;, &quot;&#x27;&#x27;&quot;)&#xA;Dim b As String = System.Text.RegularExpressions.Regex.Replace(бин, &quot;\D&quot;, &quot;&quot;)&#xA;Dim cmd As String = &quot;&amp; &#x27;C:\ESEP\vault\vault-gost.ps1&#x27; -Bin &#x27;&quot; &amp; b &amp; &quot;&#x27; -Result &#x27;&quot; &amp; q(код) &amp; &quot;&#x27; -Cert &#x27;&quot; &amp; q(итог) &amp; &quot;&#x27; -Text &#x27;&quot; &amp; q(Left(If(текст, &quot;&quot;), 300)) &amp; &quot;&#x27;&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;C:\Program Files\PowerShell\7\pwsh.exe&quot;)&#xA;psi.Arguments = &quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand &quot; &amp; Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(&quot;[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = &#x27;Stop&#x27;; &quot; &amp; cmd))&#xA;psi.UseShellExecute = False : psi.RedirectStandardOutput = True : psi.RedirectStandardError = True : psi.CreateNoWindow = True&#xA;psi.StandardOutputEncoding = System.Text.Encoding.UTF8 : psi.StandardErrorEncoding = System.Text.Encoding.UTF8&#xA;Dim outText As String = &quot;&quot;, errText As String = &quot;&quot;&#xA;Using p As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)&#xA;  Dim t = p.StandardError.ReadToEndAsync()&#xA;  outText = p.StandardOutput.ReadToEnd()&#xA;  p.WaitForExit(600000)&#xA;  errText = t.Result&#xA;End Using&#xA;ответ = (outText.Trim() &amp; If(errText.Trim() &lt;&gt; &quot;&quot;, &quot; | &quot; &amp; Left(errText.Trim(), 300), &quot;&quot;)).Trim()" DisplayName="Итог robot_error (vault-gost.ps1)" sap2010:WorkflowViewState.IdRef="InvokeCode_64"><ui:InvokeCode.Arguments><InArgument x:TypeArguments="x:String" x:Key="бин">[бин]</InArgument><InArgument x:TypeArguments="x:String" x:Key="код">[код]</InArgument><InArgument x:TypeArguments="x:String" x:Key="итог">[итог]</InArgument><InArgument x:TypeArguments="x:String" x:Key="текст">[текст]</InArgument><OutArgument x:TypeArguments="x:String" x:Key="ответ">[ответ]</OutArgument></ui:InvokeCode.Arguments></ui:InvokeCode><ui:LogMessage DisplayName="Log Message" Level="Warn" Message="[&quot;Проверка ключа ЭЦП: итог robot_error → &quot; + ответ]" sap2010:WorkflowViewState.IdRef="LogMessage_65" /></Sequence></ActivityAction></Catch></TryCatch.Catches></TryCatch></Sequence></ActivityAction></ForEach></Sequence></If.Else></If></Sequence>
+  <Sequence DisplayName="Проверка ключа ЭЦП" sap:VirtualizedContainerService.HintSize="788,10194" sap2010:WorkflowViewState.IdRef="Sequence_73">
+    <Sequence.Variables>
+      <Variable x:TypeArguments="x:String" Name="бины" />
+      <Variable x:TypeArguments="x:String" Name="бин" />
+      <Variable x:TypeArguments="x:String" Name="путь" />
+      <Variable x:TypeArguments="x:String" Name="пароль" />
+      <Variable x:TypeArguments="x:String" Name="код" />
+      <Variable x:TypeArguments="x:String" Name="текст" />
+      <Variable x:TypeArguments="x:String" Name="итог" />
+      <Variable x:TypeArguments="x:String" Name="ответ" />
+      <Variable x:TypeArguments="x:Boolean" Name="естьФайл" />
+      <Variable x:TypeArguments="x:Boolean" Name="естьПароль" />
+      <Variable x:TypeArguments="x:Boolean" Name="неверный" />
+      <Variable x:TypeArguments="x:Boolean" Name="естьПодписать" />
+      <Variable x:TypeArguments="x:Boolean" Name="готово" />
+    </Sequence.Variables>
+    <sap:WorkflowViewStateService.ViewState>
+      <scg:Dictionary x:TypeArguments="x:String, x:Object">
+        <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+      </scg:Dictionary>
+    </sap:WorkflowViewStateService.ViewState>
+    <ui:InvokeCode ContinueOnError="{x:Null}" Code="Dim cmd As String = &quot;$r = &amp; 'C:\ESEP\vault\vault-gost.ps1' -List; $rows = @($r | ForEach-Object { if ($_ -is [Data.DataTable]) { $_.Rows } else { $_ } } | Where-Object { $_ -is [Data.DataRow] }); foreach ($x in $rows) { 'ROW|' + ([string]$x['БИН']).Trim() + '|' + ([string]$x['Режим']).Trim() }&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;C:\Program Files\PowerShell\7\pwsh.exe&quot;)&#xA;psi.Arguments = &quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand &quot; &amp; Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(&quot;[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; &quot; &amp; cmd))&#xA;psi.UseShellExecute = False : psi.RedirectStandardOutput = True : psi.RedirectStandardError = True : psi.CreateNoWindow = True&#xA;psi.StandardOutputEncoding = System.Text.Encoding.UTF8 : psi.StandardErrorEncoding = System.Text.Encoding.UTF8&#xA;Dim outText As String = &quot;&quot;, errText As String = &quot;&quot;&#xA;Using p As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)&#xA;  Dim t = p.StandardError.ReadToEndAsync()&#xA;  outText = p.StandardOutput.ReadToEnd()&#xA;  p.WaitForExit(600000)&#xA;  errText = t.Result&#xA;End Using&#xA;Dim bins As New System.Collections.Generic.List(Of String)&#xA;For Each l As String In outText.Split({vbLf}, StringSplitOptions.RemoveEmptyEntries)&#xA;  Dim s As String = l.Trim()&#xA;  If s.StartsWith(&quot;ROW|&quot;) Then&#xA;    Dim b As String = System.Text.RegularExpressions.Regex.Replace(s.Split(&quot;|&quot;c)(1), &quot;\D&quot;, &quot;&quot;)&#xA;    If b.Length = 12 Then bins.Add(b)&#xA;  End If&#xA;Next&#xA;бины = String.Join(&quot;;&quot;, bins)&#xA;If errText.Trim() &lt;&gt; &quot;&quot; Then Console.WriteLine(&quot;vault-gost -List: &quot; &amp; Left(errText.Trim(), 300))" DisplayName="Фирмы на проверке (vault-gost.ps1 -List)" sap:VirtualizedContainerService.HintSize="788,197" sap2010:WorkflowViewState.IdRef="InvokeCode_74">
+      <ui:InvokeCode.Arguments>
+        <OutArgument x:TypeArguments="x:String" x:Key="бины">[бины]</OutArgument>
+      </ui:InvokeCode.Arguments>
+    </ui:InvokeCode>
+    <If Condition="[String.IsNullOrWhiteSpace(бины)]" DisplayName="Есть ключи на проверке?" sap:VirtualizedContainerService.HintSize="788,9974" sap2010:WorkflowViewState.IdRef="If_77">
+      <If.Then>
+        <Sequence DisplayName="Да" sap:VirtualizedContainerService.HintSize="786,226" sap2010:WorkflowViewState.IdRef="Sequence_78">
+          <sap:WorkflowViewStateService.ViewState>
+            <scg:Dictionary x:TypeArguments="x:String, x:Object">
+              <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+            </scg:Dictionary>
+          </sap:WorkflowViewStateService.ViewState>
+          <ui:LogMessage DisplayName="Log Message" sap:VirtualizedContainerService.HintSize="752,166" sap2010:WorkflowViewState.IdRef="LogMessage_75" Level="Info" Message="[&quot;Проверка ключа ЭЦП: ключей на проверке нет&quot;]" />
+        </Sequence>
+      </If.Then>
+      <If.Else>
+        <Sequence DisplayName="Нет" sap:VirtualizedContainerService.HintSize="786,9586" sap2010:WorkflowViewState.IdRef="Sequence_79">
+          <sap:WorkflowViewStateService.ViewState>
+            <scg:Dictionary x:TypeArguments="x:String, x:Object">
+              <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+            </scg:Dictionary>
+          </sap:WorkflowViewStateService.ViewState>
+          <ui:LogMessage DisplayName="Log Message" sap:VirtualizedContainerService.HintSize="752,175" sap2010:WorkflowViewState.IdRef="LogMessage_76" Level="Info" Message="[&quot;Проверка ключа ЭЦП: на проверке &quot; + бины]" />
+          <ForEach x:TypeArguments="x:String" DisplayName="Каждая фирма на проверке" sap:VirtualizedContainerService.HintSize="752,9351" sap2010:WorkflowViewState.IdRef="ForEach`1_66" Values="[бины.Split({&quot;;&quot;c}, StringSplitOptions.RemoveEmptyEntries)]">
+            <ActivityAction x:TypeArguments="x:String">
+              <ActivityAction.Argument>
+                <DelegateInArgument x:TypeArguments="x:String" Name="b" />
+              </ActivityAction.Argument>
+              <Sequence DisplayName="Фирма" sap:VirtualizedContainerService.HintSize="702,9179" sap2010:WorkflowViewState.IdRef="Sequence_67">
+                <sap:WorkflowViewStateService.ViewState>
+                  <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                    <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                  </scg:Dictionary>
+                </sap:WorkflowViewStateService.ViewState>
+                <Assign DisplayName="бин" sap:VirtualizedContainerService.HintSize="668,175" sap2010:WorkflowViewState.IdRef="Assign_68">
+                  <Assign.To>
+                    <OutArgument x:TypeArguments="x:String">[бин]</OutArgument>
+                  </Assign.To>
+                  <Assign.Value>
+                    <InArgument x:TypeArguments="x:String">[b]</InArgument>
+                  </Assign.Value>
+                </Assign>
+                <TryCatch DisplayName="Проверить ключ фирмы" sap:VirtualizedContainerService.HintSize="668,8944" sap2010:WorkflowViewState.IdRef="TryCatch_69">
+                  <TryCatch.Try>
+                    <Sequence DisplayName="Проверка" sap:VirtualizedContainerService.HintSize="666,7478" sap2010:WorkflowViewState.IdRef="Sequence_70">
+                      <sap:WorkflowViewStateService.ViewState>
+                        <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                          <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                        </scg:Dictionary>
+                      </sap:WorkflowViewStateService.ViewState>
+                      <Assign DisplayName="код" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="Assign_44">
+                        <Assign.To>
+                          <OutArgument x:TypeArguments="x:String">[код]</OutArgument>
+                        </Assign.To>
+                        <Assign.Value>
+                          <InArgument x:TypeArguments="x:String">[""]</InArgument>
+                        </Assign.Value>
+                      </Assign>
+                      <Assign DisplayName="текст" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="Assign_45">
+                        <Assign.To>
+                          <OutArgument x:TypeArguments="x:String">[текст]</OutArgument>
+                        </Assign.To>
+                        <Assign.Value>
+                          <InArgument x:TypeArguments="x:String">[""]</InArgument>
+                        </Assign.Value>
+                      </Assign>
+                      <Assign DisplayName="итог" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="Assign_46">
+                        <Assign.To>
+                          <OutArgument x:TypeArguments="x:String">[итог]</OutArgument>
+                        </Assign.To>
+                        <Assign.Value>
+                          <InArgument x:TypeArguments="x:String">[""]</InArgument>
+                        </Assign.Value>
+                      </Assign>
+                      <Assign DisplayName="путь" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="Assign_47">
+                        <Assign.To>
+                          <OutArgument x:TypeArguments="x:String">[путь]</OutArgument>
+                        </Assign.To>
+                        <Assign.Value>
+                          <InArgument x:TypeArguments="x:String">[""]</InArgument>
+                        </Assign.Value>
+                      </Assign>
+                      <Assign DisplayName="пароль" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="Assign_48">
+                        <Assign.To>
+                          <OutArgument x:TypeArguments="x:String">[пароль]</OutArgument>
+                        </Assign.To>
+                        <Assign.Value>
+                          <InArgument x:TypeArguments="x:String">[""]</InArgument>
+                        </Assign.Value>
+                      </Assign>
+                      <ui:LogMessage DisplayName="Log Message" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="LogMessage_49" Level="Info" Message="[&quot;Проверка ключа ЭЦП: фирма &quot; + бин]" />
+                      <ui:InvokeCode ContinueOnError="{x:Null}" Code="Dim b As String = System.Text.RegularExpressions.Regex.Replace(бин, &quot;\D&quot;, &quot;&quot;)&#xA;Dim cmd As String = &quot;$r = &amp; 'C:\ESEP\vault\vault-read.ps1' -Bin '&quot; &amp; b &amp; &quot;' -Pending; $rows = @($r | ForEach-Object { if ($_ -is [Data.DataTable]) { $_.Rows } else { $_ } } | Where-Object { $_ -is [Data.DataRow] }); if ($rows.Count -gt 0) { 'PATH|' + [string]$rows[0]['Путь к эцп']; 'PASS|' + [string]$rows[0]['Пароль ЭЦП'] }&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;C:\Program Files\PowerShell\7\pwsh.exe&quot;)&#xA;psi.Arguments = &quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand &quot; &amp; Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(&quot;[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; &quot; &amp; cmd))&#xA;psi.UseShellExecute = False : psi.RedirectStandardOutput = True : psi.RedirectStandardError = True : psi.CreateNoWindow = True&#xA;psi.StandardOutputEncoding = System.Text.Encoding.UTF8 : psi.StandardErrorEncoding = System.Text.Encoding.UTF8&#xA;Dim outText As String = &quot;&quot;, errText As String = &quot;&quot;&#xA;Using p As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)&#xA;  Dim t = p.StandardError.ReadToEndAsync()&#xA;  outText = p.StandardOutput.ReadToEnd()&#xA;  p.WaitForExit(600000)&#xA;  errText = t.Result&#xA;End Using&#xA;путь = &quot;&quot; : пароль = &quot;&quot;&#xA;For Each l As String In outText.Split({vbLf}, StringSplitOptions.RemoveEmptyEntries)&#xA;  Dim s As String = l.TrimEnd(ChrW(13))&#xA;  If s.StartsWith(&quot;PATH|&quot;) Then путь = s.Substring(5).Replace(&quot;&quot;&quot;&quot;, &quot;&quot;).Trim()&#xA;  If s.StartsWith(&quot;PASS|&quot;) Then пароль = s.Substring(5)&#xA;Next&#xA;If путь = &quot;&quot; AndAlso errText.Trim() &lt;&gt; &quot;&quot; Then Console.WriteLine(&quot;vault-read: &quot; &amp; Left(errText.Trim(), 300))" DisplayName="Хранилище: путь и пароль непроверенного ключа (vault-read -Pending)" sap:VirtualizedContainerService.HintSize="632,197" sap2010:WorkflowViewState.IdRef="InvokeCode_50">
+                        <ui:InvokeCode.Arguments>
+                          <InArgument x:TypeArguments="x:String" x:Key="бин">[бин]</InArgument>
+                          <OutArgument x:TypeArguments="x:String" x:Key="путь">[путь]</OutArgument>
+                          <OutArgument x:TypeArguments="x:String" x:Key="пароль">[пароль]</OutArgument>
+                        </ui:InvokeCode.Arguments>
+                      </ui:InvokeCode>
+                      <If Condition="[String.IsNullOrWhiteSpace(путь) OrElse Not File.Exists(путь)]" DisplayName="Ключа нет в хранилище?" sap:VirtualizedContainerService.HintSize="632,5633" sap2010:WorkflowViewState.IdRef="If_53">
+                        <If.Then>
+                          <Sequence DisplayName="Да" sap:VirtualizedContainerService.HintSize="594,401" sap2010:WorkflowViewState.IdRef="Sequence_54">
+                            <sap:WorkflowViewStateService.ViewState>
+                              <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                              </scg:Dictionary>
+                            </sap:WorkflowViewStateService.ViewState>
+                            <Assign DisplayName="код" sap:VirtualizedContainerService.HintSize="560,175" sap2010:WorkflowViewState.IdRef="Assign_51">
+                              <Assign.To>
+                                <OutArgument x:TypeArguments="x:String">[код]</OutArgument>
+                              </Assign.To>
+                              <Assign.Value>
+                                <InArgument x:TypeArguments="x:String">["robot_error"]</InArgument>
+                              </Assign.Value>
+                            </Assign>
+                            <Assign DisplayName="текст" sap:VirtualizedContainerService.HintSize="560,166" sap2010:WorkflowViewState.IdRef="Assign_52">
+                              <Assign.To>
+                                <OutArgument x:TypeArguments="x:String">[текст]</OutArgument>
+                              </Assign.To>
+                              <Assign.Value>
+                                <InArgument x:TypeArguments="x:String">["нет файла ключа в хранилище"]</InArgument>
+                              </Assign.Value>
+                            </Assign>
+                          </Sequence>
+                        </If.Then>
+                        <If.Else>
+                          <Sequence DisplayName="Нет" sap:VirtualizedContainerService.HintSize="594,5061" sap2010:WorkflowViewState.IdRef="Sequence_55">
+                            <sap:WorkflowViewStateService.ViewState>
+                              <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                              </scg:Dictionary>
+                            </sap:WorkflowViewStateService.ViewState>
+                            <ui:InvokeCode ContinueOnError="{x:Null}" Code="Dim url As String = &quot;file:///C:/ESEP/vault/gost-check.html?bin=&quot; &amp; бин &amp; &quot;&amp;auto=1&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;chrome.exe&quot;, &quot;--new-window &quot;&quot;&quot; &amp; url &amp; &quot;&quot;&quot;&quot;)&#xA;psi.UseShellExecute = True&#xA;System.Diagnostics.Process.Start(psi)" DisplayName="Открыть страницу проверки" sap:VirtualizedContainerService.HintSize="560,197" sap2010:WorkflowViewState.IdRef="InvokeCode_1">
+                              <ui:InvokeCode.Arguments>
+                                <InArgument x:TypeArguments="x:String" x:Key="бин">[бин]</InArgument>
+                              </ui:InvokeCode.Arguments>
+                            </ui:InvokeCode>
+                            <ui:UiElementExists DisplayName="Окно NCALayer появилось?" Exists="[естьПароль]" sap:VirtualizedContainerService.HintSize="560,119" sap2010:WorkflowViewState.IdRef="UiElementExists_101">
+                              <ui:UiElementExists.Target>
+                                <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="a8165ead-9918-4a9d-abe6-a636aa4dfc34" Selector="&lt;wnd app='java*.exe' cls='GlassWndClass-GlassWindowClass-*' title='NCALayer' /&gt;&lt;uia name='Пароль' role='поле' /&gt;" TimeoutMS="30000" WaitForReady="NONE" />
+                              </ui:UiElementExists.Target>
+                            </ui:UiElementExists>
+                            <If Condition="[естьПароль]" DisplayName="If" sap:VirtualizedContainerService.HintSize="560,4555" sap2010:WorkflowViewState.IdRef="If_136">
+                              <If.Then>
+                                <Sequence DisplayName="Да" sap:VirtualizedContainerService.HintSize="558,3983" sap2010:WorkflowViewState.IdRef="Sequence_137">
+                                  <sap:WorkflowViewStateService.ViewState>
+                                    <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                      <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                                    </scg:Dictionary>
+                                  </sap:WorkflowViewStateService.ViewState>
+                                  <ui:Click AlterIfDisabled="{x:Null}" DelayBefore="{x:Null}" DelayMS="{x:Null}" SendWindowMessages="{x:Null}" SimulateClick="{x:Null}" ClickType="CLICK_SINGLE" DisplayName="Выбрать файл сертификата (кнопка-папка)" sap:VirtualizedContainerService.HintSize="524,119" sap2010:WorkflowViewState.IdRef="Click_102" KeyModifiers="None" MouseButton="BTN_LEFT">
+                                    <ui:Click.CursorPosition>
+                                      <ui:CursorPosition Position="Center">
+                                        <ui:CursorPosition.OffsetX>
+                                          <InArgument x:TypeArguments="x:Int32" />
+                                        </ui:CursorPosition.OffsetX>
+                                        <ui:CursorPosition.OffsetY>
+                                          <InArgument x:TypeArguments="x:Int32" />
+                                        </ui:CursorPosition.OffsetY>
+                                      </ui:CursorPosition>
+                                    </ui:Click.CursorPosition>
+                                    <ui:Click.Target>
+                                      <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="123c3625-31bb-4c29-9e26-ddb3125e5d4a" Selector="&lt;wnd app='java*.exe' cls='GlassWndClass-GlassWindowClass-*' title='NCALayer' /&gt;&lt;uia name='Выбрать файл сертификата' role='кнопка' /&gt;" WaitForReady="NONE">
+                                        <ui:Target.TimeoutMS>
+                                          <InArgument x:TypeArguments="x:Int32" />
+                                        </ui:Target.TimeoutMS>
+                                      </ui:Target>
+                                    </ui:Click.Target>
+                                  </ui:Click>
+                                  <ui:TypeInto DelayBefore="{x:Null}" DelayBetweenKeys="{x:Null}" DelayMS="{x:Null}" SimulateType="{x:Null}" Activate="True" AlterIfDisabled="False" ClickBeforeTyping="True" DisplayName="Имя файла — путь к ключу" EmptyField="True" sap:VirtualizedContainerService.HintSize="524,168" sap2010:WorkflowViewState.IdRef="TypeInto_103" SendWindowMessages="False" Text="[путь]">
+                                    <ui:TypeInto.Target>
+                                      <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="c408da73-f3d3-484e-ab73-93166d98069a" Selector="&lt;wnd app='java*.exe' cls='#32770' /&gt;&lt;wnd ctrlid='1148' /&gt;" TimeoutMS="20000" WaitForReady="NONE" />
+                                    </ui:TypeInto.Target>
+                                  </ui:TypeInto>
+                                  <ui:Click AlterIfDisabled="{x:Null}" DelayBefore="{x:Null}" DelayMS="{x:Null}" SendWindowMessages="{x:Null}" SimulateClick="{x:Null}" ClickType="CLICK_SINGLE" DisplayName="Открыть (выбор файла)" sap:VirtualizedContainerService.HintSize="524,119" sap2010:WorkflowViewState.IdRef="Click_104" KeyModifiers="None" MouseButton="BTN_LEFT">
+                                    <ui:Click.CursorPosition>
+                                      <ui:CursorPosition Position="Center">
+                                        <ui:CursorPosition.OffsetX>
+                                          <InArgument x:TypeArguments="x:Int32" />
+                                        </ui:CursorPosition.OffsetX>
+                                        <ui:CursorPosition.OffsetY>
+                                          <InArgument x:TypeArguments="x:Int32" />
+                                        </ui:CursorPosition.OffsetY>
+                                      </ui:CursorPosition>
+                                    </ui:Click.CursorPosition>
+                                    <ui:Click.Target>
+                                      <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="7da315e3-8036-4c07-9213-b8c6f9631fec" Selector="&lt;wnd app='java*.exe' cls='#32770' /&gt;&lt;wnd ctrlid='1' /&gt;" WaitForReady="NONE">
+                                        <ui:Target.TimeoutMS>
+                                          <InArgument x:TypeArguments="x:Int32" />
+                                        </ui:Target.TimeoutMS>
+                                      </ui:Target>
+                                    </ui:Click.Target>
+                                  </ui:Click>
+                                  <ui:TypeInto DelayBefore="{x:Null}" DelayBetweenKeys="{x:Null}" DelayMS="{x:Null}" SimulateType="{x:Null}" Activate="True" AlterIfDisabled="False" ClickBeforeTyping="True" DisplayName="Пароль ключа" EmptyField="True" sap:VirtualizedContainerService.HintSize="524,168" sap2010:WorkflowViewState.IdRef="TypeInto_105" SendWindowMessages="False" Text="[пароль]">
+                                    <ui:TypeInto.Target>
+                                      <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="28342ba2-083d-4a62-b0f7-3c8447c4e380" Selector="&lt;wnd app='java*.exe' cls='GlassWndClass-GlassWindowClass-*' title='NCALayer' /&gt;&lt;uia name='Пароль' role='поле' /&gt;" TimeoutMS="20000" WaitForReady="NONE" />
+                                    </ui:TypeInto.Target>
+                                  </ui:TypeInto>
+                                  <ui:Click AlterIfDisabled="{x:Null}" DelayBefore="{x:Null}" DelayMS="{x:Null}" SendWindowMessages="{x:Null}" SimulateClick="{x:Null}" ClickType="CLICK_SINGLE" DisplayName="«Открыть»" sap:VirtualizedContainerService.HintSize="524,119" sap2010:WorkflowViewState.IdRef="Click_106" KeyModifiers="None" MouseButton="BTN_LEFT">
+                                    <ui:Click.CursorPosition>
+                                      <ui:CursorPosition Position="Center">
+                                        <ui:CursorPosition.OffsetX>
+                                          <InArgument x:TypeArguments="x:Int32" />
+                                        </ui:CursorPosition.OffsetX>
+                                        <ui:CursorPosition.OffsetY>
+                                          <InArgument x:TypeArguments="x:Int32" />
+                                        </ui:CursorPosition.OffsetY>
+                                      </ui:CursorPosition>
+                                    </ui:Click.CursorPosition>
+                                    <ui:Click.Target>
+                                      <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="bad450d8-2660-4146-99a9-1ab324de62fb" Selector="&lt;wnd app='java*.exe' cls='GlassWndClass-GlassWindowClass-*' title='NCALayer' /&gt;&lt;uia name='Открыть' role='кнопка' /&gt;" WaitForReady="NONE">
+                                        <ui:Target.TimeoutMS>
+                                          <InArgument x:TypeArguments="x:Int32" />
+                                        </ui:Target.TimeoutMS>
+                                      </ui:Target>
+                                    </ui:Click.Target>
+                                  </ui:Click>
+                                  <ui:UiElementExists DisplayName="Кнопка «Подписать» появилась?" Exists="[естьПодписать]" sap:VirtualizedContainerService.HintSize="524,119" sap2010:WorkflowViewState.IdRef="UiElementExists_107">
+                                    <ui:UiElementExists.Target>
+                                      <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="ddde09a9-5a92-4bf9-88e2-875e3b808c8d" Selector="&lt;wnd app='java*.exe' cls='GlassWndClass-GlassWindowClass-*' title='NCALayer' /&gt;&lt;uia name='Подписать' role='кнопка' /&gt;" TimeoutMS="15000" WaitForReady="NONE" />
+                                    </ui:UiElementExists.Target>
+                                  </ui:UiElementExists>
+                                  <If Condition="[естьПодписать]" DisplayName="If" sap:VirtualizedContainerService.HintSize="524,3111" sap2010:WorkflowViewState.IdRef="If_131">
+                                    <If.Then>
+                                      <Sequence DisplayName="Да" sap:VirtualizedContainerService.HintSize="522,1833" sap2010:WorkflowViewState.IdRef="Sequence_132">
+                                        <sap:WorkflowViewStateService.ViewState>
+                                          <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                            <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                                          </scg:Dictionary>
+                                        </sap:WorkflowViewStateService.ViewState>
+                                        <ui:Click AlterIfDisabled="{x:Null}" DelayBefore="{x:Null}" DelayMS="{x:Null}" SendWindowMessages="{x:Null}" SimulateClick="{x:Null}" ClickType="CLICK_SINGLE" DisplayName="«Подписать»" sap:VirtualizedContainerService.HintSize="488,119" sap2010:WorkflowViewState.IdRef="Click_108" KeyModifiers="None" MouseButton="BTN_LEFT">
+                                          <ui:Click.CursorPosition>
+                                            <ui:CursorPosition Position="Center">
+                                              <ui:CursorPosition.OffsetX>
+                                                <InArgument x:TypeArguments="x:Int32" />
+                                              </ui:CursorPosition.OffsetX>
+                                              <ui:CursorPosition.OffsetY>
+                                                <InArgument x:TypeArguments="x:Int32" />
+                                              </ui:CursorPosition.OffsetY>
+                                            </ui:CursorPosition>
+                                          </ui:Click.CursorPosition>
+                                          <ui:Click.Target>
+                                            <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="243aadd8-65ae-4292-8e85-a3b5768a1404" Selector="&lt;wnd app='java*.exe' cls='GlassWndClass-GlassWindowClass-*' title='NCALayer' /&gt;&lt;uia name='Подписать' role='кнопка' /&gt;" WaitForReady="NONE">
+                                              <ui:Target.TimeoutMS>
+                                                <InArgument x:TypeArguments="x:Int32" />
+                                              </ui:Target.TimeoutMS>
+                                            </ui:Target>
+                                          </ui:Click.Target>
+                                        </ui:Click>
+                                        <ui:UiElementExists DisplayName="Страница получила итог?" Exists="[готово]" sap:VirtualizedContainerService.HintSize="488,119" sap2010:WorkflowViewState.IdRef="UiElementExists_109">
+                                          <ui:UiElementExists.Target>
+                                            <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="4475b5ea-978e-4917-b2db-c79da4610c42" Selector="&lt;html app='chrome.exe' url='file:///C:/ESEP/vault/gost-check.html*' /&gt;&lt;webctrl id='r-done' innertext='1' /&gt;" TimeoutMS="30000" WaitForReady="NONE" />
+                                          </ui:UiElementExists.Target>
+                                        </ui:UiElementExists>
+                                        <If Condition="[готово]" DisplayName="If" sap:VirtualizedContainerService.HintSize="488,1535" sap2010:WorkflowViewState.IdRef="If_119">
+                                          <If.Then>
+                                            <Sequence DisplayName="Да" sap:VirtualizedContainerService.HintSize="486,972" sap2010:WorkflowViewState.IdRef="Sequence_120">
+                                              <sap:WorkflowViewStateService.ViewState>
+                                                <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                                  <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                                                </scg:Dictionary>
+                                              </sap:WorkflowViewStateService.ViewState>
+                                              <ui:GetValue ContinueOnError="True" DisplayName="Итог (код)" sap:VirtualizedContainerService.HintSize="452,119" sap2010:WorkflowViewState.IdRef="GetValue_110">
+                                                <ui:GetValue.Target>
+                                                  <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="ccd5b721-d4a7-4d2b-9890-cb671eb16f2f" Selector="&lt;html app='chrome.exe' url='file:///C:/ESEP/vault/gost-check.html*' /&gt;&lt;webctrl id='r-code' /&gt;" TimeoutMS="3000" WaitForReady="NONE" />
+                                                </ui:GetValue.Target>
+                                                <ui:GetValue.Value>
+                                                  <OutArgument x:TypeArguments="x:String">[код]</OutArgument>
+                                                </ui:GetValue.Value>
+                                              </ui:GetValue>
+                                              <ui:GetValue ContinueOnError="True" DisplayName="Итог для робота" sap:VirtualizedContainerService.HintSize="452,119" sap2010:WorkflowViewState.IdRef="GetValue_111">
+                                                <ui:GetValue.Target>
+                                                  <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="30faf7a7-d758-45ee-8f08-daf66284f4f8" Selector="&lt;html app='chrome.exe' url='file:///C:/ESEP/vault/gost-check.html*' /&gt;&lt;webctrl id='r-json' /&gt;" TimeoutMS="3000" WaitForReady="NONE" />
+                                                </ui:GetValue.Target>
+                                                <ui:GetValue.Value>
+                                                  <OutArgument x:TypeArguments="x:String">[итог]</OutArgument>
+                                                </ui:GetValue.Value>
+                                              </ui:GetValue>
+                                              <ui:GetValue ContinueOnError="True" DisplayName="Пояснение" sap:VirtualizedContainerService.HintSize="452,119" sap2010:WorkflowViewState.IdRef="GetValue_112">
+                                                <ui:GetValue.Target>
+                                                  <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="5f11f1f6-4463-46dd-b81e-e7d9dd628a76" Selector="&lt;html app='chrome.exe' url='file:///C:/ESEP/vault/gost-check.html*' /&gt;&lt;webctrl id='r-text' /&gt;" TimeoutMS="3000" WaitForReady="NONE" />
+                                                </ui:GetValue.Target>
+                                                <ui:GetValue.Value>
+                                                  <OutArgument x:TypeArguments="x:String">[текст]</OutArgument>
+                                                </ui:GetValue.Value>
+                                              </ui:GetValue>
+                                              <If Condition="[String.IsNullOrWhiteSpace(код)]" DisplayName="If" sap:VirtualizedContainerService.HintSize="452,555" sap2010:WorkflowViewState.IdRef="If_115">
+                                                <If.Then>
+                                                  <Sequence DisplayName="Да" sap:VirtualizedContainerService.HintSize="450,401" sap2010:WorkflowViewState.IdRef="Sequence_116">
+                                                    <sap:WorkflowViewStateService.ViewState>
+                                                      <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                                        <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                                                      </scg:Dictionary>
+                                                    </sap:WorkflowViewStateService.ViewState>
+                                                    <Assign DisplayName="код" sap:VirtualizedContainerService.HintSize="416,175" sap2010:WorkflowViewState.IdRef="Assign_113">
+                                                      <Assign.To>
+                                                        <OutArgument x:TypeArguments="x:String">[код]</OutArgument>
+                                                      </Assign.To>
+                                                      <Assign.Value>
+                                                        <InArgument x:TypeArguments="x:String">["ncalayer"]</InArgument>
+                                                      </Assign.Value>
+                                                    </Assign>
+                                                    <Assign DisplayName="текст" sap:VirtualizedContainerService.HintSize="416,166" sap2010:WorkflowViewState.IdRef="Assign_114">
+                                                      <Assign.To>
+                                                        <OutArgument x:TypeArguments="x:String">[текст]</OutArgument>
+                                                      </Assign.To>
+                                                      <Assign.Value>
+                                                        <InArgument x:TypeArguments="x:String">["страница показала итог, но робот не прочитал код"]</InArgument>
+                                                      </Assign.Value>
+                                                    </Assign>
+                                                  </Sequence>
+                                                </If.Then>
+                                              </If>
+                                            </Sequence>
+                                          </If.Then>
+                                          <If.Else>
+                                            <Sequence DisplayName="Нет" sap:VirtualizedContainerService.HintSize="486,401" sap2010:WorkflowViewState.IdRef="Sequence_121">
+                                              <sap:WorkflowViewStateService.ViewState>
+                                                <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                                  <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                                                </scg:Dictionary>
+                                              </sap:WorkflowViewStateService.ViewState>
+                                              <Assign DisplayName="код" sap:VirtualizedContainerService.HintSize="452,175" sap2010:WorkflowViewState.IdRef="Assign_117">
+                                                <Assign.To>
+                                                  <OutArgument x:TypeArguments="x:String">[код]</OutArgument>
+                                                </Assign.To>
+                                                <Assign.Value>
+                                                  <InArgument x:TypeArguments="x:String">["ncalayer"]</InArgument>
+                                                </Assign.Value>
+                                              </Assign>
+                                              <Assign DisplayName="текст" sap:VirtualizedContainerService.HintSize="452,166" sap2010:WorkflowViewState.IdRef="Assign_118">
+                                                <Assign.To>
+                                                  <OutArgument x:TypeArguments="x:String">[текст]</OutArgument>
+                                                </Assign.To>
+                                                <Assign.Value>
+                                                  <InArgument x:TypeArguments="x:String">["страница не получила подпись (или робот не видит страницу)"]</InArgument>
+                                                </Assign.Value>
+                                              </Assign>
+                                            </Sequence>
+                                          </If.Else>
+                                        </If>
+                                      </Sequence>
+                                    </If.Then>
+                                    <If.Else>
+                                      <Sequence DisplayName="Нет" sap:VirtualizedContainerService.HintSize="522,1116" sap2010:WorkflowViewState.IdRef="Sequence_133">
+                                        <sap:WorkflowViewStateService.ViewState>
+                                          <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                            <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                                          </scg:Dictionary>
+                                        </sap:WorkflowViewStateService.ViewState>
+                                        <ui:UiElementExists DisplayName="Неверный пароль?" Exists="[неверный]" sap:VirtualizedContainerService.HintSize="488,119" sap2010:WorkflowViewState.IdRef="UiElementExists_122">
+                                          <ui:UiElementExists.Target>
+                                            <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="7b34e228-a701-4dc7-8c9f-f1bcbae933dc" Selector="&lt;wnd app='java*.exe' cls='GlassWndClass-GlassWindowClass-*' title='NCALayer' /&gt;&lt;uia name='Не удалось открыть хранилище*' role='текстовый' /&gt;" TimeoutMS="1000" WaitForReady="NONE" />
+                                          </ui:UiElementExists.Target>
+                                        </ui:UiElementExists>
+                                        <If Condition="[неверный]" DisplayName="If" sap:VirtualizedContainerService.HintSize="488,827" sap2010:WorkflowViewState.IdRef="If_127">
+                                          <If.Then>
+                                            <Sequence DisplayName="Да" sap:VirtualizedContainerService.HintSize="450,401" sap2010:WorkflowViewState.IdRef="Sequence_128">
+                                              <sap:WorkflowViewStateService.ViewState>
+                                                <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                                  <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                                                </scg:Dictionary>
+                                              </sap:WorkflowViewStateService.ViewState>
+                                              <Assign DisplayName="код" sap:VirtualizedContainerService.HintSize="416,175" sap2010:WorkflowViewState.IdRef="Assign_123">
+                                                <Assign.To>
+                                                  <OutArgument x:TypeArguments="x:String">[код]</OutArgument>
+                                                </Assign.To>
+                                                <Assign.Value>
+                                                  <InArgument x:TypeArguments="x:String">["bad_password"]</InArgument>
+                                                </Assign.Value>
+                                              </Assign>
+                                              <Assign DisplayName="текст" sap:VirtualizedContainerService.HintSize="416,166" sap2010:WorkflowViewState.IdRef="Assign_124">
+                                                <Assign.To>
+                                                  <OutArgument x:TypeArguments="x:String">[текст]</OutArgument>
+                                                </Assign.To>
+                                                <Assign.Value>
+                                                  <InArgument x:TypeArguments="x:String">["пароль не подходит к ключу"]</InArgument>
+                                                </Assign.Value>
+                                              </Assign>
+                                            </Sequence>
+                                          </If.Then>
+                                          <If.Else>
+                                            <Sequence DisplayName="Нет" sap:VirtualizedContainerService.HintSize="450,255" sap2010:WorkflowViewState.IdRef="Sequence_129">
+                                              <sap:WorkflowViewStateService.ViewState>
+                                                <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                                  <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                                                </scg:Dictionary>
+                                              </sap:WorkflowViewStateService.ViewState>
+                                              <Assign DisplayName="код" sap:VirtualizedContainerService.HintSize="416,175" sap2010:WorkflowViewState.IdRef="Assign_125">
+                                                <Assign.To>
+                                                  <OutArgument x:TypeArguments="x:String">[код]</OutArgument>
+                                                </Assign.To>
+                                                <Assign.Value>
+                                                  <InArgument x:TypeArguments="x:String">["ncalayer"]</InArgument>
+                                                </Assign.Value>
+                                              </Assign>
+                                              <Assign DisplayName="текст" sap2010:WorkflowViewState.IdRef="Assign_126">
+                                                <Assign.To>
+                                                  <OutArgument x:TypeArguments="x:String">[текст]</OutArgument>
+                                                </Assign.To>
+                                                <Assign.Value>
+                                                  <InArgument x:TypeArguments="x:String">["окно выбора ключа не появилось"]</InArgument>
+                                                </Assign.Value>
+                                              </Assign>
+                                            </Sequence>
+                                          </If.Else>
+                                        </If>
+                                        <ui:Click AlterIfDisabled="{x:Null}" DelayBefore="{x:Null}" DelayMS="{x:Null}" SendWindowMessages="{x:Null}" SimulateClick="{x:Null}" ClickType="CLICK_SINGLE" ContinueOnError="True" DisplayName="«Отмена»" sap:VirtualizedContainerService.HintSize="488,110" sap2010:WorkflowViewState.IdRef="Click_130" KeyModifiers="None" MouseButton="BTN_LEFT">
+                                          <ui:Click.CursorPosition>
+                                            <ui:CursorPosition Position="Center">
+                                              <ui:CursorPosition.OffsetX>
+                                                <InArgument x:TypeArguments="x:Int32" />
+                                              </ui:CursorPosition.OffsetX>
+                                              <ui:CursorPosition.OffsetY>
+                                                <InArgument x:TypeArguments="x:Int32" />
+                                              </ui:CursorPosition.OffsetY>
+                                            </ui:CursorPosition>
+                                          </ui:Click.CursorPosition>
+                                          <ui:Click.Target>
+                                            <ui:Target ClippingRegion="{x:Null}" Element="{x:Null}" Id="fb90b7ca-5de5-4fa3-b201-0c593a9244a2" Selector="&lt;wnd app='java*.exe' cls='GlassWndClass-GlassWindowClass-*' title='NCALayer' /&gt;&lt;uia name='Отмена' role='кнопка' /&gt;" TimeoutMS="3000" WaitForReady="NONE" />
+                                          </ui:Click.Target>
+                                        </ui:Click>
+                                      </Sequence>
+                                    </If.Else>
+                                  </If>
+                                </Sequence>
+                              </If.Then>
+                              <If.Else>
+                                <Sequence DisplayName="Нет" sap:VirtualizedContainerService.HintSize="558,401" sap2010:WorkflowViewState.IdRef="Sequence_138">
+                                  <sap:WorkflowViewStateService.ViewState>
+                                    <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                                      <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                                    </scg:Dictionary>
+                                  </sap:WorkflowViewStateService.ViewState>
+                                  <Assign DisplayName="код" sap:VirtualizedContainerService.HintSize="524,175" sap2010:WorkflowViewState.IdRef="Assign_134">
+                                    <Assign.To>
+                                      <OutArgument x:TypeArguments="x:String">[код]</OutArgument>
+                                    </Assign.To>
+                                    <Assign.Value>
+                                      <InArgument x:TypeArguments="x:String">["ncalayer"]</InArgument>
+                                    </Assign.Value>
+                                  </Assign>
+                                  <Assign DisplayName="текст" sap:VirtualizedContainerService.HintSize="524,166" sap2010:WorkflowViewState.IdRef="Assign_135">
+                                    <Assign.To>
+                                      <OutArgument x:TypeArguments="x:String">[текст]</OutArgument>
+                                    </Assign.To>
+                                    <Assign.Value>
+                                      <InArgument x:TypeArguments="x:String">["окно NCALayer не появилось"]</InArgument>
+                                    </Assign.Value>
+                                  </Assign>
+                                </Sequence>
+                              </If.Else>
+                            </If>
+                            <ui:CloseWindow UseWindow="{x:Null}" ContinueOnError="True" DisplayName="Close Window 'chrome.exe ESEP'" sap:VirtualizedContainerService.HintSize="560,130" sap2010:WorkflowViewState.IdRef="CloseWindow_140" InformativeScreenshot="31b52e0358b1366196e71dc7695cd858" Selector="&lt;html app='chrome.exe' url='file:///C:/ESEP/vault/gost-check.html*' /&gt;" TimeoutMS="3000" WaitForReady="INTERACTIVE" />
+                          </Sequence>
+                        </If.Else>
+                      </If>
+                      <Assign DisplayName="пароль" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="Assign_56">
+                        <Assign.To>
+                          <OutArgument x:TypeArguments="x:String">[пароль]</OutArgument>
+                        </Assign.To>
+                        <Assign.Value>
+                          <InArgument x:TypeArguments="x:String">[""]</InArgument>
+                        </Assign.Value>
+                      </Assign>
+                      <ui:InvokeCode ContinueOnError="{x:Null}" Code="Dim q As Func(Of String, String) = Function(x) If(x, &quot;&quot;).Replace(vbCr, &quot; &quot;).Replace(vbLf, &quot; &quot;).Replace(&quot;'&quot;, &quot;''&quot;)&#xA;Dim b As String = System.Text.RegularExpressions.Regex.Replace(бин, &quot;\D&quot;, &quot;&quot;)&#xA;Dim cmd As String = &quot;&amp; 'C:\ESEP\vault\vault-gost.ps1' -Bin '&quot; &amp; b &amp; &quot;' -Result '&quot; &amp; q(код) &amp; &quot;' -Cert '&quot; &amp; q(итог) &amp; &quot;' -Text '&quot; &amp; q(Left(If(текст, &quot;&quot;), 300)) &amp; &quot;'&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;C:\Program Files\PowerShell\7\pwsh.exe&quot;)&#xA;psi.Arguments = &quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand &quot; &amp; Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(&quot;[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; &quot; &amp; cmd))&#xA;psi.UseShellExecute = False : psi.RedirectStandardOutput = True : psi.RedirectStandardError = True : psi.CreateNoWindow = True&#xA;psi.StandardOutputEncoding = System.Text.Encoding.UTF8 : psi.StandardErrorEncoding = System.Text.Encoding.UTF8&#xA;Dim outText As String = &quot;&quot;, errText As String = &quot;&quot;&#xA;Using p As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)&#xA;  Dim t = p.StandardError.ReadToEndAsync()&#xA;  outText = p.StandardOutput.ReadToEnd()&#xA;  p.WaitForExit(600000)&#xA;  errText = t.Result&#xA;End Using&#xA;ответ = (outText.Trim() &amp; If(errText.Trim() &lt;&gt; &quot;&quot;, &quot; | &quot; &amp; Left(errText.Trim(), 300), &quot;&quot;)).Trim()" DisplayName="Итог в хранилище и кабинет (vault-gost.ps1)" sap:VirtualizedContainerService.HintSize="632,197" sap2010:WorkflowViewState.IdRef="InvokeCode_57">
+                        <ui:InvokeCode.Arguments>
+                          <InArgument x:TypeArguments="x:String" x:Key="бин">[бин]</InArgument>
+                          <InArgument x:TypeArguments="x:String" x:Key="код">[код]</InArgument>
+                          <InArgument x:TypeArguments="x:String" x:Key="итог">[итог]</InArgument>
+                          <InArgument x:TypeArguments="x:String" x:Key="текст">[текст]</InArgument>
+                          <OutArgument x:TypeArguments="x:String" x:Key="ответ">[ответ]</OutArgument>
+                        </ui:InvokeCode.Arguments>
+                      </ui:InvokeCode>
+                      <ui:LogMessage DisplayName="Log Message" sap:VirtualizedContainerService.HintSize="632,166" sap2010:WorkflowViewState.IdRef="LogMessage_58" Level="Info" Message="[&quot;Проверка ключа ЭЦП: &quot; + бин + &quot; — &quot; + код + &quot; (&quot; + текст + &quot;) → &quot; + ответ]" />
+                    </Sequence>
+                  </TryCatch.Try>
+                  <TryCatch.Catches>
+                    <Catch x:TypeArguments="s:Exception" sap2010:WorkflowViewState.IdRef="Catch`1_71">
+                      <ActivityAction x:TypeArguments="s:Exception">
+                        <ActivityAction.Argument>
+                          <DelegateInArgument x:TypeArguments="s:Exception" Name="exception" />
+                        </ActivityAction.Argument>
+                        <Sequence DisplayName="Ошибка фирмы" sap:VirtualizedContainerService.HintSize="666,1320" sap2010:WorkflowViewState.IdRef="Sequence_72">
+                          <sap:WorkflowViewStateService.ViewState>
+                            <scg:Dictionary x:TypeArguments="x:String, x:Object">
+                              <x:Boolean x:Key="IsExpanded">True</x:Boolean>
+                            </scg:Dictionary>
+                          </sap:WorkflowViewStateService.ViewState>
+                          <ui:LogMessage DisplayName="Log Message" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="LogMessage_59" Level="Warn" Message="[&quot;Проверка ключа ЭЦП: ошибка по фирме &quot; + бин + &quot; — &quot; + exception.Message]" />
+                          <Assign DisplayName="пароль" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="Assign_60">
+                            <Assign.To>
+                              <OutArgument x:TypeArguments="x:String">[пароль]</OutArgument>
+                            </Assign.To>
+                            <Assign.Value>
+                              <InArgument x:TypeArguments="x:String">[""]</InArgument>
+                            </Assign.Value>
+                          </Assign>
+                          <ui:InvokeCode Code="For Each p As System.Diagnostics.Process In System.Diagnostics.Process.GetProcessesByName(&quot;chrome&quot;)&#xA;  Try&#xA;    If p.MainWindowTitle.StartsWith(&quot;ESEP — проверка ключа ЭЦП&quot;) Then p.CloseMainWindow()&#xA;  Catch&#xA;  End Try&#xA;Next" ContinueOnError="True" DisplayName="Закрыть страницу проверки" sap:VirtualizedContainerService.HintSize="632,197" sap2010:WorkflowViewState.IdRef="InvokeCode_61">
+                            <ui:InvokeCode.Arguments>
+                              <scg:Dictionary x:TypeArguments="x:String, Argument" />
+                            </ui:InvokeCode.Arguments>
+                          </ui:InvokeCode>
+                          <Assign DisplayName="код" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="Assign_62">
+                            <Assign.To>
+                              <OutArgument x:TypeArguments="x:String">[код]</OutArgument>
+                            </Assign.To>
+                            <Assign.Value>
+                              <InArgument x:TypeArguments="x:String">["robot_error"]</InArgument>
+                            </Assign.Value>
+                          </Assign>
+                          <Assign DisplayName="текст" sap:VirtualizedContainerService.HintSize="632,175" sap2010:WorkflowViewState.IdRef="Assign_63">
+                            <Assign.To>
+                              <OutArgument x:TypeArguments="x:String">[текст]</OutArgument>
+                            </Assign.To>
+                            <Assign.Value>
+                              <InArgument x:TypeArguments="x:String">[Left(exception.Message, 200)]</InArgument>
+                            </Assign.Value>
+                          </Assign>
+                          <ui:InvokeCode Code="Dim q As Func(Of String, String) = Function(x) If(x, &quot;&quot;).Replace(vbCr, &quot; &quot;).Replace(vbLf, &quot; &quot;).Replace(&quot;'&quot;, &quot;''&quot;)&#xA;Dim b As String = System.Text.RegularExpressions.Regex.Replace(бин, &quot;\D&quot;, &quot;&quot;)&#xA;Dim cmd As String = &quot;&amp; 'C:\ESEP\vault\vault-gost.ps1' -Bin '&quot; &amp; b &amp; &quot;' -Result '&quot; &amp; q(код) &amp; &quot;' -Cert '&quot; &amp; q(итог) &amp; &quot;' -Text '&quot; &amp; q(Left(If(текст, &quot;&quot;), 300)) &amp; &quot;'&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;C:\Program Files\PowerShell\7\pwsh.exe&quot;)&#xA;psi.Arguments = &quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand &quot; &amp; Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(&quot;[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; &quot; &amp; cmd))&#xA;psi.UseShellExecute = False : psi.RedirectStandardOutput = True : psi.RedirectStandardError = True : psi.CreateNoWindow = True&#xA;psi.StandardOutputEncoding = System.Text.Encoding.UTF8 : psi.StandardErrorEncoding = System.Text.Encoding.UTF8&#xA;Dim outText As String = &quot;&quot;, errText As String = &quot;&quot;&#xA;Using p As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)&#xA;  Dim t = p.StandardError.ReadToEndAsync()&#xA;  outText = p.StandardOutput.ReadToEnd()&#xA;  p.WaitForExit(600000)&#xA;  errText = t.Result&#xA;End Using&#xA;ответ = (outText.Trim() &amp; If(errText.Trim() &lt;&gt; &quot;&quot;, &quot; | &quot; &amp; Left(errText.Trim(), 300), &quot;&quot;)).Trim()" ContinueOnError="True" DisplayName="Итог robot_error (vault-gost.ps1)" sap:VirtualizedContainerService.HintSize="632,197" sap2010:WorkflowViewState.IdRef="InvokeCode_64">
+                            <ui:InvokeCode.Arguments>
+                              <InArgument x:TypeArguments="x:String" x:Key="бин">[бин]</InArgument>
+                              <InArgument x:TypeArguments="x:String" x:Key="код">[код]</InArgument>
+                              <InArgument x:TypeArguments="x:String" x:Key="итог">[итог]</InArgument>
+                              <InArgument x:TypeArguments="x:String" x:Key="текст">[текст]</InArgument>
+                              <OutArgument x:TypeArguments="x:String" x:Key="ответ">[ответ]</OutArgument>
+                            </ui:InvokeCode.Arguments>
+                          </ui:InvokeCode>
+                          <ui:LogMessage DisplayName="Log Message" sap:VirtualizedContainerService.HintSize="632,166" sap2010:WorkflowViewState.IdRef="LogMessage_65" Level="Warn" Message="[&quot;Проверка ключа ЭЦП: итог robot_error → &quot; + ответ]" />
+                        </Sequence>
+                      </ActivityAction>
+                    </Catch>
+                  </TryCatch.Catches>
+                </TryCatch>
+              </Sequence>
+            </ActivityAction>
+          </ForEach>
+        </Sequence>
+      </If.Else>
+    </If>
+  </Sequence>
 </Activity>

@@ -95,6 +95,10 @@ begin
       'short_no', (select short_no from public.companies where id = r.company_id));
   end if;
   v_rep := r.kind = 'ecp' and s.prev is not null;
+  -- принят действующий ключ (в т. ч. новый вместо ГОСТ-ключа, ждавшего проверки): задачи «Проверить ГОСТ-ключ» этой фирмы больше не нужны
+  if r.kind = 'ecp' then
+    update public.user_tasks set status = 'done', done_at = now() where auto_key like 'ecp:gost:' || r.company_id || ':%' and status <> 'done';
+  end if;
   update public.firm_secrets set status = 'ok', error_text = null, accepted_at = now(),
     file = case when r.kind = 'ecp' then coalesce(file, '{}'::jsonb) || r.meta || v_file end,
     replaced_at = case when v_rep then now() else replaced_at end, prev = null

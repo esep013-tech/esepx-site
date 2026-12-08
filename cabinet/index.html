@@ -8552,7 +8552,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (ed && r.mask) { const d = line('Пароль: '); d.append(el('code', null, r.mask), el('span', 'tiny muted', ' · ' + r.len + ' ' + plural(r.len, 'знак', 'знака', 'знаков'))); }
       if (secWho(r)) line(secWho(r), 'small muted');
       const st = secStatus(r); if (st) box.append(st);
-      if (r.status !== 'ok' && r.prev && r.prev.file) line('Роботы работают с прежним ключом' + (r.prev.file.valid_to ? ' (действует до ' + secDmy(r.prev.file.valid_to) + ')' : '') + ', пока новый не принят.', 'tiny muted');
+      // при «ждёт проверки ESEP» про прежний ключ уже сказано в статусе — второй строки нет
+      if ((r.status === 'wait' || r.status === 'error') && r.prev && r.prev.file) line('Роботы работают с прежним ключом' + (r.prev.file.valid_to ? ' (действует до ' + secDmy(r.prev.file.valid_to) + ')' : '') + ', пока новый не принят.', 'tiny muted');
     }
     if (ed) {
       const b = el('button', 'btn small', r ? 'Заменить ключ' : 'Загрузить ключ ЭЦП'); b.type = 'button'; b.onclick = () => secOpen(f, 'ecp');

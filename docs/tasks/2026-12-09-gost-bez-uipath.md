@@ -149,6 +149,35 @@ PowerShell: StrictMode 2 — новые обращения через `PSObject.
 «Что нового» — те же строки, `(админ)` у служебной; GUIDE обновлён, «Проверки ключа ЭЦП» в нём нет; `tmmzufjavpczqgyxbgeh` в коде нет.
 Не проверено: pwsh не запускался (синтаксис — на компьютере ESEP, команда в «Сделано»).
 
+## Проверка кода (круг 2)
+Контролёр, 08.12.2026 (ветка `dev/gost-bez-uipath` @ 1c8ebc8 против `origin/main`, коммиты 11249a4, 1c8ebc8): **ОК** — можно тестировать.
+
+Исправлено:
+- `ops/esep-pc/vault-inbox.ps1:100–112` (`Test-EcpKey`) — локальные `$ki`/`$kb`, сравнение с параметром `$Bin`, текст отказа «а фирма — $Bin», в ответе
+  `owner_iin`/`owner_bin` = `$ki`/`$kb`. Скриптом проверены все функции `vault-inbox.ps1` и `vault-common.ps1`: других совпадений локальных имён с
+  параметрами (без учёта регистра) нет (`$Name`/`$Cred` — намеренная подстановка значения по умолчанию в тот же параметр); параметры скрипта
+  (`DryRun`, `Limit`, `ErrorRobot`) не переприсваиваются. StrictMode 2 — новые обращения через `PSObject.Properties` / индекс hashtable. CRLF + BOM.
+- Строгая сверка ключей прежней схемы — до блокировки и открытия хранилища (`vault-inbox.ps1:152–164`); прошедшие идут дальше, остальные — `inbox_gost_skip`
+  (при `-DryRun` не вызывается), ошибка вызова — только в журнал. `vault_nothing` (`:290–295`) — тоже `inbox_gost_skip`.
+- `robot-api` `inbox_gost_skip` (`index.ts:405–417`) — только ключ почтового ящика (403 иначе), БИН 12 цифр, фирма берётся из `inbox_gost_list`
+  (чужую не отметить), код через `gostCode`, текст — `inboxGostSkipText` (≤ 300 знаков); в журнал функции — только short_no, код и признак задачи.
+- SQL `public.inbox_gost_skip(uuid,text)` — `security definer`, `search_path = ''`, только service_role, без DROP, `create or replace`; повтор — `already`
+  (условие `not like 'manual:%'`), задача — через `private.ecp_gost_task` с `auto_key` (одна на фирму и загрузку, 24-часовая не дублирует).
+  `inbox_gost_list` исключает `manual:%`; новая загрузка (`inbox_done`) обнуляет `check_error` — ключ вернётся в список. Пароль/секреты в
+  `check_error`, задачу, `secret_log` не попадают (только код и текст сверки: БИН/ИИН владельца — видит только администратор; `firm_secrets` и
+  `secret_log` без доступа authenticated); Telegram этот путь не шлёт.
+- `cabinet/ecp.js:105–107` — PFX без `macData` (меньше 3 элементов) → `unreadable`, ключ не принимается.
+- «Управление» → «Ошибки» (`cabinet/index.html:11866–11867`) — причина «не переключён: …» через `el()` (textContent), только у админа.
+- Версия `2026-12-09.8`: `APP_VER` = `version.json`; `changelog.json` — те же строки, служебная с `(админ)`. JS (`node --check`), JSON, `deno check`
+  и `deno test` (inbox, gost — 10 из 10) в порядке. `tmmzufjavpczqgyxbgeh` в изменениях кода нет.
+
+Мелочи (не мешают тесту):
+- `20261209_gost_check.sql:33` + `20261209_inbox_gost_brauzer.sql:38` — текст задачи выходит с повтором: «Компьютер ESEP не смог его проверить: компьютер
+  ESEP не переключил ключ сам — …». Можно передавать в `ecp_gost_task` только причину.
+- `20261209_inbox_gost_brauzer.sql` изменён после выкладки в esep-test — тестировщику применить файл в esep-test заново и выложить `robot-api`.
+- Сигнал версии (`supabase/migrations/…_ver_….sql` с `2026-12-09.8`) — при выпуске в `main`.
+Не проверено: pwsh не запускался (синтаксис — на компьютере ESEP).
+
 ## Тест
 (тестировщик: критерии ✅/❌ с доказательствами)
 

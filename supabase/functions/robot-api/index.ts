@@ -61,7 +61,8 @@
 //      в kn_step и дополнительно в kn_point, новые — только в kn_point (kn_step SQL их не знает). requisites от kn_monitoring:
 //      сохранён → profile done, пустой профиль → profile error; tax_docs → reports done. Только фирма из заявки, как в v24.
 // v30: заявка «Статистике» с mode = 'requisites' («⟳ Сверить с госпорталами», Жанна 08.12.2026: «проверяются и отчёты») — firms / jobs / run_take
-//      отдают mode: 'requisites' | 'full' и у каждой фирмы only_requisites: true | false. С only_requisites процесс «Статистика» читает только
+//      отдают mode: 'requisites' | 'full' (firms / jobs — и «Мониторингу КН» по его заявке requisites, для журнала) и у каждой фирмы only_requisites: true | false
+//      (только «Статистика»). С only_requisites процесс «Статистика» читает только
 //      «Мой профиль» (requisites) и отчёты не проверяет (event / status stat_check не шлёт — прежний отчёт и отметка остаются). Старый процесс
 //      признак не читает — работает как раньше. Задание robot_runs заявки закрывает очередь (uipath_queue_mark), как в v24.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
@@ -385,7 +386,7 @@ Deno.serve(async (req) => {
       const firms = (cs ?? []).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()), onec_url: c.onec_url ?? '',
         only_requisites: reqOnly }))
         .filter((f: any) => f.bin.length === 12);
-      return json({ ok: true, robot: robotCode, mode: reqOnly ? 'requisites' : 'full', count: firms.length, firms });
+      return json({ ok: true, robot: robotCode, mode: mq && mq.mode === 'requisites' ? 'requisites' : 'full', count: firms.length, firms });
     }
 
     if (p.action === 'jobs') {
@@ -393,7 +394,7 @@ Deno.serve(async (req) => {
       const mq = await manualQueue(robotCode);
       const reqOnly = statReqOnly(robotCode, mq);
       const jobs = (await activeCompanies(robot.id, mq ? [mq.company_id] : undefined)).map((c) => ({ ...c, only_requisites: reqOnly }));
-      return json({ ok: true, robot: robotCode, mode: reqOnly ? 'requisites' : 'full', count: jobs.length, jobs });
+      return json({ ok: true, robot: robotCode, mode: mq && mq.mode === 'requisites' ? 'requisites' : 'full', count: jobs.length, jobs });
     }
 
     if (p.action === 'run_take') {

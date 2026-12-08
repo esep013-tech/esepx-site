@@ -1,6 +1,6 @@
 # Автопроверка ГОСТ-ключа ЭЦП и переключение без администратора
 
-Статус: план утверждён (Жанна 08.12.2026 ~16:45), этап 0 — на компьютере ESEP с Жанной
+Статус: код готов, на тесте (SQL, robot-api, assistant — esep-test, ветка test 2590fe3); ждёт контролёра и Жанну у компьютера ESEP (процесс UiPath)
 Размер: обычная, крупная (UiPath + PowerShell на компьютере ESEP + robot-api + SQL + кабинет); ключи ЭЦП клиентов — выпуск только после «в бой» Жанны
 Связано: `docs/tasks/2026-12-08-ecp-cherez-kabinet.md` (почтовый ящик ЭЦП, решение A «ГОСТ-ключи»), `ops/esep-pc/README.md` шаг 7,
 `ops/esep-pc/vault-inbox.ps1`, `vault-common.ps1`, `vault-read.ps1`, `ops/uipath/Хранилище ЭЦП.xaml`, роботы «Статистика» и «Мониторинг КН».
@@ -215,6 +215,76 @@ KalkanCrypt (а) — запасной путь на потом: запросит
 
 ## Сделано
 (программист: коммиты, файлы, функции в esep-test, SQL-файл, что проверил сам)
+
+### Сделано (программист, 08.12.2026 вечер)
+Решение Жанны 08.12 17:29 — проверка **без входа на госпортал**: служебная страница + NCALayer (этап 3 заменён, см. «Отклонения»).
+
+Коммиты (ветка `dev/gost-avtoproverka`, от d1983cc + свежий `main`):
+- fc67737 SQL `supabase/migrations/20261209_gost_check.sql`
+- 54134f5 robot-api `gost_list` / `gost_checked` (`robot-api/gost.ts`, `gost_test.ts`), `inbox.ts` (need_check, новый текст сообщения)
+- 58bb0b6 служебная страница `ops/esep-pc/gost-check.html` + самопроверка `ops/esep-pc/gost_check_test.mjs`
+- 8654cbb `ops/esep-pc/vault-gost.ps1` (новый), `vault-common.ps1` (функции ГОСТ), `vault-read.ps1 -Pending`, `vault-inbox.ps1` (Test-EcpKey, need_check)
+- 3c2ebff `ops/uipath/README-gost.md` (процесс «Проверка ключа ЭЦП» по шагам), `ops/esep-pc/README.md` шаг 7 (ГОСТ) и шаг 8, `ops/uipath/Хранилище ЭЦП.xaml` — аргумент `in_Непроверенный`
+- fe3d823 кабинет: статусы ЭЦП, «Управление» → «Ошибки» — попытки робота; версия **черновая `2026-12-09.gost`** (APP_VER = version.json), «Что нового» — запись 2026-12-09 (2 строки, вторая `(админ)`). Выпускающему: поставить номер, сигнал `…_ver_N.sql`.
+- ffbeb08 `GUIDE` (assistant): абзац про ГОСТ-ключи
+- Слияние в `test`: 2590fe3 (конфликты `version.json` и шапки robot-api — оставлено обоё)
+
+Что сделано по этапам:
+- **SQL** (esep-test применён): `firm_secrets.check_tries / check_at / check_error`; `secret_log.action` + `check_try`;
+  `private.ecp_gost_task` (задача администраторам, одна на фирму и загрузку), `private.ecp_gost_apply` (общее тело «проверен — переключить»:
+  и `admin_ecp_gost_done`, и `gost_checked`), `public.gost_check_list()` и `public.gost_checked(p_company, p_ok, p_file jsonb, p_code, p_text)` —
+  только service_role; ok перепроверяется на сервере (владелец, срок); окончательные коды → `status='error'`, `file` = прежний ключ +
+  `gost_rejected: pending|active`; временные → попытки, на 3-й — задача. `inbox_done` — без задачи администратору, `need_check` для «ключа не было».
+  `admin_inbox_status.gost` — режим, попытки, последняя ошибка (и need_check). `secret_inbox_tick` — ГОСТ не проверен 24 ч → задача.
+  `admin_ecp_gost_done` — работает и для need_check.
+- **robot-api**: `gost_list {}`, `gost_checked {bin, result, cert, text}` — ключ робота (scope robot), поле robot не нужно; сообщение
+  администратору (`tg_admin`) при ok / отказе / задаче после 3 неудач.
+- **Страница** `gost-check.html`: только локальный файл (`C:\ESEP\vault\gost-check.html?bin=…&auto=1`), CSP — сеть только
+  `wss://127.0.0.1:13579`, внешних скриптов нет. NCALayer `kz.gov.pki.knca.basics` `sign` (CMS), запасной `commonUtils.createCAdESFromBase64`
+  (`&mode=common`). Разбор CMS/сертификата в JS (DER и BER с неопределённой длиной): ИИН (`SERIALNUMBER=IIN…`), БИН (`OU=BIN…`), владелец
+  (нормальным регистром), организация, срок с/по (время Казахстана), издатель, алгоритм (OID НУЦ 1.2.398…), серийный номер.
+  Для UiPath: `#r-done` (1 = готово), `#r-code`, `#r-text`, `#r-json`. Пароль страница не видит.
+- **PowerShell** (5.1 и 7): `vault-gost.ps1 -List` (DataTable, досылает неотправленные итоги) и `-Bin -Result -Cert -Text`: режим и
+  фирма — только из кабинета (`gost_list`), ok перепроверяется (`Test-EsepGostCert`), сначала хранилище (`Switch-EsepEcpPending` /
+  `Confirm-EsepEcpActive` / `Reject-EsepEcpPending` в `vault-common.ps1`), потом кабинет; кабинет не ответил — `logs\gost-pending\<БИН>.json`
+  (без секретов). Имя файла из кабинета сверяется с записью — успели загрузить другой ключ → ничего не трогаем.
+  `vault-inbox.ps1`: «пароль не подходит» окончательный только для ключа, не похожего на ГОСТ (имя `GOST…` или байты OID 1.2.398.3.10);
+  `alg` «ГОСТ» / «не читается»; ключа не было → `need_check='true'`.
+- **Кабинет**: `check` → «⏳ Проверяется ESEP — обычно до часа; роботы пока работают с прежним ключом (действует по …)»; need_check →
+  «✓ Принят, срок проверяется — обычно до часа»; отказ → «⚠ Не принят: <причина> — загрузите заново» + строка про прежний ключ / «без ключа».
+  «Управление» → «Ошибки»: «🔑 ГОСТ-ключ на проверке (уже действует): … · проверяется роботом, попыток N — <ошибка>», кнопка ручного пути осталась.
+
+Проверил сам:
+- `deno test supabase/functions/robot-api/` — 11 passed (gost 4, inbox 4, vault 3); `deno check` robot-api и assistant — ок (и после слияния в test).
+- `node ops/esep-pc/gost_check_test.mjs` — 7 ок: регистр, алгоритмы, итог (ИП по ИИН, ТОО по БИН, истёк), не-CMS, настоящие подписи openssl
+  (DER, BER `-stream` как у Java, отделённая); CSP без внешней сети. `node --check` обоих скриптов страницы и скрипта кабинета.
+- SQL на esep-test (в транзакции с откатом, ТОО «Демо Строй»): pending ok → status ok, eds_valid_until, prev null, replaced; повтор → already;
+  bad_password → error, file = прежний + gost_rejected; ok с чужим ИИН → wrong_owner; 3 временные → задача, ok закрывает её; active ok/expired;
+  `inbox_done` pending — задач нет; need_check сохраняется; `secret_inbox_tick` 24 ч → одна задача (повтор не дублирует). Права: gost_* только service_role.
+- robot-api на esep-test отвечает (без ключа — 401). С ключом робота HTTP-проверку не делал: заводить временный ключ в тесте автоматическая
+  проверка не разрешила — остаётся тестировщику (ключ робота теста из «Управление» → «Ключи для роботов»).
+- **pwsh не проверен** (в среде программиста PowerShell нет, скачать не разрешено) — синтаксис PowerShell проверить на компьютере ESEP:
+  `pwsh -NoProfile -Command "[System.Management.Automation.Language.Parser]::ParseFile('C:\ESEP\vault\vault-gost.ps1',[ref]$null,[ref]$e); $e"` (и для vault-common, vault-read, vault-inbox) и в Windows PowerShell 5.1.
+
+Функции в esep-test: `robot-api` (v29), `assistant` (v89) — загрузчиком с 2590fe3. SQL `20261209_gost_check.sql` — в esep-test.
+
+Отклонения от плана (с причиной):
+- Этап 3: вместо входа на stat.gov.kz — служебная страница + NCALayer (решение Жанны 08.12 17:29). `revoked` страница сама не узнаёт
+  (NCALayer подписывает и отозванным ключом, проверки OCSP нет) — код оставлен для ручного/будущего пути.
+- `gost_checked(p_company, p_ok, p_file jsonb, p_code, p_text)` — сведения о сертификате одним jsonb, а не отдельными аргументами (расширяемо: издатель, алгоритм, серийный).
+- `gost_list` / `gost_checked` — без поля robot (служебные, как `vault_firms`); ошибки шага — `robot-api error` от `statistics` (через `Send-EsepVaultError`).
+- В кабинет из UiPath не пишем напрямую: `vault-gost.ps1` сам вызывает `gost_list` / `gost_checked` (порядок «хранилище → кабинет» и досылка — в одном месте).
+- Main.xaml не собирал: окно NCALayer — Java, селекторы снимаются только на месте; вместо этого — пошаговое описание `ops/uipath/README-gost.md`.
+- Известное ограничение: после отказа в режиме pending у фирмы `status='error'`; если клиент снова загрузит ГОСТ, `secret_put` не перенесёт
+  прежний ключ в `prev` (переносит только из `ok`) — в статусе не будет «(действует по …)»; роботы при этом работают с прежним ключом. Отдельная мелкая задача.
+
+Осталось для Жанны у компьютера ESEP:
+1. Скопировать `gost-check.html`, `vault-gost.ps1` и обновлённые `vault-common.ps1`, `vault-read.ps1`, `vault-inbox.ps1` в `C:\ESEP\vault`
+   (после «в бой» — боевые; для теста — те же файлы с переменными теста); проверить синтаксис PowerShell (команда выше).
+2. Руками: `gost-check.html?bin=<ИИН ИП «БС ЕСЕП»>` → ключ из `не проверен\` → «Подписать» → на странице `ok`, ИИН, срок. Если NCALayer
+   не отвечает странице `file://` — попробовать `&mode=common`, сообщить результат.
+3. Собрать процесс UiPath «Проверка ключа ЭЦП» по `ops/uipath/README-gost.md` (селекторы окна NCALayer — из «Статистики»), «Хранилище ЭЦП.xaml» — новая версия.
+4. Расписание: каждые 30 мин 9:00–18:00.
 
 ## Проверка кода
 (контролёр: ОК / Доработать — список)

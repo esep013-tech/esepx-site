@@ -143,7 +143,7 @@ try {
             Save-EsepVaultItem $vault $vi
           }
           $att = @(); if ($vi.PSObject.Properties['attachments'] -and $vi.attachments) { $att = @($vi.attachments) }
-          if (-not ($att | Where-Object { [string]$_.fileName -eq (Split-Path $gpath -Leaf) -and [string]$_.size -eq [string]$bytes.Length })) { Add-EsepVaultAttachment $vault ([string]$vi.id) $gpath }
+          if (-not ($att | Where-Object { [string]$_.fileName -eq (Split-Path $gpath -Leaf) -and [string]$_.size -eq [string]$bytes.Length })) { Add-EsepVaultAttachment $vault $vi $gpath }
         } elseif (-not $DryRun) {
           # порядок (замечание контролёра 08.12.2026): файл — во временную папку внутри папки ключей фирмы → запись в хранилище
           # (пароль, путь, вложение) → только потом старый ключ в архив и новый на место. Сбой хранилища — ничего не перенесено,
@@ -168,7 +168,7 @@ try {
           # вложение: такое же (имя и размер) уже есть — второй раз не добавляем
           $att = @(); if ($vi.PSObject.Properties['attachments'] -and $vi.attachments) { $att = @($vi.attachments) }
           if (-not ($att | Where-Object { [string]$_.fileName -eq (Split-Path $path -Leaf) -and [string]$_.size -eq [string]$bytes.Length })) {
-            Add-EsepVaultAttachment $vault ([string]$vi.id) $(if ($same) { $path } else { $stage })
+            Add-EsepVaultAttachment $vault $vi $(if ($same) { $path } else { $stage })
           }
           if (-not $same) {
             $moved = @(Move-EsepEcpToArchive $dir)
@@ -178,6 +178,19 @@ try {
               Add-EsepItemNote $vi ('ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + ($moved -join ', ') + ' — в архиве (' + (Join-Path $dir 'архив') + ')')
               Save-EsepVaultItem $vault $vi
             }
+          } else {
+            # повтор после сбоя: ключ уже на месте и старый сегодня ушёл в архив, а строка «ЭЦП заменена» не записалась — дописываем
+            $arc = Join-Path (Join-Path $dir 'архив') (Get-Date -Format 'yyyy-MM-dd')
+            $today = 'ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy')
+            $note = ''; if ($vi.PSObject.Properties['notes'] -and $vi.notes) { $note = [string]$vi.notes }
+            if ((Test-Path -LiteralPath $arc) -and -not $note.Contains($today)) {
+              $moved = @(Get-ChildItem -LiteralPath $arc -File | Where-Object { $_.Extension -match '^\.(p12|pfx)$' } | ForEach-Object { $_.Name })
+              if ($moved.Count) {
+                Add-EsepItemNote $vi ($today + ': ' + ($moved -join ', ') + ' — в архиве (' + (Join-Path $dir 'архив') + ')')
+                Save-EsepVaultItem $vault $vi
+              }
+            }
+            if (Test-Path -LiteralPath (Split-Path $stage)) { Remove-Item -LiteralPath (Split-Path $stage) -Recurse -Force -ErrorAction SilentlyContinue }
           }
         }
       } else {

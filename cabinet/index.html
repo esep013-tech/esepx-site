@@ -1923,6 +1923,8 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   let showKeep = false;
   setInterval(() => { if (document.visibilityState === 'visible') featRefresh(); }, 300000);
   let user = null, profile = null, robotsCatalog = null, feedFilter = 'new', currentFirm = null, focusEvent = null;
+  // лента фирмы, показано одно сообщение (переход «к сообщению», 09.12.2026): feedOnlyNext — заказ перехода, feedOnly — действует до «Все сообщения»
+  let feedOnly = '', feedOnlyNext = '';
   // ---------- личные настройки экрана: любой отбор запоминается для пользователя (в профиле — на всех устройствах) ----------
   let PREFS = {}, prefT = null;
   const prefGet = (k, d) => (Object.prototype.hasOwnProperty.call(PREFS, k) ? PREFS[k] : d);
@@ -2972,10 +2974,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const statKey = (i) => (i.form || '') + '|' + (i.period || ''), statLeft = (e) => (e.details && Array.isArray(e.details.items) ? e.details.items : []).filter((i) => !(e._mk && e._mk.has(statKey(i)))).length;
   let homeTiles = [], homeTodo = [], homeEv = null, homeKey = '', homeD = null, homeW = null, homeDn = null, homeAu = [], homeCrit = [];
   async function homeLoad() {
+    // непрочитанные — по тем же признакам, что счётчик «Сообщения»: новое, не устарело и никто ещё не открыл (seen_at пусто; 09.12.2026)
     const [{ data: cr }, { count }] = await Promise.all([
-      sb.from('events').select('id,title,company_id,created_at,robots(code),companies!inner(name,archived_at)').eq('status', 'new').is('superseded_at', null).eq('severity', 'critical').is('companies.archived_at', null).order('created_at', { ascending: false }).limit(30),
-      sb.from('events').select('id,companies!inner(archived_at)', { count: 'exact', head: true }).eq('status', 'new').is('superseded_at', null).not('robot_id', 'is', null).is('companies.archived_at', null)]);
-    const { data: ol } = await sb.from('events').select('id,title,company_id,created_at,severity,companies!inner(name,archived_at)').eq('status', 'new').is('superseded_at', null).not('robot_id', 'is', null).is('companies.archived_at', null).order('created_at', { ascending: false }).limit(400);
+      sb.from('events').select('id,title,company_id,created_at,companies!inner(name,archived_at)').eq('status', 'new').is('superseded_at', null).is('seen_at', null).eq('severity', 'critical').is('companies.archived_at', null).order('created_at', { ascending: false }).limit(30),
+      sb.from('events').select('id,companies!inner(archived_at)', { count: 'exact', head: true }).eq('status', 'new').is('superseded_at', null).is('seen_at', null).not('robot_id', 'is', null).is('companies.archived_at', null)]);
+    const { data: ol } = await sb.from('events').select('id,title,company_id,created_at,severity,companies!inner(name,archived_at)').eq('status', 'new').is('superseded_at', null).is('seen_at', null).not('robot_id', 'is', null).is('companies.archived_at', null).order('created_at', { ascending: false }).limit(400);
     // статистика: последние отчёты робота по фирмам — формы к сдаче и «только при условии»
     const { data: se } = await sb.from('events').select('id,company_id,created_at,details,companies!inner(name,archived_at)').is('superseded_at', null).eq('details->>kind', 'stat_reports').is('companies.archived_at', null).order('created_at', { ascending: false }).limit(300);
     const sm = new Map(); (se || []).forEach((e) => { if (!sm.has(e.company_id)) sm.set(e.company_id, e); });
@@ -3080,8 +3083,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const openTask = (a) => () => { tkReveal('auto:' + a.id); };
     au.filter((x) => x.late.length).sort((p, q) => String(p.late.map((i) => i.due).sort()[0]).localeCompare(String(q.late.map((i) => i.due).sort()[0])))
       .forEach((x) => row('Просрочено', 'bad', x.a.title, (names(x.late) || 'пунктов: ' + x.late.length) + ' · срок был ' + dRu(x.late.map((i) => i.due).sort()[0]), 'Открыть', openTask(x.a), true));
-    // важный отчёт робота — сразу страница этого робота фирмы (правило «Переходы к роботу», 05.12.2026); робот не подключён — откроется фирма
-    crit.slice(0, 8).forEach((e) => row('Важно', 'warn', (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), 'отчёт робота от ' + fmt(e.created_at), 'Разобрать', () => { location.hash = '#f-' + e.company_id + (e.robots && e.robots.code ? '/rb/' + e.robots.code : '/feed'); }, true, [[e.company_id, e.companies && e.companies.name]]));
+    // важный отчёт робота — это сообщение (#f-<id>/ev/<id>): отчёт на странице робота — страница робота фирмы, иначе лента только с ним (09.12.2026)
+    crit.slice(0, 8).forEach((e) => row('Важно', 'warn', (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), 'отчёт робота от ' + fmt(e.created_at), 'Разобрать', () => { location.hash = '#f-' + e.company_id + '/ev/' + e.id; }, true, [[e.company_id, e.companies && e.companies.name]]));
     ((homeEv && homeEv.trials) || []).filter((t) => !G || G.has(t.company_id)).forEach((t) => {
       const go = () => { location.hash = '#f-' + t.company_id; };
       if (trialLive(t)) row('Пробный', 'soon', t.companies.name + ': пробный период роботов закончится ' + trialDM(t.ends_at), trialText(t), 'Открыть', go, false, [[t.company_id, t.companies.name]]);
@@ -3203,7 +3206,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (todayT.length) out.push({ g: 'today', tag: 'Сегодня', cls: 'soon', t: 'Мои задачи на сегодня: ' + todayT.length, s: todayT.slice(0, 3).map((t) => t.title).join(' · '), go: openTasks });
     if (rev.length) out.push({ g: 'today', tag: 'Проверить', cls: 'soon', t: 'Задачи ждут вашей проверки: ' + rev.length, s: rev.slice(0, 3).map((t) => t.title).join(' · '), go: openTasks });
     const crit = homeEv ? homeEv.crit || [] : [];
-    crit.slice(0, 5).forEach((e) => out.push({ g: 'rob', tag: 'Важно', cls: 'warn', t: (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), s: 'сообщение робота от ' + fmt(e.created_at), go: () => { location.hash = '#f-' + e.company_id + '/feed'; } }));
+    crit.slice(0, 5).forEach((e) => out.push({ g: 'rob', tag: 'Важно', cls: 'warn', t: (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), s: 'сообщение робота от ' + fmt(e.created_at), go: () => { location.hash = '#f-' + e.company_id + '/ev/' + e.id; } }));
     const opn = homeEv ? (homeEv.list || []).length : 0;
     if (opn) out.push({ g: 'rob', tag: 'Роботы', cls: '', t: 'Новые сообщения роботов: ' + opn + (opn >= 400 ? ' и больше' : ''), s: crit.length ? 'из них важных: ' + crit.length : 'не разобраны', go: () => { location.hash = '#home/crit'; } });
     return out;
@@ -3290,7 +3293,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // свои списки: отчётность, важное, статистика, порог НДС; и «замечаний нет», если строки в сводке не оказалось
     // без прыжков: тот же блок — новое собирается рядом и встаёт одной заменой, прокрутка таблицы и раскрытое остаются
     const hbC = calm($('hd-list'), { key: k, name: 'hd-list' }), hb = hbC.root;
-    const fRow = (name, id, lines, tail) => { const d = el('div', 'hd-f'), a = el('a', null, name); a.href = '#f-' + id + (tail || ''); d.append(a); lines.forEach((l) => d.append(el('span', 'hd-i' + (l.cls ? ' ' + l.cls : ''), l.t || l))); hb.append(d); };
+    const fRow = (name, id, lines, tail) => { const d = el('div', 'hd-f'), a = el('a', null, name); a.href = '#f-' + id + (tail || ''); d.append(a); lines.forEach((l) => { const x = el(l.href ? 'a' : 'span', 'hd-i' + (l.cls ? ' ' + l.cls : ''), l.t || l); if (l.href) x.href = l.href; d.append(x); }); hb.append(d); };
     const G = fgIds();
     if (k === 'rep') {
       const today = tkToday(); let n = 0; const uqSeen = new Set();
@@ -3311,7 +3314,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const fl = [...by.values()].sort((p, q) => q.filter((e) => e.severity === 'critical').length - p.filter((e) => e.severity === 'critical').length || q.length - p.length);
       fl.forEach((es) => { const cr = es.filter((e) => e.severity === 'critical'), show = [...cr, ...es.filter((e) => e.severity !== 'critical')].slice(0, 6);
         fRow((es[0].companies && es[0].companies.name || 'Фирма') + ' — не разобрано: ' + es.length + (cr.length ? ' · важных: ' + cr.length : ''), es[0].company_id,
-          [...show.map((e) => (e.severity === 'critical' ? '🔴 ' : '• ') + String(e.title || 'отчёт робота') + ' · ' + fmt(e.created_at)), ...(es.length > show.length ? [{ t: 'и ещё ' + (es.length - show.length) + ' — нажмите на фирму, откроются её сообщения', cls: 'small muted' }] : [])], '/feed'); });
+          [...show.map((e) => ({ t: (e.severity === 'critical' ? '🔴 ' : '• ') + String(e.title || 'отчёт робота') + ' · ' + fmt(e.created_at), href: '#f-' + e.company_id + '/ev/' + e.id })), ...(es.length > show.length ? [{ t: 'и ещё ' + (es.length - show.length) + ' — нажмите на фирму, откроются её сообщения', cls: 'small muted' }] : [])], '/feed'); });
       if (!fl.length) hb.append(el('div', 'small muted', 'Неразобранных отчётов роботов нет.'));
     } else if (k === 'stat') {
       const st = (homeEv && homeEv.stat || []).filter((e) => !G || G.has(e.company_id)).map((e) => ({ e, its: e.details && Array.isArray(e.details.items) ? e.details.items : [] })).filter((x) => x.its.length);
@@ -4009,7 +4012,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('ft-team').onclick = () => { location.hash = '#f-' + currentFirm.id + '/team'; };
   $('feed-period').onchange = () => renderFeed();
   document.querySelectorAll('#feed-filter button').forEach((b) => b.onclick = () => {
-    feedFilter = b.dataset.f; prefSet('feedFilter', feedFilter);
+    feedFilter = b.dataset.f; prefSet('feedFilter', feedFilter); feedOnly = '';
     document.querySelectorAll('#feed-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b));
     renderFeed();
   });
@@ -7640,14 +7643,22 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function renderFeed(opt) {
     const tk = ($('feed')._q = ($('feed')._q || 0) + 1);
     let q = sb.from('events').select('*, robots(name,code)').eq('company_id', currentFirm.id).order('created_at', { ascending: false }).limit(100);
-    if (feedFilter !== 'all') q = q.eq('status', feedFilter);
     const per = $('feed-period').value;
-    if (per && feedFilter !== 'new') q = q.gte('created_at', new Date(Date.now() - per * 864e5).toISOString());
+    if (feedOnly) q = q.eq('id', feedOnly);
+    else {
+      if (feedFilter !== 'all') q = q.eq('status', feedFilter);
+      if (per && feedFilter !== 'new') q = q.gte('created_at', new Date(Date.now() - per * 864e5).toISOString());
+    }
     const { data: evs } = await q;
     if ($('feed')._q !== tk) return;
-    const fkey = currentFirm.id + '|' + feedFilter + '|' + per;
+    const fkey = currentFirm.id + '|' + feedFilter + '|' + per + '|' + feedOnly;
+    // одно сообщение: сверху — «показано одно сообщение · Все сообщения фирмы»
+    const onlyBar = () => { if (!feedOnly) return null; const d = el('div', 'msg tip row'); d.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
+      const b = el('button', 'linkbtn', 'Все сообщения фирмы'); b.type = 'button'; b.onclick = () => { feedOnly = ''; renderFeed(); };
+      d.append(el('span', null, 'Показано одно сообщение'), b); return d; };
     if (!evs || !evs.length) {
       const box = calm('feed', { key: fkey, sig: '[]', name: 'feed' });
+      if (feedOnly) { box.append(onlyBar(), el('div', 'card empty', 'Сообщение не найдено — возможно, его уже нет.')); box.done(); return; }
       box.append(el('div', 'card empty', feedFilter === 'new' ? 'Новых сообщений нет. Роботы напишут сюда, когда что-то найдут.' : 'Здесь пока пусто.'));
       box.done(); return;
     }
@@ -7661,6 +7672,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     let sig = null; try { sig = JSON.stringify([evs, names, mIds.map((id) => [id, [...(evMarks[id] || [])].sort()]), currentFirm.role, focusEvent]); } catch (e) { sig = null; }
     if (opt && opt.live && $('feed')._ck === fkey && calmSame($('feed'), sig, 'feed')) return;
     const box = calm('feed', { key: fkey, sig, name: 'feed', anchor: 'article[data-k]' });
+    if (feedOnly) box.append(onlyBar());
     const canDone = can(currentFirm.role, 'mark');
     evs.forEach((ev) => {
       const c = el('article', 'card ev ' + ev.severity + (ev.status === 'done' ? ' done' : '') + (ev.superseded_at ? ' old' : '')); c.dataset.k = ev.id;
@@ -8308,7 +8320,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           if (!res) { let tt = String(o.event.title || ''); if (tt.startsWith(rb.name)) tt = tt.slice(rb.name.length).replace(/^\s*[:·—–-]\s*/, '') || tt;
             last.append(el('div', 'lt', tt)); if (!lastShown) last.append(el('div', 'muted small', fmt(o.event.created_at))); if (o.event.body) last.append(el('div', 'lb', o.event.body)); }
           const op = el('button', 'btn ghost small', o.event.has_table ? 'Открыть отчёт' : 'Открыть в сообщениях'); op.type = 'button'; op.style.justifySelf = 'start';
-          op.onclick = () => { focusEvent = o.event.id; feedFilter = 'all'; document.querySelectorAll('#feed-filter button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.f === 'all')); $('feed-period').value = ''; location.hash = '#f-' + firmId + '/feed'; };
+          op.onclick = () => { feedOnlyNext = o.event.id; location.hash = '#f-' + firmId + '/feed'; };   // лента только с этим сообщением; отбор ленты пользователя не меняем (09.12.2026)
           last.append(op); body.append(last);
         }
         const notes = []; let esfNote = false;
@@ -12620,8 +12632,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }
     if (h === 'useful') { show('useful'); if (!$('useful-frame').src) $('useful-frame').src = '/polezno.html?embed=1&v=' + APP_VER; return; }
     if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/promo' || h === 'admin/ai' || h === 'admin/pay') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/promo' ? 'promo' : h === 'admin/ai' ? 'ai' : h === 'admin/pay' ? 'pay' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
+    // #f-<id>/ev/<id события> — переход к конкретному сообщению (09.12.2026): см. evOpen
+    { const me = h.match(/^f-([0-9a-f-]{36})\/ev\/([0-9a-f-]{36})$/); if (me) { evOpen(me[1], me[2]); return; } }
     const m = h.match(/^f-([0-9a-f-]{36})(?:\/(robots|feed|team|tax|bank|inv|akt|rb)(?:\/([a-z0-9_]+))?)?$/);
     rbPage = m && m[2] === 'rb' ? (m[3] || '') : '';
+    feedOnly = m && m[2] === 'feed' ? feedOnlyNext || (m[1] === (currentFirm && currentFirm.id) ? feedOnly : '') : ''; feedOnlyNext = '';
     if (m && m[2] === 'tax') {
       // из сводки «сдача отчётности» — в настройки фирмы (профиль), к блоку «Налоговая отчётность»
       setTeamPart('prof');
@@ -12636,6 +12651,21 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     show('firms'); renderFirms();
   }
   window.addEventListener('hashchange', route);
+  // переход к сообщению робота (решение 09.12.2026: «Разобрать» и др. открывают именно это сообщение, а не начало ленты со старыми):
+  // отчёт, который живёт на странице робота (как «Открыть отчёт в роботе →» в ленте), и робот у фирмы подключён — страница робота #f-<id>/rb/<код>;
+  // иначе — лента фирмы, показано только это сообщение. Адрес заменяется, «Назад» возвращает туда, откуда пришли
+  const EV_RB_KINDS = ['stat_reports', 'ls_balances', 'kn_check', 'invoices', 'poa', 'missing_docs'];
+  async function evOpen(cid, eid) {
+    const { data: e } = await sb.from('events').select('id,company_id,robot_id,task,kind:details->>kind,secs:details->sections,robots(code)').eq('id', eid).maybeSingle();
+    let rb = '';
+    if (e && e.company_id === cid && e.robot_id && e.robots && e.robots.code && (e.secs || EV_RB_KINDS.includes(e.kind) || ['diag', 'debts'].includes(e.task))) {
+      const { data: cr } = await sb.from('company_robots').select('enabled').eq('company_id', cid).eq('robot_id', e.robot_id).maybeSingle();
+      if (cr && cr.enabled) rb = e.robots.code;
+    }
+    if (location.hash !== '#f-' + cid + '/ev/' + eid) return;   // пока искали — ушли в другое место
+    if (rb) location.replace('#f-' + cid + '/rb/' + rb);
+    else { feedOnlyNext = e ? eid : ''; location.replace('#f-' + cid + '/feed'); }
+  }
   // на главную попадаем при входе в кабинет (почта и пароль), а не при обновлении страницы: обновили — остаёмся там, где были (уточнение Жанны 26.11.2026).
   // Ссылка из сообщения (страница открыта сразу с адресом раздела) после входа ведёт туда, куда вела
   let deepHash = ''; try { const nt = (performance.getEntriesByType('navigation')[0] || {}).type; if (nt === 'navigate' && location.hash.length > 1 && location.hash !== '#home') deepHash = location.hash; } catch (e) { /* старый браузер */ }

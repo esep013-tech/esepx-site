@@ -12639,8 +12639,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   function tkAutoHint(kind) {
     return (kind === 'ls' ? 'Задачу ставит кабинет за 3 дня до дня X — по фирмам с роботом «Мониторинг КН». Подготовьте ноутбук и ключи и запустите робота в ночь на день X. Когда робот возьмёт лицевой счёт, фирма уйдёт из задачи сама; если не взял — задача останется красной.'
-        : a.kind === 'eds' ? 'Задачу ставит кабинет за 30 дней до конца срока ключа. Когда кабинет узнает новый срок ЭЦП (новый ключ принят в хранилище ESEP или его увидел робот), фирма уйдёт из задачи сама.'
-        : a.kind === 'fno' ? 'Задачу ставит кабинет с начала срока сдачи — по фирмам, где эта форма указана. Когда робот увидит «принят», фирма уйдёт из задачи сама.'
+        : kind === 'eds' ? 'Задачу ставит кабинет за 30 дней до конца срока ключа. Когда кабинет узнает новый срок ЭЦП (новый ключ принят в хранилище ESEP или его увидел робот), фирма уйдёт из задачи сама.'
+        : kind === 'fno' ? 'Задачу ставит кабинет с начала срока сдачи — по фирмам, где эта форма указана. Когда робот увидит «принят», фирма уйдёт из задачи сама.'
         : 'Отчёты из последней проверки робота «Статистика». Срок задачи — самый ранний из несданных. Галочки те же, что «Сдано» в отчёте робота.');
   }
   async function tkDo(fn, args) { const { error } = await sb.rpc(fn, args); if (error) alert(error.message || errText(error)); await tasksLoad(); }
@@ -13207,7 +13207,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (!mini) row.append(el('span', 'small muted', 'Отбор:')); row.append(b); }
       $('tk-groups').replaceChildren(...(mini || n1 ? [row] : [])); }
     $('tk-firms-lbl').textContent = (whos.length ? (whosAll.length > 1 && tkShared() ? 'Фирмы — в общей задаче каждый видит только свои фирмы' : 'Фирмы — каждому исполнителю в задачу попадут только его фирмы') : 'Фирмы') + (TK_F_LBL[tkTplF] || '') + (tkMyFirms.some(tkSusp) ? ' · без приостановленных' : '') + (tkTplF ? '' : ' (необязательно)');
-    $('tk-review-wrap').hidden = !whos.length; tkPfSync();
+    $('tk-review-wrap').hidden = !whos.length; tkPfSync(); tkFromWarn();
     { const many = !tkEdit && whosAll.length > 1; $('tk-share').hidden = !many; $('tk-whos-lbl').textContent = many ? (tkShared() ? 'Исполнители — одна общая задача на всех' : 'Исполнители — каждый получит свою задачу') : 'Исполнители';
       $('tk-save').textContent = tkEdit ? 'Сохранить' : many ? (tkShared() ? 'Поставить общую задачу · ' + whosAll.length + ' чел.' : 'Поставить задачи · ' + whosAll.length) : 'Поставить задачу'; }
   }
@@ -13349,6 +13349,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('tk-all').onclick = () => { document.querySelectorAll('#tk-firms label:not([hidden]) input').forEach((c) => { c.checked = true; }); tkPfSync(); };
   $('tk-none').onclick = () => { document.querySelectorAll('#tk-firms input').forEach((c) => { c.checked = false; }); tkPfSync(); };
   $('tk-firms').addEventListener('change', tkPfSync);
+  $('tk-firms').addEventListener('change', () => tkFromWarn());
+  // «Поручить…»: исполнитель состоит не во всех отмеченных фирмах — поручение ему будет только по его фирмам (task_save так и делает); предупреждаем заранее
+  function tkFromWarn() {
+    if (!tkFrom) return; const sel = [...document.querySelectorAll('#tk-firms input:checked')].map((c) => c.value), nm = (id) => (tkMyFirms.find((f) => f.id === id) || {}).name || 'фирма';
+    const ws = tkWhos().filter((w) => w !== user.id).map((w) => { const p = tkPeople.find((x) => x.id === w), ok = new Set(p ? p.firms : []), miss = sel.filter((id) => !ok.has(id)); return miss.length ? (p ? p.name : 'исполнитель') + ' — нет в: ' + miss.map(nm).join(', ') : ''; }).filter(Boolean);
+    msg($('tk-msg'), ws.length ? 'Поручение будет только по фирмам, где состоит исполнитель: ' + ws.join('; ') + '.' : '', ws.length ? 'err' : 'ok');
+  }
   $('fg-cancel').onclick = () => $('fg-dialog').close();
   $('fg-form').onsubmit = (e) => {
     e.preventDefault();

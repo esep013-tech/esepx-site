@@ -137,6 +137,6 @@
 
 ## Выпуск
 - Дата: 08.12.2026. Слияние dev/stat-tolko-rekvizity в main (--no-ff); конфликты в index.html, version.json, changelog.json разрешены с сохранением строк .11.
-- Коммит main: см. git log (слияние «stat-tolko-rekvizity»). Версия 2026-12-08.12 (APP_VER, version.json, changelog.json); сигнал — supabase/migrations/20261208_ver_12.sql (.10 не выпускалась).
+- Коммит main: 0bb7a64. Версия 2026-12-08.12 (APP_VER, version.json, changelog.json); сигнал — supabase/migrations/20261208_ver_12.sql (.10 не выпускалась).
 - SQL: supabase/migrations/20261208_stat_tolko_rekvizity.sql; функции robot-api (v30) и assistant — сервер db.esepx.kz берёт из main сам. Облачный esep-cabinet не трогали.
 - Робот «Статистика» 1.0.27 с правкой Main.xaml опубликован и установлен на компьютере ESEP 08.12.2026 17:35.

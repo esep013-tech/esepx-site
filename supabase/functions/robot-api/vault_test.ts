@@ -1,5 +1,5 @@
 // Самопроверка списка фирм для хранилища ЭЦП: deno test supabase/functions/robot-api/vault_test.ts
-import { vaultFirms } from './vault.ts';
+import { vaultBins, vaultFirms, VAULT_REPORT_MAX } from './vault.ts';
 
 const eq = (a: unknown, b: unknown) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error('ожидалось ' + y + ', получено ' + x); };
 
@@ -25,3 +25,16 @@ Deno.test('в ответе только bin и name', () => {
 });
 
 Deno.test('пустой список', () => { eq(vaultFirms([]), []); });
+
+Deno.test('vault_report: только 12 цифр, без повторов', () => {
+  eq(vaultBins(['123456789012', '123 456 789 012', '12345', 'abc', 987654321098, null, { bin: '111111111111' }, '1234567890123']), ['123456789012', '987654321098']);
+});
+
+Deno.test('vault_report: не массив — null, пустой — пусто', () => {
+  eq(vaultBins(undefined), null); eq(vaultBins('123456789012'), null); eq(vaultBins({}), null); eq(vaultBins([]), []);
+});
+
+Deno.test('vault_report: не больше 5000', () => {
+  const a = Array.from({ length: 6000 }, (_, i) => String(100000000000 + i));
+  eq(vaultBins(a)!.length, VAULT_REPORT_MAX);
+});

@@ -17,3 +17,18 @@ export function vaultFirms(rows: { name?: unknown; bin?: unknown; archived_at?: 
   }
   return out.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 }
+
+// 08.12.2026: отчёт компьютера ESEP «у этих фирм ключ ЭЦП есть в хранилище» (vault-sync.ps1 → vault_report) — только БИН.
+// Берём только 12 цифр (пробелы и прочие знаки убираем), без повторов, не больше 5000. Не массив — null (ошибка запроса).
+export const VAULT_REPORT_MAX = 5000;
+export function vaultBins(x: unknown): string[] | null {
+  if (!Array.isArray(x)) return null;
+  const seen = new Set<string>();
+  for (const v of x) {
+    if (typeof v !== 'string' && typeof v !== 'number') continue;
+    const bin = String(v).replace(/\D/g, '');
+    if (bin.length === 12) seen.add(bin);
+    if (seen.size >= VAULT_REPORT_MAX) break;
+  }
+  return [...seen];
+}

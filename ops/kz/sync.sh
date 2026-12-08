@@ -19,7 +19,7 @@ curl -fsSL -m 120 "https://codeload.github.com/esep013-tech/esepx-site/tar.gz/$S
 R=$(ls -d "$T"/*)
 # 1) миграции
 [ "$(pgq "select to_regclass('private.kz_migrations') is not null")" = t ] || { echo "$(date -Is) нет private.kz_migrations — учёт миграций не заполнен, синхронизация остановлена"; exit 1; }
-for m in $(ls "$R"/supabase/migrations/*.sql 2>/dev/null | sort); do n=$(basename "$m"); q=${n//\'/\'\'}
+for m in $(ls "$R"/supabase/migrations/*.sql 2>/dev/null | LC_ALL=C sort); do n=$(basename "$m"); q=${n//\'/\'\'}
   done_=$(pgq "select count(*) from private.kz_migrations where name='$q'") || { echo "$(date -Is) не удалось проверить $n — стоп"; exit 1; }
   [ "$done_" = 1 ] && continue
   if docker exec -i -e PGPASSWORD="$P" supabase-db psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -q --single-transaction < "$m"; then

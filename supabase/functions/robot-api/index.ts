@@ -1,4 +1,5 @@
-// API для роботов ESEP (UiPath и др.). Заголовок: x-robot-key
+// API для роботов ESEP (UiPath и др.). Заголовок: x-robot-key — ключ робота (robot_keys.scope = 'robot');
+//   ключ компьютера ESEP для почтового ящика ЭЦП (scope = 'inbox') — только inbox_take / inbox_done / inbox_error (08.12.2026)
 // jobs        {robot}                       -> фирмы, где робот готов к работе
 // run_take    {robot, run_id?}              -> задание: дата проверки + фирмы (из очереди или плановое на все фирмы)
 // run_finish  {robot, run_id, status, note} -> закрыть задание (done | error)
@@ -47,7 +48,7 @@
 // 06.12.2026: vault_firms {} -> {count, firms:[{bin,name}]} — все действующие фирмы (не в архиве, БИН 12 цифр) для хранилища паролей ЭЦП
 //      (задание ops/esep-pc/vault-sync.ps1). Только ключ робота, поле robot не нужно (служебное, «роботом» у фирм не появляется).
 //      Только БИН и короткое название — без адреса 1С, Chat ID, логинов (решение Жанны 06.12.2026).
-// 08.12.2026: почтовый ящик ЭЦП и паролей порталов (ops/esep-pc/vault-inbox.ps1, логика — inbox.ts), только ключ робота, без поля robot:
+// 08.12.2026: почтовый ящик ЭЦП и паролей порталов (ops/esep-pc/vault-inbox.ps1, логика — inbox.ts), только ключ почтового ящика, без поля robot:
 //      inbox_take {limit?} -> {count, items:[{id, company_id, bin, name, short_no, kind, kid, env, meta}]} — конверты (шифротекст), повтор через 15 мин без ответа;
 //      inbox_done {id, file:{name, valid_from, valid_to, owner_iin, owner_bin, owner_name, org, alg}} — принято: шифротекст стёрт, у фирмы «Принят»,
 //      срок ЭЦП → companies.eds_valid_until; администратору — «Фирма №N: принят / заменён ключ ЭЦП»;

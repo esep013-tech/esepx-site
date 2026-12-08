@@ -159,6 +159,12 @@ try {
             [IO.File]::WriteAllBytes($stage, $bytes)
           }
           Set-EsepVaultSecret $vault $vi @{ 'Пароль ЭЦП' = $secret; 'Путь к ЭЦП' = $path } | Out-Null
+          # принят действующий ключ, а в записи ждал проверки ГОСТ-ключ — поля «(не проверен)» очищаем (старое — в истории записи)
+          $gc = $false
+          foreach ($gn in @('Пароль ГОСТ-ключа (не проверен)', 'Путь к ГОСТ-ключу (не проверен)')) {
+            if (Get-EsepItemField $vi $gn) { [void](Set-EsepItemField $vi $gn '' $(if ($gn -like 'Пароль*') { 1 } else { 0 })); $gc = $true }
+          }
+          if ($gc) { Add-EsepItemNote $vi ('Непроверенный ГОСТ-ключ заменён новым ключом ' + (Get-Date -Format 'dd.MM.yyyy')); Save-EsepVaultItem $vault $vi }
           # вложение: такое же (имя и размер) уже есть — второй раз не добавляем
           $att = @(); if ($vi.PSObject.Properties['attachments'] -and $vi.attachments) { $att = @($vi.attachments) }
           if (-not ($att | Where-Object { [string]$_.fileName -eq (Split-Path $path -Leaf) -and [string]$_.size -eq [string]$bytes.Length })) {

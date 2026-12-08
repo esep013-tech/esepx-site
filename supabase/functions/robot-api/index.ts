@@ -60,6 +60,10 @@
 //      kn_step — ещё шаги kgd («Сообщения от КГД»), notices (уведомления), profile (профиль); прежние ls_request/ls/kn/reports — как раньше
 //      в kn_step и дополнительно в kn_point, новые — только в kn_point (kn_step SQL их не знает). requisites от kn_monitoring:
 //      сохранён → profile done, пустой профиль → profile error; tax_docs → reports done. Только фирма из заявки, как в v24.
+// 09.12.2026: автопроверка ГОСТ-ключа ЭЦП (ops/esep-pc/vault-gost.ps1, логика — gost.ts), ключ робота (scope 'robot'), поле robot не нужно:
+//      gost_list {} -> {count, items:[{company_id, bin, name, short_no, file_name, mode:'pending'|'active', uploaded_at, tries, check_at}]}
+//      gost_checked {bin, result:'ok'|код, cert:{iin, bin, owner, org, from, to, issuer, alg, serial}, text?} — ok перепроверяется
+//      (владелец = фирма, срок), окончательные коды bad_password | wrong_owner | expired | revoked | bad_file, остальное — временная неудача.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -67,6 +71,7 @@ import { normText, normModeOf } from '../_shared/text_norm.ts';
 import { kgdCard } from './knp.ts';
 import { vaultFirms } from './vault.ts';
 import { inboxAdminText, inboxCode, inboxFile } from './inbox.ts';
+import { gostAdminText, gostCert, gostVerdict } from './gost.ts';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
 
@@ -336,6 +341,39 @@ Deno.serve(async (req) => {
       const { data, error } = await db.rpc('inbox_error', { p_id: id, p_code: code, p_text: String(p.text ?? '').slice(0, 500) });
       if (error) return json({ ok: false, error: error.message }, 500);
       console.log('robot-api inbox_error', id, code, data?.final ?? '');
+      return json(data ?? { ok: false });
+    }
+    // 09.12.2026: автопроверка ГОСТ-ключа ЭЦП — компьютер ESEP (служебное, как vault_firms; поле robot не нужно)
+    if (p.action === 'gost_list') {
+      const { data, error } = await db.rpc('gost_check_list');
+      if (error) return json({ ok: false, error: error.message }, 500);
+      const items = Array.isArray(data) ? data : [];
+      console.log('robot-api gost_list', items.length);
+      return json({ ok: true, count: items.length, items });
+    }
+    if (p.action === 'gost_checked') {
+      const bin = String(p.bin ?? '').replace(/\D/g, '');
+      if (bin.length !== 12) return json({ ok: false, error: 'Нужен bin — 12 цифр' }, 400);
+      const { data: list, error: le } = await db.rpc('gost_check_list');
+      if (le) return json({ ok: false, error: le.message }, 500);
+      const firm = (Array.isArray(list) ? list : []).find((x: any) => String(x.bin ?? '').replace(/\D/g, '') === bin);
+      // фирмы нет на проверке — итог уже записан (повтор) или ключ заменён новой загрузкой: ничего не делаем
+      if (!firm) return json({ ok: true, already: true, note: 'Фирма не на проверке ГОСТ-ключа — пропущено' });
+      const file = gostCert(p.cert);
+      const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+      const v = gostVerdict(bin, p.result, file, today);
+      const { data, error } = await db.rpc('gost_checked', { p_company: firm.company_id, p_ok: v.ok, p_file: file, p_code: v.ok ? null : v.code,
+        p_text: (v.text || String(p.text ?? '')).slice(0, 300) });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api gost_checked', firm.short_no ?? '', data?.result ?? '', data?.code ?? '');
+      const t = data ? gostAdminText(data, '') : '';
+      if (t) {
+        // служебное сообщение администратору; на тесте нет TELEGRAM_BOT_TOKEN — только запись о попытке в журнал функции
+        try {
+          const r = await tgAdminSend(db, (await firmRef(db, String(firm.company_id))) + t, 'f-' + firm.company_id + '/team');
+          console.log('robot-api gost_checked tg_admin', r.sent, r.errors.join('; ').slice(0, 200));
+        } catch (e) { console.log('robot-api gost_checked tg_admin error', String((e as Error).message || e).slice(0, 200)); }
+      }
       return json(data ?? { ok: false });
     }
     const robotCode = String(p.robot ?? '');

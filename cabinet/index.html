@@ -12536,11 +12536,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // с кем задача и кто поставил (замечание Жанны 08.12.2026): исполнители — «Вы» и остальные по имени; поставил — кабинет, робот (как назван в кабинете) или автор.
   // У задач кабинета, раздаваемых каждому отдельно, остальные — из also (my_tasks): у кого из людей фирмы открыта такая же задача.
-  const TK_SRC = { stat: 'робот «Статистика»', knp: 'робот «Мониторинг КН»', 'robot:dtkt': 'робот «Расчёты с контрагентами»' };
+  const TK_SRC = { stat: 'робот «Статистика»', knp: 'робот «Мониторинг кабинета налогоплательщика»' };   // остальное (в т. ч. «Расчёты с контрагентами» — ставит кабинет при разноске) — «кабинет»
   function tkWho(t) {
-    const me = user.id, mn = String((profile && profile.full_name) || '').trim(), n = [], add = (s) => { if (s && !n.includes(s)) n.push(s); };
+    const me = user.id, n = [], add = (s) => { if (s && !(s === 'Вы' && n.includes(s))) n.push(s); };   // тёзки — оба по имени
     if (t.ak && t.aid === me) { add('Вы'); (t.also || []).forEach(add); }
-    else { add(t.aid === me ? 'Вы' : t.assignee); if ((t.co_ids || []).includes(me)) add('Вы'); (t.co || []).forEach((s) => add(mn && s === mn ? 'Вы' : s)); }
+    else { add(t.aid === me ? 'Вы' : t.assignee); if ((t.co_ids || []).includes(me)) add('Вы'); (t.co_who || []).forEach((c) => add(c.id === me ? 'Вы' : c.n)); }   // «Вы» — по id (тёзки), co_who из my_tasks
     const i = n.indexOf('Вы'); if (i > 0) { n.splice(i, 1); n.unshift('Вы'); }
     const ppl = n.length > 1 ? n.slice(0, -1).join(', ') + ' и ' + n[n.length - 1] : n[0] || '';
     const by = t.ak ? (TK_SRC[t.src] || 'кабинет') : t.created_by === me ? 'Вы' : t.creator;

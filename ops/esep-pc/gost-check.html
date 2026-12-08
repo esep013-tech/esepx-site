@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<!-- Служебная страница компьютера ESEP: проверка ключа ЭЦП через NCALayer (карточка docs/tasks/2026-12-08-gost-avtoproverka.md,
+     решение Жанны 08.12.2026 17:29 — без входа на госпортал). Открывается ТОЛЬКО локальным файлом на компьютере ESEP
+     (C:\ESEP\esep-pc\gost-check.html?bin=<БИН>), на сайт не выкладывается.
+     Что делает: просит NCALayer подписать служебную строку (CMS); файл ключа и пароль вводит робот UiPath в окне NCALayer —
+     страница их не видит и не получает. Из подписи страница берёт сертификат и показывает: ИИН (SERIALNUMBER=IIN…), БИН организации
+     (OU=BIN…), владельца, срок «с … по …», издателя, алгоритм. Никуда ничего не отправляет: сеть страницы — только NCALayer
+     на этом компьютере (Content-Security-Policy ниже), внешних скриптов нет.
+     Для робота (Get Text по id): r-done = 1 когда готово; r-code = ok | wrong_owner | expired | canceled | ncalayer | bad_answer;
+     r-json — всё одной строкой JSON для vault-gost.ps1 -Cert. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src wss://127.0.0.1:13579 wss://localhost:13579; img-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex, nofollow">
+<title>ESEP — проверка ключа ЭЦП (компьютер ESEP)</title>
+<style>
+  body { font: 15px/1.45 Segoe UI, Arial, sans-serif; margin: 24px; color: #222; max-width: 900px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .muted { color: #777; font-size: 13px; }
+  .row { margin: 10px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  input, select, button { font: inherit; padding: 6px 10px; }
+  button { cursor: pointer; }
+  table { border-collapse: collapse; margin-top: 12px; text-align: left; }
+  th, td { text-align: left; padding: 4px 12px 4px 0; vertical-align: top; }
+  th { font-weight: 600; color: #555; white-space: nowrap; }
+  #r-code[data-v="ok"] { color: #1a7f37; font-weight: 700; }
+  #r-code[data-v]:not([data-v="ok"]):not([data-v=""]) { color: #c62828; font-weight: 700; }
+  #r-json { font: 12px Consolas, monospace; word-break: break-all; color: #555; }
+</style>
+</head>
+<body>
+<h1>Проверка ключа ЭЦП</h1>
+<div class="muted">Служебная страница компьютера ESEP. Файл ключа и пароль вводятся только в окне NCALayer — страница их не видит. Результат никуда не отправляется.</div>
+
+<div class="row">
+  <label>БИН/ИИН фирмы <input id="firm-bin" inputmode="numeric" maxlength="12" size="14" autocomplete="off"></label>
+  <label>Способ <select id="mode">
+    <option value="basics">NCALayer: basics (sign, CMS)</option>
+    <option value="common">NCALayer: commonUtils (createCAdESFromBase64)</option>
+  </select></label>
+  <label>Ключ (commonUtils) <select id="key-type">
+    <option value="SIGNATURE">SIGNATURE</option>
+    <option value="AUTHENTICATION">AUTHENTICATION</option>
+  </select></label>
+  <button id="go" type="button">Проверить ключ</button>
+  <button id="reset" type="button">Очистить</button>
+</div>
+
+<table>
+  <tr><th>Готово</th><td id="r-done">0</td></tr>
+  <tr><th>Состояние</th><td id="r-status">ждёт</td></tr>
+  <tr><th>Итог (код)</th><td id="r-code" data-v=""></td></tr>
+  <tr><th>Пояснение</th><td id="r-text"></td></tr>
+  <tr><th>Владелец</th><td id="r-owner"></td></tr>
+  <tr><th>ИИН</th><td id="r-iin"></td></tr>
+  <tr><th>БИН организации</th><td id="r-bin"></td></tr>
+  <tr><th>Организация</th><td id="r-org"></td></tr>
+  <tr><th>Действует с</th><td id="r-from"></td></tr>
+  <tr><th>Действует по</th><td id="r-to"></td></tr>
+  <tr><th>Издатель</th><td id="r-issuer"></td></tr>
+  <tr><th>Алгоритм</th><td id="r-alg"></td></tr>
+  <tr><th>Серийный номер</th><td id="r-serial"></td></tr>
+  <tr><th>NCALayer</th><td id="r-version"></td></tr>
+  <tr><th>Для робота</th><td id="r-json"></td></tr>
+</table>
+
+<!-- Разбор подписи CMS и сертификата (ASN.1 DER/BER) — без библиотек. Проверка: node ops/esep-pc/gost_check_test.mjs -->
+<script id="esep-cert">
+(function (root) {
+  'use strict';
+  // узел ASN.1: тег, начало и конец содержимого, следующий узел; BER с неопределённой длиной (подписи Java/BouncyCastle) — тоже
+  function node(b, pos) {
+    if (pos >= b.length) throw new Error('подпись обрезана');
+    const tag = b[pos]; let p = pos + 1;
+    if ((tag & 0x1f) === 0x1f) { while (b[p] & 0x80) p++; p++; }
+    let l = b[p++];
+    if (l === 0x80) {
+      const start = p; let q = p;
+      while (!(b[q] === 0 && b[q + 1] === 0)) { if (q >= b.length) throw new Error('подпись обрезана'); q = node(b, q).next; }
+      return { tag, start, end: q, next: q + 2 };
+    }
+    if (l & 0x80) { const n = l & 0x7f; if (n > 4) throw new Error('неверная длина'); l = 0; for (let i = 0; i < n; i++) l = l * 256 + b[p++]; }
+    if (p + l > b.length) throw new Error('подпись обрезана');
+    return { tag, start: p, end: p + l, next: p + l };
+  }
+  function kids(b, n) { const out = []; let p = n.start; while (p < n.end) { const k = node(b, p); out.push(k); p = k.next; } return out; }
+  function oid(b, n) {
+    const v = b.subarray(n.start, n.end); if (!v.length) return '';
+    const out = [Math.floor(v[0] / 40), v[0] % 40]; let x = 0;
+    for (let i = 1; i < v.length; i++) { x = x * 128 + (v[i] & 0x7f); if (!(v[i] & 0x80)) { out.push(x); x = 0; } }
+    return out.join('.');
+  }
+  const hex = (b, n) => Array.from(b.subarray(n.start, n.end)).map((x) => x.toString(16).padStart(2, '0')).join('').replace(/^(00)+(?=.)/, '');
+  function str(b, n) {
+    const v = b.subarray(n.start, n.end);
+    if (n.tag === 0x0c) return new TextDecoder('utf-8').decode(v);
+    if (n.tag === 0x1e) { let s = ''; for (let i = 0; i + 1 < v.length; i += 2) s += String.fromCharCode(v[i] * 256 + v[i + 1]); return s; }
+    return Array.from(v).map((c) => String.fromCharCode(c)).join('');
+  }
+  // время сертификата → {date:'гггг-мм-дд', full:'дд.мм.гггг чч:мм'} по времени Казахстана (UTC+5), как показывает NCALayer
+  function time(b, n) {
+    const s = str(b, n);
+    const m = n.tag === 0x17 ? s.match(/^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?Z$/) : s.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(?:\.\d+)?Z$/);
+    if (!m) return { date: '', full: s };
+    let y = +m[1]; if (n.tag === 0x17) y += y < 50 ? 2000 : 1900;
+    const d = new Date(Date.UTC(y, +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) + 5 * 3600e3);
+    const p2 = (x) => String(x).padStart(2, '0');
+    return { date: d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate()),
+      full: p2(d.getUTCDate()) + '.' + p2(d.getUTCMonth() + 1) + '.' + d.getUTCFullYear() + ' ' + p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) };
+  }
+  const NAMES = { '2.5.4.3': 'CN', '2.5.4.4': 'SURNAME', '2.5.4.5': 'SERIALNUMBER', '2.5.4.6': 'C', '2.5.4.7': 'L', '2.5.4.8': 'ST',
+    '2.5.4.10': 'O', '2.5.4.11': 'OU', '2.5.4.42': 'G', '1.2.840.113549.1.9.1': 'E', '0.9.2342.19200300.100.1.25': 'DC' };
+  function name(b, n) {
+    const out = {};
+    for (const set of kids(b, n)) for (const atv of kids(b, set)) {
+      const [t, v] = kids(b, atv); const k = NAMES[oid(b, t)] || oid(b, t);
+      (out[k] = out[k] || []).push(str(b, v).trim());
+    }
+    return out;
+  }
+  const one = (o, k) => (o[k] && o[k][0]) || '';
+  const ALG = [
+    ['1.2.398.3.10.1.1.2', 'ГОСТ 34.10-2015'], ['1.2.398.3.10.1.1.1', 'ГОСТ 34.310-2004'], ['1.2.398.', 'ГОСТ РК'],
+    ['1.2.643.7.1.1.1.2', 'ГОСТ Р 34.10-2012 (512)'], ['1.2.643.7.1.1.1.1', 'ГОСТ Р 34.10-2012 (256)'], ['1.2.643.', 'ГОСТ Р'],
+    ['1.2.840.113549.1.1.', 'RSA'], ['1.2.840.10045.', 'ECDSA'],
+  ];
+  const algName = (o) => { const a = ALG.find(([p]) => o === p || o.startsWith(p.endsWith('.') ? p : p + '.')); return a ? a[1] : ''; };
+  // ФИО и названия — нормальным регистром (правило кабинета), сокращения ТОО/ИП/АО/РК — как есть
+  const KEEP = /^(ТОО|ИП|АО|ПК|ГУ|КГУ|РГП|ГКП|ОО|ОЮЛ|РК|КХ|ФХ|ЖШС|ЖК|LLP|LLC|JSC)$/;
+  function nice(s) {
+    return String(s || '').replace(/\s+/g, ' ').trim().replace(/[A-Za-zА-Яа-яЁёӘәІіҢңҒғҮүҰұҚқӨөҺһ]+(?:-[A-Za-zА-Яа-яЁёӘәІіҢңҒғҮүҰұҚқӨөҺһ]+)*/g, (w) => {
+      if (KEEP.test(w) || w !== w.toUpperCase() || w.length < 2) return w;
+      return w.split('-').map((x) => x.charAt(0) + x.slice(1).toLowerCase()).join('-');
+    });
+  }
+  // сертификат → сведения
+  function cert(b, c) {
+    const tbs = kids(b, kids(b, c)[0]); let i = tbs[0].tag === 0xa0 ? 1 : 0;
+    const serial = hex(b, tbs[i]), issuer = name(b, tbs[i + 2]), val = kids(b, tbs[i + 3]), subject = name(b, tbs[i + 4]);
+    const spki = kids(b, tbs[i + 5]), alg = kids(b, spki[0]), algOid = oid(b, alg[0]);
+    let bits = 0;
+    if (algName(algOid) === 'RSA') { try { const k = node(b, spki[1].start + 1); bits = Math.round((kids(b, k)[0].end - kids(b, k)[0].start - 1) * 8 / 1024) * 1024; } catch (_) { bits = 0; } }
+    let paramOid = ''; if (alg[1] && alg[1].tag === 0x30) { const pk = kids(b, alg[1]); if (pk[0] && pk[0].tag === 0x06) paramOid = oid(b, pk[0]); } else if (alg[1] && alg[1].tag === 0x06) paramOid = oid(b, alg[1]);
+    let ca = false;
+    const ext = tbs.find((t) => t.tag === 0xa3);
+    if (ext) for (const e of kids(b, kids(b, ext)[0])) { const ek = kids(b, e); if (oid(b, ek[0]) === '2.5.29.19') { const bc = kids(b, node(b, ek[ek.length - 1].start)); ca = !!(bc[0] && bc[0].tag === 0x01 && b[bc[0].start]); } }
+    const sn = one(subject, 'SERIALNUMBER'), ous = subject.OU || [];
+    const iin = (sn.match(/^IIN(\d{12})$/) || [])[1] || '';
+    const bin = ((ous.find((x) => /^BIN\d{12}$/.test(x)) || '').match(/\d{12}/) || [])[0] || '';
+    const from = time(b, val[0]), to = time(b, val[1]);
+    const an = algName(algOid);
+    return {
+      serial, ca, iin, bin,
+      owner: nice([one(subject, 'CN'), one(subject, 'G')].filter(Boolean).join(' ')),
+      org: nice(one(subject, 'O')),
+      from: from.date, to: to.date, from_full: from.full, to_full: to.full,
+      issuer: one(issuer, 'CN') || one(issuer, 'O'),
+      alg: (an ? an + (bits ? ' ' + bits : '') : 'неизвестный') + ' (' + algOid + (paramOid ? ', ' + paramOid : '') + ')',
+    };
+  }
+  // подпись CMS (SignedData) → сертификат подписавшего
+  function parseCms(b) {
+    const ci = kids(b, node(b, 0));
+    if (!ci[0] || ci[0].tag !== 0x06 || oid(b, ci[0]) !== '1.2.840.113549.1.7.2') throw new Error('это не подпись CMS (SignedData)');
+    const sd = kids(b, kids(b, ci[1])[0]);
+    const certsN = sd.find((x) => x.tag === 0xa0);
+    if (!certsN) throw new Error('в подписи нет сертификата');
+    const certs = kids(b, certsN).filter((x) => x.tag === 0x30).map((c) => cert(b, c));
+    if (!certs.length) throw new Error('в подписи нет сертификата');
+    // подписавший — по серийному номеру из SignerInfo; не нашли — первый не-CA сертификат
+    let serial = '';
+    const si = sd[sd.length - 1];
+    if (si && si.tag === 0x31) { const s0 = kids(b, si)[0]; if (s0) { const sid = kids(b, s0)[1]; if (sid && sid.tag === 0x30) serial = hex(b, kids(b, sid)[1]); } }
+    return certs.find((c) => serial && c.serial === serial) || certs.find((c) => !c.ca) || certs[0];
+  }
+  function b64bytes(s) {
+    const t = String(s || '').replace(/[^A-Za-z0-9+/=_-]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    if (typeof atob === 'function') { const bin = atob(t); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+    return new Uint8Array(Buffer.from(t, 'base64'));
+  }
+  // итог для робота: владелец (ИИН у ИП, БИН организации у ТОО) = БИН/ИИН фирмы, срок не истёк (сервер проверит ещё раз)
+  function verdict(info, firmBin, today) {
+    const bin = String(firmBin || '').replace(/\D/g, '');
+    if (bin.length !== 12) return { code: 'no_bin', text: 'не указан БИН/ИИН фирмы (12 цифр)' };
+    if (info.bin !== bin && info.iin !== bin) {
+      const who = info.bin ? 'БИН ' + info.bin : info.iin ? 'ИИН ' + info.iin + ' (ключ физического лица, без БИН организации)' : 'неизвестного владельца';
+      return { code: 'wrong_owner', text: 'ключ выписан на ' + who + ', а фирма — ' + bin };
+    }
+    if (!info.to) return { code: 'bad_answer', text: 'в сертификате нет срока' };
+    if (info.to < today) return { code: 'expired', text: 'срок ключа закончился ' + info.to.split('-').reverse().join('.') };
+    return { code: 'ok', text: 'ключ подходит: владелец — эта фирма, действует по ' + info.to.split('-').reverse().join('.') };
+  }
+  root.EsepCert = { node, kids, parseCms, cert, verdict, b64bytes, nice, algName };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const FIELDS = ['r-owner', 'r-iin', 'r-bin', 'r-org', 'r-from', 'r-to', 'r-issuer', 'r-alg', 'r-serial', 'r-json', 'r-text'];
+  const today = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+  function reset() {
+    FIELDS.forEach((id) => { $(id).textContent = ''; });
+    $('r-code').textContent = ''; $('r-code').dataset.v = '';
+    $('r-status').textContent = 'ждёт'; $('r-done').textContent = '0';
+    $('go').disabled = false;
+  }
+  function finish(code, text, info) {
+    const i = info || {};
+    $('r-owner').textContent = i.owner || ''; $('r-iin').textContent = i.iin || ''; $('r-bin').textContent = i.bin || '';
+    $('r-org').textContent = i.org || ''; $('r-from').textContent = i.from_full || i.from || ''; $('r-to').textContent = i.to_full || i.to || '';
+    $('r-issuer').textContent = i.issuer || ''; $('r-alg').textContent = i.alg || ''; $('r-serial').textContent = i.serial || '';
+    $('r-text').textContent = text || '';
+    $('r-code').textContent = code; $('r-code').dataset.v = code;
+    $('r-json').textContent = JSON.stringify({ result: code, text: text || '', iin: i.iin || '', bin: i.bin || '', owner: i.owner || '', org: i.org || '',
+      from: i.from || '', to: i.to || '', issuer: i.issuer || '', alg: i.alg || '', serial: i.serial || '' });
+    $('r-status').textContent = code === 'ok' ? 'готово' : 'ошибка';
+    $('r-done').textContent = '1'; $('go').disabled = false;
+  }
+  // один запрос к NCALayer: открыть соединение, отправить, дождаться ответа (первое сообщение с версией — пропустить)
+  function ask(msg, timeoutMs) {
+    return new Promise((ok, no) => {
+      let ws, done = false, sent = false;
+      const end = (f, v) => { if (done) return; done = true; clearTimeout(t); try { ws.close(); } catch (_) {} f(v); };
+      const t = setTimeout(() => end(no, Object.assign(new Error('NCALayer не ответил за ' + Math.round(timeoutMs / 60000) + ' мин'), { code: 'ncalayer' })), timeoutMs);
+      try { ws = new WebSocket('wss://127.0.0.1:13579/'); } catch (e) { end(no, Object.assign(new Error('NCALayer: ' + e.message), { code: 'ncalayer' })); return; }
+      ws.onopen = () => { ws.send(JSON.stringify(msg)); sent = true; };
+      ws.onerror = () => end(no, Object.assign(new Error('NCALayer не запущен или не отвечает (wss://127.0.0.1:13579)'), { code: 'ncalayer' }));
+      ws.onclose = () => end(no, Object.assign(new Error('NCALayer закрыл соединение'), { code: 'ncalayer' }));
+      ws.onmessage = (ev) => {
+        let d; try { d = JSON.parse(ev.data); } catch (_) { end(no, Object.assign(new Error('NCALayer: непонятный ответ'), { code: 'bad_answer' })); return; }
+        if (d && d.result && d.result.version && !('status' in d) && !('code' in d)) { $('r-version').textContent = String(d.result.version); return; }
+        if (sent) end(ok, d);
+      };
+    });
+  }
+  function toB64(s) { const u = new TextEncoder().encode(s); let bin = ''; u.forEach((c) => { bin += String.fromCharCode(c); }); return btoa(bin); }
+  async function go() {
+    reset();
+    const bin = $('firm-bin').value.replace(/\D/g, '');
+    if (bin.length !== 12) { finish('no_bin', 'не указан БИН/ИИН фирмы (12 цифр)'); return; }
+    $('go').disabled = true; $('r-status').textContent = 'идёт — окно NCALayer';
+    const data = toB64('ESEP проверка ключа ЭЦП ' + bin + ' ' + new Date().toISOString());
+    let cms = '';
+    try {
+      if ($('mode').value === 'common') {
+        const r = await ask({ module: 'kz.gov.pki.knca.commonUtils', method: 'createCAdESFromBase64', args: ['PKCS12', $('key-type').value, data, false] }, 10 * 60e3);
+        if (String(r.code) !== '200') {
+          const m = String(r.message || r.code || '');
+          finish(/cancel/i.test(m) ? 'canceled' : 'bad_answer', 'NCALayer: ' + m); return;
+        }
+        cms = String(r.responseObject || '');
+      } else {
+        const r = await ask({ module: 'kz.gov.pki.knca.basics', method: 'sign', args: { allowedStorages: ['PKCS12'], format: 'cms', data,
+          signingParams: { decode: true, encapsulate: false, digested: false, tsaProfile: null }, signerParams: { extKeyUsageOids: [], chain: [] }, locale: 'ru' } }, 10 * 60e3);
+        if (!r || r.status !== true) {
+          const m = String((r && (r.message || r.details || r.code)) || 'ошибка');
+          if (/module|not.?found|unknown/i.test(m)) { finish('ncalayer', 'NCALayer: нет модуля basics — выберите способ commonUtils (' + m + ')'); return; }
+          finish(/cancel/i.test(m) ? 'canceled' : 'bad_answer', 'NCALayer: ' + m); return;
+        }
+        const res = r.body && r.body.result; cms = Array.isArray(res) ? String(res[0] || '') : String(res || '');
+        if (!cms) { finish('canceled', 'окно NCALayer закрыто без подписи'); return; }
+      }
+    } catch (e) { finish(e.code || 'ncalayer', e.message); return; }
+    let info;
+    try { info = EsepCert.parseCms(EsepCert.b64bytes(cms)); }
+    catch (e) { finish('bad_answer', 'подпись не разобрать: ' + e.message); return; }
+    const v = EsepCert.verdict(info, bin, today());
+    finish(v.code, v.text, info);
+  }
+  $('go').onclick = go;
+  $('reset').onclick = reset;
+  // ?bin=…&auto=1 (или #bin=…) — так открывает робот; auto=1 — сразу «Проверить ключ»
+  const q = new URLSearchParams(location.search + '&' + location.hash.replace(/^#/, ''));
+  if (q.get('bin')) $('firm-bin').value = q.get('bin').replace(/\D/g, '').slice(0, 12);
+  if (q.get('mode') === 'common') $('mode').value = 'common';
+  if (q.get('key') === 'AUTHENTICATION') $('key-type').value = 'AUTHENTICATION';
+  if (q.get('auto') === '1') setTimeout(go, 300);
+})();
+</script>
+</body>
+</html>

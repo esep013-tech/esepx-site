@@ -43,6 +43,8 @@ t('итог: владелец и срок', () => {
   assert.equal(C.verdict(i, '990140000011', '2026-12-09').code, 'ok');
   assert.equal(C.verdict({ ...i, bin: '' }, '800101300011', '2026-12-09').code, 'ok');            // ИП: ИИН = ИИН фирмы
   assert.equal(C.verdict({ ...i, bin: '' }, '990140000011', '2026-12-09').code, 'wrong_owner');   // ТОО без БИН в ключе
+  assert.equal(C.verdict(i, '800101300011', '2026-12-09').code, 'wrong_owner');                  // ключ ТОО на ИП-руководителя — не ключ ИП
+  assert.equal(C.verdict({ ...i, from: '2026-12-10' }, '990140000011', '2026-12-09').code, 'not_yet');
   assert.equal(C.verdict(i, '990240000033', '2026-12-09').text, 'ключ выписан на БИН 990140000011, а фирма — 990240000033');
   assert.equal(C.verdict(i, '990140000011', '2027-01-02').code, 'expired');
   assert.equal(C.verdict(i, '', '2026-12-09').code, 'no_bin');

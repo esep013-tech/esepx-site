@@ -421,11 +421,14 @@ function Move-EsepEcpFiles([string]$From, [string]$To) {
   }
   return $moved
 }
-# Итог страницы проверки перепроверяется так же, как на сервере (robot-api gost.ts): владелец (ИИН у ИП, БИН организации у ТОО) = БИН фирмы,
-# срок не истёк. → @{ Code = 'ok' | 'wrong_owner' | 'expired' | 'robot_error'; Text = … }
+# Итог страницы проверки перепроверяется так же, как на сервере (robot-api gost.ts): владелец = фирма — в ключе есть БИН организации (OU=BIN) →
+# сверяется только он (ключ ТОО на ИП-руководителя — не ключ ИП), БИН нет → ИИН владельца (ИП); срок не истёк; ещё не начал действовать — not_yet.
+# → @{ Code = 'ok' | 'wrong_owner' | 'expired' | 'not_yet' | 'robot_error'; Text = … }
 function Test-EsepGostCert([string]$Bin, $Cert) {
   $ob = ([string]$Cert.owner_bin) -replace '\D', ''; $oi = ([string]$Cert.owner_iin) -replace '\D', ''
-  if ($ob -ne $Bin -and $oi -ne $Bin) {
+  if ($Bin.Length -ne 12) { return @{ Code = 'robot_error'; Text = 'у фирмы нет БИН/ИИН' } }
+  $mine = if ($ob) { $ob -eq $Bin } else { $oi -eq $Bin }
+  if (-not $mine) {
     $who = if ($ob.Length -eq 12) { "БИН $ob" } elseif ($oi.Length -eq 12) { "ИИН $oi (ключ физического лица, без БИН организации)" } else { 'неизвестного владельца' }
     return @{ Code = 'wrong_owner'; Text = "ключ выписан на $who, а фирма — $Bin" }
   }
@@ -433,6 +436,8 @@ function Test-EsepGostCert([string]$Bin, $Cert) {
   if ($to -notmatch '^\d{4}-\d{2}-\d{2}$') { return @{ Code = 'robot_error'; Text = 'нет срока ключа' } }
   $today = [DateTime]::UtcNow.AddHours(5).ToString('yyyy-MM-dd')
   if ([string]::CompareOrdinal($to, $today) -lt 0) { return @{ Code = 'expired'; Text = ('срок ключа закончился ' + ($to -replace '^(\d{4})-(\d{2})-(\d{2})$', '$3.$2.$1')) } }
+  $from = [string]$Cert.valid_from
+  if ($from -match '^\d{4}-\d{2}-\d{2}$' -and [string]::CompareOrdinal($from, $today) -gt 0) { return @{ Code = 'not_yet'; Text = ('ключ начнёт действовать ' + ($from -replace '^(\d{4})-(\d{2})-(\d{2})$', '$3.$2.$1')) } }
   return @{ Code = 'ok'; Text = '' }
 }
 # Ключ проверен, режим pending: файл из «не проверен» — в папку фирмы (через «новый»), прежний — в архив\<дата>\,
@@ -461,7 +466,8 @@ function Switch-EsepEcpPending($Vault, $Item, [string]$Bin, [string]$FileName = 
       }
     }
     if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
-    if ((Get-EsepItemNotes $Item).Contains($line)) { return 'already' } else { return 'nothing' }
+    # «уже переключён» — по строке заметки с именем этого файла (не по сегодняшней дате: повтор может быть на другой день)
+    if ($FileName -and (Get-EsepItemNotes $Item) -match ('переключён \d\d\.\d\d\.\d{4}: ' + [regex]::Escape($FileName))) { return 'already' } else { return 'nothing' }
   }
   if ($FileName -and $gp -and (Split-Path $gp -Leaf) -ne $FileName) { throw 'в записи другой непроверенный ключ (загружен новый) — пропущено' }
   if (-not $gw) { throw 'в записи нет «Пароль ГОСТ-ключа (не проверен)»' }
@@ -494,10 +500,15 @@ function Switch-EsepEcpPending($Vault, $Item, [string]$Bin, [string]$FileName = 
   Remove-Item -LiteralPath $gp -Force -ErrorAction SilentlyContinue   # копия уже в папке фирмы и во вложении записи
   return 'ok'
 }
-# Ключ проверен, режим active (ключа раньше не было, ГОСТ уже действующий): только заметка → 'ok' | 'already'
-function Confirm-EsepEcpActive($Vault, $Item, [string]$ValidTo = '') {
-  $line = 'ГОСТ-ключ проверен роботом ' + (Get-Date -Format 'dd.MM.yyyy')
-  if ((Get-EsepItemNotes $Item).Contains($line)) { return 'already' }
+# Ключ проверен, режим active (ключа раньше не было, ГОСТ уже действующий): только заметка → 'ok' | 'already' | 'nothing' (ключа в записи нет)
+# $FileName — имя файла из кабинета: в «Путь к ЭЦП» другой ключ — ничего не трогаем
+function Confirm-EsepEcpActive($Vault, $Item, [string]$ValidTo = '', [string]$FileName = '') {
+  $cur = Get-EsepItemField $Item 'Путь к ЭЦП'
+  if (-not $cur) { return 'nothing' }
+  $fname = Split-Path $cur -Leaf
+  if ($FileName -and $fname -ne $FileName) { throw 'в записи другой ключ ЭЦП — пропущено' }
+  if ((Get-EsepItemNotes $Item) -match ('проверен роботом \d\d\.\d\d\.\d{4}: ' + [regex]::Escape($fname))) { return 'already' }
+  $line = 'ГОСТ-ключ проверен роботом ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + $fname
   Add-EsepItemNote $Item ($line + $(if ($ValidTo) { ' (действует по ' + ($ValidTo -replace '^(\d{4})-(\d{2})-(\d{2})$', '$3.$2.$1') + ')' } else { '' }))
   Save-EsepVaultItem $Vault $Item
   return 'ok'
@@ -509,11 +520,13 @@ function Reject-EsepEcpPending($Vault, $Item, [string]$Bin, [string]$Mode, [stri
   $dir = Join-Path $script:EsepVault.EcpDir $Bin
   $rej = Join-Path (Join-Path $dir 'не принят') (Get-Date -Format 'yyyy-MM-dd')
   $line = 'ГОСТ-ключ не принят ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + $Code
+  # «уже отклонён» — по строке заметки с кодом и именем этого файла (не по сегодняшней дате)
+  $done = $FileName -and ((Get-EsepItemNotes $Item) -match ('не принят \d\d\.\d\d\.\d{4}: ' + [regex]::Escape($Code) + ' — ' + [regex]::Escape($FileName)))
   if ($Mode -eq 'pending') {
     $gp = Get-EsepItemField $Item $script:EsepGostPath
     $gw = Get-EsepItemField $Item $script:EsepGostPass
     if (-not $gp -and -not $gw) {
-      if ((Get-EsepItemNotes $Item).Contains($line)) { [void](Move-EsepEcpFiles (Join-Path $dir 'не проверен') $rej); return 'already' }
+      if ($done) { [void](Move-EsepEcpFiles (Join-Path $dir 'не проверен') $rej); return 'already' }
       return 'nothing'
     }
     if ($FileName -and $gp -and (Split-Path $gp -Leaf) -ne $FileName) { throw 'в записи другой непроверенный ключ (загружен новый) — пропущено' }
@@ -529,7 +542,7 @@ function Reject-EsepEcpPending($Vault, $Item, [string]$Bin, [string]$Mode, [stri
   }
   $cur = Get-EsepItemField $Item 'Путь к ЭЦП'
   $pw = Get-EsepItemPassword $Item
-  if (-not $cur -and -not $pw) { if ((Get-EsepItemNotes $Item).Contains($line)) { return 'already' } else { return 'nothing' } }
+  if (-not $cur -and -not $pw) { if ($done) { return 'already' } else { return 'nothing' } }
   if ($FileName -and $cur -and (Split-Path $cur -Leaf) -ne $FileName) { throw 'в записи другой ключ ЭЦП — пропущено' }
   if ($pw) { Add-EsepItemHistory $Item $pw; $Item.login.password = $null }
   [void](Set-EsepItemField $Item 'Путь к ЭЦП' '' 0)

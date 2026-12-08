@@ -18,6 +18,11 @@ Deno.test('итог: ИП — ИИН владельца, ТОО — БИН ор�
   eq(gostVerdict('880101300022', 'ok', { owner_iin: '880101300022', valid_to: '2027-01-01' }, T), { ok: true, code: 'ok', text: '' });
   eq(gostVerdict('990140000011', 'ok', { owner_iin: '800101300011', owner_bin: '990140000011', valid_to: '2027-01-01' }, T), { ok: true, code: 'ok', text: '' });
   eq(gostVerdict('990140000011', 'ok', { owner_iin: '800101300011', valid_to: '2027-01-01' }, T).code, 'wrong_owner');
+  // ИП, который руководит ТОО: ключ ТОО (БИН организации + ИИН ИП) — не ключ ИП
+  eq(gostVerdict('800101300011', 'ok', { owner_iin: '800101300011', owner_bin: '990140000011', valid_to: '2027-01-01' }, T),
+    { ok: false, code: 'wrong_owner', text: 'ключ выписан на БИН 990140000011, а фирма — 800101300011' });
+  eq(gostVerdict('', 'ok', { owner_iin: '800101300011', valid_to: '2027-01-01' }, T).code, 'robot_error');
+  eq(gostVerdict('880101300022', 'ok', { owner_iin: '880101300022', valid_from: '2026-12-10', valid_to: '2027-01-01' }, T).code, 'not_yet');
   eq(gostVerdict('990140000011', 'ok', { owner_bin: '990240000033', valid_to: '2027-01-01' }, T).text, 'ключ выписан на БИН 990240000033, а фирма — 990140000011');
   eq(gostVerdict('880101300022', 'ok', { owner_iin: '880101300022' }, T).code, 'robot_error');
   eq(gostVerdict('880101300022', 'ok', { owner_iin: '880101300022', valid_to: '2026-12-08' }, T), { ok: false, code: 'expired', text: 'срок ключа закончился 08.12.2026' });
@@ -28,7 +33,7 @@ Deno.test('итог: ИП — ИИН владельца, ТОО — БИН ор�
 Deno.test('сообщение администратору — без названия фирмы', () => {
   eq(gostAdminText({ result: 'ok', mode: 'pending', valid_to: '2027-02-01' }, 'Фирма №3'), 'Фирма №3: ГОСТ-ключ ЭЦП проверен компьютером ESEP и переключён (до 01.02.2027).');
   eq(gostAdminText({ result: 'ok', mode: 'active', valid_to: null }, 'Фирма №3'), 'Фирма №3: ГОСТ-ключ ЭЦП проверен компьютером ESEP.');
-  eq(gostAdminText({ result: 'rejected', code: 'bad_password', mode: 'pending' }, 'Фирма №3'), 'Фирма №3: ГОСТ-ключ ЭЦП не принят — bad_password; роботы работают с прежним ключом.');
+  eq(gostAdminText({ result: 'rejected', code: 'bad_password', mode: 'pending' }, 'Фирма №3'), 'Фирма №3: ГОСТ-ключ ЭЦП не принят — пароль не подходит к ключу; роботы работают с прежним ключом.');
   eq(gostAdminText({ result: 'temp', code: 'ncalayer', tries: 1, task: false }, 'Фирма №3'), '');
-  eq(gostAdminText({ result: 'temp', code: 'ncalayer', tries: 3, task: true }, 'Фирма №3'), 'Фирма №3: ГОСТ-ключ ЭЦП не удалось проверить (ncalayer, попыток 3) — задача в кабинете.');
+  eq(gostAdminText({ result: 'temp', code: 'ncalayer', tries: 3, task: true }, 'Фирма №3'), 'Фирма №3: ГОСТ-ключ ЭЦП не удалось проверить (NCALayer не ответил, попыток 3) — задача в кабинете.');
 });

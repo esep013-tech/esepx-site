@@ -36,25 +36,35 @@ export function gostCert(c: unknown): Record<string, string> {
   return out;
 }
 
-// итог проверки: result — 'ok' или код; ok перепроверяется: владелец (ИИН у ИП, БИН организации у ТОО) = БИН фирмы, срок не истёк
+// итог проверки: result — 'ok' или код; ok перепроверяется: владелец = фирма — в ключе есть БИН организации (OU=BIN) → только он
+// (ключ ТОО на ИП-руководителя — не ключ ИП), БИН нет → ИИН владельца (ИП); срок не истёк; ещё не начал действовать — not_yet (временная)
 export function gostVerdict(firmBin: string, result: unknown, file: Record<string, string>, today: string): { ok: boolean; code: string; text: string } {
   const code = gostCode(result);
   if (code !== 'ok') return { ok: false, code, text: '' };
   const bin = String(firmBin ?? '').replace(/\D/g, '');
-  if (file.owner_bin !== bin && file.owner_iin !== bin) {
+  if (bin.length !== 12) return { ok: false, code: 'robot_error', text: 'у фирмы нет БИН/ИИН' };
+  if (file.owner_bin ? file.owner_bin !== bin : file.owner_iin !== bin) {
     const who = file.owner_bin ? 'БИН ' + file.owner_bin : file.owner_iin ? 'ИИН ' + file.owner_iin + ' (ключ физического лица, без БИН организации)' : 'неизвестного владельца';
     return { ok: false, code: 'wrong_owner', text: 'ключ выписан на ' + who + ', а фирма — ' + bin };
   }
   if (!file.valid_to) return { ok: false, code: 'robot_error', text: 'нет срока ключа' };
   if (file.valid_to < today) return { ok: false, code: 'expired', text: 'срок ключа закончился ' + file.valid_to.split('-').reverse().join('.') };
+  if (file.valid_from && file.valid_from > today) return { ok: false, code: 'not_yet', text: 'ключ начнёт действовать ' + file.valid_from.split('-').reverse().join('.') };
   return { ok: true, code: 'ok', text: '' };
 }
 
 const dmy = (d: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(d ?? '')) ? String(d).split('-').reverse().join('.') : '';
+// код итога — по-русски, как видит клиент / администратор
+const CODE_RU: Record<string, string> = {
+  bad_password: 'пароль не подходит к ключу', wrong_owner: 'ключ выписан не на эту фирму', expired: 'срок ключа закончился', revoked: 'ключ отозван',
+  bad_file: 'файл не читается как ключ ЭЦП', not_yet: 'ключ ещё не начал действовать', ncalayer: 'NCALayer не ответил', canceled: 'окно NCALayer закрыто без подписи',
+  bad_answer: 'непонятный ответ NCALayer', robot_error: 'ошибка робота', vault_error: 'ошибка хранилища ESEP', vault_nothing: 'в хранилище нет непроверенного ключа',
+};
+export const gostCodeRu = (c: unknown) => CODE_RU[String(c ?? '')] ?? String(c ?? '');
 // служебное сообщение администратору (без названия фирмы — «Фирма №N»); временная неудача — только когда появилась задача
 export function gostAdminText(r: { result?: string; code?: string; valid_to?: string | null; mode?: string; tries?: number; task?: boolean }, firm: string): string {
   if (r.result === 'ok') return firm + ': ГОСТ-ключ ЭЦП проверен компьютером ESEP' + (r.mode === 'pending' ? ' и переключён' : '') + (dmy(r.valid_to) ? ' (до ' + dmy(r.valid_to) + ')' : '') + '.';
-  if (r.result === 'rejected') return firm + ': ГОСТ-ключ ЭЦП не принят — ' + (r.code ?? '') + (r.mode === 'pending' ? '; роботы работают с прежним ключом.' : '; поля ключа в хранилище очищены.');
-  if (r.result === 'temp' && r.task) return firm + ': ГОСТ-ключ ЭЦП не удалось проверить (' + (r.code ?? '') + ', попыток ' + (r.tries ?? 0) + ') — задача в кабинете.';
+  if (r.result === 'rejected') return firm + ': ГОСТ-ключ ЭЦП не принят — ' + gostCodeRu(r.code) + (r.mode === 'pending' ? '; роботы работают с прежним ключом.' : '; поля ключа в хранилище очищены.');
+  if (r.result === 'temp' && r.task) return firm + ': ГОСТ-ключ ЭЦП не удалось проверить (' + gostCodeRu(r.code) + ', попыток ' + (r.tries ?? 0) + ') — задача в кабинете.';
   return '';
 }

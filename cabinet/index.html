@@ -3921,7 +3921,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const dmy = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('ru-RU') : '';
   function suspNote(f) {
     const ks = knpState(f);
-    return [ks ? ks.text : '', f.reports_suspended ? '⏸ Сдача налоговой отчётности приостановлена' + (f.reports_suspended_until ? ' до ' + dmy(f.reports_suspended_until) : '') : ''].filter(Boolean).join(' · ');
+    // одна дата — один раз (задача Жанны 08.12.2026 15:43): при статусе из КНП отметка — коротко «отчётность не сдаётся»; срок «до» — только если он не тот же, что «по» в КНП
+    const u = f.reports_suspended_until;
+    if (ks && f.reports_suspended) return ks.text + ' · отчётность не сдаётся' + (u && u !== ks.to ? ' до ' + dmy(u) : '');
+    return [ks ? ks.text : '', f.reports_suspended ? '⏸ Сдача налоговой отчётности приостановлена' + (u ? ' до ' + dmy(u) : '') : ''].filter(Boolean).join(' · ');
   }
   // статус фирмы из кабинета налогоплательщика («Дополнительные сведения» → «Глобальные статусы налогоплательщика», текущая строка;
   // робот «Мониторинг КН», снимок kgd_card.status): приостановлена с … / закрывается (ликвидация, прекращение, снятие с учёта) — решение Жанны 06.12.2026
@@ -3934,9 +3937,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const L = knpRows(f);
     const d = (x) => (x.from ? ' с ' + dmy(x.from) : '') + (x.to ? ' по ' + dmy(x.to) : '');
     const end = L.find((x) => /ликвидац|прекращ|закрыт|снят/i.test(x.value || ''));
-    if (end) return { k: 'close', text: '⛔ Закрывается (' + String(end.value).toLowerCase() + d(end) + ')' };
+    if (end) return { k: 'close', to: end.to || '', text: '⛔ Закрывается (' + String(end.value).toLowerCase() + d(end) + ')' };
     const p = L.find((x) => /приостанов/i.test(x.value || ''));
-    if (p) return { k: 'pause', text: '⏸ Приостановлена' + d(p) };
+    if (p) return { k: 'pause', to: p.to || '', text: '⏸ Приостановлена' + d(p) };
     return null;
   }
   // подсказка по статусу из КНП (решение Жанны 06.12.2026 12:04): отметку «Сдача отчётности приостановлена» не ставим молча —
@@ -9153,7 +9156,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         ['Код УГД по месту нахождения', hv('kgd') || gvv('kgd'), null, 'kgd', ugdNote('kgd')],
         ip ? ['Код УГД по месту жительства', hv('kgd2') || gvv('kgd2'), null, 'kgd2', ugdNote('kgd2')] : null,
         st ? ['Статус в кабинете налогоплательщика', st] : null,
-        ['Сдача налоговой отчётности приостановлена', f.reports_suspended ? 'отмечено' + (f.reports_suspended_until ? ' до ' + govDmy(f.reports_suspended_until) : '') : 'не отмечено', null, null, row],
+        // дата «до» — один раз (задача Жанны 08.12.2026 15:43): у владельца она только в поле «до [ ]»; у остальных — текстом, если не совпадает с «по» из КНП
+        ['Сдача налоговой отчётности приостановлена', f.reports_suspended ? 'отмечено' + (f.reports_suspended_until && !(ed && f.role === 'owner') && !(ks && ks.to === f.reports_suspended_until) ? ' до ' + govDmy(f.reports_suspended_until) : '') : 'не отмечено', null, null, row],
       ]);
     }
     head('Адрес');
@@ -10058,7 +10062,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-08.7';
+  const APP_VER = '2026-12-08.9';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

@@ -82,6 +82,30 @@
 - В main не выпускал; сигнал версии файлом миграции `…_ver_N.sql` — у выпускающего.
 
 ## Проверка кода
+(контролёр, 08.12.2026; ветка dev/stat-tolko-rekvizity d1610cf против main 4c00d70)
+
+**Вердикт: ОК — можно тестировать.**
+
+Проверено:
+- SQL `20261208_stat_tolko_rekvizity.sql`: `uipath_ask_mode` сверен с последним определением в main (`20261206_bez_limita.sql`) — отличие одно (режим requisites и у statistics);
+  `uipath_queue_prepare` сверен с `20261206_sverka_zapusk.sql` — отличие только в пометке задания. Сигнатуры, тип возврата, `security definer`, `search_path ''`,
+  revoke/grant — прежние, create or replace не упадёт. Ограничение `uipath_queue_mode_chk`: drop if exists + add, новое шире старого — прежние строки проходят; повторный запуск безопасен.
+  Боевого tmmzufjavpczqgyxbgeh в SQL и robot-api нет.
+- robot-api v30: `only_requisites` / `mode = requisites` — только robot = statistics и заявка mode = requisites, которая сейчас на компьютере (manualQueue);
+  в run_take по run_id — только если это задание заявки (ref_id). «Мониторинг КН» (kn_day / kn_plan, v28) не тронут. run_finish / event / status не менялись —
+  прежний отчёт не затирается, если робот не шлёт event/status. Заявка закрывается прежним путём (uipath_queue_mark). Старый процесс лишние поля не читает.
+- Кабинет: RG_ROBOTS — «Статистика» через uipath_ask_mode(requisites); «↻ Обновить сейчас», пока заявка requisites в очереди, — uipath_ask делает её полной;
+  подписи «из кабинета статистики» / «налогоплательщика» по коду робота. В «Управлении» метка «— только реквизиты (сверка с госпорталами)» по mode уже общая.
+- GUIDE обновлён; версия 2026-12-08.10 одинакова в APP_VER, version.json, changelog.json (строка без технических деталей, со ссылкой).
+- `deno check` robot-api и assistant — без ошибок; `node --check` скрипта cabinet/index.html — без ошибок; JSON версий валиден.
+
+Мелочи (тест не блокируют):
+1. cabinet/version.json, cabinet/index.html (APP_VER), cabinet/changelog.json — конфликт слияния с main (там уже .9 «срок приостановления»). Перед выпуском влить main:
+   в changelog.json за 08.12 оставить строку .9 и новую поставить выше; сигнал — `supabase/migrations/20261208_ver_10.sql` (у выпускающего).
+2. robot-api firms / jobs у «Мониторинга КН» при заявке КН requisites отдают `mode:'full'` — безвредно (процесс КН поле не читает, решает kn_plan), но в журнале может сбить; можно отдавать `mode` только «Статистике».
+3. Порядок в бою: сначала SQL, потом кабинет (иначе «⟳ Сверить» у «Статистики» — «Неизвестный режим обновления»). В main SQL и кабинет идут одним слиянием — ок.
+4. Цель достигается только после правки Main.xaml «Статистики» (раздел «Правка для xaml»); до неё по сверке робот, как раньше, проверяет и отчёты.
+5. esep-test: строку robot_keys «временный: проверка программиста 08.12 (удалить)» удалить после теста.
 
 ## Тест
 

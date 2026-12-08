@@ -169,7 +169,7 @@ a.btn{display:inline-block;text-decoration:none}
 .empty-firm{gap:8px;padding:22px;text-align:left}.trial-bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;border-left:4px solid var(--violet)}.trial-bar.over{border-left-color:#e08a00}#trial-dialog ol{margin:0;padding-left:20px;display:grid;gap:8px}.empty-firm .t{font-weight:700;font-size:17px}.tax-more summary{cursor:pointer;color:var(--fg);width:max-content}
 .save-bar{position:sticky;bottom:0;z-index:5;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;padding:10px 12px;border-radius:14px;background:var(--bg-2);border:1px solid var(--line)}.save-bar.dirty{border-color:var(--green);box-shadow:0 -6px 18px rgba(0,0,0,.18)}
 .card.robot.pick:hover{border-color:var(--green)}
-.tax-add-box{gap:8px;margin-top:10px;padding-top:14px;border-top:1px solid var(--line,rgba(127,127,127,.25))}.tax-add-box select{width:100%}
+.tax-add-box{gap:8px;margin-top:10px;padding-top:14px;border-top:1px solid var(--line,rgba(127,127,127,.25))}#tax-pick{gap:8px}.tax-add-box select{flex:1;min-width:0;width:100%}
 .mark-warn{color:var(--orange,#d97706);font-weight:800}.mark-bad{color:var(--red,#dc2626);font-weight:800}.mark-sub{margin:2px 0 0 18px}
 .tiny{font-size:12px;line-height:1.35}
 .gapb{margin-bottom:10px}.gapt{margin-top:10px}
@@ -1243,8 +1243,8 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <details class="small muted tax-more"><summary>Подробнее</summary><p style="margin:6px 0 0">Какие налоговые отчёты сдаёт фирма. Список заполняется сам по профилю: плательщик НДС — 300; ОУР и упрощёнка с работниками — 200; упрощёнка — 910; ОУР: ТОО — 100, ИП — 220. Остальные (700, 851) добавьте вручную; лишний — уберите. Робот мониторинга проверяет в кабинете налогоплательщика («Мои документы»), приняты ли отчёты, — по понедельникам, только пока идёт срок сдачи. В неделю срока уплаты налогов (25 число второго месяца после квартала/полугодия, 10 апреля — по годовым) проверка переносится на этот день и робот заодно запрашивает лицевой счёт.</p></details>
         <div id="tax-list" class="stack" style="gap:6px"></div>
         <div class="stack tax-add-box" id="tax-add">
-          <div><button class="btn ghost small" type="button" id="tax-add-btn">Добавить</button></div>
-          <select id="tax-sel"></select>
+          <div><button class="btn ghost small" type="button" id="tax-add-btn">+ Добавить</button></div>
+          <div class="row" id="tax-pick" hidden><select id="tax-sel" aria-label="Какую форму добавить"></select><button class="btn small" type="button" id="tax-pick-ok" disabled>Добавить выбранную</button><button class="linkbtn" type="button" id="tax-pick-x">Отмена</button></div>
           <div><button class="btn small" type="button" id="tax-save">Сохранить</button></div>
         </div>
         <div id="tax-msg" class="msg" hidden></div>
@@ -10340,7 +10340,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-08.16';
+  const APP_VER = '2026-12-09.1';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -10522,10 +10522,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         }
         box.append(row);
       });
-      const sel = $('tax-sel'); sel.replaceChildren();
+      // список выбора — только после «+ Добавить»; по умолчанию ничего не выбрано, добавляет кнопка «Добавить выбранную»
+      const sel = $('tax-sel'); sel.replaceChildren(); const ph = el('option', null, '— выберите форму —'); ph.value = ''; sel.append(ph);
       taxForms.filter((f) => !taxPicks.includes(f.code)).forEach((f) => { const o = el('option', null, f.code + ' — ' + f.name); o.value = f.code; o.title = f.note || ''; sel.append(o); });
       $('tax-add').hidden = !canEd;
-      $('tax-add-btn').disabled = !sel.options.length;
+      sel.value = ''; $('tax-pick').hidden = true; $('tax-pick-ok').disabled = true;
+      $('tax-add-btn').disabled = sel.options.length < 2;
       $('tax-save').disabled = taxPicks.join(',') === taxSaved;
       $('tax-save').hidden = true;
       if (taxPicks.join(',') !== taxSaved && canEd) $('tax-save').onclick();   // изменили список — сохраняем сразу
@@ -10536,7 +10538,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       msg($('tax-msg'), add ? 'ФНО ' + form + ' добавлена' : 'Больше не предлагаем ФНО ' + form, 'ok');
       renderTax(); renderTodo();
     };
-    $('tax-add-btn').onclick = () => { const v = $('tax-sel').value; if (v && !taxPicks.includes(v)) { taxPicks.push(v); taxPicks.sort((a, b) => taxForms.findIndex((f) => f.code === a) - taxForms.findIndex((f) => f.code === b)); draw(); } };
+    $('tax-add-btn').onclick = () => { const p = $('tax-pick'); p.hidden = !p.hidden; $('tax-sel').value = ''; $('tax-pick-ok').disabled = true; if (!p.hidden) $('tax-sel').focus(); };
+    $('tax-pick-x').onclick = () => { $('tax-pick').hidden = true; };
+    $('tax-sel').onchange = () => { $('tax-pick-ok').disabled = !$('tax-sel').value; };
+    $('tax-pick-ok').onclick = () => { const v = $('tax-sel').value; if (!v) return; $('tax-pick').hidden = true; if (!taxPicks.includes(v)) { taxPicks.push(v); taxPicks.sort((a, b) => taxForms.findIndex((f) => f.code === a) - taxForms.findIndex((f) => f.code === b)); draw(); } };
     $('tax-save').onclick = async () => {
       $('tax-save').disabled = true;
       const { error } = await sb.rpc('set_company_tax_forms', { p_company: currentFirm.id, p_codes: taxPicks });

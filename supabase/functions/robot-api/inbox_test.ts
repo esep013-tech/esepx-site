@@ -1,5 +1,5 @@
 // Самопроверка почтового ящика ЭЦП: deno test supabase/functions/robot-api/inbox_test.ts
-import { inboxAdminText, inboxCode, inboxFile } from './inbox.ts';
+import { inboxAdminText, inboxCode, inboxFile, inboxGostText } from './inbox.ts';
 
 const eq = (a: unknown, b: unknown) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error('ожидалось ' + y + ', получено ' + x); };
 
@@ -18,6 +18,13 @@ Deno.test('сообщение администратору — без назва
   eq(inboxAdminText({ kind: 'ecp', replaced: false, valid_to: '2027-02-01' }, 'Фирма №3'), 'Фирма №3: принят новый ключ ЭЦП (до 01.02.2027) — в хранилище ESEP.');
   eq(inboxAdminText({ kind: 'ecp', replaced: true, valid_to: null }, 'Фирма №3'), 'Фирма №3: заменён ключ ЭЦП — в хранилище ESEP.');
   eq(inboxAdminText({ kind: 'esf' }, 'Фирма №3'), '');
-  eq(inboxAdminText({ kind: 'ecp', pending: true }, 'Фирма №3'), 'Фирма №3: загружен ГОСТ-ключ ЭЦП — проверит компьютер ESEP («Проверка ключа ЭЦП»), роботы пока работают с прежним ключом.');
-  eq(inboxAdminText({ kind: 'ecp', replaced: false, need_check: true }, 'Фирма №3'), 'Фирма №3: принят новый ключ ЭЦП — в хранилище ESEP; ГОСТ — срок и пароль проверит компьютер ESEP.');
+  eq(inboxAdminText({ kind: 'ecp', pending: true }, 'Фирма №3'), 'Фирма №3: загружен ключ ЭЦП, который компьютер ESEP не проверил — ждёт ручной проверки, роботы пока работают с прежним ключом.');
+  eq(inboxAdminText({ kind: 'ecp', replaced: false, need_check: true }, 'Фирма №3'), 'Фирма №3: принят новый ключ ЭЦП — в хранилище ESEP; срок и пароль не проверены — нужна ручная проверка.');
+  // ключ ГОСТ, прочитанный браузером, — как RSA (решение Жанны 08.12.2026 22:57)
+  eq(inboxAdminText({ kind: 'ecp', replaced: true, valid_to: '2027-03-11' }, 'Фирма №3'), 'Фирма №3: заменён ключ ЭЦП (до 11.03.2027) — в хранилище ESEP.');
+});
+
+Deno.test('ключ прежней схемы переключён компьютером ESEP', () => {
+  eq(inboxGostText({ mode: 'pending', valid_to: '2027-03-11' }, 'Фирма №3'), 'Фирма №3: ключ ЭЦП, загруженный раньше и прочитанный браузером, переключён компьютером ESEP (до 11.03.2027).');
+  eq(inboxGostText({ mode: 'active' }, 'Фирма №3'), 'Фирма №3: ключ ЭЦП, загруженный раньше и прочитанный браузером, подтверждён компьютером ESEP.');
 });

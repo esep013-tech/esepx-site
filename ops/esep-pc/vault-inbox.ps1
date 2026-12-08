@@ -6,8 +6,10 @@
 # пароль портала — в поле записи (старое значение — в истории) → подтвердить кабинету (inbox_done / inbox_error).
 # Ключ к robot-api — отдельный ключ почтового ящика (Диспетчер учётных данных «ESEP-InboxKey», решение Жанны 08.12.2026);
 # ключ робота «ESEP-RobotKey» — только для строки в «Ошибках».
-# ГОСТ-ключ, который Windows не открывает: у фирмы уже есть ключ — сохраняется «не проверен», прежний остаётся; ключа не было — сразу
-# действующий с need_check. Оба проверяет «Проверка ключа ЭЦП» (vault-gost.ps1, README шаг 8).
+# ГОСТ-ключ, который Windows не открывает (решения Жанны 08.12.2026 22:54 и 22:57): принимается, только если браузер прочитал его целиком
+# при загрузке (пароль верный, владелец = фирма, срок действует — в конверте verified='browser' и сертификат) — сразу в папку фирмы и в
+# «Путь к ЭЦП» / «Пароль ЭЦП», прежний — в архив, как RSA. Браузер не прочитал — отказ «файл не читается». Робот UiPath ключи не проверяет.
+# Ключи прежней схемы («не проверен», need_check), у которых браузер уже прочитал сертификат, доводятся здесь же (robot-api inbox_gost_list).
 # Открытый текст — только в памяти; временных файлов вне папки ключей нет. В журнал — только БИН, вид и код результата.
 # Только PowerShell 7.4+ (AesGcm с размером тега; в Windows PowerShell 5.1 AES-GCM нет).
 #   -DryRun   забрать и проверить, но в хранилище не писать и кабинету не отвечать (конверты вернутся через 15 минут)
@@ -79,9 +81,9 @@ function Test-GostLike([byte[]]$Bytes, [string]$Name) {
   return $false
 }
 
-# ключ ЭЦП: открыть паролем, владелец и срок → сведения или $null (Windows не читает — проверит «Проверка ключа ЭЦП»)
+# ключ ЭЦП: открыть паролем, владелец и срок → сведения или $null (Windows не читает — решает проверка браузера, Get-BrowserCert)
 # «Пароль не подходит» от Windows окончательный только для ключа, который не похож на ГОСТ: на ГОСТ-ключе Windows может ответить
-# так же, не зная алгоритма контейнера — такой ключ идёт в проверку роботом (карточка 2026-12-08-gost-avtoproverka)
+# так же, не зная алгоритма контейнера
 function Test-EcpKey([byte[]]$Bytes, [string]$Password, [string]$Bin, [string]$Name = '') {
   $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet
   try { $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($Bytes, $Password, $flags) }
@@ -90,23 +92,43 @@ function Test-EcpKey([byte[]]$Bytes, [string]$Password, [string]$Bin, [string]$N
     $h = $_.Exception.HResult; $inner = $_.Exception.InnerException
     $badPass = $h -eq -2147024810 -or ($inner -and $inner.HResult -eq -2147024810) -or $_.Exception.Message -match 'password|парол'
     if ($badPass -and -not (Test-GostLike $Bytes $Name)) { Fail 'bad_password' 'пароль не подходит к ключу' }
-    return $null   # не читается .NET (ГОСТ, Kalkan) — пароль, владельца и срок проверит «Проверка ключа ЭЦП» (NCALayer)
+    return $null   # не читается .NET (ГОСТ) — пароль, владельца и срок уже проверил браузер (Get-BrowserCert)
   }
   try {
     $s = $c.Subject
-    $iin = if ($s -match 'SERIALNUMBER=IIN(\d{12})') { $Matches[1] } else { '' }
-    $bin = if ($s -match 'OU=BIN(\d{12})') { $Matches[1] } else { '' }
-    if ($bin -ne $Bin -and $iin -ne $Bin) {
-      $who = if ($bin) { "БИН $bin" } elseif ($iin) { "ИИН $iin (ключ физического лица, без БИН организации)" } else { 'неизвестного владельца' }
+    # имена локальных — не $bin/$iin: PowerShell не различает регистр, $bin затёр бы параметр $Bin (замечание контролёра 08.12.2026)
+    $ki = if ($s -match 'SERIALNUMBER=IIN(\d{12})') { $Matches[1] } else { '' }
+    $kb = if ($s -match 'OU=BIN(\d{12})') { $Matches[1] } else { '' }
+    if ($kb -ne $Bin -and $ki -ne $Bin) {
+      $who = if ($kb) { "БИН $kb" } elseif ($ki) { "ИИН $ki (ключ физического лица, без БИН организации)" } else { 'неизвестного владельца' }
       Fail 'wrong_owner' "ключ выписан на $who, а фирма — $Bin"
     }
     if ($c.NotAfter -lt (Get-Date)) { Fail 'expired' ('срок ключа закончился ' + $c.NotAfter.ToString('dd.MM.yyyy')) }
     $cn = $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
     $gn = if ($s -match '(?:^|,\s*)G=([^,]+)') { $Matches[1].Trim() } else { '' }
     $org = if ($s -match '(?:^|,\s*)O="?([^,"]+)') { $Matches[1].Trim() } else { '' }
-    return @{ valid_from = $c.NotBefore.ToString('yyyy-MM-dd'); valid_to = $c.NotAfter.ToString('yyyy-MM-dd'); owner_iin = $iin; owner_bin = $bin
+    return @{ valid_from = $c.NotBefore.ToString('yyyy-MM-dd'); valid_to = $c.NotAfter.ToString('yyyy-MM-dd'); owner_iin = $ki; owner_bin = $kb
       owner_name = (($cn, $gn) | Where-Object { $_ }) -join ' '; org = $org; alg = 'RSA'; checked = 'true' }
   } finally { $c.Dispose() }
+}
+
+# что браузер прочитал из ключа при загрузке (пароль подошёл, владелец и срок сверены в кабинете): из конверта (verified='browser', cert),
+# у конвертов кабинета до 08.12.2026 22:57 — из meta загрузки (checked='true'). → hashtable несекретных полей или $null (браузер не прочитал)
+function Get-BrowserCert($O, $It) {
+  $c = $null
+  if ($O.PSObject.Properties['verified'] -and [string]$O.verified -eq 'browser' -and $O.PSObject.Properties['cert'] -and $O.cert) { $c = $O.cert }
+  elseif ($It.PSObject.Properties['meta'] -and $It.meta -and $It.meta.PSObject.Properties['checked'] -and [string]$It.meta.checked -eq 'true') { $c = $It.meta }
+  if (-not $c) { return $null }
+  $h = @{}
+  foreach ($k in @('valid_from', 'valid_to', 'owner_iin', 'owner_bin', 'owner_name', 'org', 'alg')) {
+    if ($c.PSObject.Properties[$k] -and [string]$c.$k) { $v = ([string]$c.$k).Trim(); if ($v.Length -gt 200) { $v = $v.Substring(0, 200) }; $h[$k] = $v }
+  }
+  foreach ($k in @('owner_iin', 'owner_bin')) { if ($h.ContainsKey($k) -and $h[$k] -notmatch '^\d{12}$') { $h.Remove($k) } }
+  foreach ($k in @('valid_from', 'valid_to')) { if ($h.ContainsKey($k) -and $h[$k] -notmatch '^\d{4}-\d{2}-\d{2}$') { $h.Remove($k) } }
+  if (-not $h.ContainsKey('valid_to') -or -not ($h.ContainsKey('owner_iin') -or $h.ContainsKey('owner_bin'))) { return $null }
+  if (-not $h.ContainsKey('alg')) { $h['alg'] = 'ГОСТ' }
+  $h['checked'] = 'true'
+  return $h
 }
 
 function Get-SafeFileName([string]$Name) {
@@ -117,11 +139,30 @@ function Get-SafeFileName([string]$Name) {
   return $n
 }
 
-$lock = $null; $vault = $null; $code = 0; $done = 0; $bad = 0; $later = 0
+$lock = $null; $vault = $null; $code = 0; $done = 0; $bad = 0; $later = 0; $switched = 0
 try {
   $r = Invoke-EsepRobotApi @{ action = 'inbox_take'; limit = $Limit } -Cred $script:EsepVault.CredInboxKey
   $items = @($r.items)
-  if (-not $items.Count) { exit 0 }
+  # ключи прежней схемы (до 08.12.2026 22:57), прочитанные браузером, — переключить; список не получен — не мешает приёму конвертов
+  $legacy = @()
+  try { $lr = Invoke-EsepRobotApi @{ action = 'inbox_gost_list' } -Cred $script:EsepVault.CredInboxKey; if ($lr.PSObject.Properties['items'] -and $lr.items) { $legacy = @($lr.items) } }
+  catch { Write-EsepVaultLog $log ('ключи прежней схемы: список не получен — ' + $_.Exception.Message) }
+  # строгая сверка (владелец, срок) — до хранилища: не прошёл — причина один раз в кабинет (inbox_gost_skip: строка в «Ошибках» и задача
+  # администратору), ключ из списка уходит до новой загрузки; хранилище ради него не открываем (замечание контролёра 08.12.2026)
+  $legacy = @(foreach ($g in $legacy) {
+    $gb = ([string]$g.bin) -replace '\D', ''
+    if ($gb.Length -ne 12) { continue }
+    $cert = @{}
+    if ($g.PSObject.Properties['cert'] -and $g.cert) { foreach ($p in $g.cert.PSObject.Properties) { $cert[$p.Name] = [string]$p.Value } }
+    $v = Test-EsepGostCert $gb $cert
+    if ($v.Code -eq 'ok') { $g; continue }
+    Write-EsepVaultLog $log ("прежняя схема: $gb — не переключён (" + $v.Code + '), ручная проверка')
+    if (-not $DryRun) {
+      try { Invoke-EsepRobotApi @{ action = 'inbox_gost_skip'; bin = $gb; code = $v.Code; text = [string]$v.Text } -Cred $script:EsepVault.CredInboxKey | Out-Null }
+      catch { Write-EsepVaultLog $log ("прежняя схема: $gb — отметка в кабинете не записана: " + $_.Exception.Message) }
+    }
+  })
+  if (-not $items.Count -and -not $legacy.Count) { exit 0 }
   $lock = Enter-EsepVaultLock
   $vault = Open-EsepVault
   $byBin = @{}
@@ -141,29 +182,24 @@ try {
         $bytes = [Convert]::FromBase64String([string]$o.file.b64)
         if ($bytes.Length -lt 100 -or $bytes.Length -gt 32768) { Fail 'bad_file' 'файл ключа неверного размера' }
         $info = Test-EcpKey $bytes $secret $bin ([string]$o.file.name)
-        $fname = Get-SafeFileName ([string]$o.file.name)
-        # alg «ГОСТ» — только по имени файла или номеру алгоритма НУЦ РК в файле; иначе «не читается»
-        $file = if ($info) { $info } else { @{ alg = $(if (Test-GostLike $bytes ([string]$o.file.name)) { 'ГОСТ' } else { 'не читается' }); checked = 'false' } }
-        $file.name = $fname
-        # ключ, который Windows не проверила (решение Жанны 08.12.2026): у фирмы уже есть ключ — старый НЕ заменяем, новый — «не проверен»
-        # (отдельные поля и папка, inbox_done с pending); ключа ещё нет — новый сразу действующий (need_check). Оба проверяет
-        # «Проверка ключа ЭЦП» (vault-gost.ps1 + UiPath + NCALayer); задача администратору — только если проверка не удалась
-        $pending = (-not $info) -and $vi -and ((Get-EsepItemPassword $vi) -or (Get-EsepItemField $vi 'Путь к ЭЦП'))
-        if ($pending) { $file.pending = 'true' } elseif (-not $info) { $file.need_check = 'true' }
-        if (-not $DryRun -and $pending) {
-          $gdir = Join-Path (Join-Path $script:EsepVault.EcpDir $bin) 'не проверен'
-          if (-not (Test-Path -LiteralPath $gdir)) { New-Item -ItemType Directory -Path $gdir -Force | Out-Null }
-          $hash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($bytes))
-          $same = @(Get-ChildItem -LiteralPath $gdir -File | Where-Object { (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $hash }) | Select-Object -First 1
-          $gpath = if ($same) { $same.FullName } else { Join-Path $gdir $fname }
-          if (-not $same) { [IO.File]::WriteAllBytes($gpath, $bytes) }
-          if (Set-EsepVaultSecret $vault $vi @{ 'Пароль ГОСТ-ключа (не проверен)' = $secret; 'Путь к ГОСТ-ключу (не проверен)' = $gpath }) {
-            Add-EsepItemNote $vi ('Загружен ГОСТ-ключ ' + (Split-Path $gpath -Leaf) + ' ' + (Get-Date -Format 'dd.MM.yyyy') + ' — не проверен, роботы работают со старым ключом')
-            Save-EsepVaultItem $vault $vi
+        if (-not $info) {
+          # Windows не открыла ключ (ГОСТ): принимаем, только если браузер прочитал его целиком (решение Жанны 08.12.2026 22:57);
+          # владелец и срок — ещё раз здесь, по тем же правилам, что у RSA (Test-EcpKey)
+          $info = Get-BrowserCert $o $it
+          if (-not $info) { Fail 'bad_file' 'файл ключа не читается — загрузите ключ НУЦ РК (.p12) или напишите в ESEP' }
+          $ob = if ($info.ContainsKey('owner_bin')) { [string]$info['owner_bin'] } else { '' }
+          $oi = if ($info.ContainsKey('owner_iin')) { [string]$info['owner_iin'] } else { '' }
+          if ($ob -ne $bin -and $oi -ne $bin) {
+            $who = if ($ob) { "БИН $ob" } elseif ($oi) { "ИИН $oi (ключ физического лица, без БИН организации)" } else { 'неизвестного владельца' }
+            Fail 'wrong_owner' "ключ выписан на $who, а фирма — $bin"
           }
-          $att = @(); if ($vi.PSObject.Properties['attachments'] -and $vi.attachments) { $att = @($vi.attachments) }
-          if (-not ($att | Where-Object { [string]$_.fileName -eq (Split-Path $gpath -Leaf) -and [string]$_.size -eq [string]$bytes.Length })) { Add-EsepVaultAttachment $vault $vi $gpath }
-        } elseif (-not $DryRun) {
+          $today = [DateTime]::UtcNow.AddHours(5).ToString('yyyy-MM-dd')
+          if ([string]::CompareOrdinal([string]$info['valid_to'], $today) -lt 0) { Fail 'expired' ('срок ключа закончился ' + (([string]$info['valid_to']) -replace '^(\d{4})-(\d{2})-(\d{2})$', '$3.$2.$1')) }
+        }
+        $fname = Get-SafeFileName ([string]$o.file.name)
+        $file = $info
+        $file.name = $fname
+        if (-not $DryRun) {
           # порядок (замечание контролёра 08.12.2026): файл — во временную папку внутри папки ключей фирмы → запись в хранилище
           # (пароль, путь, вложение) → только потом старый ключ в архив и новый на место. Сбой хранилища — ничего не перенесено,
           # повтор не архивирует новый файл и не пишет ложное «ЭЦП заменена»; тот же файл (по SHA-256) уже на месте — не трогаем.
@@ -184,6 +220,10 @@ try {
             if (Get-EsepItemField $vi $gn) { [void](Set-EsepItemField $vi $gn '' $(if ($gn -like 'Пароль*') { 1 } else { 0 })); $gc = $true }
           }
           if ($gc) { Add-EsepItemNote $vi ('Непроверенный ГОСТ-ключ заменён новым ключом ' + (Get-Date -Format 'dd.MM.yyyy')); Save-EsepVaultItem $vault $vi }
+          # непроверенный файл прежней схемы — в архив, пустая папка «не проверен» — удалить (решение Жанны 08.12.2026 22:55)
+          $gdir = Join-Path $dir 'не проверен'
+          if ($gc) { [void](Move-EsepEcpFiles $gdir (Join-Path (Join-Path $dir 'архив') (Get-Date -Format 'yyyy-MM-dd'))) }
+          Remove-EsepEmptyDir $gdir
           # вложение: такое же (имя и размер) уже есть — второй раз не добавляем
           $att = @(); if ($vi.PSObject.Properties['attachments'] -and $vi.attachments) { $att = @($vi.attachments) }
           if (-not ($att | Where-Object { [string]$_.fileName -eq (Split-Path $path -Leaf) -and [string]$_.size -eq [string]$bytes.Length })) {
@@ -218,7 +258,7 @@ try {
         foreach ($k in @('email', 'phone', 'login')) { if ($m.ContainsKey($k) -and $o.PSObject.Properties[$k] -and [string]$o.$k) { $vals[$m[$k]] = [string]$o.$k } }
         if (-not $DryRun) { Set-EsepVaultSecret $vault $vi $vals | Out-Null }
       }
-      if ($DryRun) { Write-EsepVaultLog $log ("проверка: $bin $kind — расшифрован" + $(if ($kind -eq 'ecp') { ', ключ ' + $(if ($file.checked -eq 'true') { 'RSA, до ' + $file.valid_to } else { 'не читается .NET (' + $file.alg + ') — проверит «Проверка ключа ЭЦП»' }) } else { '' })); continue }
+      if ($DryRun) { Write-EsepVaultLog $log ("проверка: $bin $kind — расшифрован" + $(if ($kind -eq 'ecp') { ', ключ ' + [string]$file['alg'] + ', до ' + [string]$file['valid_to'] } else { '' })); continue }
       Invoke-EsepRobotApi @{ action = 'inbox_done'; id = [string]$it.id; file = $file } -Cred $script:EsepVault.CredInboxKey | Out-Null
       Write-EsepVaultLog $log ("принято: $bin $kind")
       $done++
@@ -236,7 +276,33 @@ try {
       $o = $null; $secret = $null; $vals = $null
     }
   }
-  Write-EsepVaultLog $log ("конвертов {0}: принято {1}, отказ {2}, повтор позже {3}" -f $items.Count, $done, $bad, $later)
+  # ключи прежней схемы, прочитанные браузером: pending — из «не проверен» в папку фирмы (прежний — в архив), active — заметка; потом кабинет
+  foreach ($g in $legacy) {
+    $gb = ([string]$g.bin) -replace '\D', ''
+    if ($gb.Length -ne 12) { continue }
+    try {
+      $cert = @{}
+      if ($g.PSObject.Properties['cert'] -and $g.cert) { foreach ($p in $g.cert.PSObject.Properties) { $cert[$p.Name] = [string]$p.Value } }
+      $mode = [string]$g.mode; $fn = [string]$g.file_name
+      if ($DryRun) { Write-EsepVaultLog $log ("проверка: прежняя схема $gb $mode — переключил бы"); continue }
+      $vi = $byBin[$gb]
+      if (-not $vi) { throw 'в хранилище нет записи фирмы' }
+      $out = if ($mode -eq 'pending') { Switch-EsepEcpPending $vault $vi $gb $fn 'браузером' } else { Confirm-EsepEcpActive $vault $vi ([string]$cert['valid_to']) $fn 'браузером' }
+      Write-EsepVaultLog $log ("прежняя схема: $gb $mode — хранилище: $out")
+      if ($out -eq 'nothing') {
+        # в записи нет этого ключа — ручная проверка администратором; причина один раз в кабинет, больше не берём
+        Invoke-EsepRobotApi @{ action = 'inbox_gost_skip'; bin = $gb; code = 'vault_nothing'; text = 'в хранилище нет непроверенного ключа этой фирмы' } -Cred $script:EsepVault.CredInboxKey | Out-Null
+        continue
+      }
+      Invoke-EsepRobotApi @{ action = 'inbox_gost_done'; bin = $gb } -Cred $script:EsepVault.CredInboxKey | Out-Null
+      $switched++
+    } catch {
+      $t = $_.Exception.Message; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }
+      Write-EsepVaultLog $log ("прежняя схема: $gb — ОШИБКА $t")
+      if (-not $DryRun) { Send-EsepVaultError ('почтовый ящик: ключ прежней схемы ' + $gb + ' — ' + $t) $ErrorRobot }
+    }
+  }
+  Write-EsepVaultLog $log ("конвертов {0}: принято {1}, отказ {2}, повтор позже {3}; прежняя схема — переключено {4} из {5}" -f $items.Count, $done, $bad, $later, $switched, $legacy.Count)
 } catch {
   $msg = $_.Exception.Message
   Write-EsepVaultLog $log ('ОШИБКА: ' + $msg)

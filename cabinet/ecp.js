@@ -1,8 +1,8 @@
 // ESEP — ключ ЭЦП и пароли порталов через кабинет («почтовый ящик», карточка docs/tasks/2026-12-08-ecp-cherez-kabinet.md).
 // Всё секретное остаётся в браузере: пароль и файл ключа шифруются открытым ключом компьютера ESEP (RSA-OAEP 4096 / SHA-256 +
 // AES-256-GCM), на сервер уходит только шифротекст, маска пароля и несекретное из сертификата (срок, ИИН/БИН, ФИО).
-// Ключ НУЦ РК (.p12) читается библиотекой node-forge (своя копия cabinet/lib/, без CDN): RSA — в браузере; ГОСТ не читается —
-// тогда срок и пароль проверит компьютер ESEP.
+// Ключ НУЦ РК (.p12, RSA и ГОСТ) читается библиотекой node-forge (своя копия cabinet/lib/, без CDN): пароль (MAC PKCS#12), владелец, срок.
+// Принимается только ключ, который браузер прочитал целиком; не прочитал — не отправляется (решение Жанны 08.12.2026 22:57).
 (function (root) {
   'use strict';
 
@@ -94,7 +94,7 @@
   const ymd = (d) => new Date(d.getTime() + 5 * 3600e3).toISOString().slice(0, 10);
 
   // .p12 + пароль → { ok, cert } | { ok:false, code: 'bad_file' | 'bad_password' | 'unreadable' }
-  // unreadable — контейнер ГОСТ (Kalkan): в браузере не читается, проверит компьютер ESEP
+  // unreadable — браузер не смог прочитать контейнер: такой ключ не принимается (решение Жанны 08.12.2026 22:57)
   function readP12(forge, bytes, pwd) {
     let asn;
     try {
@@ -102,6 +102,9 @@
       for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
       asn = forge.asn1.fromDer(s, false);
     } catch (_) { return { ok: false, code: 'bad_file' }; }
+    // без macData (PFX: version, authSafe, macData) пароль файла не проверяется — неверный пароль не отловить: такой файл не принимаем
+    // (замечание контролёра 08.12.2026; ключи НУЦ РК с MAC)
+    if (!asn || !Array.isArray(asn.value) || asn.value.length < 3) return { ok: false, code: 'unreadable' };
     let p12;
     try { p12 = forge.pkcs12.pkcs12FromAsn1(asn, false, String(pwd || '')); }
     catch (e) {

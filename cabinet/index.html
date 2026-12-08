@@ -7637,6 +7637,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const isOpen = () => !!(st && (st.status === 'queued' || st.status === 'started'));
     // ждёт заявка «только реквизиты» (от «⟳ Сверить с госпорталами») — кнопку не блокируем: нажатие делает её полной проверкой
     const reqQ = () => !!(st && st.mode === 'requisites' && st.status === 'queued');
+    const reqFrom = code === 'statistics' ? 'кабинета статистики' : 'кабинета налогоплательщика';   // откуда реквизиты по сверке с госпорталами
     const draw = () => {
       const left = st && st.wait_until ? Math.ceil((new Date(st.wait_until).getTime() - Date.now()) / 60000) : 0;
       b.disabled = (isOpen() && !reqQ()) || left > 0;
@@ -7644,10 +7645,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (st && st.status === 'queued') {
         if (st.not_before && new Date(st.not_before) > new Date()) s = '⏳ В очереди: ' + String(st.note || 'робот сейчас занят').replace(/\s*—\s*повтор через.*$/, '') + ' — робот попробует снова в ' + new Date(st.not_before).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
         else s = st.busy || st.position > 1 ? '⏳ В очереди №' + (st.position || 1) + ' — начнётся после текущей работы робота' : '⏳ В очереди: робот начнёт в течение минуты';
-      } else if (st && st.status === 'started') s = st.mode === 'requisites' ? '▶ Робот берёт реквизиты из кабинета налогоплательщика…' : '▶ Робот обновляет данные фирмы…';
+      } else if (st && st.status === 'started') s = st.mode === 'requisites' ? '▶ Робот берёт реквизиты из ' + reqFrom + '…' : '▶ Робот обновляет данные фирмы…';
       else if (st && (st.status === 'error' || st.status === 'cancelled')) { s = '⚠ Обновление не получилось: ' + (st.note || 'робот не ответил'); cls = 'small err-text'; }
-      else if (st && st.status === 'done' && st.finished_at && !opt.quietDone) s = (st.mode === 'requisites' ? '✓ Реквизиты из кабинета налогоплательщика обновлены ' : '✓ Обновлено ') + fmt(st.finished_at);
-      // заявка «только реквизиты» от «⟳ Сверить с госпорталами» — так и пишем, чтобы не путать с проверкой КН
+      else if (st && st.status === 'done' && st.finished_at && !opt.quietDone) s = (st.mode === 'requisites' ? '✓ Реквизиты из ' + reqFrom + ' обновлены ' : '✓ Обновлено ') + fmt(st.finished_at);
+      // заявка «только реквизиты» от «⟳ Сверить с госпорталами» — так и пишем, чтобы не путать с проверкой КН или отчётов в статистику
       if (reqQ()) s += ' (только реквизиты для сверки с госпорталами; нажмите — будет полная проверка)';
       if (st && st.error) { s = st.error; cls = 'small err-text'; }
       if (st && st.info) s = st.info + (s ? ' · ' + s : '');
@@ -9740,11 +9741,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // ---------- «⟳ Сверить с госпорталами» в фирме: свежие данные от роботов (замечание Жанны 06.12.2026) ----------
   // Сначала заявка роботу, как «↻ Обновить сейчас» (uipath_ask / uipath_ask_mode: права, «робот подключён», раз в час, без второй заявки) — только эта фирма: «Мониторинг КН» — только реквизиты
-  // из профиля кабинета налогоплательщика (p_mode requisites), «Статистика» — проверка фирмы (профиль она читает сама).
+  // из профиля кабинета налогоплательщика (p_mode requisites), «Статистика» — тоже только реквизиты из «Мой профиль» кабинета статистики, без отчётов
+  // (p_mode requisites; Жанна 08.12.2026: «при проверке реквизитов в статистике проверяются и отчёты»; отчёты — по расписанию и «↻ Обновить сейчас»).
   // Заявка поставлена — пункты не показываем, пока роботы не закончат (или не пришли снимки от всех), но не дольше 15 мин от создания заявки;
   // не поставлена (лимит, права, не подключён) — сверка сразу по последним данным (дата каждого снимка — в окне).
   // Снимок обновился (живая связь по companies, опрос очереди раз в 30 с или повторное открытие) — сверка пересчитывается.
-  const RG_ROBOTS = [['kn_monitoring', 'Мониторинг КН', 'requisites', 'kgd_card_at'], ['statistics', 'Статистика', null, 'stat_card_at']];
+  const RG_ROBOTS = [['kn_monitoring', 'Мониторинг КН', 'requisites', 'kgd_card_at'], ['statistics', 'Статистика', 'requisites', 'stat_card_at']];
   const RG_SNAP = 'full_name,tax_regime,vat_payer,requisites,registry,registry_at,stat_card,stat_card_at,kgd_card,kgd_card_at';
   let rgFresh = null, rgApplying = false, rgLiveT = null;   // rgFresh: { f, items: [{ code, name, atKey, at, st, note, got, limit, err, since }], timer, wait }
   async function rgSnap(f) { const { data } = await sb.from('companies').select(RG_SNAP).eq('id', f.id).maybeSingle(); if (data) Object.assign(f, data); return !!data; }
@@ -10064,7 +10066,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-08.11';
+  const APP_VER = '2026-12-08.12';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

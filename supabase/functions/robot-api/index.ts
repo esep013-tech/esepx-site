@@ -60,6 +60,11 @@
 //      kn_step — ещё шаги kgd («Сообщения от КГД»), notices (уведомления), profile (профиль); прежние ls_request/ls/kn/reports — как раньше
 //      в kn_step и дополнительно в kn_point, новые — только в kn_point (kn_step SQL их не знает). requisites от kn_monitoring:
 //      сохранён → profile done, пустой профиль → profile error; tax_docs → reports done. Только фирма из заявки, как в v24.
+// v30: заявка «Статистике» с mode = 'requisites' («⟳ Сверить с госпорталами», Жанна 08.12.2026: «проверяются и отчёты») — firms / jobs / run_take
+//      отдают mode: 'requisites' | 'full' (firms / jobs — и «Мониторингу КН» по его заявке requisites, для журнала) и у каждой фирмы only_requisites: true | false
+//      (только «Статистика»). С only_requisites процесс «Статистика» читает только
+//      «Мой профиль» (requisites) и отчёты не проверяет (event / status stat_check не шлёт — прежний отчёт и отметка остаются). Старый процесс
+//      признак не читает — работает как раньше. Задание robot_runs заявки закрывает очередь (uipath_queue_mark), как в v24.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -95,6 +100,9 @@ async function activeCompanies(robotId: string, only?: string[]) {
 // номера задания ещё нет — активна первые 2 мин; заглушка теста (UIPATH_FAKE) — активна, пока заявка started.
 // Не удалось спросить UiPath — заявку не учитываем: плановый запуск по всем фирмам важнее.
 const JOB_ON = ['Pending', 'Running', 'Resumed'];
+// v30: «Статистика» по заявке «только реквизиты» — признак для процесса UiPath
+const statReqOnly = (robotCode: string, mq: { mode: string | null } | null) => robotCode === 'statistics' && !!mq && mq.mode === 'requisites';
+
 async function manualQueue(robotCode: string): Promise<{ company_id: string; ref_id: string | null; mode: string | null } | null> {
   const { data } = await db.from('uipath_queue').select('company_id,ref_id,mode,job_id,started_at,fake').eq('robot_code', robotCode).eq('status', 'started')
     .not('company_id', 'is', null).order('started_at', { ascending: false }).limit(1);
@@ -374,16 +382,19 @@ Deno.serve(async (req) => {
       const act = await activeCompanies(robot.id, only);
       const ids = act.map((c: any) => c.company_id);
       const { data: cs } = ids.length ? await db.from('companies').select('id,name,bin,onec_url').in('id', ids) : { data: [] as any[] };
-      const firms = (cs ?? []).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()), onec_url: c.onec_url ?? '' }))
+      const reqOnly = statReqOnly(robotCode, mq);
+      const firms = (cs ?? []).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()), onec_url: c.onec_url ?? '',
+        only_requisites: reqOnly }))
         .filter((f: any) => f.bin.length === 12);
-      return json({ ok: true, robot: robotCode, count: firms.length, firms });
+      return json({ ok: true, robot: robotCode, mode: mq && mq.mode === 'requisites' ? 'requisites' : 'full', count: firms.length, firms });
     }
 
     if (p.action === 'jobs') {
       // v24: запуск из фирмы — только фирма заявки
       const mq = await manualQueue(robotCode);
-      const jobs = await activeCompanies(robot.id, mq ? [mq.company_id] : undefined);
-      return json({ ok: true, robot: robotCode, count: jobs.length, jobs });
+      const reqOnly = statReqOnly(robotCode, mq);
+      const jobs = (await activeCompanies(robot.id, mq ? [mq.company_id] : undefined)).map((c) => ({ ...c, only_requisites: reqOnly }));
+      return json({ ok: true, robot: robotCode, mode: mq && mq.mode === 'requisites' ? 'requisites' : 'full', count: jobs.length, jobs });
     }
 
     if (p.action === 'run_take') {
@@ -392,7 +403,7 @@ Deno.serve(async (req) => {
       if (robot.executor === 'apps_script' && !p.run_id) {
         return json({ ok: true, run_id: null, source: 'schedule', count: 0, companies: [], note: 'Плановый запуск идёт по расписанию скрипта — задание в кабинете не создаётся' });
       }
-      let run: any = null;
+      let run: any = null, reqOnly = false;
       if (p.run_id) {
         const { data } = await db.from('robot_runs').select('*').eq('id', String(p.run_id)).eq('robot_id', robot.id).maybeSingle();
         if (!data) return json({ ok: false, error: 'Задание не найдено' }, 404);
@@ -403,6 +414,7 @@ Deno.serve(async (req) => {
         if (mq && mq.ref_id) {
           const { data } = await db.from('robot_runs').select('*').eq('id', mq.ref_id).eq('robot_id', robot.id).in('status', ['queued', 'running']).maybeSingle();
           run = data;
+          reqOnly = !!run && statReqOnly(robotCode, mq);
         }
         if (!run) {
           const { data } = await db.from('robot_runs').select('*').eq('robot_id', robot.id).eq('status', 'queued').order('created_at').limit(1);
@@ -419,8 +431,10 @@ Deno.serve(async (req) => {
         run = data;
       }
       await db.from('robot_runs').update({ status: 'running', started_at: new Date().toISOString() }).eq('id', run.id);
-      const companies = await activeCompanies(robot.id, run.company_ids);
-      return json({ ok: true, run_id: run.id, check_date: run.check_date, source: run.source, count: companies.length, companies });
+      // v30: задание заявки «только реквизиты» (и по номеру — если это оно и заявка сейчас на компьютере)
+      if (!reqOnly && p.run_id && robotCode === 'statistics') { const mq = await manualQueue(robotCode); reqOnly = !!mq && mq.ref_id === run.id && statReqOnly(robotCode, mq); }
+      const companies = (await activeCompanies(robot.id, run.company_ids)).map((c) => ({ ...c, only_requisites: reqOnly }));
+      return json({ ok: true, run_id: run.id, check_date: run.check_date, source: run.source, mode: reqOnly ? 'requisites' : 'full', count: companies.length, companies });
     }
 
     if (p.action === 'run_finish') {

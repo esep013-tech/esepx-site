@@ -88,12 +88,12 @@ $Bin = $Bin -replace '\D', ''
 $out = 'nothing'
 try {
   if ($Bin.Length -ne 12) { throw 'нужен -Bin (12 цифр)' }
-  $cert = ConvertTo-GostCert $Cert
+  $certInfo = ConvertTo-GostCert $Cert
   $code = ([string]$Result).Trim().ToLower() -replace '[^a-z_]', ''
-  if (-not $code -and $cert.ContainsKey('_result')) { $code = ([string]$cert['_result']).ToLower() -replace '[^a-z_]', '' }
+  if (-not $code -and $certInfo.ContainsKey('_result')) { $code = ([string]$certInfo['_result']).ToLower() -replace '[^a-z_]', '' }
   if (-not $code) { $code = 'robot_error' }
   if ($code -eq 'ok') {
-    $v = Test-EsepGostCert $Bin $cert
+    $v = Test-EsepGostCert $Bin $certInfo
     if ($v.Code -ne 'ok') { $code = $v.Code; $Text = $v.Text }
   }
   if ($Text.Length -gt 300) { $Text = $Text.Substring(0, 300) }
@@ -113,7 +113,7 @@ try {
       $vi = @(Get-EsepVaultItems $vault) | Where-Object { (Get-EsepItemBin $_) -eq $Bin } | Select-Object -First 1
       if (-not $vi) { throw 'в хранилище нет записи фирмы' }
       if ($code -eq 'ok') {
-        $out = if ($mode -eq 'pending') { Switch-EsepEcpPending $vault $vi $Bin $fileName } else { Confirm-EsepEcpActive $vault $vi ([string]$cert['valid_to']) $fileName }
+        $out = if ($mode -eq 'pending') { Switch-EsepEcpPending $vault $vi $Bin $fileName } else { Confirm-EsepEcpActive $vault $vi ([string]$certInfo['valid_to']) $fileName }
       } else {
         $out = Reject-EsepEcpPending $vault $vi $Bin $mode $code $fileName
       }
@@ -141,7 +141,7 @@ try {
     $out = 'skip'
     Write-EsepVaultLog $log ("$Bin $mode $code — временная неудача, хранилище не трогаем")
   }
-  [void](Send-GostChecked $Bin $code $cert $Text)
+  [void](Send-GostChecked $Bin $code $certInfo $Text)
   Write-Output $out
 } catch {
   $t = $_.Exception.Message; if ($t.Length -gt 250) { $t = $t.Substring(0, 250) }

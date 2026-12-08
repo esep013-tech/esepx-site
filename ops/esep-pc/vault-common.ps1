@@ -255,9 +255,42 @@ function New-EsepVaultItem($Vault, [string]$Bin, [string]$Name, [hashtable]$Valu
   return (ConvertFrom-Json -InputObject $r)
 }
 
-# Сохранить изменённую запись (используется только для дописывания пустых полей)
+# Перенести в наш объект записи служебное с сервера: revisionDate и вложения (наши поля, пароль, заметку не трогаем).
+# Без этого второе сохранение той же записи (после edit или вложения) сервер отклоняет: «The client copy of this cipher is out of date».
+function Update-EsepItemRevision($Item, $Fresh) {
+  if ($null -eq $Item -or $null -eq $Fresh) { return }
+  foreach ($p in @('revisionDate', 'attachments')) {
+    if (-not $Fresh.PSObject.Properties[$p]) { continue }
+    if ($Item.PSObject.Properties[$p]) { $Item.$p = $Fresh.$p } else { $Item | Add-Member -NotePropertyName $p -NotePropertyValue $Fresh.$p -Force }
+  }
+}
+# Свежая запись из bw (-Sync — сначала забрать изменения с сервера) → объект или $null
+function Get-EsepVaultItem($Vault, [string]$Id, [switch]$Sync) {
+  if ($Sync) { Invoke-EsepBw @('sync') -Session $Vault.Session | Out-Null }
+  $r = Invoke-EsepBw @('get', 'item', $Id) -Session $Vault.Session
+  if (-not $r -or -not $r.Trim()) { return $null }
+  return (ConvertFrom-Json -InputObject $r)
+}
+# Ответ bw (JSON записи) → освежить объект; не JSON — запись берём заново
+function Update-EsepItemFromBw($Vault, $Item, [string]$Out) {
+  $n = $null
+  if ($Out -and $Out.Trim().StartsWith('{')) { try { $n = ConvertFrom-Json -InputObject $Out } catch { $n = $null } }
+  if ($null -eq $n -or -not $n.PSObject.Properties['revisionDate']) { $n = Get-EsepVaultItem $Vault ([string]$Item.id) }
+  Update-EsepItemRevision $Item $n
+}
+# Сохранить изменённую запись. Перед сохранением сверяем revisionDate с данными bw; после — берём новую из ответа.
+# Сервер ответил «out of date» — bw sync, освежаем revisionDate и вложения, повторяем один раз.
 function Save-EsepVaultItem($Vault, $Item) {
-  Invoke-EsepBw @('edit', 'item', $Item.id) -StdIn (ConvertTo-EsepBwArg $Item) -Session $Vault.Session | Out-Null
+  $id = [string]$Item.id
+  try { Update-EsepItemRevision $Item (Get-EsepVaultItem $Vault $id) } catch { }
+  try {
+    $out = Invoke-EsepBw @('edit', 'item', $id) -StdIn (ConvertTo-EsepBwArg $Item) -Session $Vault.Session
+  } catch {
+    if ($_.Exception.Message -notmatch 'out of date|Resync') { throw }
+    Update-EsepItemRevision $Item (Get-EsepVaultItem $Vault $id -Sync)
+    $out = Invoke-EsepBw @('edit', 'item', $id) -StdIn (ConvertTo-EsepBwArg $Item) -Session $Vault.Session
+  }
+  try { Update-EsepItemFromBw $Vault $Item $out } catch { }   # запись уже сохранена; не освежили — следующее сохранение освежит само
 }
 
 # robot-api vault_firms → [{bin, name}] действующих фирм кабинета
@@ -334,9 +367,11 @@ function Add-EsepItemNote($Item, [string]$Line) {
   $n = ''; if ($Item.PSObject.Properties['notes'] -and $Item.notes) { $n = [string]$Item.notes }
   $Item.notes = ($n.TrimEnd() + "`n" + $Line).Trim()
 }
-# Файл ключа — вложением в запись фирмы (старые вложения остаются)
-function Add-EsepVaultAttachment($Vault, [string]$ItemId, [string]$Path) {
-  Invoke-EsepBw @('create', 'attachment', '--file', $Path, '--itemid', $ItemId) -Session $Vault.Session | Out-Null
+# Файл ключа — вложением в запись фирмы (старые вложения остаются). Вложение меняет revisionDate записи на сервере —
+# у объекта $Item сразу освежаем revisionDate и вложения, чтобы следующее сохранение той же записи прошло.
+function Add-EsepVaultAttachment($Vault, $Item, [string]$Path) {
+  $out = Invoke-EsepBw @('create', 'attachment', '--file', $Path, '--itemid', ([string]$Item.id)) -Session $Vault.Session
+  try { Update-EsepItemFromBw $Vault $Item $out } catch { }
 }
 # Старые файлы ключа фирмы → <папка БИН>\архив\<ГГГГ-ММ-ДД>\ ; возвращает имена перенесённых файлов
 function Move-EsepEcpToArchive([string]$Dir) {

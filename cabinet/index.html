@@ -744,6 +744,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 .hd-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.hd-head h2{margin:0}
 #uq-list .scroll{overflow-x:auto}#uq-list table{width:100%;border-collapse:collapse}#uq-list th,#uq-list td{text-align:left;padding:6px 10px 6px 0;border-top:1px solid var(--line);font-size:14px;vertical-align:top}#uq-list th{border-top:0;color:var(--muted);font-weight:600}.uq{align-items:center;flex-wrap:wrap;gap:8px;text-align:left}#hd-list .uq.hd-i{display:flex;margin:2px 0 4px}#hd-list h3{margin:0 0 6px}#hd-list .hd-f{padding:10px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:3px}#hd-list .hd-f a{font-weight:700}#hd-list .hd-f .hd-i{font-size:14px;padding-left:14px}#hd-list .hd-ck{display:flex;align-items:flex-start;gap:8px;padding-left:0;cursor:pointer}#hd-list .hd-ck input{margin-top:2px;flex:none}#hd-list .hd-ck.mkd span{text-decoration:line-through;color:var(--muted)}#hd-list table{width:100%;border-collapse:collapse}#hd-list th,#hd-list td{text-align:left;padding:8px 10px 8px 0;border-top:1px solid var(--line);font-size:14px;vertical-align:top}#hd-list th{border-top:0;color:var(--muted);font-weight:600}
 #home-need h3{margin:0 0 6px}
+.need-h{cursor:pointer}.need-gb .need-r{padding-left:14px}.need-gb{border-left:3px solid var(--line);margin-left:2px}
 .need-r{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}.need-m{display:flex;flex-direction:column;gap:1px;flex:1 1 280px;min-width:0}.need-m b{font-weight:700;font-size:14px}
 .need-tag{font-size:11px;font-weight:700;border-radius:6px;padding:3px 8px;white-space:nowrap;border:1px solid var(--line)}.need-tag.bad{background:color-mix(in srgb,var(--bad) 18%,transparent);border-color:color-mix(in srgb,var(--bad) 55%,transparent)}.need-tag.warn{background:color-mix(in srgb,var(--warn) 22%,transparent);border-color:color-mix(in srgb,var(--warn) 55%,transparent)}
 #tasks.flash{outline:2px solid var(--violet);outline-offset:2px}
@@ -3071,26 +3072,27 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     };
     homeTiles = T;
     // «Требует решения»: сначала просроченное, потом важное от роботов, потом то, что сдавать в ближайшие 3 дня
+    // строка: [метка, цвет, заголовок, подпись, кнопка, действие, главная кнопка, фирмы [[id, название], …] — для счёта «N фирм» в свёрнутой теме]
     const R = [], row = (...a) => R.push(a);
     const rowEl = (tag, cls, title, sub, btn, go, main) => { const r = el('div', 'need-r'), m = el('div', 'need-m'); m.append(el('b', null, title), el('span', 'small muted', sub));
-      const b = el('button', 'btn small' + (main ? '' : ' ghost'), btn); b.type = 'button'; b.onclick = go; r.append(el('span', 'need-tag ' + cls, tag), m, b); nb.append(r); };
+      const b = el('button', 'btn small' + (main ? '' : ' ghost'), btn); b.type = 'button'; b.onclick = go; r.append(el('span', 'need-tag ' + cls, tag), m, b); return r; };
     const names = (items) => { const n = [...new Set(items.map((i) => i.name).filter(Boolean))]; return n.length > 5 ? n.slice(0, 5).join(', ') + ' и ещё ' + (n.length - 5) : n.join(', '); };
     const openTask = (a) => () => { tkReveal('auto:' + a.id); };
     au.filter((x) => x.late.length).sort((p, q) => String(p.late.map((i) => i.due).sort()[0]).localeCompare(String(q.late.map((i) => i.due).sort()[0])))
       .forEach((x) => row('Просрочено', 'bad', x.a.title, (names(x.late) || 'пунктов: ' + x.late.length) + ' · срок был ' + dRu(x.late.map((i) => i.due).sort()[0]), 'Открыть', openTask(x.a), true));
-    crit.slice(0, 8).forEach((e) => row('Важно', 'warn', (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), 'отчёт робота от ' + fmt(e.created_at), 'Разобрать', () => { location.hash = '#f-' + e.company_id + '/feed'; }, true));
+    crit.slice(0, 8).forEach((e) => row('Важно', 'warn', (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), 'отчёт робота от ' + fmt(e.created_at), 'Разобрать', () => { location.hash = '#f-' + e.company_id + '/feed'; }, true, [[e.company_id, e.companies && e.companies.name]]));
     ((homeEv && homeEv.trials) || []).filter((t) => !G || G.has(t.company_id)).forEach((t) => {
       const go = () => { location.hash = '#f-' + t.company_id; };
-      if (trialLive(t)) row('Пробный', 'soon', t.companies.name + ': пробный период роботов закончится ' + trialDM(t.ends_at), trialText(t), 'Открыть', go, false);
-      else if (trialOver(t)) row('Пробный', 'warn', t.companies.name + ': пробный период роботов закончился', 'роботы на паузе, отчёты сохранены', 'Открыть', go, false);
+      if (trialLive(t)) row('Пробный', 'soon', t.companies.name + ': пробный период роботов закончится ' + trialDM(t.ends_at), trialText(t), 'Открыть', go, false, [[t.company_id, t.companies.name]]);
+      else if (trialOver(t)) row('Пробный', 'warn', t.companies.name + ': пробный период роботов закончился', 'роботы на паузе, отчёты сохранены', 'Открыть', go, false, [[t.company_id, t.companies.name]]);
     });
     // подписка на роботов: одна строка на дату «Оплачено до» — фирмы перечислены; «Открыть» — «Роботы и отчёты» первой фирмы
     { const pg = new Map(); ((homeEv && homeEv.pay) || []).filter((p) => !G || G.has(p.company_id)).forEach((p) => { const over = p.paid_until < today, k = p.paid_until + (over ? '|o' : ''); if (!pg.has(k)) pg.set(k, { p, over, firms: [] }); pg.get(k).firms.push(p); });
       pg.forEach(({ p, over, firms }) => {
         const nf = firms.length, who = nf === 1 ? firms[0].firm + ': ' : nf + ' ' + plural(nf, 'фирма', 'фирмы', 'фирм') + ': ', go = () => { location.hash = '#f-' + firms[0].company_id + '/robots'; }, goPay = () => { location.hash = '#pay'; };
         const sub = (nf > 1 ? names(firms.map((f) => ({ name: f.firm }))) + ' · ' : '') + (nf === 1 ? firms[0].robots : '');
-        if (over) row('Подписка', 'warn', who + 'подписка на роботов закончилась ' + dRu(p.paid_until), (sub ? sub + ' · ' : '') + (firms.some((f) => f.off) ? 'роботы на паузе, включатся после оплаты' : 'оплатите продление'), 'Оплатить', goPay, false);
-        else row('Подписка', 'soon', who + 'подписка на роботов до ' + dRu(p.paid_until) + ' — оплатите до ' + dRu(p.pay_by), sub || 'последний рабочий день для оплаты — ' + dRu(p.pay_by), 'Оплатить', goPay, false);
+        if (over) row('Подписка', 'warn', who + 'подписка на роботов закончилась ' + dRu(p.paid_until), (sub ? sub + ' · ' : '') + (firms.some((f) => f.off) ? 'роботы на паузе, включатся после оплаты' : 'оплатите продление'), 'Оплатить', goPay, false, firms.map((f) => [f.company_id, f.firm]));
+        else row('Подписка', 'soon', who + 'подписка на роботов до ' + dRu(p.paid_until) + ' — оплатите до ' + dRu(p.pay_by), sub || 'последний рабочий день для оплаты — ' + dRu(p.pay_by), 'Оплатить', goPay, false, firms.map((f) => [f.company_id, f.firm]));
       }); }
     // реквизиты из статистики: заполнилось само или отличается от «Реквизитов» — тем, кто может менять реквизиты (решение Жанны 05.12.2026)
     // статус из КНП: «приостановлена / закрывается — отметить «Сдача отчётности приостановлена»?» или «снова действующая — снять отметку?»
@@ -3098,7 +3100,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const m = (f.memberships || []).find((x) => x.user_id === me); if (!m || !can(m.role, 'req_edit')) return;
       const h = knpSuspHint(f); if (!h) return;
       row('Статус', h.on ? 'warn' : 'soon', f.name + ': ' + h.short + ' — ' + (h.on ? 'отметить' : 'снять отметку') + ' «Сдача отчётности приостановлена»?',
-        'подсказка в карточке фирмы · ' + knpAt(f), 'Открыть', () => { location.hash = '#f-' + f.id; }, false);
+        'подсказка в карточке фирмы · ' + knpAt(f), 'Открыть', () => { location.hash = '#f-' + f.id; }, false, [[f.id, f.name]]);
     });
     // реквизиты от роботов (кабинет налогоплательщика и статистика): заполнилось само или отличается — одна строка на фирму (решение Жанны 06.12.2026)
     ((homeEv && homeEv.statReq) || []).filter((f) => (f.kgd_card || f.stat_card) && (!G || G.has(f.id))).forEach((f) => {
@@ -3106,27 +3108,27 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const fl = govFilled(f), df = govPending(f), n = fl.length + df.length;
       if (!n) return;
       row('Реквизиты', 'soon', f.name + ': реквизиты от роботов — ' + n + ' ' + plural(n, 'поле', 'поля', 'полей') + ' — проверить и принять',
-        (df.length ? 'есть отличия' : 'заполнились сами — сверьте') + ' · ' + [f.kgd_card ? 'кабинет налогоплательщика · ' + knpAt(f) : '', f.stat_card ? 'статистика · ' + statAt(f) : ''].filter(Boolean).join(' / '), 'Проверить', () => rgHomeOpen(f, m.role), false);
+        (df.length ? 'есть отличия' : 'заполнились сами — сверьте') + ' · ' + [f.kgd_card ? 'кабинет налогоплательщика · ' + knpAt(f) : '', f.stat_card ? 'статистика · ' + statAt(f) : ''].filter(Boolean).join(' / '), 'Проверить', () => rgHomeOpen(f, m.role), false, [[f.id, f.name]]);
     });
     // срок ЭЦП (решение Жанны 08.12.2026: везде за 30 дней) — тем, кто меняет реквизиты: «загрузите новый» → «Настройки фирмы», блок «ЭЦП»
     const goEcp = (fid, part) => () => { if (part && part !== 'firm-ecp') { location.hash = '#f-' + fid + '/team'; setTimeout(() => { const t = $(part); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 700); } else location.hash = '#f-' + fid + '/team/ecp'; };
     fgFirms.filter((f) => f.eds_valid_until && (!G || G.has(f.id)) && can(((f.memberships || []).find((x) => x.user_id === me) || {}).role, 'req_edit')).forEach((f) => {
       const end = new Date(f.eds_valid_until + 'T23:59:59+05:00'), days = Math.ceil((end - new Date()) / 864e5); if (days > 30) return;
       const ds = dRu(f.eds_valid_until);
-      if (days < 0) row('⛔ ЭЦП', 'bad', f.name + ': ключ ЭЦП истёк ' + ds + ' — загрузите новый', 'роботы не смогут войти в кабинет налогоплательщика и на порталы', 'Загрузить', goEcp(f.id), true);
-      else row('ЭЦП', 'warn', f.name + ': ключ ЭЦП действует до ' + ds + ' — загрузите новый', (days === 0 ? 'последний день' : 'осталось ' + days + ' ' + plural(days, 'день', 'дня', 'дней')) + ' · новый ключ — в НУЦ РК, потом «Настройки фирмы» → «ЭЦП»', 'Загрузить', goEcp(f.id), false);
+      if (days < 0) row('⛔ ЭЦП', 'bad', f.name + ': ключ ЭЦП истёк ' + ds + ' — загрузите новый', 'роботы не смогут войти в кабинет налогоплательщика и на порталы', 'Загрузить', goEcp(f.id), true, [[f.id, f.name]]);
+      else row('ЭЦП', 'warn', f.name + ': ключ ЭЦП действует до ' + ds + ' — загрузите новый', (days === 0 ? 'последний день' : 'осталось ' + days + ' ' + plural(days, 'день', 'дня', 'дней')) + ' · новый ключ — в НУЦ РК, потом «Настройки фирмы» → «ЭЦП»', 'Загрузить', goEcp(f.id), false, [[f.id, f.name]]);
     });
     ((homeEv && homeEv.secErr) || []).filter((x) => !G || G.has(x.company_id)).forEach((x) => {
       const ecp = x.kind === 'ecp';
-      row(ecp ? 'ЭЦП' : 'Пароль', 'warn', x.name + ': ' + (ecp ? 'ключ ЭЦП' : 'пароль ' + (SEC_NAME[x.kind] || x.kind)) + ' не принят — загрузите заново', (x.error_text || 'компьютер ESEP не принял') + (x.at ? ' · загружен ' + fmt(x.at) : ''), ecp ? 'Загрузить' : 'Внести', goEcp(x.company_id, ecp ? 'firm-ecp' : 'rq-acc'), false);
+      row(ecp ? 'ЭЦП' : 'Пароль', 'warn', x.name + ': ' + (ecp ? 'ключ ЭЦП' : 'пароль ' + (SEC_NAME[x.kind] || x.kind)) + ' не принят — загрузите заново', (x.error_text || 'компьютер ESEP не принял') + (x.at ? ' · загружен ' + fmt(x.at) : ''), ecp ? 'Загрузить' : 'Внести', goEcp(x.company_id, ecp ? 'firm-ecp' : 'rq-acc'), false, [[x.company_id, x.name]]);
     });
     // нет ключа ЭЦП, а роботам он нужен (решение Жанны 08.12.2026): строка на фирму; больше 5 фирм — одна строка с перечнем.
     // Если у фирмы уже «ключ ЭЦП не принят» — эту не показываем
     { const errE = new Set(((homeEv && homeEv.secErr) || []).filter((x) => x.kind === 'ecp').map((x) => x.company_id));
       const L = ((homeEv && homeEv.ecpMiss) || []).filter((x) => (!G || G.has(x.company_id)) && !errE.has(x.company_id));
       const rbs = (x) => (x.robots || []).map((r) => '«' + r.name + '»').join(', ');
-      if (L.length > 5) row('ЭЦП', 'warn', 'Нет ключа ЭЦП: ' + L.length + ' ' + plural(L.length, 'фирма', 'фирмы', 'фирм') + ' — загрузите', names(L) + ' · без ключа роботы не войдут в кабинет налогоплательщика и на порталы', 'Загрузить', goEcp(L[0].company_id), false);
-      else L.forEach((x) => row('ЭЦП', 'warn', x.name + ': нет ключа ЭЦП — загрузите', 'без него не работают: ' + rbs(x) + (x.suspended && (x.robots || []).some((r) => r.code === 'kn_monitoring' || r.code === 'statistics') ? ' · сдача отчётности приостановлена, но «Мониторинг кабинета налогоплательщика» и «Статистика» работают' : ''), 'Загрузить', goEcp(x.company_id), false)); }
+      if (L.length > 5) row('ЭЦП', 'warn', 'Нет ключа ЭЦП: ' + L.length + ' ' + plural(L.length, 'фирма', 'фирмы', 'фирм') + ' — загрузите', names(L) + ' · без ключа роботы не войдут в кабинет налогоплательщика и на порталы', 'Загрузить', goEcp(L[0].company_id), false, L.map((x) => [x.company_id, x.name]));
+      else L.forEach((x) => row('ЭЦП', 'warn', x.name + ': нет ключа ЭЦП — загрузите', 'без него не работают: ' + rbs(x) + (x.suspended && (x.robots || []).some((r) => r.code === 'kn_monitoring' || r.code === 'statistics') ? ' · сдача отчётности приостановлена, но «Мониторинг кабинета налогоплательщика» и «Статистика» работают' : ''), 'Загрузить', goEcp(x.company_id), false, [[x.company_id, x.name]])); }
     const d3 = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE');
     au.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
       .forEach((x) => { const d = x.soon.map((i) => i.due).sort()[0]; row(d === today ? 'Сегодня' : 'Скоро', 'soon', x.a.title, (names(x.soon) || 'пунктов: ' + x.soon.length) + ' · срок ' + dRu(d), 'Открыть', openTask(x.a), false); });
@@ -3134,13 +3136,45 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const sigT = JSON.stringify([fgFirms.length, T.map((t) => [t.k, t.cls, t.label, t.n, t.sub, t.ok]), hfCur ? hfCur.name : '', hfList.map((f) => [f.id, f.name]), prefGet('homeFirmsOpen', null)]);
     const sigR = JSON.stringify([R.map((a) => a.filter((x) => typeof x !== 'function')), ((homeEv && homeEv.statReq) || []).map((f) => [f.id, f.kgd_card_at, f.stat_card_at, f.requisites])]);
     if (kb._sig !== sigT || !kb._sig) { paintTiles(); kb._sig = sigT; calmLog('draw home-kpi'); } else calmLog('skip home-kpi');
-    if (nb._sig !== sigR) { nb.replaceChildren(); R.forEach((a) => rowEl(...a)); nb._sig = sigR; calmLog('draw home-need');
+    if (nb._sig !== sigR) { nb.replaceChildren(); needGroups(R, rowEl).forEach((x) => nb.append(x)); nb._sig = sigR; calmLog('draw home-need');
       if (nb.children.length) nb.prepend(el('h3', null, 'Требует решения'));
       nb.hidden = !nb.children.length; } else calmLog('skip home-need');
     $('home-todo-h').hidden = nb.hidden && kb.hidden;
     promoDraw();
     yeDraw();
     dgSoon();
+  }
+  // «Требует решения» по темам (решение Жанны 08.12.2026: блок слишком большой — сворачивать): тема — одна строка «ЭЦП — 7 фирм ▸»,
+  // строки темы — по нажатию. Сначала темы с красным (просрочено, ключ истёк), потом с жёлтым, потом остальные; внутри — по порядку NEED_ORD.
+  // Тема из одной строки показывается самой строкой. Раскрытые темы помнятся в этом браузере (localStorage).
+  const NEED_G = { 'Просрочено': 'late', '⛔ ЭЦП': 'ecp', 'ЭЦП': 'ecp', 'Важно': 'crit', 'Пароль': 'pwd', 'Подписка': 'pay', 'Пробный': 'pay', 'Статус': 'susp', 'Реквизиты': 'req', 'Сегодня': 'soon', 'Скоро': 'soon' };
+  // тема: [метка, заголовок, слова для счёта строк — если в строках нет фирм]
+  const NEED_T = { late: ['Просрочено', 'Просроченная отчётность', ['задача', 'задачи', 'задач']], ecp: ['ЭЦП', 'ЭЦП — загрузите ключ'], crit: ['Важно', 'Важные отчёты роботов', ['отчёт', 'отчёта', 'отчётов']],
+    pwd: ['Пароль', 'Пароли порталов не приняты'], pay: ['Подписка', 'Подписка на роботов и пробный период'], susp: ['Статус', 'Статус в кабинете налогоплательщика'],
+    req: ['Реквизиты', 'Реквизиты от роботов — проверить и принять'], soon: ['Скоро', 'Сроки сдачи в ближайшие 3 дня', ['задача', 'задачи', 'задач']], etc: ['Прочее', 'Прочее', ['пункт', 'пункта', 'пунктов']] };
+  const NEED_ORD = ['late', 'ecp', 'crit', 'pwd', 'pay', 'susp', 'req', 'soon', 'etc'], NEED_RANK = { bad: 0, warn: 1, soon: 2 };
+  const needKey = () => 'esep-need-open-' + (user ? user.id : '');
+  const needOpenGet = () => { try { const v = JSON.parse(localStorage.getItem(needKey()) || '[]'); return new Set(Array.isArray(v) ? v : []); } catch (e) { return new Set(); } };
+  const needOpenSet = (g, on) => { try { const s = needOpenGet(); if (on) s.add(g); else s.delete(g); localStorage.setItem(needKey(), JSON.stringify([...s])); } catch (e) { /* без localStorage — просто не запоминаем */ } };
+  function needGroups(R, rowEl) {
+    const G = new Map(); R.forEach((a) => { const g = NEED_G[a[0]] || 'etc'; if (!G.has(g)) G.set(g, []); G.get(g).push(a); });
+    const rank = (L) => Math.min(...L.map((a) => NEED_RANK[a[1]] ?? 3));
+    const keys = [...G.keys()].sort((x, y) => rank(G.get(x)) - rank(G.get(y)) || NEED_ORD.indexOf(x) - NEED_ORD.indexOf(y));
+    const open = needOpenGet(), out = [];
+    keys.forEach((g) => { const L = G.get(g), [tag, title, words] = NEED_T[g] || NEED_T.etc;
+      if (L.length === 1) { out.push(rowEl(...L[0])); return; }
+      const fm = new Map(); let all = true; L.forEach((a) => { if (Array.isArray(a[7]) && a[7].length) a[7].forEach(([id, nm]) => { if (id && !fm.has(id)) fm.set(id, nm || ''); }); else all = false; });
+      const n = all ? fm.size : L.length, w = all ? ['фирма', 'фирмы', 'фирм'] : words || NEED_T.etc[2];
+      const nm = all ? [...fm.values()].filter(Boolean) : L.map((a) => a[2]), sub = nm.length > 3 ? nm.slice(0, 3).join(', ') + ' и ещё ' + (nm.length - 3) : nm.join(', ');
+      const box = el('div', 'need-g'), h = el('div', 'need-r need-h'), m = el('div', 'need-m'), body = el('div', 'need-gb');
+      m.append(el('b', null, title + ' — ' + n + ' ' + plural(n, ...w)), el('span', 'small muted', sub));
+      const b = el('button', 'btn small ghost'); b.type = 'button';
+      const cls = ['bad', 'warn', 'soon'][rank(L)] || '';
+      const set = (on) => { body.hidden = !on; b.textContent = on ? 'Свернуть ▾' : 'Показать ▸'; b.setAttribute('aria-expanded', on ? 'true' : 'false'); h.title = on ? 'Нажмите — свернуть' : 'Нажмите — показать все строки темы'; };
+      h.onclick = () => { const on = body.hidden; set(on); needOpenSet(g, on); };
+      h.append(el('span', 'need-tag ' + cls, tag), m, b); L.forEach((a) => body.append(rowEl(...a))); set(open.has(g));
+      box.append(h, body); out.push(box); });
+    return out;
   }
   // ---------- сводка «Что сделать сегодня» при входе (решение Жанны 04.12.2026) ----------
   // Собирается в браузере из тех же данных, что «Главная» (homeEv, autoTasks, tasks): без новых запросов и без ИИ.

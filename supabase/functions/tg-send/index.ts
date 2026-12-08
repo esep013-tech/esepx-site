@@ -43,11 +43,11 @@ async function sendDoc(chat: string, bytes: Uint8Array, name: string, caption: s
   const d = await r.json().catch(() => ({}));
   if (!d.ok) throw new Error(tgError(d));
 }
-// короткое сообщение об отчёте: фирма, заголовок, начало текста, ссылка в кабинет
+// короткое сообщение об отчёте: фирма, заголовок, начало текста, ссылка в кабинет — на само сообщение (#f-<id>/ev/<id>, 09.12.2026)
 function shortText(firm: any, ev: any, max = 900) {
   let body = String(ev.body || '').replace(/\r/g, '').trim();
   if (body.length > max) body = body.slice(0, max).replace(/\s+\S*$/, '') + '…';
-  return '🏢 <b>' + esc(firm?.name || '') + '</b>\n' + esc(ev.title || '') + (body ? '\n\n' + esc(body) : '') + '\n\n<a href="' + SITE + '#f-' + ev.company_id + '">Открыть в кабинете ESEP</a>';
+  return '🏢 <b>' + esc(firm?.name || '') + '</b>\n' + esc(ev.title || '') + (body ? '\n\n' + esc(body) : '') + '\n\n<a href="' + SITE + '#f-' + ev.company_id + (ev.id ? '/ev/' + ev.id : '') + '">Открыть в кабинете ESEP</a>';
 }
 
 // подробности отчёта прямо в сообщении — чтобы не заходить в кабинет: кто именно, какой КБК и ОГД, какое уведомление и от какого числа
@@ -97,7 +97,7 @@ function detailLines(ev: any): string[] {
 }
 function notifyText(firm: any, ev: any) {
   const head = '🏢 <b>' + esc(firm?.name || '') + '</b>\n' + esc(ev.title || '');
-  const tail = '\n\n<a href="' + SITE + '#f-' + ev.company_id + '">Открыть в кабинете ESEP</a>';
+  const tail = '\n\n<a href="' + SITE + '#f-' + ev.company_id + (ev.id ? '/ev/' + ev.id : '') + '">Открыть в кабинете ESEP</a>';
   const det = detailLines(ev);
   if (!det.length) return shortText(firm, ev, 600);
   // у диагностики текст отчёта повторяет подробности — берём подробности; у остальных — короткий итог и расшифровку

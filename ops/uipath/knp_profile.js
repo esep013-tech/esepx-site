@@ -7,12 +7,15 @@ function (e, input) {
   //   {table, head:[…], rows:[[…]]}    — таблицы «Сведения о ККМ», «Дополнительные сведения», «Банковские счета» (только у ТОО, только открытые),
   //                                      «НДС», «Свидетельство о государственной регистрации, ОКЭД», «Сведения о налоговой регистрации».
   // НЕ читает (решение Жанны 06.12.2026): документ, удостоверяющий личность; дату и место рождения; адреса физлица; РКА; ИИН руководителя
-  // и учредителей; факс; строки истории (почтовый индекс фирмы берётся — он нужен в полном адресе) (с датой прекращения / закрытия / снятия). Кнопку «Обновить» не нажимает.
+  // и учредителей; факс; строки истории (почтовый индекс фирмы берётся — он нужен в полном адресе) (дата прекращения / закрытия / снятия не позже сегодня; будущая — строка текущая). Кнопку «Обновить» не нажимает.
   // Без зависимостей; input не нужен (можно передать пустую строку).
   var N = function (s) { return String(s == null ? '' : s).replace(/[\s   ]+/g, ' ').trim(); };
   var L = function (s) { return N(s).toLowerCase().replace(/ё/g, 'е').replace(/[:*]+$/, '').trim(); };
   var FORBID = /рожд|документ|удостовер|паспорт|кем выдан|серия|(^|[^а-я])рка([^а-я]|$)|факс|(^|[^а-я])(иин|бин)([^а-я]|$)/;
   var HIST = /дата\s*(прекращ|закрыт|снят)/;
+  // строка истории — только если дата прекращения / закрытия / снятия не позже сегодня (Алматы) или там не дата; будущая дата — строка текущая (08.12.2026)
+  var TODAY = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+  var histPast = function (v) { if (!v || /^[-–—]+$/.test(v)) return false; var d = v.match(/(\d{2})\.(\d{2})\.(\d{4})/); return !d || (d[3] + '-' + d[2] + '-' + d[1]) <= TODAY; };
   // разделы страницы: ключ → заголовок
   var SECTIONS = [
     ['doc', /документ,?\s*удостоверяющ/],
@@ -81,7 +84,7 @@ function (e, input) {
       for (i = 0; i < trs.length; i++) { if (trs[i] === h || trs[i].querySelector('[role=columnheader]')) continue; rows.push(cells(trs[i], '[role=cell],[role=gridcell]')); }
     }
     var hl = head.map(L);
-    var keep = hl.map(function (x) { return !FORBID.test(x) && !HIST.test(x); });
+    var keep = hl.map(function (x) { return !FORBID.test(x) && !(HIST.test(x) && key !== 'extra'); });   // «Дополнительные сведения»: дату прекращения — серверу
     var hist = hl.map(function (x) { return HIST.test(x); });
     var closed = hl.map(function (x) { return key === 'banks' && /закрыт|статус|состоян/.test(x); });
     var out = [];
@@ -91,7 +94,7 @@ function (e, input) {
       var skip = false;
       for (var j = 0; j < r.length; j++) {
         var cv = N(r[j]);
-        if (hist[j] && cv && cv !== '-') skip = true;                                       // строка истории
+        if (hist[j] && histPast(cv)) skip = true;                                           // строка истории
         if (closed[j] && cv && cv !== '-' && (/закрыт/i.test(cv) || /закрыт/.test(hl[j]))) skip = true;   // закрытый счёт
       }
       if (skip) continue;

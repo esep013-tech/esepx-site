@@ -91,7 +91,10 @@ async function check(bin: string) {
         out.regime = { code, name: n, since: day(cur.beginDate), type: cur.type || null }; }
       out.regime_history = snr.body.stmList.map((x: any) => ({ name: x.typeNameRu || '', from: day(x.beginDate), to: day(x.endDate) }));
     } else if (snr.status !== 200) out.errors.push('КГД, налоговый режим: ' + (snr.error || 'ответ ' + snr.status));
-    if (liq.status === 200) { const c = liq.body?.taxpayers?.content; out.liquidation = Array.isArray(c) && c.length ? (day(c[0].beginDate) || 'да') : null; }
+    // ликвидация — только текущая: запись с датой окончания не позже сегодня (Алматы) — прошлое (ИП Билецкий: 05.03–06.03.2019, решение Жанны 08.12.2026)
+    if (liq.status === 200) { const c0 = liq.body?.taxpayers?.content, td = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+      const c = Array.isArray(c0) ? c0.filter((x: any) => { const e = day(x?.endDate ?? x?.finishDate ?? x?.liquidationEndDate); return !e || e > td; }) : [];
+      out.liquidation = c.length ? (day(c[0].beginDate) || 'да') : null; }
     else out.errors.push('КГД, ликвидация: ' + (liq.error || 'ответ ' + liq.status));
   }
   // адрес, вид деятельности и руководитель — только для юрлиц (в реестре Минюста ИП нет)

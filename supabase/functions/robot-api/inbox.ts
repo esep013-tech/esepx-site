@@ -3,7 +3,7 @@
 // здесь только проверка ответа компьютера и текст служебного сообщения администратору.
 
 // что из ответа компьютера ESEP можно записать у фирмы: только несекретное (имя файла, срок, владелец ключа)
-const FILE_KEYS = ['name', 'valid_from', 'valid_to', 'owner_iin', 'owner_bin', 'owner_name', 'org', 'alg', 'checked', 'pending'];
+const FILE_KEYS = ['name', 'valid_from', 'valid_to', 'owner_iin', 'owner_bin', 'owner_name', 'org', 'alg', 'checked', 'pending', 'need_check'];
 export function inboxFile(f: unknown): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
   if (!f || typeof f !== 'object' || Array.isArray(f)) return out;
@@ -30,9 +30,11 @@ export function inboxCode(c: unknown): string {
 
 const dmy = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) ? d.split('-').reverse().join('.') : '';
 // служебное сообщение администратору (без названия фирмы — «Фирма №N», tgAdminSend подставит метку)
-export function inboxAdminText(r: { kind?: string; replaced?: boolean; valid_to?: string | null; pending?: boolean }, firm: string): string {
+// 09.12.2026: ГОСТ-ключ проверяет компьютер ESEP сам («Проверка ключа ЭЦП», robot-api gost_checked) — задачи сразу нет
+export function inboxAdminText(r: { kind?: string; replaced?: boolean; valid_to?: string | null; pending?: boolean; need_check?: boolean }, firm: string): string {
   if (r.kind !== 'ecp') return '';
-  if (r.pending) return firm + ': загружен ГОСТ-ключ ЭЦП — компьютер ESEP его не проверил; проверить и переключить (задача в кабинете).';
+  if (r.pending) return firm + ': загружен ГОСТ-ключ ЭЦП — проверит компьютер ESEP («Проверка ключа ЭЦП»), роботы пока работают с прежним ключом.';
   const to = dmy(String(r.valid_to ?? ''));
-  return firm + ': ' + (r.replaced ? 'заменён ключ ЭЦП' : 'принят новый ключ ЭЦП') + (to ? ' (до ' + to + ')' : '') + ' — в хранилище ESEP.';
+  return firm + ': ' + (r.replaced ? 'заменён ключ ЭЦП' : 'принят новый ключ ЭЦП') + (to ? ' (до ' + to + ')' : '') + ' — в хранилище ESEP'
+    + (r.need_check ? '; ГОСТ — срок и пароль проверит компьютер ESEP.' : '.');
 }

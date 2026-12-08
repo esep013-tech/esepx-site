@@ -1,6 +1,7 @@
 <Activity mc:Ignorable="sap sap2010" x:Class="Хранилище_ЭЦП" xmlns="http://schemas.microsoft.com/netfx/2009/xaml/activities" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:sap="http://schemas.microsoft.com/netfx/2009/xaml/activities/presentation" xmlns:sap2010="http://schemas.microsoft.com/netfx/2010/xaml/activities/presentation" xmlns:scg="clr-namespace:System.Collections.Generic;assembly=System.Private.CoreLib" xmlns:sco="clr-namespace:System.Collections.ObjectModel;assembly=System.Private.CoreLib" xmlns:sd="clr-namespace:System.Data;assembly=System.Data.Common" xmlns:ui="http://schemas.uipath.com/workflow/activities" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <x:Members>
     <x:Property Name="in_БИН" Type="InArgument(x:String)" />
+    <x:Property Name="in_Непроверенный" Type="InArgument(x:Boolean)" />
     <x:Property Name="ТаблицаЭЦП" Type="OutArgument(sd:DataTable)" />
   </x:Members>
   <VisualBasic.Settings>
@@ -48,13 +49,14 @@
        Столбцы как в Access: «Наименование компании», «БИН/ИИН», «Путь к эцп», «Пароль ЭЦП», «URL», «Chat ID» (пусто), «ТооИп».
        Всю работу делает C:\ESEP\vault\vault-read.ps1 (ops/esep-pc): разблокировать служебной учёткой (пароль — Диспетчер учётных
        данных Windows), прочитать коллекцию «ЭЦП фирм», заблокировать. in_БИН — пусто (все фирмы) или БИН через запятую.
+       in_Непроверенный = True (только «Проверка ключа ЭЦП», ops/uipath/README-gost.md) — путь и пароль из полей «(не проверен)», если заполнены.
        Пароли не логировать: в журнал — только число фирм; у действий с паролем — Private (UiPath не пишет значения в журнал Orchestrator). -->
   <Sequence DisplayName="Хранилище ЭЦП" sap2010:WorkflowViewState.IdRef="Sequence_1">
     <Sequence.Variables>
       <Variable x:TypeArguments="x:String" Default="C:\ESEP\vault" Name="папкаСкриптов" />
       <Variable x:TypeArguments="sco:Collection(sd:DataTable)" Name="результат" />
     </Sequence.Variables>
-    <ui:InvokePowerShell x:TypeArguments="sd:DataTable" CommandText="[&quot;Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; &amp; '&quot; + папкаСкриптов + &quot;\vault-read.ps1' -Bin ('&quot; + If(in_БИН, &quot;&quot;).Replace(&quot;'&quot;, &quot;&quot;) + &quot;' -split ',')&quot;]" DisplayName="Прочитать хранилище ЭЦП" IsScript="True" Output="[результат]" Private="True" sap2010:WorkflowViewState.IdRef="InvokePowerShell`1_1">
+    <ui:InvokePowerShell x:TypeArguments="sd:DataTable" CommandText="[&quot;Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; &amp; '&quot; + папкаСкриптов + &quot;\vault-read.ps1' -Bin ('&quot; + If(in_БИН, &quot;&quot;).Replace(&quot;'&quot;, &quot;&quot;) + &quot;' -split ',')&quot; + If(in_Непроверенный, &quot; -Pending&quot;, &quot;&quot;)]" DisplayName="Прочитать хранилище ЭЦП" IsScript="True" Output="[результат]" Private="True" sap2010:WorkflowViewState.IdRef="InvokePowerShell`1_1">
       <ui:InvokePowerShell.Parameters>
         <scg:List x:TypeArguments="InArgument" Capacity="0" />
       </ui:InvokePowerShell.Parameters>

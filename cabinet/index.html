@@ -7657,7 +7657,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         else s = st.busy || st.position > 1 ? '⏳ В очереди №' + (st.position || 1) + ' — начнётся после текущей работы робота' : '⏳ В очереди: робот начнёт в течение минуты';
       } else if (st && st.status === 'started') s = st.mode === 'requisites' ? '▶ Робот берёт реквизиты из ' + reqFrom + '…' : '▶ Робот обновляет данные фирмы…';
       else if (st && (st.status === 'error' || st.status === 'cancelled')) { s = '⚠ Обновление не получилось: ' + (st.note || 'робот не ответил'); cls = 'small err-text'; }
-      else if (st && st.status === 'done' && st.finished_at && !opt.quietDone) s = (st.mode === 'requisites' ? '✓ Реквизиты из ' + reqFrom + ' обновлены ' : '✓ Обновлено ') + fmt(st.finished_at);
+      else if (st && st.status === 'done' && st.finished_at && !opt.quietDone) s = (st.mode === 'requisites' ? '✓ Реквизиты из ' + reqFrom + ' сверены ' : '✓ Обновлено ') + fmt(st.finished_at);
       // заявка «только реквизиты» от «⟳ Сверить с госпорталами» — так и пишем, чтобы не путать с проверкой КН или отчётов в статистику
       if (reqQ()) s += ' (только реквизиты для сверки с госпорталами; нажмите — будет полная проверка)';
       if (st && st.error) { s = st.error; cls = 'small err-text'; }
@@ -11839,7 +11839,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const dur = r.started_at && r.finished_at ? (new Date(r.finished_at) - new Date(r.started_at)) / 1000 : null;
       const dtxt = (sec) => sec < 60 ? Math.round(sec) + ' с' : Math.floor(sec / 60) + ' мин ' + Math.round(sec % 60) + ' с';
       const tm = dur != null ? ' · ⏱ ' + dtxt(dur) + (r.company_ids.length ? ' · в среднем ' + dtxt(dur / r.company_ids.length) + ' на фирму' : '') : '';
-      row.append(el('span', 'small muted', (r.source === 'schedule' ? 'по расписанию' : r.source === 'service' ? 'служебный запуск ESEP' : 'вручную') + ' · фирм: ' + r.company_ids.length + ' · ' + fmt(r.created_at) + tm));
+      // задание заявки «только реквизиты» (⟳ Сверить с госпорталами) — не проверка отчётов: так и подписываем
+      const reqOnly = /^сверка с госпорталами: только реквизиты/.test(r.note || '');
+      row.append(el('span', 'small muted', (r.source === 'schedule' ? 'по расписанию' : r.source === 'service' ? 'служебный запуск ESEP' : 'вручную') + (reqOnly ? ' · только реквизиты (сверка с госпорталами)' : '') + ' · фирм: ' + r.company_ids.length + ' · ' + fmt(r.created_at) + tm));
       if (runsProg[r.id]) { const b = runBar(runsProg[r.id], { after: renderRunList }); b.dataset.run = r.id; b.style.gridColumn = '1 / -1'; row.append(b); }
       const sw = el('button', 'linkbtn small', 'Сводка ▾'); sw.type = 'button'; row.append(sw);
       const sv = el('div', 'runsum'); sv.hidden = true; row.append(sv);

@@ -10407,7 +10407,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.7';
+  const APP_VER = '2026-12-09.8';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11927,6 +11927,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       b.onclick = async () => { b.disabled = true; const { error: e2 } = await sb.rpc('admin_ecp_gost_done', { p_company: g.company_id, p_valid_to: dt.value || null }); if (e2) { alert(errText(e2)); b.disabled = false; return; } w.replaceChildren(el('span', 'ok-text', '✓ ' + g.name + ': ключ переключён')); };
       w.append(el('span', 'warn-text', '🔑 Ключ ЭЦП ждёт проверки ESEP' + (g.mode === 'active' ? ' (уже действует)' : '') + ':'), a,
         el('span', 'muted', (g.file || '') + (g.at ? ' · ' + fmt(g.at) : '') + ' · загружен до 08.12.2026 22:57; прочитанный браузером компьютер ESEP переключит сам, иначе — проверить вручную (README, шаг 7)'),
+        // компьютер ESEP сообщил, почему сам не переключит (inbox_gost_skip: «manual: <причина>») — один раз, без повторов
+        /^manual:/.test(String(g.check_error || '')) ? el('span', 'err-text', 'не переключён: ' + String(g.check_error).replace(/^manual:\s*/, '')) : '',
         el('span', 'muted', 'действует до'), dt, b);
       row.append(w);
     });

@@ -1,5 +1,5 @@
 // Самопроверка почтового ящика ЭЦП: deno test supabase/functions/robot-api/inbox_test.ts
-import { inboxAdminText, inboxCode, inboxFile, inboxGostText } from './inbox.ts';
+import { inboxAdminText, inboxCode, inboxFile, inboxGostSkipText, inboxGostText } from './inbox.ts';
 
 const eq = (a: unknown, b: unknown) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error('ожидалось ' + y + ', получено ' + x); };
 
@@ -27,4 +27,10 @@ Deno.test('сообщение администратору — без назва
 Deno.test('ключ прежней схемы переключён компьютером ESEP', () => {
   eq(inboxGostText({ mode: 'pending', valid_to: '2027-03-11' }, 'Фирма №3'), 'Фирма №3: ключ ЭЦП, загруженный раньше и прочитанный браузером, переключён компьютером ESEP (до 11.03.2027).');
   eq(inboxGostText({ mode: 'active' }, 'Фирма №3'), 'Фирма №3: ключ ЭЦП, загруженный раньше и прочитанный браузером, подтверждён компьютером ESEP.');
+});
+
+Deno.test('ключ прежней схемы сам не переключить — причина администратору', () => {
+  eq(inboxGostSkipText('wrong_owner', 'ключ выписан на БИН 111111111111, а фирма — 850726400357'), 'владелец ключа не совпадает: ключ выписан на БИН 111111111111, а фирма — 850726400357');
+  eq(inboxGostSkipText('vault_nothing', 'в хранилище нет непроверенного ключа этой фирмы'), 'в хранилище нет непроверенного ключа этой фирмы');
+  eq(inboxGostSkipText('expired', ''), 'срок ключа закончился');
 });

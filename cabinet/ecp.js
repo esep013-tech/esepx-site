@@ -102,6 +102,9 @@
       for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
       asn = forge.asn1.fromDer(s, false);
     } catch (_) { return { ok: false, code: 'bad_file' }; }
+    // без macData (PFX: version, authSafe, macData) пароль файла не проверяется — неверный пароль не отловить: такой файл не принимаем
+    // (замечание контролёра 08.12.2026; ключи НУЦ РК с MAC)
+    if (!asn || !Array.isArray(asn.value) || asn.value.length < 3) return { ok: false, code: 'unreadable' };
     let p12;
     try { p12 = forge.pkcs12.pkcs12FromAsn1(asn, false, String(pwd || '')); }
     catch (e) {

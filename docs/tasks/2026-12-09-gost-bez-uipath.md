@@ -1,6 +1,6 @@
 # Ключ ЭЦП без UiPath: принимается, только если браузер прочитал его целиком
 
-Статус: тест (на test.esepx.kz; в бой — после «в бой» Жанны)
+Статус: в бою (08.12.2026)
 Размер: обычная (кабинет + robot-api + SQL + PowerShell на компьютере ESEP); ключи ЭЦП клиентов — выпуск только после «в бой» Жанны.
 Связано: `docs/tasks/2026-12-08-gost-avtoproverka.md` (прежняя схема — в бою с .14), `docs/tasks/2026-12-09-gost-proverit-iz-upravleniya.md` (отменена),
 `docs/tasks/2026-12-08-ecp-cherez-kabinet.md` (почтовый ящик ЭЦП).
@@ -197,4 +197,4 @@ PowerShell: StrictMode 2 — новые обращения через `PSObject.
 Решения 08.12.2026: 22:54 — без UiPath в проверке ключей ЭЦП; 22:55 — удалять пустую «не проверен»; 22:57 — принимать только прочитанные браузером, непрочитанные не отправлять.
 
 ## Выпуск
-(дата, коммит main, функции и SQL, версия)
+08.12.2026, коммит main 4173767 (сливал ветки dev/hvosty-stat-perehody и dev/gost-bez-uipath одним выпуском). Версия 2026-12-08.18, сигнал supabase/migrations/20261208_ver_18.sql. Функции assistant, tg-send, robot-api и SQL (20261209_event_seen_one.sql, 20261209_inbox_gost_brauzer.sql) — сервер db.esepx.kz берёт из main сам; в облачный esep-cabinet не выкладывалось.

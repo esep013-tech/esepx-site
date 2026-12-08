@@ -100,6 +100,19 @@ $$;
 revoke all on function public.gost_check_list() from public, anon, authenticated;
 grant execute on function public.gost_check_list() to service_role;
 
+-- код итога проверки — по-русски (для задачи администратору; как gostCodeRu в robot-api/gost.ts)
+create or replace function private.gost_code_ru(p_code text)
+returns text language sql immutable set search_path = '' as $$
+  select case p_code
+    when 'bad_password' then 'пароль не подходит к ключу' when 'wrong_owner' then 'ключ выписан не на эту фирму'
+    when 'expired' then 'срок ключа закончился' when 'revoked' then 'ключ отозван' when 'bad_file' then 'файл не читается как ключ ЭЦП'
+    when 'not_yet' then 'ключ ещё не начал действовать' when 'ncalayer' then 'NCALayer не ответил' when 'canceled' then 'окно NCALayer закрыто без подписи'
+    when 'bad_answer' then 'непонятный ответ NCALayer' when 'robot_error' then 'ошибка робота' when 'vault_error' then 'ошибка хранилища ESEP'
+    when 'vault_nothing' then 'в хранилище нет непроверенного ключа' when 'portal_down' then 'портал не отвечает' when 'temp' then 'временная ошибка'
+    else coalesce(p_code, '') end;
+$$;
+revoke all on function private.gost_code_ru(text) from public, anon, authenticated;
+
 -- ---------- компьютер ESEP: итог проверки ----------
 -- p_ok = true — ключ открылся паролем, владелец = фирма, срок действует (robot-api уже сверил; здесь — ещё раз владелец и срок);
 -- p_code — окончательные: bad_password, wrong_owner, expired, revoked, bad_file; остальное — временная неудача (портал, NCALayer, робот).
@@ -160,7 +173,7 @@ begin
   where company_id = p_company and kind = 'ecp' returning check_tries into v_task;
   insert into public.secret_log(company_id, kind, action, note) values (p_company, 'ecp', 'check_try', left('попытка ' || v_task || ': ' || v_code, 200));
   if v_task >= 3 then
-    v_task := private.ecp_gost_task(p_company, 'попыток ' || (select check_tries from public.firm_secrets where company_id = p_company and kind = 'ecp') || ', последняя ошибка — ' || v_code);
+    v_task := private.ecp_gost_task(p_company, 'попыток ' || (select check_tries from public.firm_secrets where company_id = p_company and kind = 'ecp') || ', последняя ошибка — ' || private.gost_code_ru(v_code));
     return jsonb_build_object('ok', true, 'result', 'temp', 'code', v_code, 'mode', v_mode, 'tries', (select check_tries from public.firm_secrets where company_id = p_company and kind = 'ecp'), 'task', v_task > 0);
   end if;
   return jsonb_build_object('ok', true, 'result', 'temp', 'code', v_code, 'mode', v_mode, 'tries', v_task, 'task', false);

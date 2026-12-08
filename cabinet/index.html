@@ -8531,12 +8531,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // статус строки: ждёт приёма / принят / не принят
   function secStatus(r) {
     if (!r) return null;
+    // ключа не было, ГОСТ уже действует, срок и пароль проверяются — раньше общего «Принят» (замечание тестировщика 08.12.2026)
+    if (r.status === 'ok' && r.file && r.file.need_check === 'true') return el('span', 'small warn-text', '✓ Принят, срок проверяется — обычно до часа');
     if (r.status === 'ok') return el('span', 'small ok-text', '✓ Принят в хранилище ESEP' + (r.accepted_at ? ' ' + new Date(r.accepted_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }) : ''));
     if (r.status === 'error') return el('span', 'small err-text', '⚠ Не принят: ' + (r.error_text || 'ошибка') + ' — загрузите заново');
     // ГОСТ-ключ проверяет компьютер ESEP сам — «Проверка ключа ЭЦП» каждые 30 мин в рабочее время (решения Жанны 08.12.2026):
     // прежний ключ действует, пока новый не проверен; ключа не было — новый уже действует, проверяются срок и пароль
     if (r.status === 'check') return el('span', 'small warn-text', '⏳ Проверяется ESEP — обычно до часа; роботы пока работают с прежним ключом' + (r.prev && r.prev.file && r.prev.file.valid_to ? ' (действует по ' + secDmy(r.prev.file.valid_to) + ')' : ''));
-    if (r.status === 'ok' && r.file && r.file.need_check === 'true') return el('span', 'small warn-text', '✓ Принят, срок проверяется — обычно до часа');
     return el('span', 'small warn-text', '⏳ Ждёт приёма — компьютер ESEP заберёт в течение нескольких минут');
   }
   const secWho = (r) => r && r.uploaded_at ? 'Загружен ' + fullTime(r.uploaded_at) + (r.uploaded_by ? ', ' + r.uploaded_by : '') : '';
@@ -8554,7 +8555,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       line(ed ? 'Ключ ЭЦП в хранилище ESEP ещё не передан — загрузите файл ключа и пароль: роботы входят по нему в кабинет налогоплательщика и на порталы.' : 'Ключ ЭЦП в хранилище ESEP ещё не передан.', 'small muted');
     } else {
       const to = F.valid_to || (r.status === 'ok' ? f.eds_valid_until : '');
-      line('Ключ: ' + (F.name || 'файл ключа') + (F.valid_from || to ? ' · действует' + (F.valid_from ? ' с ' + secDmy(F.valid_from) : '') + (to ? ' по ' + secDmy(to) : '') : (F.checked === 'false' || F.alg === 'ГОСТ') && !F.gost_rejected && !F.need_check ? ' · срок проверит компьютер ESEP' : ''));
+      line('Ключ: ' + (F.name || 'файл ключа') + (F.valid_from || to ? ' · действует' + (F.valid_from ? ' с ' + secDmy(F.valid_from) : '') + (to ? ' по ' + secDmy(to) : '') : (F.checked === 'false' || F.alg === 'ГОСТ') && r.status === 'wait' ? ' · срок проверит компьютер ESEP' : ''));   // при проверке и need_check про срок — одна фраза в статусе
       if (ed && (F.owner_name || F.owner_iin)) line('Владелец: ' + [F.owner_name, F.owner_iin ? 'ИИН ' + F.owner_iin : ''].filter(Boolean).join(', ') + (F.owner_bin && F.org ? ' (сотрудник ' + F.org + ')' : ''), 'small muted');
       if (ed && r.mask) { const d = line('Пароль: '); d.append(el('code', null, r.mask), el('span', 'tiny muted', ' · ' + r.len + ' ' + plural(r.len, 'знак', 'знака', 'знаков'))); }
       if (secWho(r)) line(secWho(r), 'small muted');
@@ -11582,8 +11583,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const b = el('button', 'btn small', 'Ключ проверен и переключён'); b.type = 'button';
       b.onclick = async () => { b.disabled = true; const { error: e2 } = await sb.rpc('admin_ecp_gost_done', { p_company: g.company_id, p_valid_to: dt.value || null }); if (e2) { alert(errText(e2)); b.disabled = false; return; } w.replaceChildren(el('span', 'ok-text', '✓ ' + g.name + ': ключ переключён')); };
       const tries = Number(g.tries) || 0;
+      // код ошибки компьютера ESEP — по-русски (как в robot-api gostCodeRu), пояснение после кода — как есть
+      const GOST_RU = { ncalayer: 'NCALayer не ответил', canceled: 'окно NCALayer закрыто без подписи', bad_answer: 'непонятный ответ NCALayer', robot_error: 'ошибка робота',
+        vault_error: 'ошибка хранилища ESEP', vault_nothing: 'в хранилище нет непроверенного ключа', not_yet: 'ключ ещё не начал действовать', portal_down: 'портал не отвечает', no_bin: 'не указан БИН', temp: 'временная ошибка' };
+      const ce = String(g.check_error || ''), cm = ce.match(/^([a-z_]+)(?::\s*(.*))?$/), ceRu = cm ? (GOST_RU[cm[1]] || cm[1]) + (cm[2] ? ': ' + cm[2] : '') : ce;
       w.append(el('span', tries >= 3 ? 'err-text' : 'warn-text', '🔑 ГОСТ-ключ на проверке' + (g.mode === 'active' ? ' (уже действует)' : '') + ':'), a,
-        el('span', 'muted', (g.file || '') + (g.at ? ' · ' + fmt(g.at) : '') + ' · проверяется роботом' + (tries ? ', попыток ' + tries + (g.check_error ? ' — ' + g.check_error : '') : '')),
+        el('span', 'muted', (g.file || '') + (g.at ? ' · ' + fmt(g.at) : '') + ' · проверяется роботом' + (tries ? ', попыток ' + tries + (ceRu ? ' — ' + ceRu : '') : '')),
         el('span', 'muted', 'действует до'), dt, b);
       row.append(w);
     });

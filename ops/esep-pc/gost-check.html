@@ -175,7 +175,8 @@
     return certs.find((c) => serial && c.serial === serial) || certs.find((c) => !c.ca) || certs[0];
   }
   function b64bytes(s) {
-    const t = String(s || '').replace(/[^A-Za-z0-9+/=_-]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    let t = String(s || '').replace(/-----(BEGIN|END)[^-]*-----/g, '').replace(/[^A-Za-z0-9+/=_-]/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    t = t.replace(/=+(?=[^=])/g, ''); t = t.replace(/=+$/, ''); while (t.length % 4) t += '=';
     if (typeof atob === 'function') { const bin = atob(t); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
     return new Uint8Array(Buffer.from(t, 'base64'));
   }
@@ -262,13 +263,14 @@
           if (/module|not.?found|unknown/i.test(m)) { finish('ncalayer', 'NCALayer: нет модуля basics — выберите способ commonUtils (' + m + ')'); return; }
           finish(/cancel/i.test(m) ? 'canceled' : 'bad_answer', 'NCALayer: ' + m); return;
         }
-        const res = r.body && r.body.result; cms = Array.isArray(res) ? String(res[0] || '') : String(res || '');
+        const res = r.body && r.body.result; const r0 = Array.isArray(res) ? res[0] : res;
+        cms = (r0 && typeof r0 === 'object') ? String(r0.cms || r0.signature || r0.signedData || r0.result || JSON.stringify(r0)) : String(r0 || '');
         if (!cms) { finish('canceled', 'окно NCALayer закрыто без подписи'); return; }
       }
     } catch (e) { finish(e.code || 'ncalayer', e.message); return; }
     let info;
     try { info = EsepCert.parseCms(EsepCert.b64bytes(cms)); }
-    catch (e) { finish('bad_answer', 'подпись не разобрать: ' + e.message); return; }
+    catch (e) { finish('bad_answer', 'подпись не разобрать: ' + e.message + ' · ответ: тип ' + typeof cms + ', длина ' + String(cms).length + ', начало «' + String(cms).slice(0, 40).replace(/[^\x20-\x7e]/g, '?') + '»'); return; }
     const v = EsepCert.verdict(info, bin, today());
     finish(v.code, v.text, info);
   }

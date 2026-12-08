@@ -11708,7 +11708,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     b.disabled = false; st.textContent = 'Проверено ' + (fs || []).length + ': есть что открыть — ' + bad + (skip ? ', 1С не ответила — ' + skip : '') + '. ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
     renderOnec(); tasksLoad();
   };
-  // число у вкладки: заявки 1С + ключи ЭЦП на проверке (gostN — из admin_badge, updateBadges)
+  // число у вкладки: заявки 1С + ключи ЭЦП на проверке (gostN — gost.length из admin_inbox_status, updateBadges)
   let onecN = 0, gostN = 0;
   const onecLbl = () => { const n = onecN + gostN; $('onec-count').textContent = n ? '(' + n + ')' : ''; };
   async function onecCount() { const { count } = await sb.from('onec_issues').select('id', { count: 'exact', head: true }).eq('status', 'open'); onecN = count || 0; onecLbl(); }
@@ -12863,7 +12863,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const { data: a } = await sb.rpc('admin_badge');
       if (a) {
         newUsersN = a.new_users || 0;
-        gostN = a.gost || 0; onecLbl();
+        { const { data: ib } = await sb.rpc('admin_inbox_status'); gostN = ib && Array.isArray(ib.gost) ? ib.gost.length : 0; onecLbl(); }
         setB('nb-admin', (a.feedback || 0) + (a.setup || 0) + (a.errors || 0) + newUsersN + gostN, [newUsersN ? 'новых пользователей: ' + newUsersN : '', a.setup ? 'роботов ждут настройки: ' + a.setup : '', a.feedback ? 'новых обращений: ' + a.feedback : '', a.errors ? 'ошибок роботов: ' + a.errors : '', gostN ? 'ключей ЭЦП ждут проверки: ' + gostN : ''].filter(Boolean).join(', '));
         $('dash-count').textContent = newUsersN ? '(' + newUsersN + ')' : '';
         $('err-count').textContent = a.errors ? '(' + a.errors + ')' : '';

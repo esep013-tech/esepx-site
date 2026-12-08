@@ -23,6 +23,15 @@ for (const l of ['ИИН', 'Фамилия', 'Имя', 'Отчество', 'На
 for (const t of ['Сведения о ККМ', 'Дополнительные сведения', 'НДС', 'Свидетельство о государственной регистрации, ОКЭД', 'Сведения о налоговой регистрации'])
   if (!res.items.some((i) => i.table === t)) fail('нет таблицы ' + t);
 console.log(JSON.stringify(res, null, 1));
+// приостановление с датой прекращения в будущем (ТОО ТехСпецИндустрия, 08.12.2026) — строка текущая, столбец даты прекращения уходит серверу
+{
+  const h2 = html.replace(/<td>23\.02\.2013<\/td><td>01\.03\.2014<\/td>/, '<td>23.02.2013</td><td>01.03.2014</td></tr><tr><td>Глобальные статусы налогоплательщика</td><td>Приостановление деятельности</td><td>12.03.2026</td><td>11.03.2099</td>');
+  const d2 = new JSDOM(h2, { runScripts: 'outside-only' });
+  const x = JSON.parse(d2.window.eval('(' + src + ')')(null, '')).items.find((i) => i.table === 'Дополнительные сведения');
+  if (JSON.stringify(x.head) !== JSON.stringify(['Наименование', 'Значение', 'Дата начала', 'Дата прекращения'])) fail('доп. сведения: столбцы ' + JSON.stringify(x.head));
+  if (JSON.stringify(x.rows) !== JSON.stringify([['Глобальные статусы налогоплательщика', 'Приостановление деятельности', '12.03.2026', '11.03.2099'], ['Глобальные статусы налогоплательщика', 'Действующий', '01.03.2014', '']]))
+    fail('доп. сведения: строки ' + JSON.stringify(x.rows));
+}
 if (process.argv[2]) {
   const { kgdCard } = await import(pathToFileURL(process.argv[2]).href);
   const r = kgdCard(res.items, '880101300123');

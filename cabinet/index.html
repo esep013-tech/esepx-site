@@ -755,7 +755,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 .need-r{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}.need-m{display:flex;flex-direction:column;gap:1px;flex:1 1 280px;min-width:0}.need-m b{font-weight:700;font-size:14px}
 .need-tag{font-size:11px;font-weight:700;border-radius:6px;padding:3px 8px;white-space:nowrap;border:1px solid var(--line)}.need-tag.bad{background:color-mix(in srgb,var(--bad) 18%,transparent);border-color:color-mix(in srgb,var(--bad) 55%,transparent)}.need-tag.warn{background:color-mix(in srgb,var(--warn) 22%,transparent);border-color:color-mix(in srgb,var(--warn) 55%,transparent)}
 #tasks.flash{outline:2px solid var(--violet);outline-offset:2px}
-.hd-f a.hd-i{font-weight:400}[data-ev].ev-flash{outline:2px solid var(--violet);outline-offset:4px;border-radius:12px;transition:outline-color .3s}
+#hd-list .hd-f a.hd-i{font-weight:400}[data-ev].ev-flash{outline:2px solid var(--violet);outline-offset:4px;border-radius:12px;transition:outline-color .3s}
 #firm-ecp.ecp-flash{outline:2px solid var(--violet);outline-offset:2px;transition:outline-color .3s}
 /* загрузка документов на главной — компактно: название и кнопка, без пояснений */
 #v-firms .home-robo{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin-left:auto}#v-firms .home-robo>.card{display:flex;flex-direction:column;gap:6px;padding:0;margin:0;border:0;background:none;box-shadow:none;max-width:320px}#v-firms .home-robo>.card>b,#v-firms .home-robo>.card>.small.muted{display:none}#v-firms .home-robo>.card.on{outline:2px dashed var(--green);outline-offset:3px;border-radius:12px}
@@ -7683,6 +7683,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (opt && opt.live && $('feed')._ck === fkey && calmSame($('feed'), sig, 'feed')) return;
     const box = calm('feed', { key: fkey, sig, name: 'feed', anchor: 'article[data-k]' });
     if (feedOnly) box.append(onlyBar());
+    // лента с одним сообщением (из «Открыть в сообщениях» на странице робота и из #f-…/ev/<id>) — сообщение прочитано, как на странице робота
+    if (feedOnly && evs[0] && evs[0].status === 'new' && !evs[0].seen_at) sb.rpc('mark_event_seen', { p_event: evs[0].id }).then(() => { updateBadges(); refreshFirmFeedBadge(); });
     const canDone = can(currentFirm.role, 'mark');
     evs.forEach((ev) => {
       const c = el('article', 'card ev ' + ev.severity + (ev.status === 'done' ? ' done' : '') + (ev.superseded_at ? ' old' : '')); c.dataset.k = ev.id;
@@ -10403,7 +10405,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.5';
+  const APP_VER = '2026-12-09.6';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

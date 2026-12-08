@@ -3921,9 +3921,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const dmy = (d) => d ? new Date(d + 'T00:00:00').toLocaleDateString('ru-RU') : '';
   function suspNote(f) {
     const ks = knpState(f);
-    // одна дата — один раз (задача Жанны 08.12.2026 15:43): при статусе из КНП отметка — коротко «отчётность не сдаётся»; срок «до» — только если он не тот же, что «по» в КНП
-    const u = f.reports_suspended_until;
-    if (ks && f.reports_suspended) return ks.text + ' · отчётность не сдаётся' + (u && u !== ks.to ? ' до ' + dmy(u) : '');
+    // одна дата — один раз (задача Жанны 08.12.2026 15:43): при статусе из КНП отметка — коротко «отчётность не сдаётся»; срок «до» — только если он не тот же, что «по» в КНП, и ещё не прошёл
+    const u = f.reports_suspended_until, t = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+    if (ks && f.reports_suspended) return ks.text + ' · отчётность не сдаётся' + (u && u !== ks.to && u >= t ? ' до ' + dmy(u) : '');
     return [ks ? ks.text : '', f.reports_suspended ? '⏸ Сдача налоговой отчётности приостановлена' + (u ? ' до ' + dmy(u) : '') : ''].filter(Boolean).join(' · ');
   }
   // статус фирмы из кабинета налогоплательщика («Дополнительные сведения» → «Глобальные статусы налогоплательщика», текущая строка;

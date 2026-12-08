@@ -9,7 +9,7 @@ const grab = (name) => { const m = s.match(new RegExp('  function ' + name + '\\
 const dmy = (d) => d ? d.split('-').reverse().join('.') : '';
 const rqDmy = dmy;
 let fgSuspended = (f) => !!f.reports_suspended && (!f.reports_suspended_until || f.reports_suspended_until >= new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10));
-const C = eval('(() => {' + grab('knpRows') + grab('knpState') + grab('knpSuspHint') + grab('rgFlags') + 'return { knpRows, knpState, knpSuspHint, rgFlags }; })()');
+const C = eval('(() => {' + grab('knpRows') + grab('knpState') + grab('knpSuspHint') + grab('rgFlags') + grab('suspNote') + 'return { knpRows, knpState, knpSuspHint, rgFlags, suspNote }; })()');
 
 let bad = 0; const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) { bad++; console.log('FAIL', m, JSON.stringify(a), '≠', JSON.stringify(b)); } };
 const T = '2026-12-08';
@@ -26,7 +26,7 @@ const st1 = extra(H4, [['Глобальные статусы налогопла�
 eq(st1, [{ name: 'Глобальные статусы налогоплательщика', value: 'Приостановление деятельности', from: '2026-03-12', to: '2029-03-11' },
   { name: 'Глобальные статусы налогоплательщика', value: 'Действующий', from: '2018-03-03' }], 'ТехСпец: статус');
 const f1 = { kgd_card: { status: st1 }, reports_suspended: true, reports_suspended_until: null };
-eq(C.knpState(f1), { k: 'pause', text: '⏸ Приостановлена с 12.03.2026 по 11.03.2029' }, 'ТехСпец: knpState');
+eq(C.knpState(f1), { k: 'pause', to: '2029-03-11', text: '⏸ Приостановлена с 12.03.2026 по 11.03.2029' }, 'ТехСпец: knpState');
 eq(C.knpSuspHint(f1), null, 'ТехСпец: отмечено — подсказки нет');
 const h1 = C.knpSuspHint({ ...f1, reports_suspended: false });
 eq(h1 && [h1.on, h1.short], [true, 'в КНП приостановлена с 12.03.2026 по 11.03.2029'], 'ТехСпец: не отмечено — «отметить?»');
@@ -50,7 +50,7 @@ eq(C.knpSuspHint({ kgd_card: { status: st2 }, reports_suspended: true, reports_s
 // 3. старый робот 1.0.21: столбца прекращения нет (историю он выбросил сам) — to нет, всё работает
 const st3 = extra(['Наименование', 'Значение', 'Дата начала'], [['Глобальные статусы налогоплательщика', 'Приостановление деятельности', '12.03.2026']]);
 eq(st3, [{ name: 'Глобальные статусы налогоплательщика', value: 'Приостановление деятельности', from: '2026-03-12' }], 'без столбца: статус');
-eq(C.knpState({ kgd_card: { status: st3 } }), { k: 'pause', text: '⏸ Приостановлена с 12.03.2026' }, 'без столбца: knpState');
+eq(C.knpState({ kgd_card: { status: st3 } }), { k: 'pause', to: '', text: '⏸ Приостановлена с 12.03.2026' }, 'без столбца: knpState');
 
 // 4. ИП Билецкий: «Действующий» с 15.10.2021; «Действующий» 2008–2019 и «Процедура ликвидации» 05.03–06.03.2019 — прошлое
 const IP = [{ section: 'Сведения об индивидуальном предпринимателе', label: 'ИИН', value: '850308300556' }];
@@ -69,6 +69,15 @@ const st5 = extra(H4, [['Процедура ликвидации', 'На ста�
 const f5 = { kgd_card: { status: [...st5, { name: 'Глобальные статусы налогоплательщика', value: 'Действующий', from: '2018-03-03' }] } };
 eq(C.rgFlags({ liquidation: '2026-11-01' }, f5), ['в стадии ликвидации с 01.11.2026'], 'текущая ликвидация — есть');
 eq(C.knpState(f5) && C.knpState(f5).k, 'close', 'текущая ликвидация — «Закрывается»');
+
+// 6. шапка фирмы (suspNote): одна дата — один раз (задача 2026-12-08-nalogi-bez-povtora)
+eq(C.suspNote({ ...f1, reports_suspended_until: '2029-03-11' }), '⏸ Приостановлена с 12.03.2026 по 11.03.2029 · отчётность не сдаётся', 'шапка: «до» = «по»');
+eq(C.suspNote(f1), '⏸ Приостановлена с 12.03.2026 по 11.03.2029 · отчётность не сдаётся', 'шапка: без срока «до»');
+eq(C.suspNote({ ...f1, reports_suspended_until: '2027-06-30' }), '⏸ Приостановлена с 12.03.2026 по 11.03.2029 · отчётность не сдаётся до 30.06.2027', 'шапка: «до» ≠ «по»');
+eq(C.suspNote({ ...f1, reports_suspended_until: '2026-01-31' }), '⏸ Приостановлена с 12.03.2026 по 11.03.2029 · отчётность не сдаётся', 'шапка: «до» прошёл — без даты');
+eq(C.suspNote({ kgd_card: { status: st2 }, reports_suspended: true, reports_suspended_until: '2027-06-30' }), '⏸ Сдача налоговой отчётности приостановлена до 30.06.2027', 'шапка: отметка без статуса КНП');
+eq(C.suspNote({ ...f1, reports_suspended: false }), '⏸ Приостановлена с 12.03.2026 по 11.03.2029', 'шапка: без отметки');
+eq(C.suspNote({ ...f5, reports_suspended: true }), '⛔ Закрывается (на стадии ликвидации с 01.11.2026) · отчётность не сдаётся', 'шапка: закрывается');
 
 // 5. другие таблицы: столбец прекращения не выводится, будущая дата — строка остаётся, прошедшая — нет
 const r6 = kgdCard([...UL, { table: 'Сведения о налоговой регистрации', head: ['Код ОГД', 'Орган государственных доходов', 'Тип', 'Дата начала', 'Дата прекращения'],

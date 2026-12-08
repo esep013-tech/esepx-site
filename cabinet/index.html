@@ -755,6 +755,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 .need-r{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}.need-m{display:flex;flex-direction:column;gap:1px;flex:1 1 280px;min-width:0}.need-m b{font-weight:700;font-size:14px}
 .need-tag{font-size:11px;font-weight:700;border-radius:6px;padding:3px 8px;white-space:nowrap;border:1px solid var(--line)}.need-tag.bad{background:color-mix(in srgb,var(--bad) 18%,transparent);border-color:color-mix(in srgb,var(--bad) 55%,transparent)}.need-tag.warn{background:color-mix(in srgb,var(--warn) 22%,transparent);border-color:color-mix(in srgb,var(--warn) 55%,transparent)}
 #tasks.flash{outline:2px solid var(--violet);outline-offset:2px}
+.hd-f a.hd-i{font-weight:400}[data-ev].ev-flash{outline:2px solid var(--violet);outline-offset:4px;border-radius:12px;transition:outline-color .3s}
 #firm-ecp.ecp-flash{outline:2px solid var(--violet);outline-offset:2px;transition:outline-color .3s}
 /* загрузка документов на главной — компактно: название и кнопка, без пояснений */
 #v-firms .home-robo{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;margin-left:auto}#v-firms .home-robo>.card{display:flex;flex-direction:column;gap:6px;padding:0;margin:0;border:0;background:none;box-shadow:none;max-width:320px}#v-firms .home-robo>.card>b,#v-firms .home-robo>.card>.small.muted{display:none}#v-firms .home-robo>.card.on{outline:2px dashed var(--green);outline-offset:3px;border-radius:12px}
@@ -8259,7 +8260,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             const per = (e.details || {}).from ? ' (с ' + invD(e.details.from) + ')' : '';
             const w = el('div', 'stack'); w.style.gap = '6px';
             // название робота — в заголовке страницы, время — в плашке итога: здесь только «Что сделать»
-            const h = el('div', 'small'); h.append(el('b', null, 'Что сделать' + per)); if (!res) h.append(' ', el('span', 'tiny muted', fmt(e.created_at))); w.append(h, diagBlock(e));
+            const h = el('div', 'small'); h.append(el('b', null, 'Что сделать' + per)); if (!res) h.append(' ', el('span', 'tiny muted', fmt(e.created_at))); w.append(h, diagBlock(e)); w.dataset.ev = e.id;
             inline.append(w);
           })());
         }
@@ -8273,7 +8274,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             const [{ data: ms }] = await Promise.all([sb.from('event_marks').select('item_key').eq('event_id', e.id), loadNotes([e.id])]); evMarks[e.id] = new Set((ms || []).map((m) => m.item_key));
             const lines = String(e.body || '').replace(/\r/g, '').split('\n').slice(1).join('\n').replace(/^\n+/, '').replace(/\n*📎[^\n]*$/, '');
             const terms = lines.replace(/^(🟢 Нам должны|🔴 Мы должны) — [^\n]*$/gm, '$1 по срокам:');
-            if (terms.trim()) inline.append(el('div', 'debt-sum', terms));
+            if (terms.trim()) { const ds = el('div', 'debt-sum', terms); ds.dataset.ev = e.id; inline.append(ds); }
             if (e.details && e.details.sections) inline.append(detailsBlock(e));
           })());
         }
@@ -8293,7 +8294,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
               if (m) return m[3] + '.' + m[2] + '.' + m[1]; if (/^\d{2}\.\d{2}\.\d{4}$/.test(v)) return v;
               const t = String(e.title || '').match(/(\d{2}\.\d{2}\.\d{4})\s*$/); return t ? t[1] : kzDay(e.created_at); };
             const sec = (e, block, head) => {
-              const w = el('div', 'stack'); w.style.gap = '6px'; w.append(el('div', 'small', ''));
+              const w = el('div', 'stack'); w.style.gap = '6px'; w.dataset.ev = e.id; w.append(el('div', 'small', ''));
               const isToday = kzDay(e.created_at) === kzDay(new Date());
               // дата и время уже в плашке итога / строке мониторинга — в заголовке их не повторяем (кроме даты сальдо ЛС — это содержание)
               w.lastChild.append(el('b', null, head || (isToday || res ? String(e.title || '').replace(/\s+на\s+\d{2}\.\d{2}\.\d{4}\s*$/, '') : e.title)));
@@ -8304,7 +8305,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             if (pick.ls_balances) sec(pick.ls_balances, lsBlock(pick.ls_balances.details || {}), 'Лицевой счёт на ' + lsDate(pick.ls_balances));
             if (pick.stat) sec(pick.stat, statBlock(pick.stat.details || {}, pick.stat));
             // счета и доверенности: итог уже в плашке — здесь только сама таблица, и только если в ней что-то есть
-            const bare = (e, block) => { if (((e.details || {}).items || []).length) inline.append(block); };
+            const bare = (e, block) => { if (((e.details || {}).items || []).length) { block.dataset.ev = e.id; inline.append(block); } };
             if (pick.invoices) bare(pick.invoices, invBlock(pick.invoices.details || {}, pick.invoices));
             if (pick.poa) bare(pick.poa, poaBlock(pick.poa.details || {}, pick.poa));
             if (pick.missing_docs) bare(pick.missing_docs, mdBlock(pick.missing_docs.details || {}, pick.missing_docs));
@@ -8324,7 +8325,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           lastSlot.replaceWith(ls); }
         if (o.event && !hasInline) {
           // итог уже в цветной плашке — тогда здесь только кнопка «Открыть отчёт», без повтора текста
-          const last = el('div', res ? 'row' : 'last');
+          const last = el('div', res ? 'row' : 'last'); last.dataset.ev = o.event.id;
           // без повторов: название робота уже в заголовке карточки/страницы, время — в строке «Последняя проверка»
           if (!res) { let tt = String(o.event.title || ''); if (tt.startsWith(rb.name)) tt = tt.slice(rb.name.length).replace(/^\s*[:·—–-]\s*/, '') || tt;
             last.append(el('div', 'lt', tt)); if (!lastShown) last.append(el('div', 'muted small', fmt(o.event.created_at))); if (o.event.body) last.append(el('div', 'lb', o.event.body)); }
@@ -10402,7 +10403,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.4';
+  const APP_VER = '2026-12-09.5';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12748,19 +12749,34 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   window.addEventListener('hashchange', route);
   // переход к сообщению робота (решение 09.12.2026: «Разобрать» и др. открывают именно это сообщение, а не начало ленты со старыми):
-  // отчёт, который живёт на странице робота (как «Открыть отчёт в роботе →» в ленте), и робот у фирмы подключён — страница робота #f-<id>/rb/<код>;
-  // иначе — лента фирмы, показано только это сообщение. Адрес заменяется, «Назад» возвращает туда, откуда пришли
-  const EV_RB_KINDS = ['stat_reports', 'ls_balances', 'kn_check', 'invoices', 'poa', 'missing_docs'];
+  // у сообщения робот и он у фирмы включён — страница робота #f-<id>/rb/<код> с подсветкой сообщения; иначе — лента фирмы, показано только это сообщение. Адрес заменяется, «Назад» возвращает туда, откуда пришли
+  const EV_RB_TASKS = ['kn_check', 'ls_balances', 'stat', 'invoices', 'poa', 'missing_docs', 'diag', 'debts'];   // отчёты, которые страница робота показывает по виду
   async function evOpen(cid, eid) {
-    const { data: e } = await sb.from('events').select('id,company_id,robot_id,task,kind:details->>kind,secs:details->sections,robots(code)').eq('id', eid).maybeSingle();
+    const { data: e } = await sb.from('events').select('id,company_id,robot_id,task,superseded_at,robots(code)').eq('id', eid).maybeSingle();
     let rb = '';
-    if (e && e.company_id === cid && e.robot_id && e.robots && e.robots.code && (e.secs || EV_RB_KINDS.includes(e.kind) || ['diag', 'debts'].includes(e.task))) {
+    // правило «Переходы к роботу» (05.12.2026): у сообщения есть робот и он у фирмы включён — страница робота, если сообщение там видно
+    // (последний отчёт своего вида или последнее сообщение робота с отчётом); не видно там — лента с одним этим сообщением
+    if (e && e.company_id === cid && e.robot_id && e.robots && e.robots.code && !e.superseded_at) {
       const { data: cr } = await sb.from('company_robots').select('enabled').eq('company_id', cid).eq('robot_id', e.robot_id).maybeSingle();
-      if (cr && cr.enabled) rb = e.robots.code;
+      if (cr && cr.enabled) {
+        let q = sb.from('events').select('id').eq('company_id', cid).eq('robot_id', e.robot_id);
+        q = EV_RB_TASKS.includes(e.task) ? q.eq('task', e.task).is('superseded_at', null) : q.or('run_id.not.is.null,details.not.is.null');
+        const { data: last } = await q.order('created_at', { ascending: false }).limit(1).maybeSingle();
+        if (last && last.id === eid) rb = e.robots.code;
+      }
     }
+    // открыл сообщение — прочитано (как «Прочитано» в ленте): уходит из «Требует решения» и счётчика «Сообщения»
+    if (e) sb.rpc('mark_event_seen', { p_event: eid }).then(() => { updateBadges(); refreshFirmFeedBadge(); });
     if (location.hash !== '#f-' + cid + '/ev/' + eid) return;   // пока искали — ушли в другое место
-    if (rb) location.replace('#f-' + cid + '/rb/' + rb);
+    if (rb) { rbFocus(eid); location.replace('#f-' + cid + '/rb/' + rb); }
     else { feedOnlyNext = e ? eid : ''; location.replace('#f-' + cid + '/feed'); }
+  }
+  // страница робота: прокрутить к сообщению и подсветить его (блоки отчётов помечены data-ev); страница собирается не сразу — ждём до 8 с
+  function rbFocus(eid) {
+    let n = 0; const tick = () => { const x = document.querySelector('#robots [data-ev="' + eid + '"]');
+      if (x) { x.scrollIntoView({ behavior: 'smooth', block: 'center' }); x.classList.add('ev-flash'); setTimeout(() => x.classList.remove('ev-flash'), 2500); return; }
+      if (++n < 32) setTimeout(tick, 250); };
+    setTimeout(tick, 300);
   }
   // на главную попадаем при входе в кабинет (почта и пароль), а не при обновлении страницы: обновили — остаёмся там, где были (уточнение Жанны 26.11.2026).
   // Ссылка из сообщения (страница открыта сразу с адресом раздела) после входа ведёт туда, куда вела

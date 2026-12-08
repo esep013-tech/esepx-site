@@ -1,5 +1,6 @@
 ﻿# Общие функции хранилища паролей ЭЦП (https://vault.esepx.kz, Vaultwarden) на компьютере ESEP.
-# Подключают: vault-sync.ps1 (задание «Хранилище: новые фирмы»), vault-import.ps1 (перенос из Access), vault-read.ps1 (роботы UiPath).
+# Подключают: vault-sync.ps1 (задание «Хранилище: новые фирмы»), vault-import.ps1 (перенос из Access), vault-read.ps1 (роботы UiPath),
+# vault-inbox.ps1 (почтовый ящик: ключи ЭЦП и пароли порталов, загруженные в кабинете; только PowerShell 7).
 # Одно действие — одна функция: вход в хранилище, список записей, создание записи живут только здесь.
 # Секретов в файле нет: пароль и API-ключ служебной учётки, ключ робота — в Диспетчере учётных данных Windows
 # (решение Жанны 06.12.2026, вопрос 3а). В журнал пишутся только счёт записей, БИН и тексты ошибок — без паролей и путей к ключам.
@@ -8,7 +9,8 @@
 Set-StrictMode -Version 2
 
 # Настройки по умолчанию — боевые. Для проверки на тесте их меняют переменные окружения (README.md, «Проверка на тесте»):
-# ESEP_VAULT_API, ESEP_VAULT_SERVER, ESEP_VAULT_ORG, ESEP_VAULT_COLLECTION, ESEP_VAULT_BWDATA, ESEP_VAULT_LOGS, ESEP_VAULT_ROBOTKEY.
+# ESEP_VAULT_API, ESEP_VAULT_SERVER, ESEP_VAULT_ORG, ESEP_VAULT_COLLECTION, ESEP_VAULT_BWDATA, ESEP_VAULT_LOGS, ESEP_VAULT_ROBOTKEY,
+# ESEP_VAULT_ECPDIR (папка ключей ЭЦП: бой — C:\ESEP\ЭЦП, тест — C:\ESEP\ЭЦП-тест).
 function Get-EsepVaultSetting([string]$Name, [string]$Default) {
   $v = [Environment]::GetEnvironmentVariable($Name)
   if ($v) { return $v } else { return $Default }
@@ -23,8 +25,10 @@ $script:EsepVault = [ordered]@{
   CredApi      = 'ESEP-Vault-API'      # Диспетчер учётных данных: пользователь = client_id, пароль = client_secret служебной учётки
   CredMaster   = 'ESEP-Vault-Master'   # пользователь = почта служебной учётки, пароль = её мастер-пароль
   CredRobotKey = Get-EsepVaultSetting 'ESEP_VAULT_ROBOTKEY' 'ESEP-RobotKey'   # пользователь = robot, пароль = ключ robot-api (esep_…)
+  CredInboxKey = Get-EsepVaultSetting 'ESEP_VAULT_INBOXKEY' 'ESEP-InboxKey'   # ключ почтового ящика ЭЦП (отдельный, только inbox_*)
   Api          = Get-EsepVaultSetting 'ESEP_VAULT_API' 'https://db.esepx.kz/functions/v1/robot-api'
   Mutex        = 'Global\ESEP-Vault-bw' # bw не любит, когда его запускают двое сразу (задание и робот)
+  EcpDir       = Get-EsepVaultSetting 'ESEP_VAULT_ECPDIR' 'C:\ESEP\ЭЦП'   # файлы ключей: <папка>\<БИН>\, старые — <БИН>\архив\<дата>\
 }
 
 # Поля записи «фирма» (кроме пароля ЭЦП — это поле «Пароль» самой записи). Тип: 0 — текст, 1 — скрытое.
@@ -36,7 +40,9 @@ $script:EsepVaultFields = @(
   @{ name = 'Логин 1С';     type = 0 },
   @{ name = 'Пароль 1С';    type = 1 },
   @{ name = 'Логин ЭСФ';    type = 0 },
-  @{ name = 'Пароль ЭСФ';   type = 1 }
+  @{ name = 'Пароль ЭСФ';   type = 1 },
+  @{ name = 'Пароль енбек КЗ';   type = 1 },
+  @{ name = 'Пароль гос закупа'; type = 1 }
 )
 
 if (-not ('EsepCred' -as [type])) {
@@ -282,3 +288,80 @@ function Send-EsepVaultError([string]$Text, [string]$Robot = 'kn_monitoring') {
     [IO.File]::WriteAllText($stateFile, $t, [Text.Encoding]::UTF8)
   } catch { }
 }
+
+# ---------- почтовый ящик (vault-inbox.ps1): запись секретов в запись фирмы, вложение ключа, архив старых ключей ----------
+# Поле записи: добавить, если нет; старое значение скрытого поля — в историю паролей записи (Bitwarden показывает её в «История пароля»),
+# ничего не удаляется. Тип: 1 — скрытое (пароли), 0 — текст (почта, телефон, логин, путь).
+function Set-EsepItemField($Item, [string]$Name, [string]$Value, [int]$Type = 0) {
+  if (-not $Item.PSObject.Properties['fields'] -or $null -eq $Item.fields) { $Item | Add-Member -NotePropertyName fields -NotePropertyValue @() -Force }
+  $f = @($Item.fields) | Where-Object { [string]$_.name -eq $Name } | Select-Object -First 1
+  if ($f) {
+    if ([string]$f.value -eq $Value) { return $false }
+    if ($Type -eq 1 -and $f.value) { Add-EsepItemHistory $Item ($Name + ': ' + [string]$f.value) }
+    $f.value = $Value
+  } else {
+    $Item.fields = @($Item.fields) + @([pscustomobject]@{ name = $Name; value = $Value; type = $Type; linkedId = $null })
+  }
+  return $true
+}
+function Add-EsepItemHistory($Item, [string]$Old) {
+  if (-not $Old) { return }
+  $h = @(); if ($Item.PSObject.Properties['passwordHistory'] -and $Item.passwordHistory) { $h = @($Item.passwordHistory) }
+  $h = @([pscustomobject]@{ lastUsedDate = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ'); password = $Old }) + $h
+  if ($Item.PSObject.Properties['passwordHistory']) { $Item.passwordHistory = $h } else { $Item | Add-Member -NotePropertyName passwordHistory -NotePropertyValue $h -Force }
+}
+# Секреты фирмы в запись: 'Пароль ЭЦП' — пароль записи (старый — в историю), остальные — поля (имя начинается с «Пароль» — скрытое).
+# Сохраняет запись, если что-то поменялось. Возвращает $true/$false.
+function Set-EsepVaultSecret($Vault, $Item, [hashtable]$Values) {
+  $changed = $false
+  foreach ($k in $Values.Keys) {
+    $v = [string]$Values[$k]
+    if (-not $v) { continue }
+    if ($k -eq 'Пароль ЭЦП') {
+      if (-not $Item.PSObject.Properties['login'] -or -not $Item.login) { $Item | Add-Member -NotePropertyName login -NotePropertyValue ([pscustomobject]@{ username = ''; password = $null; totp = $null; uris = @() }) -Force }
+      $old = [string]$Item.login.password
+      if ($old -ne $v) { if ($old) { Add-EsepItemHistory $Item $old }; $Item.login.password = $v; $changed = $true }
+      continue
+    }
+    $t = 0; if ($k -like 'Пароль*') { $t = 1 }
+    if (Set-EsepItemField $Item $k $v $t) { $changed = $true }
+  }
+  if ($changed) { Save-EsepVaultItem $Vault $Item }
+  return $changed
+}
+# Строка в заметке записи (например «ЭЦП заменена 08.12.2026: старый.p12 — в архиве»); заметку не перезаписывает, только дописывает
+function Add-EsepItemNote($Item, [string]$Line) {
+  $n = ''; if ($Item.PSObject.Properties['notes'] -and $Item.notes) { $n = [string]$Item.notes }
+  $Item.notes = ($n.TrimEnd() + "`n" + $Line).Trim()
+}
+# Файл ключа — вложением в запись фирмы (старые вложения остаются)
+function Add-EsepVaultAttachment($Vault, [string]$ItemId, [string]$Path) {
+  Invoke-EsepBw @('create', 'attachment', '--file', $Path, '--itemid', $ItemId) -Session $Vault.Session | Out-Null
+}
+# Старые файлы ключа фирмы → <папка БИН>\архив\<ГГГГ-ММ-ДД>\ ; возвращает имена перенесённых файлов
+function Move-EsepEcpToArchive([string]$Dir) {
+  $moved = @()
+  if (-not (Test-Path -LiteralPath $Dir)) { return $moved }
+  $old = @(Get-ChildItem -LiteralPath $Dir -File | Where-Object { $_.Extension -match '^\.(p12|pfx)$' })
+  if (-not $old.Count) { return $moved }
+  $arc = Join-Path (Join-Path $Dir 'архив') (Get-Date -Format 'yyyy-MM-dd')
+  if (-not (Test-Path -LiteralPath $arc)) { New-Item -ItemType Directory -Path $arc -Force | Out-Null }
+  foreach ($f in $old) {
+    $to = Join-Path $arc $f.Name
+    if (Test-Path -LiteralPath $to) { $to = Join-Path $arc ($f.BaseName + '-' + (Get-Date -Format 'HHmmss') + $f.Extension) }
+    Move-Item -LiteralPath $f.FullName -Destination $to
+    $moved += $f.Name
+  }
+  return $moved
+}
+# Вызов robot-api: {action, …} → ответ (ошибка — исключение). -Cred — запись Диспетчера учётных данных (по умолчанию ключ робота)
+function Invoke-EsepRobotApi([hashtable]$Body, [int]$TimeoutSec = 60, [string]$Cred = '') {
+  if (-not $Cred) { $Cred = $script:EsepVault.CredRobotKey }
+  $key = Get-EsepCred $Cred
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  $b = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Body -Depth 6 -Compress))
+  $r = Invoke-RestMethod -Method Post -Uri $script:EsepVault.Api -Headers @{ 'x-robot-key' = $key.Secret } -ContentType 'application/json; charset=utf-8' -Body $b -TimeoutSec $TimeoutSec
+  if ($null -eq $r -or ($r.PSObject.Properties['ok'] -and -not $r.ok)) { throw ('robot-api ' + $Body.action + ': ' + $(if ($r) { [string]$r.error } else { 'пустой ответ' })) }
+  return $r
+}
+

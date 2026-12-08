@@ -1039,7 +1039,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div class="stack" id="rq-page" hidden>
       <div class="card stack">
         <h2>Реквизиты моих фирм</h2>
-        <div class="msg tip">🔒 Пароли в кабинете не храним — ни от порталов, ни от ЭЦП, только логины. Для паролей скачайте шаблон и держите его на своём компьютере, под паролем. <button class="btn small" type="button" id="rq-tpl" style="margin-left:6px">⇩ Скачать шаблон для паролей (Excel)</button></div>
+        <div class="msg tip">🔒 Пароли хранятся в зашифрованном хранилище ESEP в Казахстане — в кабинете видна только маска. Передать ключ ЭЦП и пароли порталов — в фирме: «Настройки фирмы» → «ЭЦП» и «Доступы к порталам».</div>
         <div id="rq-page-msg" class="msg" hidden></div>
         <div class="row"><input type="search" id="rq-q" placeholder="Поиск по всему, что есть в таблице: логин, адрес, «без НДС»… Несколько условий — через запятую" style="flex:1 1 260px"><span class="small muted" id="rq-count"></span><button class="btn ghost small" type="button" id="rq-xlsx" title="Скачать таблицу в Excel — те фирмы и столбцы, что показаны сейчас">⬇ Excel</button><button class="btn ghost small" type="button" id="rq-pdf" title="Печать или PDF — те фирмы и столбцы, что показаны сейчас">🖨 PDF</button><button class="btn ghost small" type="button" id="rq-sync-all" title="Сверить с КГД и реестром юридических лиц все фирмы, которые сейчас показаны в таблице">⟳ Сверить показанные с госпорталами</button></div>
         <div class="fg-bar" id="rq-fg" hidden></div>
@@ -1200,11 +1200,17 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div id="fp-msg" class="msg" hidden></div>
         <div class="row" id="fp-actions" hidden><button class="btn small" type="submit">Сохранить</button><button class="btn ghost small" type="button" id="fp-cancel">Отмена</button></div>
       </form>
+      <!-- «ЭЦП»: ключ ЭЦП и пароль к нему — в хранилище ESEP через «почтовый ящик» (шифруется в браузере, cabinet/ecp.js; решения Жанны 08.12.2026) -->
+      <div id="firm-ecp" class="card stack fcard" data-part="prof">
+        <h2>ЭЦП</h2>
+        <div id="ecp-body" class="stack" style="gap:6px"></div>
+        <div id="ecp-msg" class="msg" hidden></div>
+      </div>
       <form id="f-firm-req" class="card stack fcard" data-part="prof">
         <h2>Реквизиты и контакты</h2>
         <div id="rq-from" hidden></div>
         <div id="rq-gov" class="gov"></div>
-        <div class="tiny muted" id="rq-warn">🔒 Пароли в кабинете не храним — ни от порталов, ни от ЭЦП, только логины. Шаблон для паролей — на странице «Мои фирмы → Реквизиты».</div>
+        <div class="tiny muted" id="rq-warn">🔒 Пароли хранятся в зашифрованном хранилище ESEP в Казахстане — в кабинете видна только маска.</div>
         <div id="rq-body" class="stack"></div>
         <div class="rq-sec">Мои группы</div>
         <div class="fg-mini" id="rq-groups"></div>
@@ -1334,7 +1340,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <summary><h2>Ключи для роботов</h2><span class="small muted" id="keys-sum"></span></summary>
         <div class="stack" style="margin-top:12px">
         <p class="small muted" style="margin:0">Ключ нужен роботу (UiPath), чтобы брать список фирм и писать сообщения в кабинет. Ключ показывается один раз — сохраните его в Orchestrator как Credential/Asset. Если ключ утёк — отзовите и создайте новый.</p>
-        <div class="row"><input type="text" id="key-name" placeholder="название, например: UiPath Orchestrator" style="flex:1;min-width:200px"><button class="btn small" type="button" id="key-new">Создать ключ</button></div>
+        <div class="row"><input type="text" id="key-name" placeholder="название, например: UiPath Orchestrator" style="flex:1;min-width:200px"><button class="btn small" type="button" id="key-new">Создать ключ</button><button class="btn ghost small" type="button" id="key-new-inbox" title="Отдельный ключ для задания «почтовый ящик» на компьютере ESEP: работает только с ключами ЭЦП и паролями, загруженными в кабинете">Ключ компьютера ESEP — почтовый ящик ЭЦП</button></div>
         <div id="key-show" class="msg ok" hidden></div>
         <div id="keys" class="stack" style="gap:0"></div>
         </div>
@@ -1747,6 +1753,20 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div class="row"><button class="btn small" type="button" id="tg-dlg-ok" disabled>Сохранить согласие</button><button class="btn ghost small" type="button" id="tg-dlg-no">Не сейчас</button></div>
     <p class="tiny muted" style="margin:0">Изменить решение можно в любой момент: <a href="#profile">«Профиль»</a> → «Уведомления в Telegram».</p>
   </div>
+</dialog>
+<!-- ключ ЭЦП / пароль портала: шифруется в браузере открытым ключом компьютера ESEP, сервер видит только шифротекст и маску -->
+<dialog id="sec-dlg" style="width:min(560px,calc(100vw - 24px));max-height:92vh;overflow:auto">
+  <form id="sec-form" class="stack" autocomplete="off">
+    <div class="row" style="justify-content:space-between;align-items:center"><b id="sec-title"></b><button class="btn ghost small" type="button" id="sec-x">Отмена</button></div>
+    <div class="small muted" id="sec-firm"></div>
+    <div id="sec-warn" class="msg tip" hidden></div>
+    <label class="f" id="sec-file-l">Файл ключа ЭЦП (.p12) — один файл, например AUTH_RSA256_… или GOSTKNCA_…<input type="file" id="sec-file" accept=".p12,.pfx"></label>
+    <label class="f" id="sec-pass-l"><span id="sec-pass-t">Пароль</span><input type="password" id="sec-pass" autocomplete="off" maxlength="128" spellcheck="false"></label>
+    <div id="sec-check" class="stack" style="gap:4px" hidden></div>
+    <div id="sec-msg" class="msg" hidden></div>
+    <div class="row"><button class="btn small" type="submit" id="sec-go">Сохранить</button><button class="btn ghost small" type="button" id="sec-back" hidden>Нет, выбрать другой</button></div>
+    <p class="tiny muted" style="margin:0" id="sec-note">🔒 Пароль и файл ключа шифруются у вас в браузере и уходят в зашифрованное хранилище ESEP в Казахстане. Кабинет их не видит и не хранит — только маску пароля (первый и последний знак) и срок ключа.</p>
+  </form>
 </dialog>
 <dialog id="nom-dlg" style="width:min(560px,calc(100vw - 24px));max-height:92vh;overflow:auto">
   <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:6px"><b>Новая номенклатура в 1С</b><button class="btn ghost small" type="button" id="nom-x">Отмена</button></div>
@@ -2956,7 +2976,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { data: pay } = await sb.rpc('my_pay_soon');
     // реквизиты из кабинета статистики: мои фирмы со снимком робота «Статистика» — строка «проверить и принять» в «Требует решения»
     const { data: srq } = await sb.from('companies').select('id,name,full_name,bin,vat_payer,reports_suspended,reports_suspended_until,requisites,registry,stat_card,stat_card_at,kgd_card,kgd_card_at,memberships!inner(role,user_id)').eq('memberships.user_id', user.id).or('stat_card.not.is.null,kgd_card.not.is.null').is('archived_at', null);
-    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [] }; homeDraw(); homeView();
+    // ключ ЭЦП или пароль портала не принят компьютером ESEP — у тех, кто меняет реквизиты (почтовый ящик, 08.12.2026)
+    const { data: sce } = await sb.rpc('my_secret_errors');
+    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [], secErr: Array.isArray(sce) ? sce : [] }; homeDraw(); homeView();
   }
   function homeDraw() {
     const kb = $('home-kpi'), nb = $('home-need'); if (!kb || !user) return;
@@ -3072,6 +3094,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (!n) return;
       row('Реквизиты', 'soon', f.name + ': реквизиты от роботов — ' + n + ' ' + plural(n, 'поле', 'поля', 'полей') + ' — проверить и принять',
         (df.length ? 'есть отличия' : 'заполнились сами — сверьте') + ' · ' + [f.kgd_card ? 'кабинет налогоплательщика · ' + knpAt(f) : '', f.stat_card ? 'статистика · ' + statAt(f) : ''].filter(Boolean).join(' / '), 'Проверить', () => rgHomeOpen(f, m.role), false);
+    });
+    // срок ЭЦП (решение Жанны 08.12.2026: везде за 30 дней) — тем, кто меняет реквизиты: «загрузите новый» → «Настройки фирмы», блок «ЭЦП»
+    const goEcp = (fid, part) => () => { location.hash = '#f-' + fid + '/team'; setTimeout(() => { const t = $(part || 'firm-ecp'); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 700); };
+    fgFirms.filter((f) => f.eds_valid_until && (!G || G.has(f.id)) && can(((f.memberships || []).find((x) => x.user_id === me) || {}).role, 'req_edit')).forEach((f) => {
+      const end = new Date(f.eds_valid_until + 'T23:59:59+05:00'), days = Math.ceil((end - new Date()) / 864e5); if (days > 30) return;
+      const ds = dRu(f.eds_valid_until);
+      if (days < 0) row('⛔ ЭЦП', 'bad', f.name + ': ключ ЭЦП истёк ' + ds + ' — загрузите новый', 'роботы не смогут войти в кабинет налогоплательщика и на порталы', 'Загрузить', goEcp(f.id), true);
+      else row('ЭЦП', 'warn', f.name + ': ключ ЭЦП действует до ' + ds + ' — загрузите новый', (days === 0 ? 'последний день' : 'осталось ' + days + ' ' + plural(days, 'день', 'дня', 'дней')) + ' · новый ключ — в НУЦ РК, потом «Настройки фирмы» → «ЭЦП»', 'Загрузить', goEcp(f.id), false);
+    });
+    ((homeEv && homeEv.secErr) || []).filter((x) => !G || G.has(x.company_id)).forEach((x) => {
+      const ecp = x.kind === 'ecp';
+      row(ecp ? 'ЭЦП' : 'Пароль', 'warn', x.name + ': ' + (ecp ? 'ключ ЭЦП' : 'пароль ' + (SEC_NAME[x.kind] || x.kind)) + ' не принят — загрузите заново', (x.error_text || 'компьютер ESEP не принял') + (x.at ? ' · загружен ' + fmt(x.at) : ''), ecp ? 'Загрузить' : 'Задать', goEcp(x.company_id, ecp ? 'firm-ecp' : 'rq-acc'), false);
     });
     const d3 = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE');
     au.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
@@ -8459,6 +8493,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('f-invite').hidden = !isOwner();
     $('leave-firm').hidden = isOwner();
     renderReq(currentFirm);
+    renderEcp(currentFirm);
     renderRobots();
     // роль не подставляется сама — выбирают явно, чтобы не пригласить человека не с той ролью (решение Жанны 01.12.2026)
     if (!$('inv-role').options.length) { const o0 = el('option', null, '— выберите роль —'); o0.value = ''; o0.disabled = true; o0.selected = true; $('inv-role').append(o0); $('inv-role').required = true; Object.entries(ROLE).filter(([k]) => k !== 'owner').forEach(([k, v]) => { const o = el('option', null, v); o.value = k; $('inv-role').append(o); }); }
@@ -8466,7 +8501,201 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (isOwner()) { renderInvites(); fillInvRobots(); }
   }
 
-  // ---------- реквизиты фирмы: стандартные поля, свои поля, теги; пароли не хранятся ----------
+  // ---------- ЭЦП и пароли порталов через кабинет — «почтовый ящик» (решения Жанны 08.12.2026, карточка 2026-12-08-ecp-cherez-kabinet) ----------
+  // Браузер шифрует пароль и файл ключа открытым ключом компьютера ESEP (cabinet/ecp.js); сервер хранит только шифротекст до приёма,
+  // маску пароля (первый и последний знак), срок и владельца ключа. Маску видят те, кто меняет реквизиты; срок ЭЦП — все пользователи фирмы.
+  const SEC_NAME = { ecp: 'ЭЦП', esf: 'ИС ЭСФ', enbek: 'Енбек', goszakup: 'Госзакуп', egov: 'eGov', stat: 'Статистика', ofd: 'ОФД', edo: 'ЭДО', bank: 'Интернет-банк', mail: 'Почта фирмы' };
+  // node-forge — своя копия (не CDN), с проверкой хэша: подмена библиотеки = кража паролей
+  const FORGE_SRC = 'lib/forge-1.4.4.min.js', FORGE_SRI = 'sha384-81tltm4kBNpa2Y52jpE9dc952YQuRFw8gFRLyMjlxql5VdPIbVfw522PjuhOLN0H';
+  const INBOX_KEY = IS_TEST ? 'inbox-key-test.json' : 'inbox-key.json';
+  let ecpLib = null;
+  function ecpLoad() {
+    return ecpLib || (ecpLib = (async () => {
+      await bankScript('ecp.js?v=' + APP_VER, () => !!window.EsepEcp);
+      if (!window.forge) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = FORGE_SRC; sc.integrity = FORGE_SRI; sc.crossOrigin = 'anonymous'; sc.onload = ok; sc.onerror = () => no(new Error('Не удалось загрузить модуль чтения ключа ЭЦП — обновите страницу (Ctrl+F5) и попробуйте снова')); document.head.append(sc); });
+      return window.EsepEcp;
+    })().catch((e) => { ecpLib = null; throw e; }));
+  }
+  // что видно в кабинете по фирме: { ecp: {...}, esf: {...}, … } (firm_secrets_get — маска только у тех, кто меняет реквизиты)
+  const secCache = {};
+  async function secLoad(fid) {
+    const { data } = await sb.rpc('firm_secrets_get', { p_company: fid });
+    const m = {}; (Array.isArray(data) ? data : []).forEach((r) => { m[r.kind] = r; }); secCache[fid] = m; return m;
+  }
+  const secDmy = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d.split('-').reverse().join('.') : '';
+  // статус строки: ждёт приёма / принят / не принят
+  function secStatus(r) {
+    if (!r) return null;
+    if (r.status === 'ok') return el('span', 'small ok-text', '✓ Принят в хранилище ESEP' + (r.accepted_at ? ' ' + new Date(r.accepted_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }) : ''));
+    if (r.status === 'error') return el('span', 'small err-text', '⚠ Не принят: ' + (r.error_text || 'ошибка') + ' — загрузите заново');
+    // ГОСТ-ключ, который компьютер ESEP не смог проверить (решение Жанны 08.12.2026): прежний ключ действует, пока ESEP не проверит новый
+    if (r.status === 'check') return el('span', 'small warn-text', '✓ Принят, ждёт проверки ESEP' + (r.accepted_at ? ' (с ' + new Date(r.accepted_at).toLocaleDateString('ru-RU', { timeZone: 'Asia/Qyzylorda' }) + ')' : '') + ' — роботы пока работают с прежним ключом' + (r.prev && r.prev.file && r.prev.file.valid_to ? ' (действует по ' + secDmy(r.prev.file.valid_to) + ')' : ''));
+    return el('span', 'small warn-text', '⏳ Ждёт приёма — компьютер ESEP заберёт в течение нескольких минут');
+  }
+  const secWho = (r) => r && r.uploaded_at ? 'Загружен ' + fullTime(r.uploaded_at) + (r.uploaded_by ? ', ' + r.uploaded_by : '') : '';
+  // блок «ЭЦП» в «Настройках фирмы»: файл, срок «с … по …», владелец, маска пароля, кто и когда загрузил, статус; кнопка — у тех, кто меняет реквизиты
+  async function renderEcp(f) {
+    const box = $('ecp-body'); if (!box) return;
+    msg($('ecp-msg'), '', 'ok');
+    const S = await secLoad(f.id); if (!currentFirm || currentFirm.id !== f.id) return;
+    // администратор ESEP в фирме — обычный пользователь своей роли (без роли в фирме — только просмотр)
+    const ed = can(f.role, 'req_edit'), r = S.ecp, F = (r && r.file) || {};
+    box.replaceChildren();
+    const line = (t, cls) => { const d = el('div', cls || 'small', t); box.append(d); return d; };
+    if (!r) {
+      line(f.eds_valid_until ? 'Срок ЭЦП: действует до ' + secDmy(f.eds_valid_until) + ' (по данным робота «Статистика» или ключа в хранилище ESEP)' : 'Срок ЭЦП пока неизвестен.');
+      line(ed ? 'Ключ ЭЦП в хранилище ESEP ещё не передан — загрузите файл ключа и пароль: роботы входят по нему в кабинет налогоплательщика и на порталы.' : 'Ключ ЭЦП в хранилище ESEP ещё не передан.', 'small muted');
+    } else {
+      const to = F.valid_to || (r.status === 'ok' ? f.eds_valid_until : '');
+      line('Ключ: ' + (F.name || 'файл ключа') + (F.valid_from || to ? ' · действует' + (F.valid_from ? ' с ' + secDmy(F.valid_from) : '') + (to ? ' по ' + secDmy(to) : '') : F.checked === 'false' || F.alg === 'ГОСТ' ? ' · срок проверит компьютер ESEP' : ''));
+      if (ed && (F.owner_name || F.owner_iin)) line('Владелец: ' + [F.owner_name, F.owner_iin ? 'ИИН ' + F.owner_iin : ''].filter(Boolean).join(', ') + (F.owner_bin && F.org ? ' (сотрудник ' + F.org + ')' : ''), 'small muted');
+      if (ed && r.mask) { const d = line('Пароль: '); d.append(el('code', null, r.mask), el('span', 'tiny muted', ' · ' + r.len + ' ' + plural(r.len, 'знак', 'знака', 'знаков'))); }
+      if (secWho(r)) line(secWho(r), 'small muted');
+      const st = secStatus(r); if (st) box.append(st);
+      // при «ждёт проверки ESEP» про прежний ключ уже сказано в статусе — второй строки нет
+      if ((r.status === 'wait' || r.status === 'error') && r.prev && r.prev.file) line('Роботы работают с прежним ключом' + (r.prev.file.valid_to ? ' (действует до ' + secDmy(r.prev.file.valid_to) + ')' : '') + ', пока новый не принят.', 'tiny muted');
+    }
+    if (ed) {
+      const b = el('button', 'btn small', r ? 'Заменить ключ' : 'Загрузить ключ ЭЦП'); b.type = 'button'; b.onclick = () => secOpen(f, 'ecp');
+      const w = el('div', 'row'); w.append(b); box.append(w);
+    } else line('Ключ ЭЦП загружают владелец, главный бухгалтер или сопровождение фирмы.', 'tiny muted');
+    line('🔒 Ключ и пароль шифруются у вас в браузере и хранятся в зашифрованном хранилище ESEP в Казахстане; в кабинете видна только маска пароля. КНП — вход по этому ключу и паролю.', 'tiny muted');
+  }
+  // окно загрузки: ключ ЭЦП (файл + пароль) или пароль портала (одно поле). extra — логин / почта / телефон портала (несекретное, для записи в хранилище)
+  let secCtx = null;
+  function secOpen(f, kind, extra) {
+    secCtx = { f, kind, extra: extra || {}, step: 'input', read: null };
+    const isEcp = kind === 'ecp', S = secCache[f.id] || {}, had = S[kind];
+    $('sec-title').textContent = isEcp ? (had ? 'Заменить ключ ЭЦП' : 'Загрузить ключ ЭЦП') : 'Пароль: ' + SEC_NAME[kind];
+    $('sec-firm').textContent = f.name + (f.bin ? ' · ' + binLbl(f) + ' ' + f.bin : '');
+    $('sec-file-l').hidden = !isEcp; $('sec-file').value = ''; $('sec-pass').value = '';
+    $('sec-pass-t').textContent = isEcp ? 'Пароль к ключу ЭЦП' : 'Пароль ' + SEC_NAME[kind];
+    $('sec-warn').hidden = !(isEcp && had && had.status === 'ok');
+    $('sec-warn').textContent = 'Старый ключ уйдёт в архив хранилища ESEP, роботы перейдут на новый после приёма.';
+    $('sec-check').hidden = true; $('sec-check').replaceChildren(); $('sec-back').hidden = true;
+    $('sec-note').textContent = isEcp ? '🔒 Пароль и файл ключа шифруются у вас в браузере и уходят в зашифрованное хранилище ESEP в Казахстане. Кабинет их не видит и не хранит — только маску пароля (первый и последний знак) и срок ключа.'
+      : '🔒 Пароль шифруется у вас в браузере и уходит в зашифрованное хранилище ESEP в Казахстане. Кабинет его не видит и не хранит — только маску (первый и последний знак).';
+    $('sec-go').textContent = isEcp ? 'Проверить ключ' : 'Сохранить'; $('sec-go').disabled = false;
+    msg($('sec-msg'), '', 'ok');
+    $('sec-dlg').showModal(); (isEcp ? $('sec-file') : $('sec-pass')).focus();
+    if (isEcp) ecpLoad().catch(() => {});   // модуль чтения ключа — заранее, пока выбирают файл
+  }
+  // всё введённое — стереть из окна и из памяти страницы
+  function secWipe() { $('sec-file').value = ''; $('sec-pass').value = ''; $('sec-check').replaceChildren(); if (secCtx) { secCtx.read = null; secCtx.bytes = null; } }
+  $('sec-x').onclick = () => { secWipe(); secCtx = null; $('sec-dlg').close(); };
+  $('sec-dlg').addEventListener('close', () => { secWipe(); });
+  $('sec-back').onclick = () => { if (!secCtx) return; secCtx.step = 'input'; secCtx.read = null; secCtx.bytes = null; $('sec-check').hidden = true; $('sec-check').replaceChildren(); $('sec-back').hidden = true; $('sec-file-l').hidden = false; $('sec-pass-l').hidden = false; $('sec-go').textContent = 'Проверить ключ'; $('sec-file').value = ''; $('sec-pass').value = ''; };
+  $('sec-file').onchange = () => { msg($('sec-msg'), '', 'ok'); };
+  $('sec-form').onsubmit = async (e) => {
+    e.preventDefault(); if (!secCtx) return;
+    const C = secCtx, f = C.f, go = $('sec-go'), say = (t, k) => msg($('sec-msg'), t, k || 'err');
+    go.disabled = true;
+    try {
+      const E = await ecpLoad();
+      if (C.kind === 'ecp' && C.step === 'input') {
+        const file = $('sec-file').files[0], pwd = $('sec-pass').value;
+        if (!file) { say('Выберите файл ключа ЭЦП (.p12).'); return; }
+        if (!/\.(p12|pfx)$/i.test(file.name)) { say('Это не файл ключа ЭЦП: нужен файл .p12, например AUTH_RSA256_… или GOSTKNCA_….'); return; }
+        if (file.size > 32 * 1024) { say('Файл слишком большой для ключа ЭЦП (больше 32 КБ) — выберите файл ключа .p12.'); return; }
+        if (!pwd) { say('Введите пароль к ключу ЭЦП.'); return; }
+        const bytes = new Uint8Array(await file.arrayBuffer()), rd = E.readP12(window.forge, bytes, pwd);
+        if (!rd.ok && rd.code === 'bad_password') { say('Пароль не подходит к ключу. Проверьте раскладку и Caps Lock.'); return; }
+        if (!rd.ok && rd.code === 'bad_file') { say('Файл не читается как ключ ЭЦП — выберите файл .p12 из папки ключей НУЦ.'); return; }
+        if (rd.ok) { const err = E.ownerError(rd.cert, f.bin, binLbl(f) === 'ИИН'); if (err) { say(err); return; } }
+        C.read = rd.ok ? rd.cert : null; C.bytes = bytes; C.name = file.name; C.step = 'confirm';
+        // «верно?» — что прочитано из ключа; ГОСТ в браузере не читается — проверит компьютер ESEP
+        const ck = $('sec-check'); ck.replaceChildren();
+        if (C.read) {
+          const c = C.read;
+          ck.append(el('div', 'small', 'Ключ: ' + (c.org || f.name) + (c.owner_name ? ' · владелец ' + c.owner_name : '') + (c.owner_iin ? ', ИИН ' + c.owner_iin : '')),
+            el('div', 'small', 'Действует с ' + secDmy(c.valid_from) + ' по ' + secDmy(c.valid_to)),
+            el('div', 'small muted', 'Пароль: ' + E.mask(pwd) + ' (' + Array.from(pwd).length + ' ' + plural(Array.from(pwd).length, 'знак', 'знака', 'знаков') + ')'),
+            el('b', 'small', 'Верно?'));
+        } else ck.append(el('div', 'small', 'Ключ ГОСТ в браузере не читается — срок и пароль проверит компьютер ESEP. Если пароль не подойдёт, здесь появится «Не принят».'), el('div', 'small muted', 'Пароль: ' + E.mask(pwd)));
+        ck.hidden = false; $('sec-file-l').hidden = true; $('sec-pass-l').hidden = true; $('sec-back').hidden = false;
+        go.textContent = C.read ? 'Да, сохранить' : 'Отправить в ESEP'; say('', 'ok');
+        return;
+      }
+      // шифруем и отправляем
+      const pwd = $('sec-pass').value;
+      if (!pwd) { say('Введите пароль.'); return; }
+      const key = await E.loadKey(INBOX_KEY);
+      const payload = { kind: C.kind, company_id: f.id, bin: f.bin || '', password: pwd, at: new Date().toISOString() };
+      let meta = {};
+      if (C.kind === 'ecp') {
+        payload.file = { name: C.name, b64: E.b64(C.bytes) };
+        const c = C.read || {};
+        meta = { name: C.name, checked: C.read ? 'true' : 'false', alg: C.read ? c.alg : 'ГОСТ' };
+        ['valid_from', 'valid_to', 'owner_iin', 'owner_bin', 'owner_name', 'org'].forEach((k) => { if (c[k]) meta[k] = c[k]; });
+      } else Object.entries(C.extra || {}).forEach(([k, v]) => { if (v) payload[k] = String(v); });
+      const env = await E.envelope(key, f.id, C.kind, payload);
+      const mk = E.mask(pwd), n = Array.from(pwd).length;
+      const { error } = await sb.rpc('secret_put', { p_company: f.id, p_kind: C.kind, p_kid: key.kid, p_env: env, p_mask: mk, p_len: n, p_meta: meta });
+      if (error) { say(errText(error)); return; }
+      secWipe(); secCtx = null; $('sec-dlg').close();
+      if (C.kind === 'ecp') { if (currentFirm && currentFirm.id === f.id) { await renderEcp(f); msg($('ecp-msg'), 'Ключ отправлен в хранилище ESEP — ждёт приёма. Пароль: ' + mk + ' — сверьте первый и последний знак и длину (' + n + ').', 'ok'); } }
+      else { await rqSecDraw(f); msg($('rq-msg'), 'Пароль ' + SEC_NAME[C.kind] + ' отправлен в хранилище ESEP: ' + mk + ' — сверьте первый и последний знак и длину (' + n + ').', 'ok'); }
+    } catch (err) { say((err && err.message) || String(err)); }
+    finally { go.disabled = false; }
+  };
+  // «Доступы к порталам» в «Реквизитах» (решение Жанны 08.12.2026, п. 8): почта / телефон / логин — открыто (requisites.access), пароль — маской из хранилища ESEP.
+  // КНП — отдельной строки нет: вход по ЭЦП и паролю ЭЦП (блок «ЭЦП»).
+  const RQ_ACCESS = [
+    ['esf', 'ИС ЭСФ', [['email', 'Почта регистрации']]],
+    ['enbek', 'Енбек', [['email', 'Почта регистрации'], ['phone', 'Телефон регистрации']]],
+    ['goszakup', 'Госзакуп', [['email', 'Почта регистрации']], 'вход по ЭЦП'],
+    ['egov', 'eGov', [['login', 'Логин или почта']]],
+    ['stat', 'Статистика', [['login', 'Логин или почта']]],
+    ['ofd', 'ОФД', [['login', 'Логин или почта']]],
+    ['edo', 'ЭДО', [['login', 'Логин или почта']]],
+    ['bank', 'Интернет-банк', [['login', 'Логин']]],
+    ['mail', 'Почта фирмы', [['login', 'Адрес почты']]],
+  ];
+  // прежние строки «Порталы и логины» → строка «Доступов» по названию портала; что не подошло — в «Другие порталы» (ничего не теряется)
+  const RQ_ACC_TAG = { 'эсф': 'esf', 'ис эсф': 'esf', 'енбек': 'enbek', 'enbek': 'enbek', 'enbek.kz': 'enbek', 'госзакуп': 'goszakup', 'госзакупки': 'goszakup', 'egov': 'egov', 'elicense': 'egov', 'egov / elicense': 'egov', 'статистика': 'stat', 'офд': 'ofd', 'эдо': 'edo', 'банк': 'bank', 'интернет-банк': 'bank', 'почта': 'mail', 'почта фирмы': 'mail' };
+  function rqAccessOf(q) {
+    const acc = JSON.parse(JSON.stringify((q && q.access) || {})), rest = [];
+    const old = (q && q.portals) || {};
+    const rows = [...RQ_PORTALS.filter(([k]) => old[k]).map(([k, , tag]) => [tag, old[k].login || '']), ...((q && q.portals_x) || [])];
+    rows.forEach((r) => {
+      const p = RQ_ACC_TAG[String(r[0] || '').trim().toLowerCase()], d = p && RQ_ACCESS.find((x) => x[0] === p), fk = d && d[2][0][0], v = String(r[1] || '').trim();
+      if (!d) { rest.push(r); return; }
+      // строка без логина («доступ есть») не теряется: пока в «Доступах» по порталу пусто — остаётся в «Других порталах»
+      if (!v) { if (!(acc[p] && acc[p][fk])) rest.push(r); return; }
+      acc[p] = acc[p] || {};
+      if (!acc[p][fk]) acc[p][fk] = v; else if (acc[p][fk] !== v) rest.push(r);
+    });
+    return { acc, rest };
+  }
+  function rqAccess(f, q, can) {
+    const w = el('div', 'stack'); w.style.gap = '6px';
+    w.append(el('div', 'rq-sec', 'Доступы к порталам'));
+    w.append(el('div', 'tiny muted', 'Почта, телефон и логины видны в «Реквизитах». Пароли хранятся в зашифрованном хранилище ESEP в Казахстане — в кабинете видна только маска. КНП — вход по ЭЦП и паролю ЭЦП (блок «ЭЦП» в «Настройках фирмы»).'));
+    const { acc } = rqAccessOf(q), box = el('div', 'stack'); box.style.gap = '6px'; box.id = 'rq-acc';
+    RQ_ACCESS.forEach(([p, name, fields, note]) => {
+      const r = el('div', 'rq-row'); r.dataset.portal = p;
+      const nm = el('b', 'small', name + (note ? ' (' + note + ')' : '')); nm.style.flex = '0 0 150px'; r.append(nm);
+      fields.forEach(([k, ph]) => { const i = el('input'); i.type = 'text'; if (k === 'email') i.inputMode = 'email'; if (k === 'phone') i.inputMode = 'tel'; i.placeholder = ph; i.setAttribute('aria-label', name + ': ' + ph); i.dataset.acc = p + '.' + k; i.value = (acc[p] || {})[k] || ''; i.disabled = !can; r.append(i); });
+      if (can) { const s = el('span', 'small rq-sec-m'); s.dataset.sec = p; s.style.cssText = 'display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;flex:0 1 auto'; r.append(s); }
+      box.append(r);
+    });
+    w.append(box);
+    return w;
+  }
+  // маски паролей и кнопки «Задать / Изменить пароль» в «Доступах к порталам» — только тем, кто меняет реквизиты (решение Жанны 08.12.2026)
+  async function rqSecDraw(f) {
+    if (!f || !f.id || !can(f.role, 'req_edit')) return;
+    const S = await secLoad(f.id); if (rqFirm !== f) return;
+    document.querySelectorAll('#rq-acc [data-sec]').forEach((s) => {
+      const p = s.dataset.sec, r = S[p]; s.replaceChildren();
+      if (r && r.mask) { s.append(el('span', null, 'пароль '), el('code', null, r.mask)); const st = secStatus(r); if (st && r.status !== 'ok') s.append(st); else if (st) { st.textContent = '✓ в хранилище ESEP'; s.append(st); } }
+      const b = el('button', 'linkbtn', r ? 'Изменить пароль' : 'Задать пароль'); b.type = 'button';
+      b.onclick = () => { const x = {}; document.querySelectorAll('#rq-acc [data-acc^="' + p + '."]').forEach((i) => { x[i.dataset.acc.split('.')[1]] = i.value.trim(); }); secOpen(f, p, x); };
+      s.append(b);
+    });
+  }
+
+  // ---------- реквизиты фирмы: стандартные поля, свои поля, теги; пароли — только в хранилище ESEP («Доступы к порталам», «ЭЦП») ----------
   // Наименование, БИН, режим, НДС, ЭЦП — поля профиля фирмы (одно место хранения); пришедшее с госпорталов — в блоках только для чтения (rqGov).
   const RQ_FIELDS = [
     // группы формы (вид карточки 06.12.2026): госполя (коды УГД, дата, КБе, юр. адрес, ФИО) скрыты — они в блоках выше; видны фактический адрес, должность и контакты
@@ -8652,9 +8881,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         fa.closest('label').append(lb); if (dn) fa.closest('label').append(dn); } }
     RQ_LISTS.forEach(([k, title, cols, add]) => body.append(rqList(k, title, cols, add, q[k], can)));
     rqOkedHook(body);
-    // порталы: список «портал — логин» (без пароля), строки можно добавлять и убирать; старый вид (галочки) переносится в список
-    const pold = q.portals || {}, prow = [...RQ_PORTALS.filter(([k]) => pold[k]).map(([k, , tag]) => [tag, pold[k].login || '']), ...(q.portals_x || [])];
-    body.append(rqList('portals_x', 'Порталы и логины (без паролей)', ['Портал, например: Енбек', 'Логин (не пароль)'], '+ Портал', prow, can));
+    // «Доступы к порталам» (решение Жанны 08.12.2026): ИС ЭСФ, Енбек, госзакуп, eGov… — почта / логин открыто, пароль маской из хранилища ESEP;
+    // прежние «Порталы и логины» разложены по строкам, остальное — «Другие порталы» (старый вид-галочки тоже переносится)
+    body.append(rqAccess(f, q, can));
+    body.append(rqList('portals_x', 'Другие порталы (логины)', ['Портал, например: Kaspi', 'Логин (не пароль)'], '+ Портал', rqAccessOf(q).rest, can));
     body.append(rqList('extra', 'Свои поля (тег — по нему поле найдётся на странице «Реквизиты»)', ['Название поля', 'Значение', 'Тег, например: Госзакупки'], '+ Поле', q.extra, can));
     body.append(el('div', 'rq-sec', 'Прочее'));
     const nl = el('label', 'f', 'Примечания'), ta = el('textarea'); ta.rows = 3; ta.dataset.f = 'notes'; ta.value = vals.notes || ''; ta.disabled = !can; nl.append(ta); body.append(nl);
@@ -8668,6 +8898,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     rqCopyHint();
     rqUgdHint(f, body, can);
     rqContactHints(f, body, can);
+    rqSecDraw(f);
     if (!can) msg($('rq-msg'), 'Менять реквизиты могут владелец, главный бухгалтер и сопровождение. Свои группы можно менять всем.', 'tip');
   }
   // снимок «Мой профиль» кабинета статистики (робот «Статистика», companies.stat_card): видят все пользователи фирмы, только чтение;
@@ -8891,7 +9122,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       ['Дата регистрации', govDmy(v.reg_date || gvv('reg_date')), null, 'reg_date'],
       ['КБе', withTag(kbe + ' — ' + (RQ_KBE_SECTOR[kbe[1]] || ''), rqKse(f) ? 'по КСЭ из статистики' : 'считается сам'), null, null, kbeNote],
       ['Размерность (КРП)', S && S.krp ? S.krp + (S.krp_own && S.krp_own !== S.krp ? ' (без филиалов: ' + S.krp_own + ')' : '') : '', null, null, null, statSw],
-      ['ЭЦП', f.eds_valid_until ? withTag('действует до ' + govDmy(f.eds_valid_until) + (f.eds_checked_at ? ', проверено ' + govDmy(f.eds_checked_at) : ''), 'робот «Статистика»') : '', null, null, null, 'срок запишет робот «Статистика»'],
+      ['ЭЦП', f.eds_valid_until ? withTag('действует до ' + govDmy(f.eds_valid_until) + (f.eds_checked_at ? ', проверено ' + govDmy(f.eds_checked_at) : ''), 'робот «Статистика» / ключ ЭЦП') : '', null, null, null, 'срок запишет робот «Статистика» или ключ, загруженный в блоке «ЭЦП»'],
     ]);
     { const fl = f.registry ? rgFlags(R, f) : []; if (fl.length) box.append(el('div', 'rq-flags', '⚠ ' + fl.join(' · '))); }
     // статус из кабинета налогоплательщика и рядом отметка «Сдача отчётности приостановлена» (решение Жанны 06.12.2026 13:48):
@@ -9086,6 +9317,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const body = $('rq-body'), q = { f: {} };
     body.querySelectorAll('[data-f]').forEach((i) => { const v = i.value.trim(); if (v) q.f[i.dataset.f] = v; });
     { const vd = ((rqFirm.requisites || {}).f || {}).vat_date; if (vd) q.f.vat_date = vd; }
+    // «Доступы к порталам»: { esf: { email }, enbek: { email, phone }, … } — без паролей (пароли — в хранилище ESEP)
+    body.querySelectorAll('[data-acc]').forEach((i) => { const v = i.value.trim(), [pt, k] = i.dataset.acc.split('.'); if (!v) return; q.access = q.access || {}; (q.access[pt] = q.access[pt] || {})[k] = v; });
     body.querySelectorAll('[data-list]').forEach((b) => {
       const els = [...b.children].filter((r) => [...r.querySelectorAll('input[type=text]')].some((i) => i.value.trim()));
       const rows = els.map((r) => [...r.querySelectorAll('input')].map((i) => i.type === 'checkbox' || i.type === 'radio' ? (i.checked ? (i.dataset.v || '1') : '') : i.value.trim()));
@@ -9107,7 +9340,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!rqCanEdit()) { msg($('rq-msg'), 'Сохранено', 'ok'); return; }
     const q = rqCollect();
     const bad = [...(q.extra || []), ...(q.portals_x || [])].find((r) => RQ_PASS.test(r[0] || ''));
-    if (bad) { msg($('rq-msg'), 'Поле «' + bad[0] + '» не сохранено: пароли в кабинете не храним. Уберите его и держите пароли в шаблоне на своём компьютере.', 'err'); return; }
+    if (bad) { msg($('rq-msg'), 'Поле «' + bad[0] + '» не сохранено: пароль в поле реквизитов не храним. Уберите его — пароли передаются в зашифрованное хранилище ESEP кнопкой «Задать пароль» в «Доступах к порталам».', 'err'); return; }
     const btn = $('rq-save'); btn.disabled = true;
     const { error } = await sb.rpc('firm_requisites_save', { p_company: rqFirm.id, p_req: q, p_tags: [...rqTags] });
     btn.disabled = false;
@@ -9168,52 +9401,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     try { await navigator.clipboard.writeText(rqText()); msg($('rq-msg'), 'Реквизиты скопированы — вставьте в письмо или договор (Ctrl+V). Логины порталов и примечания не копируются.' + tail, miss.length ? 'tip' : 'ok'); }
     catch (_) { msg($('rq-msg'), 'Браузер не дал скопировать. Выделите текст вручную: ' + rqText(), 'tip'); }
   };
-  // шаблон для паролей: Excel со всеми моими фирмами и их логинами; пароли и ИИН руководителя вписывают сами и хранят у себя
-  $('rq-tpl').onclick = async () => {
-    const btn = $('rq-tpl'); btn.disabled = true;
-    try {
-      const { data: firms, error } = await sb.from('companies').select('id,name,bin,requisites,memberships!inner(user_id)').eq('memberships.user_id', user.id).is('archived_at', null).order('name');
-      if (error) throw new Error(errText(error));
-      const ExcelJS = await loadExcelJs(), wb = new ExcelJS.Workbook();
-      const note = 'Этот файл хранится только на вашем компьютере. Поставьте на него пароль: Файл → Сведения → Защитить книгу → Зашифровать с использованием пароля. Не отправляйте файл по почте и в мессенджерах, не загружайте в кабинет. Надёжнее — менеджер паролей.';
-      const how = 'Как дополнять: новая строка — начните печатать в первой пустой строке под таблицей (или нажмите Tab в последней ячейке); новый столбец (например, ещё один портал) — напечатайте заголовок в первой пустой ячейке справа от шапки. Оформление и фильтры продолжатся сами.';
-      // лист = «умная таблица» Excel: при добавлении строки или столбца оформление копируется само, без макросов
-      // логотип ESEP в шапке листа (это просто картинка — для файла безопасно)
-      let logo = null;
-      try { const r = await fetch('/img/esep-logo-ring@3x.png'); if (r.ok) logo = wb.addImage({ buffer: await r.arrayBuffer(), extension: 'png' }); } catch (_) { /* без логотипа */ }
-      const sheet = (name, tname, cols, rows) => {
-        const ws = wb.addWorksheet(name), n = cols.length;
-        ws.mergeCells(1, 2, 1, n); const c = ws.getCell(1, 2); c.value = note; c.alignment = { wrapText: true, vertical: 'middle' }; c.font = { bold: true, color: { argb: 'FFB00020' } }; ws.getRow(1).height = 66;
-        if (logo != null) ws.addImage(logo, { tl: { col: 0.15, row: 0.1 }, ext: { width: 103, height: 80 }, editAs: 'absolute' });
-        ws.mergeCells(2, 1, 2, n); const h = ws.getCell(2, 1); h.value = how; h.alignment = { wrapText: true, vertical: 'top' }; h.font = { italic: true, color: { argb: 'FF555555' } }; ws.getRow(2).height = 46;
-        cols.forEach((x, i) => { ws.getColumn(i + 1).width = x[1]; });
-        ws.addTable({ name: tname, ref: 'A4', headerRow: true, totalsRow: false, style: { theme: 'TableStyleMedium2', showRowStripes: true },
-          columns: cols.map((x) => ({ name: x[0], filterButton: true })), rows: rows.length ? rows : [cols.map(() => '')] });
-        ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 4 }];
-        return ws;
-      };
-      // одна строка — одна фирма; у каждого портала свои столбцы «логин» и «пароль»
-      const low = (t) => String(t || '').trim().toLowerCase();
-      const ports = (f) => { const q = f.requisites || {}, pv = q.portals || {}; return [...RQ_PORTALS.filter(([k]) => pv[k]).map(([k, , tag]) => [tag, pv[k].login || '']), ...(q.portals_x || []).map((r) => [String(r[0] || '').trim(), r[1] || ''])].filter((r) => r[0]); };
-      const names = ['КНП', 'ЭСФ'];
-      (firms || []).forEach((f) => ports(f).forEach((r) => { if (!names.some((x) => low(x) === low(r[0]))) names.push(r[0]); }));
-      const ra = [], rb = [];
-      (firms || []).forEach((f) => {
-        const q = f.requisites || {}, my = ports(f), row = [f.name, f.bin || '', ''];
-        names.forEach((nm) => { const m = my.find((r) => low(r[0]) === low(nm)); row.push(m ? m[1] : '', ''); });
-        row.push(''); ra.push(row);
-        rb.push([f.name, f.bin || '', (q.f && q.f.dir_name) || '', '', '', '', (q.f && q.f.dir_phone) || '']);
-      });
-      const ca = [['Фирма', 34], ['БИН / ИИН', 16], ['ЭЦП: пароль', 18]];
-      names.forEach((nm) => ca.push([nm + ': логин', 24], [nm + ': пароль', 18]));
-      ca.push(['Примечание', 36]);
-      sheet('Доступы', 'Dostupy', ca, ra);
-      sheet('Руководители', 'Rukovoditeli', [['Фирма', 34], ['БИН / ИИН', 16], ['ФИО руководителя', 34], ['ИИН руководителя', 18], ['№ удостоверения', 18], ['Кем и когда выдано', 30], ['Телефон', 18]], rb);
-      bulkSave(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'ESEP — шаблон для паролей (хранить у себя).xlsx');
-      msg($('rq-page-msg'), 'Шаблон скачан: в нём все ваши фирмы и логины из кабинета. Пароли впишите сами и храните файл только у себя, под паролем.', 'ok');
-    } catch (err) { msg($('rq-page-msg'), err.message, 'err'); }
-    btn.disabled = false;
-  };
+  // шаблон Excel «для паролей» убран: пароли — в зашифрованном хранилище ESEP через «Доступы к порталам» и «ЭЦП» (решение Жанны 08.12.2026)
 
   // ---------- общая страница «Реквизиты»: все мои фирмы одной таблицей, поиск, изменение в окне ----------
   let rqAll = [], rqShownList = [];
@@ -9246,8 +9434,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     add('Банковские счета', 'Банк', (f) => lines(R(f).banks, (o) => [o[0], o[1] ? 'БИК ' + o[1] : '', o[2] ? 'ИИК ' + o[2] : '', o[5] || '', o[3] ? '(основной)' : ''].filter(Boolean).join(', ')));
     add('ККМ', 'ККМ', (f) => lines(R(f).kkm, (o) => kkmLine(f, o)));
     const seen = new Set(), low = (t) => String(t || '').trim().toLowerCase();
-    // порталы: и новый список, и старые галочки
-    const ports = (f) => { const o = R(f).portals || {}; return [...RQ_PORTALS.filter(([k]) => o[k]).map(([k, , tag]) => [tag, o[k].login || '']), ...(R(f).portals_x || [])]; };
+    // «Доступы к порталам»: почта / телефон / логин по каждому порталу (пароли — только в хранилище ESEP); прежние строки — разложены так же, как в карточке
+    RQ_ACCESS.forEach(([p, name, fields]) => fields.forEach(([k, ph]) => { if (!rqAll.some((f) => (rqAccessOf(R(f)).acc[p] || {})[k])) return;
+      add(name + ': ' + ph.toLowerCase(), name, (x) => (rqAccessOf(R(x)).acc[p] || {})[k] || ''); }));
+    // другие порталы (логины)
+    const ports = (f) => rqAccessOf(R(f)).rest;
     rqAll.forEach((f) => ports(f).forEach((r) => { const n = (r[0] || '').trim(); if (!n || seen.has('p' + low(n))) return; seen.add('p' + low(n));
       add(n + ': логин', n, (x) => { const m = ports(x).find((y) => low(y[0]) === low(n)); return m ? (m[1] || 'доступ есть, логин не указан') : ''; }); }));
     rqAll.forEach((f) => (R(f).extra || []).forEach((r) => { const n = (r[0] || '').trim(); if (!n || seen.has('e' + low(n))) return; seen.add('e' + low(n));
@@ -9867,7 +10058,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-08.7';
+  const APP_VER = '2026-12-08.8';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11336,6 +11527,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const firms = {};
     if (ids.length) { const { data: cs } = await sb.from('companies').select('id,name').in('id', ids); (cs || []).forEach((c) => { firms[c.id] = c.name; }); }
     const box = fresh('err-list');
+    if (errFilter === 'open') inboxAdminDraw(box);
     // выбор нескольких ошибок: «Отметить все», «Прочитано» (в «Разобраны» / обратно), «Удалить» — навсегда, с подтверждением
     const bulk = $('err-bulk'), sel = () => [...$('err-list').querySelectorAll('input.err-ck:checked')].map((c) => c.value);
     const upd = () => { const n = sel().length, all = $('err-list').querySelectorAll('input.err-ck').length; $('err-read').disabled = $('err-del').disabled = !n; $('err-n').textContent = n ? 'выбрано: ' + n + ' из ' + all : 'показано: ' + all + (all >= 100 ? ' (первые 100)' : ''); $('err-all').textContent = n && n === all ? 'Снять отметки' : 'Отметить все'; };
@@ -11357,6 +11549,31 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       row.append(b); box.append(row);
     });
     upd();
+  }
+  // «Почтовый ящик ЭЦП» (только администратор ESEP, только чтение): сколько ждут приёма, старше 6 ч — ошибка (компьютер ESEP выключен или нет связи),
+  // ключ компьютера ESEP: kid и отпечаток из файла сайта — сверить с тем, что напечатал inbox-keygen.ps1 (решение Жанны 08.12.2026: 6 часов)
+  async function inboxAdminDraw(box) {
+    const { data: d, error } = await sb.rpc('admin_inbox_status'); if (error || !d) return;
+    let kf = null; try { const r = await fetch(INBOX_KEY, { cache: 'no-store' }); kf = r.ok ? await r.json() : null; } catch (_) { kf = null; }
+    const k0 = kf && Array.isArray(kf.keys) ? kf.keys[0] : null, wait = Number(d.wait) || 0, old = Number(d.old) || 0;
+    const gost = Array.isArray(d.gost) ? d.gost : [];
+    if (!wait && !k0 && !d.kids && !gost.length) return;
+    const row = el('div', 'errrow');
+    row.append(el('div', old ? 'err-text' : null, (old ? '⚠ ' : '📮 ') + 'Почтовый ящик ЭЦП: ждут приёма — ' + wait + (old ? ', дольше 6 ч — ' + old + ' (компьютер ESEP выключен или нет связи)' : '') + (d.oldest ? ' · самый старый с ' + fmt(d.oldest) : '')));
+    if (d.temp_error) row.append(el('div', 'small err-text', 'Последняя временная ошибка компьютера ESEP: ' + d.temp_error));
+    row.append(el('div', 'small muted', (d.last_take ? 'Последний раз забирал ' + fmt(d.last_take) + ' · ' : '') + 'ключ компьютера ESEP: ' + (k0 ? k0.kid + ', отпечаток ' + String(k0.fp || '').replace(/(.{4})(?=.)/g, '$1 ') : 'не задан — приём выключен') + (d.kids ? '' : ' · в базе ключ не разрешён (inbox_kids)')));
+    if (k0 && !Number(d.inbox_keys)) row.append(el('div', 'small err-text', 'Нет ключа почтового ящика — «Управление» → «Ключи для роботов» → «Ключ компьютера ESEP — почтовый ящик ЭЦП» (README, шаг 7).'));
+    // ГОСТ-ключи, которые ждут проверки ESEP: проверить вход, переключить в хранилище, указать срок и отметить
+    gost.forEach((g) => {
+      const w = el('div', 'row small'); w.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
+      const a = el('a', null, g.name); a.href = '#f-' + g.company_id + '/team';
+      const dt = el('input'); dt.type = 'date'; dt.title = 'Срок нового ключа: действует до'; dt.style.width = 'auto';
+      const b = el('button', 'btn small', 'Ключ проверен и переключён'); b.type = 'button';
+      b.onclick = async () => { b.disabled = true; const { error: e2 } = await sb.rpc('admin_ecp_gost_done', { p_company: g.company_id, p_valid_to: dt.value || null }); if (e2) { alert(errText(e2)); b.disabled = false; return; } w.replaceChildren(el('span', 'ok-text', '✓ ' + g.name + ': ключ переключён')); };
+      w.append(el('span', 'warn-text', '🔑 ГОСТ-ключ ждёт проверки:'), a, el('span', 'muted', (g.file || '') + (g.at ? ' · ' + fmt(g.at) : '')), el('span', 'muted', 'действует до'), dt, b);
+      row.append(w);
+    });
+    box.prepend(row);
   }
   $('at-run').onclick = () => { location.hash = '#admin/runs'; };
   const RUN_ST = { queued: '⏳ в очереди', running: '▶ выполняется', done: '✓ готово', error: '⚠ ошибка' };
@@ -11772,13 +11989,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (freshN) sb.rpc('admin_users_seen').then(() => updateBadges());
   }
   async function renderKeys() {
-    const { data: ks } = await sb.from('robot_keys').select('id,name,key_hint,created_at,last_used_at,revoked_at').order('created_at', { ascending: false });
+    const { data: ks } = await sb.from('robot_keys').select('id,name,key_hint,created_at,last_used_at,revoked_at,scope').order('created_at', { ascending: false });
     const box = fresh('keys');
     const act = (ks || []).filter((k) => !k.revoked_at).length;
     $('keys-sum').textContent = act ? 'действует: ' + act : 'нет действующих ключей';
     (ks || []).forEach((k) => {
       const r = el('div', 'urow');
-      r.append(el('span', null, k.name + ' · …' + k.key_hint), el('span', 'small ' + (k.revoked_at ? 'muted' : 'ok-text'), k.revoked_at ? 'отозван' : 'действует'));
+      r.append(el('span', null, k.name + ' · …' + k.key_hint + (k.scope === 'inbox' ? ' · только почтовый ящик ЭЦП' : '')), el('span', 'small ' + (k.revoked_at ? 'muted' : 'ok-text'), k.revoked_at ? 'отозван' : 'действует'));
       r.append(el('span', 'small muted', 'создан ' + fmt(k.created_at) + (k.last_used_at ? ' · последний раз ' + fmt(k.last_used_at) : ' · ещё не использовался')));
       if (!k.revoked_at) {
         const b = el('button', 'btn ghost small', 'Отозвать'); b.type = 'button';
@@ -11789,8 +12006,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
     if (!ks || !ks.length) box.append(el('span', 'small muted', 'Ключей пока нет.'));
   }
-  $('key-new').onclick = async () => {
-    const { data: key, error } = await sb.rpc('admin_new_robot_key', { p_name: $('key-name').value });
+  // «Ключ компьютера ESEP — почтовый ящик ЭЦП» (решение Жанны 08.12.2026): отдельный ключ только для inbox_take / inbox_done / inbox_error
+  $('key-new-inbox').onclick = () => keyNew('admin_new_inbox_key');
+  $('key-new').onclick = () => keyNew('admin_new_robot_key');
+  async function keyNew(fn) {
+    const { data: key, error } = await sb.rpc(fn, { p_name: $('key-name').value });
     if (error) { msg($('key-show'), errText(error), 'err'); return; }
     const box = $('key-show'); box.replaceChildren(); box.className = 'msg ok stack'; box.hidden = false;
     box.append(el('div', null, 'Новый ключ — скопируйте сейчас, больше он показан не будет:'));
@@ -11800,7 +12020,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     box.append(code, cp);
     $('key-name').value = '';
     renderKeys();
-  };
+  }
   // Управление → «Пробные»: фирма, БИН, клиент, даты, сколько дней осталось; продлить на 7 дней, сделать платным
   async function renderTrials(box) {
     const { data, error } = await sb.rpc('admin_trials');
@@ -12384,7 +12604,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         l.append(d); fb.append(l);
       });
       x.append(fb, el('div', 'tiny muted', a.kind === 'ls' ? 'Задачу ставит кабинет за 3 дня до дня X — по фирмам с роботом «Мониторинг КН». Подготовьте ноутбук и ключи и запустите робота в ночь на день X. Когда робот возьмёт лицевой счёт, фирма уйдёт из задачи сама; если не взял — задача останется красной.'
-        : a.kind === 'eds' ? 'Задачу ставит кабинет за 7 дней до конца срока ключа. Когда робот увидит новый срок ЭЦП, фирма уйдёт из задачи сама.'
+        : a.kind === 'eds' ? 'Задачу ставит кабинет за 30 дней до конца срока ключа. Когда кабинет узнает новый срок ЭЦП (новый ключ принят в хранилище ESEP или его увидел робот), фирма уйдёт из задачи сама.'
         : a.kind === 'fno' ? 'Задачу ставит кабинет с начала срока сдачи — по фирмам, где эта форма указана. Когда робот увидит «принят», фирма уйдёт из задачи сама.'
         : 'Отчёты из последней проверки робота «Статистика». Срок задачи — самый ранний из несданных. Галочки те же, что «Сдано» в отчёте робота.'));
       tkHideBar(x); r.append(x);

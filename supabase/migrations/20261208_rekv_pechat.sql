@@ -29,7 +29,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
       where jsonb_typeof(s.acc_ogd) = 'array' and jsonb_array_length(s.acc_ogd) > 0
       union all
       select f.company_id, left(f.form_code, 3), coalesce(nullif(to_jsonb(f.ogd_accepted), '[]'::jsonb),
-          private.kn_ogd_codes((select e.value from jsonb_each_text(to_jsonb(f.raw)) e where e.key ~* 'огд' limit 1))), f.doc_date, 2
+          private.kn_ogd_codes(case when jsonb_typeof(to_jsonb(f.raw)) = 'object' then (select e.value from jsonb_each_text(to_jsonb(f.raw)) e where e.key ~* 'огд' limit 1) end)), f.doc_date, 2
       from public.tax_filings f
       join public.memberships m on m.company_id = f.company_id and m.user_id = auth.uid()
       where f.accepted and (f.ogd_accepted is not null or jsonb_typeof(to_jsonb(f.raw)) = 'object')

@@ -28,3 +28,6 @@
 - SQL: `supabase/migrations/20261208_task_who.sql` — применён в esep-test (плюс разовая поправка условия «сделанной» там же, файл уже итоговый). Проверено: `my_tasks()` под «Демо Владелец» — `src: govreq`, `also: ["Демо Главбух", "Тест Claude", …]`.
 - Кабинет: `cabinet/index.html` (`tkWho`, `TK_SRC`, строка в `tkRow` и `tkAutoRow`, стиль `.tk-who`), `cabinet/version.json`, `cabinet/changelog.json` — 2026-12-08.6.
 - `node --check` встроенного скрипта — ОК.
+- Коммиты: 33067fb (SQL), b5673ea (кабинет, версия), ab3bc15 (карточка).
+- Тест: ветка `test` — слияние 38c01a0 (конфликты только в версиях/«Что нового» и в карточке knp-status-priost — взяты обе части; версия на тесте 2026-12-08.6); `app_version` в esep-test = 2026-12-08.6. Функции не менялись.
+- При выпуске: сигнал версии файлом `supabase/migrations/20261208_ver_6.sql` (если номер ещё свободен).

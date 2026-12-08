@@ -227,7 +227,7 @@ KalkanCrypt (а) — запасной путь на потом: запросит
 - 3c2ebff `ops/uipath/README-gost.md` (процесс «Проверка ключа ЭЦП» по шагам), `ops/esep-pc/README.md` шаг 7 (ГОСТ) и шаг 8, `ops/uipath/Хранилище ЭЦП.xaml` — аргумент `in_Непроверенный`
 - fe3d823 кабинет: статусы ЭЦП, «Управление» → «Ошибки» — попытки робота; версия **черновая `2026-12-09.gost`** (APP_VER = version.json), «Что нового» — запись 2026-12-09 (2 строки, вторая `(админ)`). Выпускающему: поставить номер, сигнал `…_ver_N.sql`.
 - ffbeb08 `GUIDE` (assistant): абзац про ГОСТ-ключи
-- Слияние в `test`: 2590fe3 (конфликты `version.json` и шапки robot-api — оставлено обоё)
+- Слияние в `test`: 2590fe3 (конфликты `version.json` и шапки robot-api — оставлены обе стороны)
 
 Что сделано по этапам:
 - **SQL** (esep-test применён): `firm_secrets.check_tries / check_at / check_error`; `secret_log.action` + `check_try`;

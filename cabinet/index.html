@@ -668,6 +668,8 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 #tk-full-body .tk-firms{max-height:none;overflow:visible;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:6px 18px;align-items:start}#tk-full-body .tk-firms>.small.muted{grid-column:1/-1}
 #tk-full-body .tk-firms{gap:8px 16px}#tk-full-body .tk-firms label{font-size:14px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg-2)}#tk-full-body .tk-firms label:hover{border-color:var(--violet)}#tk-full-body .tk-firms label.on{background:color-mix(in srgb,var(--green) 9%,var(--bg));border-color:color-mix(in srgb,var(--green) 35%,var(--line))}#tk-full-body .tk-cm-w{grid-column:auto}
 #tk-full-body .tk-cms{max-width:720px}
+/* задачи кабинета (ЭЦП, ФНО, «Статистика», ЛС): фирмы в один столбик, не плиткой (замечание Жанны 08.12.2026) */
+#tk-full-body .tk-firms.tk-col{grid-template-columns:1fr;max-width:720px}
 /* большое окно задачи по принципу Битрикс24: слева задача, справа чат задачи */
 #tk-full:has(.tk-full-grid){width:min(1320px,calc(100vw - 24px));height:calc(100vh - 32px)}#tk-full-body:has(.tk-full-grid){padding:0;overflow:hidden;display:flex}
 .tk-full-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,400px);flex:1 1 auto;min-height:0;width:100%}.tk-full-l{padding:14px 18px 20px;overflow:auto;min-width:0}
@@ -10062,7 +10064,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-08.9';
+  const APP_VER = '2026-12-08.11';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12590,12 +12592,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const main = el('div', 'tk-main'); main.append(tkHead(a.title, id));
     const m = el('div', 'tk-m');
     if (a.due) m.append(el('span', 'due' + (late ? ' bad' : a.due === today ? ' today' : ''), a.due === today ? 'сегодня' : 'до ' + dRu(a.due)));
-    m.append(el('span', null, (a.kind === 'stat' ? 'отчёты: ' : 'фирмы: ') + (a.items.length - a.left) + ' из ' + a.items.length), el('span', null, 'поставил кабинет'));
+    // с кем задача (замечание Жанны 08.12.2026): «Вы» и остальные люди общих фирм, у кого та же задача кабинета (also из my_auto_tasks)
+    const who = tkWho({ ak: true, aid: user.id, also: a.also || [], src: '' }), open = tkInFull || (tkOpen.has(id) && !tkPhone());
+    m.append(el('span', null, (a.kind === 'stat' ? 'отчёты: ' : 'фирмы: ') + (a.items.length - a.left) + ' из ' + a.items.length));
+    if (!open) { const sp = el('span', null, who.ppl); sp.title = 'С кем задача: ' + who.all; m.append(sp, el('span', null, 'поставил кабинет')); }   // раскрыта — то же строкой «Исполнители»
     main.append(m); if (!tkInFull) main.onclick = () => { if (tkPhone()) { tkFullId = id; tasksDraw(); return; } if (tkOpen.has(id)) tkOpen.delete(id); else tkOpen.add(id); tasksDraw(); }; else main.style.cursor = 'default';
     r.append(ic, main);
     if (tkInFull || (tkOpen.has(id) && !tkPhone())) {
-      const x = el('div', 'tk-x'), fb = el('div', 'tk-firms');
+      const x = el('div', 'tk-x'), fb = el('div', 'tk-firms tk-col');   // фирмы — в один столбик: галочка · фирма · срок (08.12.2026)
       if (tkInFull) { const ar = el('div', 'tk-act'); ar.append(tkFullBtn(id)); x.append(ar); }
+      x.append(el('div', 'tk-who small muted', 'Исполнители: ' + who.all + ' · поставил: кабинет'));
+      // «Поручить…» (решение Жанны 08.12.2026, вариант Б): обычная задача исполнителю и соисполнителям из людей фирм задачи; задача кабинета остаётся как есть
+      { const left = a.items.filter((it) => !it.done); if (left.length) { const pr = el('div', 'row small'); pr.style.cssText = 'gap:8px;margin:0 0 6px'; const b = el('button', 'linkbtn', '👤 Поручить…'); b.type = 'button';
+        b.title = 'Поставить обычную задачу по несделанным фирмам — исполнителю и соисполнителям из людей этих фирм'; b.onclick = (e) => { e.stopPropagation(); tkOrder(a, left); }; pr.append(b); x.append(pr); } }
       a.items.forEach((it) => {
         const l = el('label', it.done ? 'on' : null), c = el('input'); c.type = 'checkbox'; c.checked = !!it.done;
         c.onchange = () => { c.disabled = true; if (it.event_id) tkDo('set_event_mark', { p_event: it.event_id, p_key: it.key, p_done: c.checked }); else tkDo('auto_mark', { p_company: it.company_id, p_key: it.key, p_done: c.checked }); };
@@ -12605,15 +12614,34 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         // переход сразу на страницу робота этой фирмы (тот же адрес #f-<id>/rb/<код>, что у «Открыть» в сообщениях робота): «Статистика» — отчёты к сдаче, лицевые счета — «Мониторинг кабинета налогоплательщика»
         const rc = a.kind === 'stat' ? 'statistics' : a.kind === 'ls' ? 'kn_monitoring' : '', cid = it.company_id || (it.event_id && (((homeEv && homeEv.stat) || []).find((e) => e.id === it.event_id) || {}).company_id);
         if (rc && cid) { const fl = el('span', 'tk-fl'), x = el('a', null, a.kind === 'stat' ? 'отчёт робота' : 'робот'); x.href = '#f-' + cid + '/rb/' + rc; x.title = a.kind === 'stat' ? 'Открыть робота «Статистика» этой фирмы — отчёты к сдаче' : 'Открыть робота «Мониторинг кабинета налогоплательщика» этой фирмы'; x.onclick = (e) => e.stopPropagation(); fl.append(x); l.append(fl); d.style.marginLeft = '8px'; }
+        // поручено: кому (имена исполнителя и соисполнителей); открыть — если поручение есть в моих задачах
+        (it.given || []).forEach((g) => { const mine = tasks.some((t) => t.id === g.id), gv = el(mine ? 'a' : 'small', mine ? null : 'muted', 'поручено: ' + g.n + (g.done ? ' ✓' : ''));
+          gv.style.cssText = 'margin-left:8px;white-space:nowrap;font-size:12px'; if (mine) { gv.href = '#'; gv.title = 'Открыть поручение'; gv.onclick = (e) => { e.preventDefault(); e.stopPropagation(); tkFullId = g.id; tasksDraw(); }; } else gv.title = 'Поручение по этой фирме'; l.append(gv); });
+        if (!it.done) { const po = el('a', null, 'поручить'); po.href = '#'; po.title = 'Поручить эту фирму — обычной задачей'; po.style.cssText = 'margin-left:8px;font-size:12px;color:var(--muted);text-decoration:underline dotted;text-underline-offset:2px;white-space:nowrap';
+          po.onclick = (e) => { e.preventDefault(); e.stopPropagation(); tkOrder(a, [it]); }; l.append(po); }
         l.append(d); fb.append(l);
       });
-      x.append(fb, el('div', 'tiny muted', a.kind === 'ls' ? 'Задачу ставит кабинет за 3 дня до дня X — по фирмам с роботом «Мониторинг КН». Подготовьте ноутбук и ключи и запустите робота в ночь на день X. Когда робот возьмёт лицевой счёт, фирма уйдёт из задачи сама; если не взял — задача останется красной.'
-        : a.kind === 'eds' ? 'Задачу ставит кабинет за 30 дней до конца срока ключа. Когда кабинет узнает новый срок ЭЦП (новый ключ принят в хранилище ESEP или его увидел робот), фирма уйдёт из задачи сама.'
-        : a.kind === 'fno' ? 'Задачу ставит кабинет с начала срока сдачи — по фирмам, где эта форма указана. Когда робот увидит «принят», фирма уйдёт из задачи сама.'
-        : 'Отчёты из последней проверки робота «Статистика». Срок задачи — самый ранний из несданных. Галочки те же, что «Сдано» в отчёте робота.'));
+      x.append(fb, el('div', 'tiny muted', tkAutoHint(a.kind)));
       tkHideBar(x); r.append(x);
     }
     return r;
+  }
+  // окно «Новая задача», заполненное из задачи кабинета: название, срок, фирмы, текст со ссылкой на робота; после сохранения — связь auto_task_order
+  function tkOrder(a, items) {
+    const one = items.length === 1 ? items[0] : null, dues = items.map((it) => it.due).filter(Boolean).sort();
+    const rc = a.kind === 'stat' ? 'statistics' : a.kind === 'ls' ? 'kn_monitoring' : '';
+    const ids = [...new Set(items.map((it) => it.company_id).filter(Boolean))];
+    const body = 'Поручено из задачи кабинета «' + a.title + '»' + (one ? ' — ' + one.name + (one.label ? ', ' + one.label : '') : ', фирм: ' + ids.length) + '.\n'
+      + (rc && ids.length === 1 ? 'Робот этой фирмы: [«' + (rc === 'statistics' ? 'Статистика' : 'Мониторинг кабинета налогоплательщика') + '»](#f-' + ids[0] + '/rb/' + rc + ').\n' : '')
+      + tkAutoHint(a.kind);
+    taskDialog(null, { auto: a.id, title: (a.title + (one ? ' — ' + one.name + (one.label ? ' · ' + one.label : '') : '')).slice(0, 200), body, due: dues[0] || '', firms: ids,
+      items: items.filter((it) => it.company_id).map((it) => ({ company_id: it.company_id, key: it.key })) });
+  }
+  function tkAutoHint(kind) {
+    return (kind === 'ls' ? 'Задачу ставит кабинет за 3 дня до дня X — по фирмам с роботом «Мониторинг КН». Подготовьте ноутбук и ключи и запустите робота в ночь на день X. Когда робот возьмёт лицевой счёт, фирма уйдёт из задачи сама; если не взял — задача останется красной.'
+        : kind === 'eds' ? 'Задачу ставит кабинет за 30 дней до конца срока ключа. Когда кабинет узнает новый срок ЭЦП (новый ключ принят в хранилище ESEP или его увидел робот), фирма уйдёт из задачи сама.'
+        : kind === 'fno' ? 'Задачу ставит кабинет с начала срока сдачи — по фирмам, где эта форма указана. Когда робот увидит «принят», фирма уйдёт из задачи сама.'
+        : 'Отчёты из последней проверки робота «Статистика». Срок задачи — самый ранний из несданных. Галочки те же, что «Сдано» в отчёте робота.');
   }
   async function tkDo(fn, args) { const { error } = await sb.rpc(fn, args); if (error) alert(error.message || errText(error)); await tasksLoad(); }
   // ---------- комментарии к задаче и к её пунктам (пункт чек-листа — 'cl:ключ', фирма — 'f:id'); новые чужие — счётчик в строке задачи ----------
@@ -12748,9 +12776,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (t.ak && t.aid === me) { add('Вы'); (t.also || []).forEach(add); }
     else { add(t.aid === me ? 'Вы' : t.assignee); if ((t.co_ids || []).includes(me)) add('Вы'); (t.co_who || []).forEach((c) => add(c.id === me ? 'Вы' : c.n)); }   // «Вы» — по id (тёзки), co_who из my_tasks
     const i = n.indexOf('Вы'); if (i > 0) { n.splice(i, 1); n.unshift('Вы'); }
-    const ppl = n.length > 1 ? n.slice(0, -1).join(', ') + ' и ' + n[n.length - 1] : n[0] || '';
+    const all = n.length > 1 ? n.slice(0, -1).join(', ') + ' и ' + n[n.length - 1] : n[0] || '';
+    const ppl = n.length > 4 ? n.slice(0, 3).join(', ') + ' и ещё ' + (n.length - 3) : all;   // в строке под названием — коротко; весь список — в раскрытой задаче (all)
     const by = t.ak ? (TK_SRC[t.src] || 'кабинет') : t.created_by === me ? 'Вы' : t.creator;
-    return { ppl, me: n[0] === 'Вы', by, byMe: !t.ak && t.created_by === me };
+    return { ppl, all, me: n[0] === 'Вы', by, byMe: !t.ak && t.created_by === me };
   }
   function tkRow(t) {
     const me = user.id, creator = t.created_by === me, today = tkToday();
@@ -12772,9 +12801,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (t.deadline && !t.dlOnly && t.deadline !== t.due) m.append(el('span', 'due' + (t.status !== 'done' && t.deadline < today ? ' bad' : t.status !== 'done' && t.deadline === today ? ' today' : ''), 'крайний ' + (t.deadline === today ? 'сегодня' : dRu(t.deadline)) + (t.deadline_time ? ' до ' + t.deadline_time : '')));
     if (t.plan) m.append(el('span', null, '⏱ ' + tkMin(Number(t.plan))));
     if (t.firms.length === 1) m.append(el('span', null, t.firms[0].name)); else if (t.firms.length) m.append(el('span', null, 'фирмы: ' + (t.firms.length - left) + ' из ' + t.firms.length));
-    const who = tkWho(t);
-    { const sp = el('span', null, (t.team ? 'общая: ' : who.me ? '' : '→ ') + who.ppl); sp.title = t.team ? 'Одна задача на всех: пункты и фирмы отмечает любой из исполнителей' : 'С кем задача'; m.append(sp); }
-    if (!who.byMe) m.append(el('span', null, 'поставил' + (t.ak ? ' ' : '(а) ') + who.by));
+    const who = tkWho(t), open = tkInFull || (tkOpen.has(t.id) && !tkPhone());   // раскрыта — «с кем» и «поставил» только строкой «Исполнители»
+    if (!open) { const sp = el('span', null, (t.team ? 'общая: ' : who.me ? '' : '→ ') + who.ppl); sp.title = t.team ? 'Одна задача на всех: пункты и фирмы отмечает любой из исполнителей' : 'С кем задача: ' + who.all; m.append(sp); }
+    if (!open && !who.byMe) m.append(el('span', null, 'поставил' + (t.ak ? ' ' : '(а) ') + who.by));
     if (t.repeat) { const rp = el('span', null, '↻'); rp.title = 'Повтор: ' + tkRepText(t.repeat + ':' + (t.every || 1), t.due0 || t.due).trim(); m.append(rp); }
     if (TK_ST[t.status]) m.append(el('span', 'st', TK_ST[t.status]));
     { const nc = (t.comments || []).filter((c) => c.item !== 'sys').length, nn = tkNewCm(t); if (nc) { const sp = el('span', nn ? 'tk-cm-n new' : 'tk-cm-n', '💬 ' + (nn ? nn + ' нов.' : nc)); sp.title = nn ? 'Новых комментариев: ' + nn : 'Комментариев: ' + nc; m.append(sp); } }
@@ -12782,7 +12811,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     r.append(ck, main);
     if (tkInFull || (tkOpen.has(t.id) && !tkPhone())) {
       const x = el('div', 'tk-x');
-      x.append(el('div', 'tk-who small muted', 'Исполнители: ' + who.ppl + ' · ' + (who.byMe ? 'поставили Вы' : 'поставил' + (t.ak ? ': ' : '(а): ') + who.by)));
+      x.append(el('div', 'tk-who small muted', 'Исполнители: ' + (t.team ? 'общая: ' : '') + who.all + ' · ' + (who.byMe ? 'поставили Вы' : 'поставил' + (t.ak ? ': ' : '(а): ') + who.by)));
       { const mm = tkMemo(t.title, t.due); if (mm && t.status !== 'done') { const d = el('div', 'msg tip', '💡 ' + mm); d.style.margin = '0 0 6px'; x.append(d); } }
       if (t.body) x.append(tkBody(t.body, !t.ak));   // суть и «Как сделать» — только у задач кабинета и роботов; ручная — как написал автор
       if (t.gov && t.status !== 'done') x.append(tkGov(t));   // «Реквизиты от роботов»: пункты сверки и решение прямо в задаче (07.12.2026)
@@ -13143,7 +13172,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // окно «Новая задача / Изменить»
   // исполнители: при изменении — один (список), в новой задаче — несколько (галочки); фирмы — общие со всеми выбранными
-  let tkTplF = '', tkSubsInit = '', tkSubsMixed = false, tk1c = false;
+  let tkTplF = '', tkSubsInit = '', tkSubsMixed = false, tk1c = false, tkFrom = null;   // tkFrom — «Поручить…» из задачи кабинета (tkOrder)
   const tkSusp = (f) => !!f.reports_suspended && (!f.reports_suspended_until || f.reports_suspended_until >= tkToday());
   // кто попадает в список по шаблону: '1c' — фирмы с 1С (начисление ЗП: и ИП без работников — налоги начисляются);
   // '1c-emp' — с 1С и с работниками (выплата ЗП); остальные шаблоны — все фирмы. Приостановленные не попадают никогда.
@@ -13178,20 +13207,22 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (!mini) row.append(el('span', 'small muted', 'Отбор:')); row.append(b); }
       $('tk-groups').replaceChildren(...(mini || n1 ? [row] : [])); }
     $('tk-firms-lbl').textContent = (whos.length ? (whosAll.length > 1 && tkShared() ? 'Фирмы — в общей задаче каждый видит только свои фирмы' : 'Фирмы — каждому исполнителю в задачу попадут только его фирмы') : 'Фирмы') + (TK_F_LBL[tkTplF] || '') + (tkMyFirms.some(tkSusp) ? ' · без приостановленных' : '') + (tkTplF ? '' : ' (необязательно)');
-    $('tk-review-wrap').hidden = !whos.length; tkPfSync();
+    $('tk-review-wrap').hidden = !whos.length; tkPfSync(); tkFromWarn();
     { const many = !tkEdit && whosAll.length > 1; $('tk-share').hidden = !many; $('tk-whos-lbl').textContent = many ? (tkShared() ? 'Исполнители — одна общая задача на всех' : 'Исполнители — каждый получит свою задачу') : 'Исполнители';
       $('tk-save').textContent = tkEdit ? 'Сохранить' : many ? (tkShared() ? 'Поставить общую задачу · ' + whosAll.length + ' чел.' : 'Поставить задачи · ' + whosAll.length) : 'Поставить задачу'; }
   }
   const tkShared = () => !tkEdit && $('tk-share').querySelector('[data-m="one"]').getAttribute('aria-pressed') === 'true';
   $('tk-share').querySelectorAll('button').forEach((b) => { b.onclick = () => { $('tk-share').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); tkFirmsDraw(); }; });
-  async function taskDialog(t) {
-    tkEdit = t || null; msg($('tk-msg'), '', 'ok');
+  async function taskDialog(t, fr) {
+    tkEdit = t || null; tkFrom = (!t && fr) || null; msg($('tk-msg'), '', 'ok');
     const [{ data: pp }, { data: ff }] = await Promise.all([sb.rpc('task_people'), sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,onec_url,has_employees,reports_suspended,reports_suspended_until,tags,memberships!inner(user_id)').eq('memberships.user_id', user.id).is('archived_at', null).order('name')]);
     tkPeople = pp || []; tkMyFirms = ff || [];
+    // поручение из задачи кабинета: только фирмы этой задачи и люди, состоящие хотя бы в одной из них
+    if (tkFrom) { const fs = new Set(tkFrom.firms); tkMyFirms = tkMyFirms.filter((f) => fs.has(f.id)); tkPeople = tkPeople.filter((p) => (p.firms || []).some((f) => fs.has(f))); }
     const sel = $('tk-who'); sel.replaceChildren();
     const o0 = el('option', null, 'Я — ' + ((profile && profile.full_name) || 'себе')); o0.value = user.id; sel.append(o0);
     tkPeople.forEach((p) => { const o = el('option', null, p.name); o.value = p.id; sel.append(o); });
-    $('tk-d-title').textContent = t ? 'Изменить задачу' : 'Новая задача'; $('tk-save').textContent = t ? 'Сохранить' : 'Поставить задачу';
+    $('tk-d-title').textContent = t ? 'Изменить задачу' : tkFrom ? 'Поручить задачу кабинета' : 'Новая задача'; $('tk-save').textContent = t ? 'Сохранить' : 'Поставить задачу';
     $('tk-title').value = t ? t.title : ''; $('tk-body').value = t ? t.body || '' : ''; $('tk-due').value = t ? t.due0 || '' : ''; $('tk-dl').value = t ? t.deadline || '' : ''; $('tk-dl-time').value = t ? t.deadline_time || '' : ''; $('tk-time').value = t ? t.due_time || '' : ''; $('tk-time-t').dataset.manual = t && t.due_time ? '1' : ''; $('tk-due-t').dataset.manual = ''; $('tk-plan').value = t && t.plan ? String(t.plan) : ''; if (t && t.plan && $('tk-plan').selectedIndex < 0) { const o = el('option', null, tkMin(Number(t.plan))); o.value = String(t.plan); $('tk-plan').append(o); $('tk-plan').value = String(t.plan); }
     sel.value = t ? t.assignee_id : user.id; if (!sel.value) sel.value = user.id;
     $('tk-who-wrap').hidden = !t; $('tk-whos-wrap').hidden = !!t || !tkPeople.length;
@@ -13207,10 +13238,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const vs = t ? [...new Set(t.firms.map(own))] : [''];
       tkSubsInit = vs.length === 1 ? vs[0] : ''; $('tk-subs').value = tkSubsInit; sbEdDraw(tkSubsInit); tkSubsMixed = vs.length > 1;
       $('tk-subs-hint').textContent = tkSubsMixed ? 'У фирм этой задачи разные пункты — оставьте чек-лист пустым, чтобы их не менять, или впишите общие.' : 'У каждой отмеченной фирмы появятся эти пункты. Отмечены все пункты — фирма отмечается сама.'; }
-    $('tk-tpl-wrap').hidden = !!t; $('tk-rep').value = t && t.repeat ? t.repeat + ':' + (t.every || 1) : ''; if ($('tk-rep').selectedIndex < 0) $('tk-rep').value = '';
-    { const { data: tp } = await sb.rpc('my_task_templates'); tkTpls = tp || []; tkTplFill(); $('tk-tpl-row').hidden = !!t; $('tk-tpl-share').checked = false; $('tk-tpl-msg').textContent = ''; }
+    $('tk-tpl-wrap').hidden = !!t || !!tkFrom; $('tk-rep').value = t && t.repeat ? t.repeat + ':' + (t.every || 1) : ''; if ($('tk-rep').selectedIndex < 0) $('tk-rep').value = '';
+    { const { data: tp } = await sb.rpc('my_task_templates'); tkTpls = tp || []; tkTplFill(); $('tk-tpl-row').hidden = !!t || !!tkFrom; $('tk-tpl-share').checked = false; $('tk-tpl-msg').textContent = ''; }
     $('tk-tpl').value = ''; $('tk-tpl-q').value = ''; tkTplFind(); tkTplF = ''; tk1c = false; $('tk-reg').value = t && t.reg ? t.reg : ''; tkOpts = t && t.opts ? t.opts : null; tkRepHint();
-    tkFirmsDraw(new Set(t ? t.firms.map((f) => f.id) : (!$('v-firm').hidden && currentFirm ? [currentFirm.id] : [])));
+    if (tkFrom) { $('tk-title').value = tkFrom.title; $('tk-body').value = tkFrom.body; $('tk-due').value = tkFrom.due; }
+    tkFirmsDraw(new Set(t ? t.firms.map((f) => f.id) : tkFrom ? tkFrom.firms : (!$('v-firm').hidden && currentFirm ? [currentFirm.id] : [])));
     $('task-dialog').showModal(); $('tk-title').focus();
   }
   $('tk-who').onchange = () => tkFirmsDraw();
@@ -13317,6 +13349,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('tk-all').onclick = () => { document.querySelectorAll('#tk-firms label:not([hidden]) input').forEach((c) => { c.checked = true; }); tkPfSync(); };
   $('tk-none').onclick = () => { document.querySelectorAll('#tk-firms input').forEach((c) => { c.checked = false; }); tkPfSync(); };
   $('tk-firms').addEventListener('change', tkPfSync);
+  $('tk-firms').addEventListener('change', () => tkFromWarn());
+  // «Поручить…»: исполнитель состоит не во всех отмеченных фирмах — поручение ему будет только по его фирмам (task_save так и делает); предупреждаем заранее
+  function tkFromWarn() {
+    if (!tkFrom) return; const sel = [...document.querySelectorAll('#tk-firms input:checked')].map((c) => c.value), nm = (id) => (tkMyFirms.find((f) => f.id === id) || {}).name || 'фирма';
+    const ws = tkWhos().filter((w) => w !== user.id).map((w) => { const p = tkPeople.find((x) => x.id === w), ok = new Set(p ? p.firms : []), miss = sel.filter((id) => !ok.has(id)); return miss.length ? (p ? p.name : 'исполнитель') + ' — нет в: ' + miss.map(nm).join(', ') : ''; }).filter(Boolean);
+    msg($('tk-msg'), ws.length ? 'Поручение будет только по фирмам, где состоит исполнитель: ' + ws.join('; ') + '.' : '', ws.length ? 'err' : 'ok');
+  }
   $('fg-cancel').onclick = () => $('fg-dialog').close();
   $('fg-form').onsubmit = (e) => {
     e.preventDefault();
@@ -13341,7 +13380,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('f-task').onsubmit = async (e) => {
     e.preventDefault(); const b = $('tk-save');
     const whos = tkWhos(); if (!whos.length) { msg($('tk-msg'), 'Выберите хотя бы одного исполнителя.', 'err'); return; }
-    b.disabled = true; const errs = [];
+    b.disabled = true; const errs = [], made = [];
     const firms = [...document.querySelectorAll('#tk-firms input:checked')].map((c) => c.value), rp = $('tk-rep').value.split(':');
     const firmsAll = firms, shared = !tkEdit && whos.length > 1 && tkShared(), main = shared ? (whos.includes(user.id) ? user.id : whos[0]) : null, coIds = shared ? whos.filter((w) => w !== main) : [];
     for (const who of (shared ? [main] : whos)) {
@@ -13350,6 +13389,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const { data: tid, error } = await sb.rpc('task_save', { p_id: tkEdit ? tkEdit.id : null, p_title: $('tk-title').value, p_body: $('tk-body').value, p_assignee: who, p_due: $('tk-due').value || ($('tk-rep').value && $('tk-dl').value) || null,
         p_review: who !== user.id && $('tk-review').checked, p_firms: firms, p_repeat: rp[0] || null, p_every: Number(rp[1]) || 1, p_due_time: $('tk-due').value && $('tk-time').value ? $('tk-time').value : null, p_plan: Number($('tk-plan').value) || null });
       if (error) { errs.push(((tkPeople.find((x) => x.id === who) || {}).name || 'Я') + ': ' + (error.message || errText(error))); continue; }
+      if (tid && !tkEdit) made.push(tid);
       // крайний срок: если «Срок» пустой, повтор считается от крайнего срока, а сам срок у задачи не ставится
       if ($('tk-dl').value || (tkEdit && tkEdit.deadline)) { const { error: e3 } = await sb.rpc('task_set_deadline', { p_task: tid || (tkEdit && tkEdit.id), p_deadline: $('tk-dl').value || null, p_no_due: !$('tk-due').value }); if (e3) errs.push('Крайний срок: ' + (e3.message || errText(e3)));
         else { const { error: e4 } = await sb.rpc('task_set_deadline_time', { p_task: tid || (tkEdit && tkEdit.id), p_time: $('tk-dl').value && $('tk-dl-time').value ? $('tk-dl-time').value : null }); if (e4) errs.push('Время крайнего срока: ' + (e4.message || errText(e4))); } }
@@ -13367,6 +13407,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (e2) errs.push('Чек-лист: ' + (e2.message || errText(e2)));
       }
     }
+    // поручение: связать каждую созданную задачу со строками задачи кабинета (сервер берёт только фирмы, попавшие в задачу)
+    if (tkFrom && made.length) for (const tid of made) { const { error: e8 } = await sb.rpc('auto_task_order', { p_task: tid, p_auto: tkFrom.auto, p_items: tkFrom.items }); if (e8) errs.push('Связь с задачей кабинета: ' + (e8.message || errText(e8))); }
     b.disabled = false; const who = whos.length === 1 ? whos[0] : null;
     if (errs.length) { msg($('tk-msg'), errs.join('; '), 'err'); tasksLoad(); return; }
     $('task-dialog').close(); if (!tkEdit) tkTab = who === user.id || whos.includes(user.id) ? 'mine' : 'set'; tasksLoad();

@@ -38,7 +38,7 @@ function Send-GostChecked([string]$B, [string]$R, [hashtable]$C, [string]$T) {
   $body = @{ action = 'gost_checked'; bin = $B; result = $R; cert = $cert; text = $T }
   try {
     $r = Invoke-EsepRobotApi $body
-    $what = if ($r.PSObject.Properties['already'] -and $r.already) { 'уже записано' } else { [string]$r.result + $(if ($r.PSObject.Properties['code'] -and $r.code) { ' ' + $r.code } else { '' }) }
+    $what = if ($r.PSObject.Properties['already'] -and $r.already) { 'уже записано' } else { $(if ($r.PSObject.Properties['result']) { [string]$r.result } elseif ($r.PSObject.Properties['ok']) { 'ok=' + [string]$r.ok } else { 'принято' }) + $(if ($r.PSObject.Properties['code'] -and $r.code) { ' ' + $r.code } else { '' }) }
     Write-EsepVaultLog $log ("кабинет: $B — $what")
     return $true
   } catch {

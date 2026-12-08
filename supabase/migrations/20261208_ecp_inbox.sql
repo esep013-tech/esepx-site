@@ -56,7 +56,7 @@ revoke all on public.secret_log from public, anon, authenticated;
 create or replace function public.secret_put(p_company uuid, p_kind text, p_kid text, p_env jsonb, p_mask text, p_len int, p_meta jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
-  v_kids text[]; v_meta jsonb := '{}'::jsonb; v_old public.firm_secrets; k text; v_id uuid;
+  v_kids text[]; v_meta jsonb := '{}'::jsonb; v_old public.firm_secrets; v_k text; v_id uuid;
 begin
   if auth.uid() is null then raise exception 'Войдите в кабинет'; end if;
   -- право «менять реквизиты» у этой фирмы (владелец, главный бухгалтер, сопровождение); администратор ESEP — по своей роли в фирме
@@ -66,7 +66,7 @@ begin
   if not exists (select 1 from public.companies where id = p_company and archived_at is null) then raise exception 'Фирма в архиве — загрузка недоступна'; end if;
   if p_kind is null or p_kind not in ('ecp','esf','enbek','goszakup','egov','stat','ofd','edo','bank','mail') then raise exception 'Неизвестный вид пароля'; end if;
   select coalesce(array_agg(btrim(x)), '{}') into v_kids
-    from unnest(string_to_array(coalesce((select v from private.settings where k = 'inbox_kids'), ''), ',')) x where btrim(x) <> '';
+    from unnest(string_to_array(coalesce((select st.v from private.settings st where st.k = 'inbox_kids'), ''), ',')) x where btrim(x) <> '';
   if p_kid is null or not (p_kid = any(v_kids)) then
     raise exception 'Ключ шифрования устарел или приём ещё не включён — обновите страницу (Ctrl+F5) и попробуйте снова';
   end if;
@@ -83,8 +83,8 @@ begin
   end if;
   -- в meta — только несекретные поля, короткие строки
   if p_meta is not null and jsonb_typeof(p_meta) = 'object' then
-    foreach k in array array['name','valid_from','valid_to','owner_iin','owner_bin','owner_name','org','alg','checked'] loop
-      if p_meta ? k and jsonb_typeof(p_meta->k) in ('string','boolean') then v_meta := v_meta || jsonb_build_object(k, left(p_meta->>k, 200)); end if;
+    foreach v_k in array array['name','valid_from','valid_to','owner_iin','owner_bin','owner_name','org','alg','checked'] loop
+      if p_meta ? v_k and jsonb_typeof(p_meta->v_k) in ('string','boolean') then v_meta := v_meta || jsonb_build_object(v_k, left(p_meta->>v_k, 200)); end if;
     end loop;
   end if;
   if p_kind = 'ecp' and coalesce(v_meta->>'name', '') = '' then raise exception 'Нет имени файла ключа'; end if;

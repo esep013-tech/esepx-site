@@ -1475,6 +1475,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     </div>
 
     <div id="admin-onec" class="stack" hidden>
+      <div id="gost-box" class="card stack" hidden></div>
       <p class="muted" style="margin:0">Автоматизации не нашли в OData базы фирмы нужные объекты 1С — пользователь ждёт. Откройте их в 1С: Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав», отметьте и сохраните. Потом нажмите «✓ Отработано»: кабинет ещё раз проверит базу, и фирме придёт сообщение «Доступ к 1С открыт».</p>
       <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><div class="sub" id="onec-filter"><button type="button" data-f="open" aria-pressed="true">Ждут</button><button type="button" data-f="done" aria-pressed="false">Отработаны</button></div>
         <button type="button" class="btn small" id="onec-scan" title="По очереди проверить базы всех фирм с адресом 1С: выписки, счета, доверенности, акты и подключённые роботы">Проверить все фирмы</button><span class="tiny muted" id="onec-scan-st"></span></div>
@@ -10340,7 +10341,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-08.16';
+  const APP_VER = '2026-12-09.3';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11640,8 +11641,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     b.disabled = false; st.textContent = 'Проверено ' + (fs || []).length + ': есть что открыть — ' + bad + (skip ? ', 1С не ответила — ' + skip : '') + '. ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
     renderOnec(); tasksLoad();
   };
-  async function onecCount() { const { count } = await sb.from('onec_issues').select('id', { count: 'exact', head: true }).eq('status', 'open'); $('onec-count').textContent = count ? '(' + count + ')' : ''; }
+  // число у вкладки: заявки 1С + ключи ЭЦП на проверке (gostN — из admin_badge, updateBadges)
+  let onecN = 0, gostN = 0;
+  const onecLbl = () => { const n = onecN + gostN; $('onec-count').textContent = n ? '(' + n + ')' : ''; };
+  async function onecCount() { const { count } = await sb.from('onec_issues').select('id', { count: 'exact', head: true }).eq('status', 'open'); onecN = count || 0; onecLbl(); }
   async function renderOnec() {
+    gostDraw();
     const box = fresh('onec-list'); msg($('onec-msg'), '', 'ok'); onecCount();
     const { data, error } = await sb.from('onec_issues').select('*,companies(name,onec_url)').eq('status', onecFilter).order(onecFilter === 'open' ? 'created_at' : 'done_at', { ascending: onecFilter === 'open' }).limit(1000);
     if (error) { msg($('onec-msg'), errText(error), 'err'); return; }
@@ -11834,11 +11839,73 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // «Почтовый ящик ЭЦП» (только администратор ESEP, только чтение): сколько ждут приёма, старше 6 ч — ошибка (компьютер ESEP выключен или нет связи),
   // ключ компьютера ESEP: kid и отпечаток из файла сайта — сверить с тем, что напечатал inbox-keygen.ps1 (решение Жанны 08.12.2026: 6 часов)
+  // код ошибки компьютера ESEP при проверке ГОСТ-ключа — по-русски (как в robot-api gostCodeRu), пояснение после кода — как есть
+  const GOST_RU = { ncalayer: 'NCALayer не ответил', canceled: 'окно NCALayer закрыто без подписи', bad_answer: 'непонятный ответ NCALayer', robot_error: 'ошибка робота',
+    vault_error: 'ошибка хранилища ESEP', vault_nothing: 'в хранилище нет непроверенного ключа', not_yet: 'ключ ещё не начал действовать', portal_down: 'портал не отвечает', no_bin: 'не указан БИН', temp: 'временная ошибка' };
+  const gostErrRu = (g) => { const ce = String(g.check_error || ''), cm = ce.match(/^([a-z_]+)(?::\s*(.*))?$/); return cm ? (GOST_RU[cm[1]] || cm[1]) + (cm[2] ? ': ' + cm[2] : '') : ce; };
+  // заявка «Проверка ключа ЭЦП» в очереди робота (admin_inbox_status → queue / gost_all_queue): текст состояния; open — ждёт или идёт
+  const gostQOpen = (q) => !!(q && (q.status === 'queued' || q.status === 'started'));
+  function gostQText(q, d) {
+    if (!q) return null;
+    if (q.status === 'queued') {
+      if (q.not_before && new Date(q.not_before) > new Date()) return ['⏳ В очереди: ' + String(q.note || 'компьютер ESEP занят').replace(/\s*—\s*повтор через.*$/, '') + ' — повтор в ' + new Date(q.not_before).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), 'small muted'];
+      return ['⏳ В очереди №' + (q.position || 1) + (d && d.queue_pause ? ' — очередь на паузе' : d && d.queue_busy ? ' — начнётся, когда компьютер ESEP освободится' : ''), 'small muted'];
+    }
+    if (q.status === 'started') return ['▶ Компьютер ESEP проверяет…', 'small muted'];
+    if (q.status === 'error' || q.status === 'cancelled') return ['⚠ Проверка не прошла: ' + String(q.note || 'компьютер ESEP не ответил').replace(/UiPath|Orchestrator/g, 'робот'), 'small err-text'];
+    if (q.status === 'done') return ['Проверка по кнопке закончилась ' + fmt(q.finished_at) + (q.fake ? ' (тест)' : ''), 'small muted'];
+    return null;
+  }
+  // «Проверить» (фирма) / «Проверить все» (cid = null) — заявка процессу «Проверка ключа ЭЦП» (только администратор ESEP)
+  function gostAskBtn(cid, label, q, d, after) {
+    const b = el('button', 'btn small' + (cid ? ' ghost' : ''), label), t = el('span', 'small muted'); b.type = 'button';
+    b.title = cid ? 'Компьютер ESEP проверит ключ только этой фирмы — без ожидания расписания' : 'Компьютер ESEP проверит все ключи, которые ждут проверки';
+    const st = gostQText(q, d); if (st) { t.textContent = st[0]; t.className = st[1]; }
+    b.disabled = gostQOpen(q);
+    b.onclick = async () => {
+      b.disabled = true;
+      const { data, error } = await sb.rpc('admin_gost_check_now', { p_company: cid });
+      if (error || !data || !data.ok) { t.className = 'small err-text'; t.textContent = (error && (error.message || errText(error))) || (data && data.error) || 'Не получилось поставить в очередь'; b.disabled = false; return; }
+      t.className = 'small muted'; t.textContent = data.again ? (data.status === 'started' ? 'Компьютер ESEP уже проверяет' : 'Уже в очереди') : '⏳ В очереди №' + (data.position || 1);
+      if (after) setTimeout(after, data.again ? 1500 : 300);
+    };
+    return [b, t];
+  }
+  // «Управление» → «Доступ к 1С»: загружены новые ключи ЭЦП — ждут проверки (решение Жанны 08.12.2026 22:39); пока есть открытая заявка — опрос раз в 30 с
+  let gostTimer = null;
+  async function gostDraw() {
+    clearTimeout(gostTimer);
+    const box = $('gost-box');
+    const { data: d, error } = await sb.rpc('admin_inbox_status');
+    if (error || !d) { box.hidden = true; return; }
+    const L = Array.isArray(d.gost) ? d.gost : [], all = d.gost_all_queue || null;
+    box.replaceChildren(); box.hidden = !L.length;
+    if (gostN !== L.length) { gostN = L.length; onecLbl(); updateBadges(); }
+    if (!L.length) return;
+    const h = el('div', 'row'); h.style.cssText = 'gap:10px;align-items:center;flex-wrap:wrap';
+    const [ab, at] = gostAskBtn(null, 'Проверить все', gostQOpen(all) ? all : null, d, gostDraw);
+    h.append(el('h2', null, '🔑 Загружены новые ключи ЭЦП — ждут проверки (' + L.length + ')'), ab, at); box.append(h);
+    box.append(el('div', 'small muted', 'Компьютер ESEP проверяет ключи сам по расписанию (каждые 30 минут, 9:00–18:00). «Проверить» — сразу, без ожидания: ключ только этой фирмы; начнёт, когда компьютер ESEP свободен. Итог — у клиента в блоке «ЭЦП» и вам в Telegram.'));
+    if (d.queue_pause) { const p = el('div', 'small warn-text', 'Очередь робота на паузе — '), a = el('a', null, '«Запуски»'); a.href = '#admin/runs'; p.append(a); box.append(p); }
+    L.forEach((g) => {
+      const w = el('div', 'row small'); w.style.cssText = 'gap:6px 10px;align-items:center;flex-wrap:wrap';
+      const a = el('a', null, g.name); a.href = '#f-' + g.company_id + '/team/ecp';
+      const tries = Number(g.tries) || 0, ce = gostErrRu(g);
+      const q = gostQOpen(g.queue) ? g.queue : gostQOpen(all) && all.status === 'queued' ? null : g.queue;
+      const [b, t] = gostAskBtn(g.company_id, 'Проверить', q, d, gostDraw);
+      if (!gostQOpen(q) && gostQOpen(all) && all.status === 'queued') { b.disabled = true; t.className = 'small muted'; t.textContent = 'в общей проверке («Проверить все»)'; }
+      w.append(a, el('span', 'muted', [g.file || 'файл ключа', (g.uploaded_at || g.at) ? 'загружен ' + fmt(g.uploaded_at || g.at) : '', g.mode === 'active' ? 'уже действует, проверяется пароль и срок' : 'заменит прежний ключ',
+        tries ? 'попыток ' + tries + (ce ? ' — ' + ce : '') : ''].filter(Boolean).join(' · ')), b, t);
+      box.append(w);
+    });
+    if ((gostQOpen(all) || L.some((g) => gostQOpen(g.queue))) && location.hash.startsWith('#admin/onec')) gostTimer = setTimeout(gostDraw, 30000);
+  }
   async function inboxAdminDraw(box) {
     const { data: d, error } = await sb.rpc('admin_inbox_status'); if (error || !d) return;
     let kf = null; try { const r = await fetch(INBOX_KEY, { cache: 'no-store' }); kf = r.ok ? await r.json() : null; } catch (_) { kf = null; }
     const k0 = kf && Array.isArray(kf.keys) ? kf.keys[0] : null, wait = Number(d.wait) || 0, old = Number(d.old) || 0;
-    const gost = Array.isArray(d.gost) ? d.gost : [];
+    // ключи без попыток — в «Доступ к 1С» (решение Жанны 08.12.2026 22:39); здесь — только те, что компьютер ESEP не смог проверить
+    const gost = (Array.isArray(d.gost) ? d.gost : []).filter((g) => (Number(g.tries) || 0) >= 1);
     if (!wait && !k0 && !d.kids && !gost.length) return;
     const row = el('div', 'errrow');
     row.append(el('div', old ? 'err-text' : null, (old ? '⚠ ' : '📮 ') + 'Почтовый ящик ЭЦП: ждут приёма — ' + wait + (old ? ', дольше 6 ч — ' + old + ' (компьютер ESEP выключен или нет связи)' : '') + (d.oldest ? ' · самый старый с ' + fmt(d.oldest) : '')));
@@ -11852,14 +11919,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const dt = el('input'); dt.type = 'date'; dt.title = 'Срок нового ключа: действует до'; dt.style.width = 'auto';
       const b = el('button', 'btn small', 'Ключ проверен и переключён'); b.type = 'button';
       b.onclick = async () => { b.disabled = true; const { error: e2 } = await sb.rpc('admin_ecp_gost_done', { p_company: g.company_id, p_valid_to: dt.value || null }); if (e2) { alert(errText(e2)); b.disabled = false; return; } w.replaceChildren(el('span', 'ok-text', '✓ ' + g.name + ': ключ переключён')); };
-      const tries = Number(g.tries) || 0;
-      // код ошибки компьютера ESEP — по-русски (как в robot-api gostCodeRu), пояснение после кода — как есть
-      const GOST_RU = { ncalayer: 'NCALayer не ответил', canceled: 'окно NCALayer закрыто без подписи', bad_answer: 'непонятный ответ NCALayer', robot_error: 'ошибка робота',
-        vault_error: 'ошибка хранилища ESEP', vault_nothing: 'в хранилище нет непроверенного ключа', not_yet: 'ключ ещё не начал действовать', portal_down: 'портал не отвечает', no_bin: 'не указан БИН', temp: 'временная ошибка' };
-      const ce = String(g.check_error || ''), cm = ce.match(/^([a-z_]+)(?::\s*(.*))?$/), ceRu = cm ? (GOST_RU[cm[1]] || cm[1]) + (cm[2] ? ': ' + cm[2] : '') : ce;
+      const tries = Number(g.tries) || 0, ceRu = gostErrRu(g);
+      const [pb, pt] = gostAskBtn(g.company_id, 'Проверить', g.queue, d, () => renderErrors());
       w.append(el('span', tries >= 3 ? 'err-text' : 'warn-text', '🔑 ГОСТ-ключ на проверке' + (g.mode === 'active' ? ' (уже действует)' : '') + ':'), a,
         el('span', 'muted', (g.file || '') + (g.at ? ' · ' + fmt(g.at) : '') + ' · проверяется роботом' + (tries ? ', попыток ' + tries + (ceRu ? ' — ' + ceRu : '') : '')),
-        el('span', 'muted', 'действует до'), dt, b);
+        pb, pt, el('span', 'muted', 'действует до'), dt, b);
       row.append(w);
     });
     box.prepend(row);
@@ -12699,7 +12763,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const { data: a } = await sb.rpc('admin_badge');
       if (a) {
         newUsersN = a.new_users || 0;
-        setB('nb-admin', (a.feedback || 0) + (a.setup || 0) + (a.errors || 0) + newUsersN, [newUsersN ? 'новых пользователей: ' + newUsersN : '', a.setup ? 'роботов ждут настройки: ' + a.setup : '', a.feedback ? 'новых обращений: ' + a.feedback : '', a.errors ? 'ошибок роботов: ' + a.errors : ''].filter(Boolean).join(', '));
+        gostN = a.gost || 0; onecLbl();
+        setB('nb-admin', (a.feedback || 0) + (a.setup || 0) + (a.errors || 0) + newUsersN + gostN, [newUsersN ? 'новых пользователей: ' + newUsersN : '', a.setup ? 'роботов ждут настройки: ' + a.setup : '', a.feedback ? 'новых обращений: ' + a.feedback : '', a.errors ? 'ошибок роботов: ' + a.errors : '', gostN ? 'ключей ЭЦП ждут проверки: ' + gostN : ''].filter(Boolean).join(', '));
         $('dash-count').textContent = newUsersN ? '(' + newUsersN + ')' : '';
         $('err-count').textContent = a.errors ? '(' + a.errors + ')' : '';
       }

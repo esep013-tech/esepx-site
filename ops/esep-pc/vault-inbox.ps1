@@ -96,17 +96,18 @@ function Test-EcpKey([byte[]]$Bytes, [string]$Password, [string]$Bin, [string]$N
   }
   try {
     $s = $c.Subject
-    $iin = if ($s -match 'SERIALNUMBER=IIN(\d{12})') { $Matches[1] } else { '' }
-    $bin = if ($s -match 'OU=BIN(\d{12})') { $Matches[1] } else { '' }
-    if ($bin -ne $Bin -and $iin -ne $Bin) {
-      $who = if ($bin) { "БИН $bin" } elseif ($iin) { "ИИН $iin (ключ физического лица, без БИН организации)" } else { 'неизвестного владельца' }
+    # имена локальных — не $bin/$iin: PowerShell не различает регистр, $bin затёр бы параметр $Bin (замечание контролёра 08.12.2026)
+    $ki = if ($s -match 'SERIALNUMBER=IIN(\d{12})') { $Matches[1] } else { '' }
+    $kb = if ($s -match 'OU=BIN(\d{12})') { $Matches[1] } else { '' }
+    if ($kb -ne $Bin -and $ki -ne $Bin) {
+      $who = if ($kb) { "БИН $kb" } elseif ($ki) { "ИИН $ki (ключ физического лица, без БИН организации)" } else { 'неизвестного владельца' }
       Fail 'wrong_owner' "ключ выписан на $who, а фирма — $Bin"
     }
     if ($c.NotAfter -lt (Get-Date)) { Fail 'expired' ('срок ключа закончился ' + $c.NotAfter.ToString('dd.MM.yyyy')) }
     $cn = $c.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
     $gn = if ($s -match '(?:^|,\s*)G=([^,]+)') { $Matches[1].Trim() } else { '' }
     $org = if ($s -match '(?:^|,\s*)O="?([^,"]+)') { $Matches[1].Trim() } else { '' }
-    return @{ valid_from = $c.NotBefore.ToString('yyyy-MM-dd'); valid_to = $c.NotAfter.ToString('yyyy-MM-dd'); owner_iin = $iin; owner_bin = $bin
+    return @{ valid_from = $c.NotBefore.ToString('yyyy-MM-dd'); valid_to = $c.NotAfter.ToString('yyyy-MM-dd'); owner_iin = $ki; owner_bin = $kb
       owner_name = (($cn, $gn) | Where-Object { $_ }) -join ' '; org = $org; alg = 'RSA'; checked = 'true' }
   } finally { $c.Dispose() }
 }
@@ -146,6 +147,21 @@ try {
   $legacy = @()
   try { $lr = Invoke-EsepRobotApi @{ action = 'inbox_gost_list' } -Cred $script:EsepVault.CredInboxKey; if ($lr.PSObject.Properties['items'] -and $lr.items) { $legacy = @($lr.items) } }
   catch { Write-EsepVaultLog $log ('ключи прежней схемы: список не получен — ' + $_.Exception.Message) }
+  # строгая сверка (владелец, срок) — до хранилища: не прошёл — причина один раз в кабинет (inbox_gost_skip: строка в «Ошибках» и задача
+  # администратору), ключ из списка уходит до новой загрузки; хранилище ради него не открываем (замечание контролёра 08.12.2026)
+  $legacy = @(foreach ($g in $legacy) {
+    $gb = ([string]$g.bin) -replace '\D', ''
+    if ($gb.Length -ne 12) { continue }
+    $cert = @{}
+    if ($g.PSObject.Properties['cert'] -and $g.cert) { foreach ($p in $g.cert.PSObject.Properties) { $cert[$p.Name] = [string]$p.Value } }
+    $v = Test-EsepGostCert $gb $cert
+    if ($v.Code -eq 'ok') { $g; continue }
+    Write-EsepVaultLog $log ("прежняя схема: $gb — не переключён (" + $v.Code + '), ручная проверка')
+    if (-not $DryRun) {
+      try { Invoke-EsepRobotApi @{ action = 'inbox_gost_skip'; bin = $gb; code = $v.Code; text = [string]$v.Text } -Cred $script:EsepVault.CredInboxKey | Out-Null }
+      catch { Write-EsepVaultLog $log ("прежняя схема: $gb — отметка в кабинете не записана: " + $_.Exception.Message) }
+    }
+  })
   if (-not $items.Count -and -not $legacy.Count) { exit 0 }
   $lock = Enter-EsepVaultLock
   $vault = Open-EsepVault
@@ -267,15 +283,17 @@ try {
     try {
       $cert = @{}
       if ($g.PSObject.Properties['cert'] -and $g.cert) { foreach ($p in $g.cert.PSObject.Properties) { $cert[$p.Name] = [string]$p.Value } }
-      $v = Test-EsepGostCert $gb $cert
-      if ($v.Code -ne 'ok') { Write-EsepVaultLog $log ("прежняя схема: $gb — не переключён (" + $v.Code + '), ручная проверка'); continue }
       $mode = [string]$g.mode; $fn = [string]$g.file_name
       if ($DryRun) { Write-EsepVaultLog $log ("проверка: прежняя схема $gb $mode — переключил бы"); continue }
       $vi = $byBin[$gb]
       if (-not $vi) { throw 'в хранилище нет записи фирмы' }
       $out = if ($mode -eq 'pending') { Switch-EsepEcpPending $vault $vi $gb $fn 'браузером' } else { Confirm-EsepEcpActive $vault $vi ([string]$cert['valid_to']) $fn 'браузером' }
       Write-EsepVaultLog $log ("прежняя схема: $gb $mode — хранилище: $out")
-      if ($out -eq 'nothing') { continue }   # в записи нет этого ключа — ручная проверка администратором
+      if ($out -eq 'nothing') {
+        # в записи нет этого ключа — ручная проверка администратором; причина один раз в кабинет, больше не берём
+        Invoke-EsepRobotApi @{ action = 'inbox_gost_skip'; bin = $gb; code = 'vault_nothing'; text = 'в хранилище нет непроверенного ключа этой фирмы' } -Cred $script:EsepVault.CredInboxKey | Out-Null
+        continue
+      }
       Invoke-EsepRobotApi @{ action = 'inbox_gost_done'; bin = $gb } -Cred $script:EsepVault.CredInboxKey | Out-Null
       $switched++
     } catch {

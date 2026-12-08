@@ -44,3 +44,13 @@ export function inboxGostText(r: { mode?: string; valid_to?: string | null }, fi
   const to = dmy(String(r.valid_to ?? ''));
   return firm + ': ключ ЭЦП, загруженный раньше и прочитанный браузером, ' + (r.mode === 'pending' ? 'переключён' : 'подтверждён') + ' компьютером ESEP' + (to ? ' (до ' + to + ')' : '') + '.';
 }
+// ключ прежней схемы сам не переключить — причина для «Управление» → «Ошибки» и задачи администратору (без секретов, до 300 знаков)
+const SKIP_RU: Record<string, string> = {
+  wrong_owner: 'владелец ключа не совпадает', expired: 'срок ключа закончился', not_yet: 'ключ ещё не начал действовать',
+  robot_error: 'в сертификате нет владельца или срока', vault_nothing: 'в хранилище нет непроверенного ключа этой фирмы',
+};
+export function inboxGostSkipText(code: string, text: string): string {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim();
+  const head = SKIP_RU[code] ?? (code || 'причина не указана');
+  return (t && t !== head ? head + ': ' + t : head).slice(0, 300);
+}

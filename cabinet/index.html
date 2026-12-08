@@ -394,6 +394,12 @@ label.f{align-content:start}
 #rq-page table.t{min-width:760px}#rq-page table.t td:first-child{min-width:170px}#rq-page tbody tr:hover{background:var(--bg-3)}
 .fg-mini{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 th.rq-grp{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);text-align:left;border-bottom:2px solid var(--line);padding-top:6px;padding-bottom:4px}th.rq-grp+th.rq-grp{border-left:1px solid var(--line)}
+/* цвета групп «Реквизитов» (решение Жанны 08.12.2026): обязательно — тёплый, робот — фиолетовый ESEP, по желанию — серый; те же в печати, PDF, Excel и в карточке фирмы */
+:root{--g-req:rgba(255,152,0,.20);--g-req-b:#f59e0b;--g-rob:rgba(124,77,255,.16);--g-rob-b:#7c4dff;--g-opt:rgba(120,144,156,.16);--g-opt-b:#90a4ae}
+th.rq-grp.g-req,.rq-leg .g-req{background:var(--g-req);color:var(--fg);border-bottom-color:var(--g-req-b)}th.rq-grp.g-robot,.rq-leg .g-robot{background:var(--g-rob);color:var(--fg);border-bottom-color:var(--g-rob-b)}th.rq-grp.g-opt,.rq-leg .g-opt{background:var(--g-opt);color:var(--fg);border-bottom-color:var(--g-opt-b)}
+.rq-leg{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.rq-leg>span[class^=g-]{padding:2px 10px;border-radius:999px;font-size:12px}
+#rq-page td .tiny{font-size:11px}
+.gov{border-left:4px solid var(--g-rob-b)}.rq-sec.g-req{border-left:4px solid var(--g-req-b);padding-left:8px}#rq-body>.rq-sec,#rq-body .stack>.rq-sec{border-left:4px solid var(--g-opt-b);padding-left:8px}
 #vat-box .vat-wrap:last-child{margin-bottom:0}
 #vat-box .ctl-row{padding:6px 2px;font-size:14px;line-height:1.6}.ctl-z{position:relative;text-decoration:underline dotted;text-underline-offset:3px;cursor:help;outline:none}.ctl-z.none{text-decoration:none;cursor:default}.ctl-tip{display:none;position:absolute;left:-8px;top:100%;z-index:30;padding-top:6px;width:max-content;max-width:min(560px,86vw);white-space:normal}.ctl-tip>i{display:block;columns:2 150px;column-gap:18px;background:var(--bg);color:var(--fg);border:1px solid var(--violet);border-radius:10px;box-shadow:0 10px 26px rgba(10,5,25,.35);padding:8px 12px;font-size:13px;line-height:1.45;font-style:normal}.ctl-tip span{display:block;padding:1px 0;break-inside:avoid}.ctl-z:hover .ctl-tip,.ctl-z:focus .ctl-tip,.ctl-z:focus-within .ctl-tip{display:block}.ctl-re{display:inline-flex;align-items:center;gap:4px;vertical-align:1px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--muted);cursor:pointer;font:inherit;font-size:.75rem;font-weight:500;padding:1px 9px;margin-left:4px}.ctl-re:hover{color:var(--fg);border-color:var(--muted)}.ctl-re.spin .vat-re-i{animation:vatspin 1s linear infinite}.ctl-st{margin-top:2px}#vat-box .ctl-row b{font-weight:600}#vat-box .ctl-row+.vat-wrap,#vat-box .ctl-row+.vat-alert{margin-top:6px}
 .nbadge{display:inline-block;min-width:18px;height:18px;line-height:18px;padding:0 5px;margin-left:5px;border-radius:9px;background:var(--grad);color:#fff;font-size:11px;font-weight:700;text-align:center;vertical-align:1px}
@@ -1047,6 +1053,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div class="row"><input type="search" id="rq-q" placeholder="Поиск по всему, что есть в таблице: логин, адрес, «без НДС»… Несколько условий — через запятую" style="flex:1 1 260px"><span class="small muted" id="rq-count"></span><button class="btn ghost small" type="button" id="rq-xlsx" title="Скачать таблицу в Excel — те фирмы и столбцы, что показаны сейчас">⬇ Excel</button><button class="btn ghost small" type="button" id="rq-pdf" title="Печать или PDF — те фирмы и столбцы, что показаны сейчас">🖨 PDF</button><button class="btn ghost small" type="button" id="rq-sync-all" title="Сверить с КГД и реестром юридических лиц все фирмы, которые сейчас показаны в таблице">⟳ Сверить показанные с госпорталами</button></div>
         <div class="fg-bar" id="rq-fg" hidden></div>
         <div class="fg-mini" id="rq-ftags" hidden></div>
+        <div class="rq-leg small muted">Цвет над столбцами:<span class="g-req">Обязательно заполнить</span><span class="g-robot">Заполняет робот</span><span class="g-opt">Вносите по желанию</span></div>
         <div id="rq-topscroll" style="overflow-x:auto;overflow-y:hidden"><div style="height:1px"></div></div>
         <div class="trep" id="rq-scroll" style="overflow-x:auto"><table class="t"><thead id="rq-thead"></thead><tbody id="rq-tbody"></tbody></table></div>
         <div class="small muted" id="rq-none" hidden>Ничего не найдено.</div>
@@ -1169,8 +1176,9 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div id="firm-team" class="stack" hidden>
       <form id="f-firm-prof" class="card stack fcard" data-part="prof">
         <h2>Карточка фирмы</h2>
+        <div class="rq-leg tiny muted"><span class="g-req">Обязательно заполнить</span><span class="g-robot">Заполняет робот</span><span class="g-opt">Вносите по желанию</span></div>
         <div id="fp-gov" class="gov"></div>
-        <div class="rq-sec">Заполняете вы</div>
+        <div class="rq-sec g-req">Заполняете вы</div>
         <div class="gridc">
           <label class="f span2">Краткое наименование<input type="text" id="fp-name" required></label>
           <label class="f" id="fp-bin-l">БИН / ИИН<input type="text" id="fp-bin" inputmode="numeric" maxlength="12"></label>
@@ -1226,7 +1234,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         </div>
         <datalist id="rq-taglist"></datalist>
         <datalist id="rq-curlist"><option value="KZT"><option value="USD"><option value="EUR"><option value="RUB"><option value="CNY"></datalist>
-        <datalist id="rq-portlist"><option value="КНП"><option value="ЭСФ"><option value="Енбек"><option value="eGov"><option value="eLicense"><option value="Статистика"><option value="ОФД"><option value="ЭДО"><option value="Интернет-банк"><option value="Почта"><option value="Госзакупки"><option value="Kaspi"></datalist>
+        <datalist id="rq-portlist"><option value="КНП"><option value="ЭСФ"><option value="Енбек"><option value="eLicense"><option value="ОФД"><option value="ЭДО"><option value="Интернет-банк"><option value="Почта"><option value="Госзакупки"><option value="Kaspi"></datalist>
       </form>
       <div class="card stack" id="tax-card" data-part="prof">
         <h2>Налоговая отчётность</h2>
@@ -3110,7 +3118,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
     ((homeEv && homeEv.secErr) || []).filter((x) => !G || G.has(x.company_id)).forEach((x) => {
       const ecp = x.kind === 'ecp';
-      row(ecp ? 'ЭЦП' : 'Пароль', 'warn', x.name + ': ' + (ecp ? 'ключ ЭЦП' : 'пароль ' + (SEC_NAME[x.kind] || x.kind)) + ' не принят — загрузите заново', (x.error_text || 'компьютер ESEP не принял') + (x.at ? ' · загружен ' + fmt(x.at) : ''), ecp ? 'Загрузить' : 'Задать', goEcp(x.company_id, ecp ? 'firm-ecp' : 'rq-acc'), false);
+      row(ecp ? 'ЭЦП' : 'Пароль', 'warn', x.name + ': ' + (ecp ? 'ключ ЭЦП' : 'пароль ' + (SEC_NAME[x.kind] || x.kind)) + ' не принят — загрузите заново', (x.error_text || 'компьютер ESEP не принял') + (x.at ? ' · загружен ' + fmt(x.at) : ''), ecp ? 'Загрузить' : 'Внести', goEcp(x.company_id, ecp ? 'firm-ecp' : 'rq-acc'), false);
     });
     // нет ключа ЭЦП, а роботам он нужен (решение Жанны 08.12.2026): строка на фирму; больше 5 фирм — одна строка с перечнем.
     // Если у фирмы уже «ключ ЭЦП не принят» — эту не показываем
@@ -5258,7 +5266,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     pr.onclick = () => { const w = printFrame(); w.document.open(); w.document.write(docs[cur].html + '<script>setTimeout(function(){print();setTimeout(function(){var f=parent.document.getElementById("print-frame");if(f)f.remove()},500)},300)<\/script>'); w.document.close(); };
     const sv = el('button', 'btn ghost small', '⬇ Сохранить PDF'); sv.type = 'button';
     sv.onclick = async () => { sv.disabled = true; const t0 = sv.textContent; sv.textContent = 'Готовлю PDF…';
-      try { await docPdf(docs[cur]); } catch (e) { alert('Не удалось сохранить PDF: ' + ((e && e.message) || e) + '. Нажмите «Печать» и выберите «Сохранить как PDF».'); }
+      // у документа может быть свой PDF (pdfmake, «Реквизиты моих фирм»)
+      try { await (docs[cur].pdf ? docs[cur].pdf() : docPdf(docs[cur])); } catch (e) { alert('Не удалось сохранить PDF: ' + ((e && e.message) || e) + '. Нажмите «Печать» и выберите «Сохранить как PDF».'); }
       sv.disabled = false; sv.textContent = t0; };
     const cl = el('button', 'btn ghost small', '✕ Закрыть'); cl.type = 'button'; cl.onclick = () => ov.remove();
     bar.append(tabs, ...(opt.extra || []), pr, sv, cl);
@@ -8691,6 +8700,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const mk = E.mask(pwd), n = Array.from(pwd).length;
       const { error } = await sb.rpc('secret_put', { p_company: f.id, p_kind: C.kind, p_kid: key.kid, p_env: env, p_mask: mk, p_len: n, p_meta: meta });
       if (error) { say(errText(error)); return; }
+      { const m = rqSec.get(f.id) || {}; m[C.kind] = { kind: C.kind, status: 'wait', mask: mk, len: n }; rqSec.set(f.id, m); }   // таблица «Реквизиты моих фирм» — без перезагрузки
       secWipe(); secCtx = null; $('sec-dlg').close();
       if (C.kind === 'ecp') { if (currentFirm && currentFirm.id === f.id) { await renderEcp(f); msg($('ecp-msg'), 'Ключ отправлен в хранилище ESEP — ждёт приёма. Пароль: ' + mk + ' — сверьте первый и последний знак и длину (' + n + ').', 'ok'); } }
       else { await rqSecDraw(f); msg($('rq-msg'), 'Пароль ' + SEC_NAME[C.kind] + ' отправлен в хранилище ESEP: ' + mk + ' — сверьте первый и последний знак и длину (' + n + ').', 'ok'); }
@@ -8703,8 +8713,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     ['esf', 'ИС ЭСФ', [['email', 'Почта регистрации']]],
     ['enbek', 'Енбек', [['email', 'Почта регистрации'], ['phone', 'Телефон регистрации']]],
     ['goszakup', 'Госзакуп', [['email', 'Почта регистрации']], 'вход по ЭЦП'],
-    ['egov', 'eGov', [['login', 'Логин или почта']]],
-    ['stat', 'Статистика', [['login', 'Логин или почта']]],
+    // eGov и «Статистика» убраны (решение Жанны 08.12.2026: вход по ЭЦП); вписанное раньше — в «Других порталах» (rqAccessOf)
     ['ofd', 'ОФД', [['login', 'Логин или почта']]],
     ['edo', 'ЭДО', [['login', 'Логин или почта']]],
     ['bank', 'Интернет-банк', [['login', 'Логин']]],
@@ -8724,8 +8733,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       acc[p] = acc[p] || {};
       if (!acc[p][fk]) acc[p][fk] = v; else if (acc[p][fk] !== v) rest.push(r);
     });
+    // убранные строки (eGov, «Статистика») — логин не теряется: показывается и сохраняется в «Других порталах»
+    Object.keys(acc).forEach((p) => { if (RQ_ACCESS.some((x) => x[0] === p)) return; const v = Object.values(acc[p] || {}).filter((x) => String(x || '').trim()).join(', ');
+      if (v) rest.push([SEC_NAME[p] || p, v]); delete acc[p]; });
     return { acc, rest };
   }
+  // ссылка на сайт: у госпорталов известна, у ОФД, ЭДО, банка и почты — своя у фирмы (requisites.access.<портал>.url)
+  const RQ_ACC_URL = { esf: 'esf.gov.kz', enbek: 'enbek.kz', goszakup: 'goszakup.gov.kz' };
+  const rqAccUrl = (acc, p) => RQ_ACC_URL[p] || ((acc || {})[p] || {}).url || '';
   function rqAccess(f, q, can) {
     const w = el('div', 'stack'); w.style.gap = '6px';
     w.append(el('div', 'rq-sec', 'Доступы к порталам'));
@@ -8734,6 +8749,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     RQ_ACCESS.forEach(([p, name, fields, note]) => {
       const r = el('div', 'rq-row'); r.dataset.portal = p;
       const nm = el('b', 'small', name + (note ? ' (' + note + ')' : '')); nm.style.flex = '0 0 150px'; r.append(nm);
+      // строка «ссылка — логин — пароль» (решение Жанны 08.12.2026): у госпорталов ссылка известна, у остальных — поле «Ссылка на сайт»
+      if (RQ_ACC_URL[p]) { const a = el('a', 'small', RQ_ACC_URL[p]); a.href = 'https://' + RQ_ACC_URL[p]; a.target = '_blank'; a.rel = 'noopener'; a.style.cssText = 'flex:0 0 130px;align-self:center'; r.append(a); }
+      else { const u = el('input'); u.type = 'text'; u.inputMode = 'url'; u.placeholder = 'Ссылка на сайт'; u.setAttribute('aria-label', name + ': ссылка на сайт'); u.dataset.acc = p + '.url'; u.value = (acc[p] || {}).url || ''; u.disabled = !can; r.append(u); }
       fields.forEach(([k, ph]) => { const i = el('input'); i.type = 'text'; if (k === 'email') i.inputMode = 'email'; if (k === 'phone') i.inputMode = 'tel'; i.placeholder = ph; i.setAttribute('aria-label', name + ': ' + ph); i.dataset.acc = p + '.' + k; i.value = (acc[p] || {})[k] || ''; i.disabled = !can; r.append(i); });
       if (can) { const s = el('span', 'small rq-sec-m'); s.dataset.sec = p; s.style.cssText = 'display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;flex:0 1 auto'; r.append(s); }
       box.append(r);
@@ -8741,17 +8759,20 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     w.append(box);
     return w;
   }
-  // маски паролей и кнопки «Задать / Изменить пароль» в «Доступах к порталам» — только тем, кто меняет реквизиты (решение Жанны 08.12.2026)
+  // маски паролей и кнопки «Внести / Изменить пароль» в «Доступах к порталам» — только тем, кто меняет реквизиты (решение Жанны 08.12.2026)
   async function rqSecDraw(f) {
     if (!f || !f.id || !can(f.role, 'req_edit')) return;
     const S = await secLoad(f.id); if (rqFirm !== f) return;
     document.querySelectorAll('#rq-acc [data-sec]').forEach((s) => {
       const p = s.dataset.sec, r = S[p]; s.replaceChildren();
       if (r && r.mask) { s.append(el('span', null, 'пароль '), el('code', null, r.mask)); const st = secStatus(r); if (st && r.status !== 'ok') s.append(st); else if (st) { st.textContent = '✓ в хранилище ESEP'; s.append(st); } }
-      const b = el('button', 'linkbtn', r ? 'Изменить пароль' : 'Задать пароль'); b.type = 'button';
+      const b = el('button', 'linkbtn', r ? 'Изменить пароль' : 'Внести пароль'); b.type = 'button';
       b.onclick = () => { const x = {}; document.querySelectorAll('#rq-acc [data-acc^="' + p + '."]').forEach((i) => { x[i.dataset.acc.split('.')[1]] = i.value.trim(); }); secOpen(f, p, x); };
       s.append(b);
     });
+    // пароли eGov и «Статистики», внесённые до 08.12.2026, остаются в хранилище — строкой под «Доступами» (строк для них больше нет)
+    const old = ['egov', 'stat'].filter((k) => S[k]), box = $('rq-acc');
+    if (box && old.length) { const d = el('div', 'tiny muted'); d.textContent = 'В хранилище ESEP остаются пароли: ' + old.map((k) => SEC_NAME[k] + ' ' + (S[k].mask || '')).join(', ') + ' — вход на эти порталы по ЭЦП, строк для них больше нет.'; box.append(d); }
   }
 
   // ---------- реквизиты фирмы: стандартные поля, свои поля, теги; пароли — только в хранилище ESEP («Доступы к порталам», «ЭЦП») ----------
@@ -8943,7 +8964,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // «Доступы к порталам» (решение Жанны 08.12.2026): ИС ЭСФ, Енбек, госзакуп, eGov… — почта / логин открыто, пароль маской из хранилища ESEP;
     // прежние «Порталы и логины» разложены по строкам, остальное — «Другие порталы» (старый вид-галочки тоже переносится)
     body.append(rqAccess(f, q, can));
-    body.append(rqList('portals_x', 'Другие порталы (логины)', ['Портал, например: Kaspi', 'Логин (не пароль)'], '+ Портал', rqAccessOf(q).rest, can));
+    // «Другие порталы»: «портал и ссылка — логин» (решение Жанны 08.12.2026); пароли к ним — отдельной доработкой после почтового ящика
+    body.append(rqList('portals_x', 'Другие порталы', ['Портал и ссылка, например: Kaspi — kaspi.kz/mc', 'Логин (не пароль)'], '+ Портал', rqAccessOf(q).rest, can));
     body.append(rqList('extra', 'Свои поля (тег — по нему поле найдётся на странице «Реквизиты»)', ['Название поля', 'Значение', 'Тег, например: Госзакупки'], '+ Поле', q.extra, can));
     body.append(el('div', 'rq-sec', 'Прочее'));
     const nl = el('label', 'f', 'Примечания'), ta = el('textarea'); ta.rows = 3; ta.dataset.f = 'notes'; ta.value = vals.notes || ''; ta.disabled = !can; nl.append(ta); body.append(nl);
@@ -9055,6 +9077,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     return 'reg';
   }
+  // пустое поле: откуда придёт — одна подпись для карточки фирмы и таблицы «Реквизиты моих фирм»
+  function govWait(f, key) { const c = govCan(f, key);
+    return c === 'knp' ? 'заполнит робот «Мониторинг КН»' : c === 'stat' ? 'заполнит робот «Статистика»' : c === '' ? (key === 'regime' ? 'КГД режим не вернул' : key === 'vat' ? 'ни КГД, ни кабинет налогоплательщика не вернули' : 'нет источника') : 'заполнится после сверки'; }
   function rqGov(f) {
     const onFirm = rqOnFirmPage(), box = onFirm ? $('fp-gov') : $('rq-gov');
     const R = f.registry || {}, K = f.kgd_card || null, S = f.stat_card || null, q = f.requisites || {}, v = q.f || {}, ed = can(f.role, 'req_edit');
@@ -9115,8 +9140,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const w = pend.find((x) => (x.key === key || (key === 'oked' && x.key === 'oked_main')) && x.from === g.src);
       if (w) wrap.append(el('div', 'tiny gov-warn', '⚠ в ' + (w.from === 'knp' ? 'КНП' : 'статистике') + ': ' + w.neu)); };
     // пустое: откуда придёт; источника нет — «нет источника» (вписать может тот, кто меняет реквизиты)
-    const wait = (key) => { const c = govCan(f, key);
-      return c === 'knp' ? 'заполнит робот «Мониторинг КН»' : c === 'stat' ? 'заполнит робот «Статистика»' : c === '' ? (key === 'regime' ? 'КГД режим не вернул' : key === 'vat' ? 'ни КГД, ни кабинет налогоплательщика не вернули' : 'нет источника') : 'заполнится после сверки'; };
+    const wait = (key) => govWait(f, key);
     let waitReg = false;
     const head = (t, key) => { const h = el('div', 'gov-h'), b = el('b', null, t); h.append(b); box.append(h); if (key && has(key)) mark(key, h, box); };
     // ✎ у поля без источника: поле ввода прямо в блоке, значение уходит в скрытое поле формы и сохраняется общей «Сохранить»
@@ -9400,7 +9424,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!rqCanEdit()) { msg($('rq-msg'), 'Сохранено', 'ok'); return; }
     const q = rqCollect();
     const bad = [...(q.extra || []), ...(q.portals_x || [])].find((r) => RQ_PASS.test(r[0] || ''));
-    if (bad) { msg($('rq-msg'), 'Поле «' + bad[0] + '» не сохранено: пароль в поле реквизитов не храним. Уберите его — пароли передаются в зашифрованное хранилище ESEP кнопкой «Задать пароль» в «Доступах к порталам».', 'err'); return; }
+    if (bad) { msg($('rq-msg'), 'Поле «' + bad[0] + '» не сохранено: пароль в поле реквизитов не храним. Уберите его — пароли передаются в зашифрованное хранилище ESEP кнопкой «Внести пароль» в «Доступах к порталам».', 'err'); return; }
     const btn = $('rq-save'); btn.disabled = true;
     const { error } = await sb.rpc('firm_requisites_save', { p_company: rqFirm.id, p_req: q, p_tags: [...rqTags] });
     btn.disabled = false;
@@ -9464,89 +9488,202 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // шаблон Excel «для паролей» убран: пароли — в зашифрованном хранилище ESEP через «Доступы к порталам» и «ЭЦП» (решение Жанны 08.12.2026)
 
   // ---------- общая страница «Реквизиты»: все мои фирмы одной таблицей, поиск, изменение в окне ----------
-  let rqAll = [], rqShownList = [];
+  // rqSec — пароли и ключ ЭЦП в хранилище ESEP по фирмам ({ kind: { status, mask, len } }; маска — только тем, кто меняет реквизиты);
+  // rqFormUgd — коды УГД из последней принятой декларации каждой формы ('<фирма>:<3 цифры формы>' → ['5908', …])
+  let rqAll = [], rqShownList = [], rqSec = new Map(), rqFormUgd = new Map();
   async function rqPageLoad() {
-    const { data } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,stat_card,stat_card_at,kgd_card,kgd_card_at,tags,memberships!inner(role,user_id),company_tax_forms(form_code,off),company_robots(status,enabled,robots(code,name,sort_order))').eq('memberships.user_id', user.id).is('archived_at', null).order('name');
+    const [{ data }, sec, fu] = await Promise.all([
+      sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,eds_checked_at,onec_type,onec_url,reports_suspended,reports_suspended_until,telegram_chat_id,telegram_notify,requisites,registry,registry_at,stat_card,stat_card_at,kgd_card,kgd_card_at,tags,memberships!inner(role,user_id),company_tax_forms(form_code,off),company_robots(status,enabled,robots(code,name,sort_order))').eq('memberships.user_id', user.id).is('archived_at', null).order('name'),
+      sb.rpc('my_secrets_state'), sb.rpc('my_tax_form_ugd')]);
     rqAll = (data || []).map((f) => ({ ...f, role: ((f.memberships || []).find((m) => m.user_id === user.id) || {}).role || null }));
+    rqSec = new Map(); (Array.isArray(sec && sec.data) ? sec.data : []).forEach((r) => { if (!rqSec.has(r.company_id)) rqSec.set(r.company_id, {}); rqSec.get(r.company_id)[r.kind] = r; });
+    rqFormUgd = new Map(); (Array.isArray(fu && fu.data) ? fu.data : []).forEach((r) => rqFormUgd.set(r.company_id + ':' + r.form, Array.isArray(r.codes) ? r.codes : []));
     if (rqAll.some((f) => f.tax_regime === 'simplified')) await snrBanLoad();
     rqPageDraw();
   }
   // столбцы таблицы: стандартные поля, порталы (каждый портал — свой тег), свои порталы и свои поля всех фирм
   const rqDmy = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v.split('-').reverse().join('.') : (v || '');
+  // ячейка — текст по строкам: строка с RQ_B — жирная (основной ОКЭД, основной счёт), с RQ_M — мелкая серая (откуда и когда проверено, откуда придёт).
+  // Один вид на экране, в печати, PDF и Excel (решение Жанны 08.12.2026); в поиске и сортировке метки не участвуют
+  const RQ_B = '\u0001', RQ_M = '\u0002';
+  const rqPlain = (v) => String(v == null ? '' : v).replace(/[\u0001\u0002]/g, '');
+  const rqParts = (v) => String(v == null ? '' : v).split('\n').filter((l) => l !== '').map((l) => ({ t: l.replace(/^[\u0001\u0002]/, ''), b: l[0] === RQ_B, m: l[0] === RQ_M }));
+  const rqJoin = (...L) => L.flat().filter(Boolean).join('\n');
+  // «КНП, проверено 07.12.2026» — источник и дата значения, как в строке «Источники» карточки фирмы
+  const rqFrom = (g) => g ? RQ_M + GOV_SRC[g.src] + (g.at ? ', проверено ' + govDmy(g.at) : '') : '';
+  // код УГД с расшифровкой: «6004 — УГД по Бостандыкскому району» (записанное «6004» или «6004 — …» — по коду)
+  const rqUgd = (c) => { const d = (String(c || '').match(/\d{4}/) || [])[0]; return d ? ugdLabel(d) : String(c || '').trim(); };
+  // «Налоговая отчётность» (ответ Жанны 08.12.2026, вопрос 3): формы, у каждой — УГД из её последней принятой декларации
+  // (нет данных — код УГД фирмы); приостановлена или закрывается — так и пишем, с датами из КНП
+  function rqTaxTxt(f) {
+    const ks = knpState(f);
+    if (ks && ks.k === 'close') return ks.text;
+    if (ks) return '⏸ приостановлена' + ks.text.replace(/^⏸ Приостановлена/, '');
+    if (fgSuspended(f)) return '⏸ приостановлена' + (f.reports_suspended_until ? ' до ' + rqDmy(f.reports_suspended_until) : '');
+    const kgd = ((f.requisites || {}).f || {}).kgd || (govVal(f, 'kgd') || {}).v || '';
+    return (f.company_tax_forms || []).filter((x) => !x.off).map((x) => x.form_code).sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }))
+      .map((fc) => { const cs = rqFormUgd.get(f.id + ':' + String(fc).slice(0, 3)), t = cs && cs.length ? cs.map(rqUgd).join('; ') : kgd ? rqUgd(kgd) : ''; return fc + (t ? ' (' + t + ')' : ''); }).join('\n');
+  }
+  // пароль в хранилище ESEP: маска и длина — тем, кто меняет реквизиты; остальным — «внесён / нет» (ответ Жанны 08.12.2026, вопрос 5)
+  const rqSecTxt = (f, k) => { const r = (rqSec.get(f.id) || {})[k];
+    if (!r) return 'пароль не внесён';
+    const st = r.status === 'error' ? ' (не принят — внесите заново)' : r.status === 'wait' ? ' (ждёт приёма)' : '';
+    return (r.mask ? 'пароль ' + r.mask + ' (' + r.len + ' ' + plural(r.len, 'знак', 'знака', 'знаков') + ')' : 'пароль внесён') + st; };
   function rqCols() {
-    const C = [], R = (f) => f.requisites || {}, lines = (rows, fn) => (rows || []).map(fn).filter(Boolean).join('\n');
+    const C = [], R = (f) => f.requisites || {}, V = (f) => R(f).f || {}, lines = (rows, fn) => (rows || []).map(fn).filter(Boolean).join('\n');
     const add = (title, tag, get, main) => C.push({ title, tag, get, main: !!main });
     add('БИН / ИИН', 'Регистрация', (f) => f.bin, true);
-    add('Режим', 'Регистрация', (f) => rqRegime(f), true);
-    add('НДС', 'НДС', (f) => f.vat_payer == null ? '' : f.vat_payer ? 'плательщик НДС' : 'без НДС', true);
+    add('Полное наименование', 'Регистрация', (f) => f.full_name || (govVal(f, 'name') || {}).v || '');
+    add('Режим', 'Регистрация', (f) => rqRegime(f) || (((f.registry || {}).regime || {}).name || ''), true);
+    // НДС и ОКЭД — как на карточке фирмы: записанное, нет — из госисточника; ниже мелко — откуда и когда проверено (ответ Жанны 08.12.2026, вопрос 1)
+    add('НДС', 'НДС', (f) => { const g = govVal(f, 'vat'), rec = f.vat_payer, vd = V(f).vat_date;
+      const p = rec != null ? rec : g ? g.v.payer : null, d = rec != null ? vd : g ? g.v.date : '';
+      if (p == null) return RQ_M + govWait(f, 'vat');
+      return rqJoin(p ? 'плательщик НДС' + (d ? ' с ' + rqDmy(d) : '') : 'без НДС', g && (rec == null || rec === g.v.payer) ? rqFrom(g) : g ? RQ_M + 'введено вручную' : ''); }, true);
     // поля профиля фирмы (меняются в «Настройки фирмы → Профиль»)
     add('ЭЦП действует до', 'ЭЦП', (f) => rqDmy(f.eds_valid_until), true);
     add('ЭЦП: когда проверено', 'ЭЦП', (f) => f.eds_checked_at ? rqDmy(String(f.eds_checked_at).slice(0, 10)) : '');
+    add('ЭЦП: ключ в хранилище ESEP', 'ЭЦП', (f) => { const r = (rqSec.get(f.id) || {}).ecp; if (!r) return 'не передан';
+      return (r.status === 'ok' ? (r.file && r.file.need_check === 'true' ? '✓ принят, срок проверяется' : '✓ принят') : r.status === 'error' ? '⚠ не принят' : r.status === 'check' ? '⏳ проверяется ESEP' : '⏳ ждёт приёма') + (r.mask ? ', пароль ' + r.mask + ' (' + r.len + ' ' + plural(r.len, 'знак', 'знака', 'знаков') + ')' : ''); });
     add('1С: адрес базы', '1С', (f) => f.onec_url || (f.onec_type === 'local' ? 'локальная (на компьютере)' : ''));
     add('Есть работники', 'Сотрудники', (f) => f.has_employees == null ? '' : f.has_employees ? 'есть работники' : 'без работников');
-    add('Сдача отчётности', 'Отчётность', (f) => f.reports_suspended ? 'приостановлена' + (f.reports_suspended_until ? ' до ' + rqDmy(f.reports_suspended_until) : '') : 'сдаётся');
-    add('Налоговые формы', 'Налоговые формы', (f) => (f.company_tax_forms || []).filter((x) => !x.off).map((x) => x.form_code).sort((a, b) => a.localeCompare(b, 'ru', { numeric: true })).join(', '));
+    // «Сдача отчётности» и «Налоговые формы» — один столбец (ответ Жанны 08.12.2026, вопрос 3)
+    add('Налоговая отчётность', 'Отчётность', rqTaxTxt);
     add('Роботы (подключены)', 'Роботы', (f) => (f.company_robots || []).filter((x) => x.status === 'active' && x.enabled && x.robots).sort((a, b) => (a.robots.sort_order || 0) - (b.robots.sort_order || 0)).map((x) => x.robots.name).join('\n'));
-    RQ_FIELDS.forEach(([k, label, kind]) => { if (k !== 'sec') add(label, RQ_FTAG[k] || 'Прочее', (f) => kind === 'kbe' ? rqKbe(f) : k === 'dir_pos' ? rqDirPos(f) : k === 'addr_legal' ? addrLegalFull((R(f).f || {}).addr_legal, (R(f).f || {}).addr_suffix) : kind === 'date' ? rqDmy((R(f).f || {})[k]) : (R(f).f || {})[k], ['kgd', 'kgd2', 'addr_legal', 'dir_name', 'dir_phone'].includes(k)); });
+    // госполя — как на карточке фирмы: записанное в «Реквизитах», пусто — из госисточника
+    const gv = (f, k) => (govVal(f, k) || {}).v || '';
+    RQ_FIELDS.forEach(([k, label, kind]) => { if (k !== 'sec') add(label, RQ_FTAG[k] || 'Прочее', (f) => kind === 'kbe' ? rqKbe(f) : k === 'dir_pos' ? rqDirPos(f)
+      : k === 'addr_legal' ? addrLegalFull(V(f).addr_legal || gv(f, 'addr_legal'), V(f).addr_suffix)
+      : k === 'kgd' ? rqUgd(V(f).kgd || gv(f, 'kgd')) : k === 'kgd2' ? (binLbl(f) === 'ИИН' ? rqUgd(V(f).kgd2 || gv(f, 'kgd2')) : '')
+      : k === 'reg_date' ? govDmy(V(f).reg_date || gv(f, 'reg_date')) : k === 'dir_name' ? V(f).dir_name || gv(f, 'dir_name')
+      : k === 'vat_date' ? govDmy(V(f).vat_date || (f.vat_payer !== false && govVal(f, 'vat') && govVal(f, 'vat').v.payer ? govVal(f, 'vat').v.date || '' : ''))
+      : kind === 'date' ? rqDmy(V(f)[k]) : V(f)[k], ['kgd', 'kgd2', 'addr_legal', 'dir_name', 'dir_phone'].includes(k)); });
     // у фирмы на СНР код из перечня ПП РК № 970 — та же метка, что в карточке реквизитов
     const okBan = (f, o) => { const hs = f.tax_regime === 'simplified' && snrBan ? snrBan.get(okedCode(o)) || [] : []; return hs.length ? ' — 🔴 запрещён для СНР (ПП РК № 970, вид деятельности № ' + hs.map((h) => h.group_no).join(', ') + ')' : ''; };
-    add('ОКЭД', 'ОКЭД', (f) => lines(R(f).oked, (o) => okedText([o]) + okBan(f, o)), true);
-    add('Банковские счета', 'Банк', (f) => lines(R(f).banks, (o) => [o[0], o[1] ? 'БИК ' + o[1] : '', o[2] ? 'ИИК ' + o[2] : '', o[5] || '', o[3] ? '(основной)' : ''].filter(Boolean).join(', ')));
-    add('ККМ', 'ККМ', (f) => lines(R(f).kkm, (o) => kkmLine(f, o)));
+    // ОКЭД как на карточке: основной (первый) — жирным; у ТОО без «Мониторинга КН» — откуда придут дополнительные
+    add('ОКЭД', 'ОКЭД', (f) => { const g = govVal(f, 'oked'), Q = (R(f).oked || []).filter((o) => o && (o[0] || o[1])), L = Q.length ? Q : g ? g.v : [];
+      if (!L.length) return RQ_M + govWait(f, 'oked');
+      const more = !govIP(f) && L.length < 2 && !(f.kgd_card || rqRob(f, 'kn_monitoring')) ? RQ_M + 'дополнительные ОКЭД придут с роботом «Мониторинг КН»' : '';
+      const src = g && (!Q.length || okedCode(Q[0]) === okedCode(g.v[0])) ? rqFrom(g) : Q.length && g ? RQ_M + 'введено вручную' : '';
+      return rqJoin(L.map((o, i) => (i ? '' : RQ_B) + okedText([o]) + (okBan(f, o) ? '\n' + okBan(f, o).replace(/^ — /, '') : '')), more, src); }, true);
+    // основной счёт — жирным, без слова «(основной)» (ответ Жанны 08.12.2026, вопрос 6)
+    add('Банковские счета', 'Банк', (f) => lines(R(f).banks, (o) => (o[3] ? RQ_B : '') + [o[0], o[1] ? 'БИК ' + o[1] : '', o[2] ? 'ИИК ' + o[2] : '', o[5] || ''].filter(Boolean).join(', ')));
+    add('ККМ', 'ККМ', (f) => { const Q = (R(f).kkm || []).filter((r) => r && r.some(Boolean)), K = (f.kgd_card || {}).kkm;
+      return Q.length ? lines(Q, (o) => kkmLine(f, o)) : Array.isArray(K) ? K.map(knpKkmText).join('\n') || 'нет' : ''; });
     const seen = new Set(), low = (t) => String(t || '').trim().toLowerCase();
-    // «Доступы к порталам»: почта / телефон / логин по каждому порталу (пароли — только в хранилище ESEP); прежние строки — разложены так же, как в карточке
-    RQ_ACCESS.forEach(([p, name, fields]) => fields.forEach(([k, ph]) => { if (!rqAll.some((f) => (rqAccessOf(R(f)).acc[p] || {})[k])) return;
-      add(name + ': ' + ph.toLowerCase(), name, (x) => (rqAccessOf(R(x)).acc[p] || {})[k] || ''); }));
-    // другие порталы (логины)
-    const ports = (f) => rqAccessOf(R(f)).rest;
-    rqAll.forEach((f) => ports(f).forEach((r) => { const n = (r[0] || '').trim(); if (!n || seen.has('p' + low(n))) return; seen.add('p' + low(n));
-      add(n + ': логин', n, (x) => { const m = ports(x).find((y) => low(y[0]) === low(n)); return m ? (m[1] || 'доступ есть, логин не указан') : ''; }); }));
+    // «Доступы к порталам» — всегда, по столбцу на портал: «ссылка — логин — пароль» (ответы Жанны 08.12.2026, вопросы 5 и 8)
+    RQ_ACCESS.forEach(([p, name, fields]) => add(name, 'Доступы к порталам', (x) => { const a = rqAccessOf(R(x)).acc, v = fields.map(([k]) => (a[p] || {})[k]).filter(Boolean);
+      const pw = rqSecTxt(x, p), has = v.length || (rqSec.get(x.id) || {})[p];
+      return has ? [rqAccUrl(a, p), ...v, pw].filter(Boolean).join(' — ') : ''; }));
+    add('Другие порталы', 'Доступы к порталам', (x) => lines(rqAccessOf(R(x)).rest, (r) => [String(r[0] || '').trim(), String(r[1] || '').trim() || 'доступ есть, логин не указан'].filter(Boolean).join(' — ')));
     rqAll.forEach((f) => (R(f).extra || []).forEach((r) => { const n = (r[0] || '').trim(); if (!n || seen.has('e' + low(n))) return; seen.add('e' + low(n));
       add(n, (r[2] || '').trim() || 'Свои поля', (x) => { const m = (R(x).extra || []).find((y) => low(y[0]) === low(n)); return m ? m[1] : ''; }); }));
-    // коды из кабинета статистики (снимок робота «Статистика») — по тегу «Коды статистики», только чтение
-    STAT_CODES.forEach(([k, t]) => add(t, 'Коды статистики', (f) => (f.stat_card || {})[k] || ''));
-    add('Сверено с госпорталами', 'Регистрация', (f) => [f.registry_at ? rqDmy(String(f.registry_at).slice(0, 10)) : '', ...rgFlags(f.registry, f).map((x) => '⚠ ' + x)].filter(Boolean).join('\n'), true);
-    add('Примечания', 'Примечания', (f) => (R(f).f || {}).notes);
+    // коды из кабинета статистики (снимок робота «Статистика»): КАТО и КРП; КСЭ и КОПФ в таблице не показываем (решение Жанны 08.12.2026), КСЭ нужен только для КБе
+    STAT_CODES.filter(([k]) => k === 'kato' || k === 'krp').forEach(([k, t]) => add(t, 'Коды статистики', (f) => (f.stat_card || {})[k] || ''));
+    // когда и откуда проверено: даты снимков реестра, КНП и статистики (как «Источники» на карточке) и предупреждения сверки
+    add('Сверено с госпорталами', 'Регистрация', (f) => rqJoin([[f.registry_at, 'реестр'], [f.kgd_card_at, 'КНП'], [f.stat_card_at, 'статистика']].filter(([d]) => d).map(([d, t]) => rqDmy(String(d).slice(0, 10)) + ' ' + t).join(' · '),
+      ...rgFlags(f.registry, f).map((x) => '⚠ ' + x)), true);
+    add('Примечания', 'Примечания', (f) => V(f).notes);
     // теги без учёта регистра: «енбек» в своём поле попадёт к стандартному «Енбек»
     const canon = new Map(); C.forEach((c) => { const k = low(c.tag); if (!canon.has(k)) canon.set(k, c.tag); c.tag = canon.get(k); });
     return C;
   }
-  let rqTagsOn = new Set(), rqSort = { col: 'Фирма', dir: 1 }, rqExp = null;
-  // группы столбцов над шапкой (решение Жанны 01.12.2026): обязательно заполнить · с госпорталов · заполняет робот · по желанию
+  let rqTagsOn = new Set(), rqSort = { col: 'Фирма', dir: 1 }, rqExp = null, rqHay = new Map();
+  // группы столбцов над шапкой (решения Жанны 01.12 и 08.12.2026): обязательно заполнить · заполняет робот (и госпорталы) · по желанию — три цвета
   const RQ_REQ = new Set(['БИН / ИИН', 'Есть работники', '1С: адрес базы']);
-  const RQ_GOV = new Set(['КБе (код бенефициара)', 'Режим', 'НДС', 'Дата регистрации', 'Юридический адрес', 'На учёте по НДС с', 'Руководитель: ФИО', 'ОКЭД', 'Сверено с госпорталами', 'Код УГД по месту нахождения', 'Код УГД по месту жительства (ИП)']);
-  const RQ_ROB = new Set(['ЭЦП действует до', 'ЭЦП: когда проверено']);
-  const rqSrc = (t) => RQ_REQ.has(t) ? 'req' : RQ_GOV.has(t) ? 'gov' : RQ_ROB.has(t) ? 'robot' : 'opt';
-  const RQ_GRP = ['req', 'gov', 'robot', 'opt'], RQ_GRP_TXT = { req: 'Обязательно заполнить', gov: 'С госпорталов (сверка)', robot: 'Заполняет робот', opt: 'Вносите по желанию' };
+  const RQ_ROB = new Set(['Полное наименование', 'КБе (код бенефициара)', 'Режим', 'НДС', 'Дата регистрации', 'Юридический адрес', 'На учёте по НДС с', 'Руководитель: ФИО', 'ОКЭД', 'Сверено с госпорталами',
+    'Код УГД по месту нахождения', 'Код УГД по месту жительства (ИП)', 'ЭЦП действует до', 'ЭЦП: когда проверено', 'КАТО', 'Размерность (КРП)', 'ККМ', 'Банковские счета', 'Налоговая отчётность']);
+  const rqSrc = (t) => RQ_REQ.has(t) ? 'req' : RQ_ROB.has(t) ? 'robot' : 'opt';
+  const RQ_GRP = ['req', 'robot', 'opt'], RQ_GRP_TXT = { req: 'Обязательно заполнить', robot: 'Заполняет робот', opt: 'Вносите по желанию' };
+  // цвета групп для печати, PDF и Excel: [заливка, рамка] — те же оттенки, что на экране
+  const RQ_GRP_CLR = { req: ['#ffe8c7', '#f59e0b'], robot: ['#e9e1ff', '#7c4dff'], opt: ['#e6ebee', '#90a4ae'] };
   // подряд идущие столбцы одной группы: [[группа, сколько], …]
   const rqSpans = (titles) => { const out = []; titles.forEach((t) => { const g = rqSrc(t); if (out.length && out[out.length - 1][0] === g) out[out.length - 1][1]++; else out.push([g, 1]); }); return out; };
   // выгрузка «Реквизитов моих фирм»: ровно то, что на экране (отбор, поиск, столбцы, сортировка) — Excel или печать/PDF (решение Жанны 01.12.2026)
   const rqExpRows = () => { if (!rqExp) return null; const L = rqExp.list.slice(); const head = ['Фирма', ...rqExp.show.map((c) => c.title)]; return { head, rows: L.map((f) => [f.name, ...rqExp.show.map((c) => String(c.get(f) || ''))]) }; };
+  const rqToday = () => new Date().toLocaleDateString('ru-RU');
+  // логотип ESEP для «Реквизитов» — знак в круге @3x (чёткий в PDF и Excel)
+  let rqLogoCache = null;
+  const rqLogo = () => rqLogoCache || (rqLogoCache = fetch('/img/esep-logo-ring@3x.png').then((r) => r.ok ? r.blob() : Promise.reject(new Error('нет логотипа'))).then((b) => new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.readAsDataURL(b); })).catch(() => logoData()));
   $('rq-xlsx').onclick = async () => { const d = rqExpRows(); if (!d || !d.rows.length) return; const b = $('rq-xlsx'); b.disabled = true;
-    try { const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP'; const ws = wb.addWorksheet('Реквизиты', { views: [{ state: 'frozen', xSplit: 1, ySplit: 2 }] });
-      // строка 1 — группы столбцов (объединённые ячейки), строка 2 — названия столбцов
-      const gRow = ['Фирма']; rqSpans(d.head.slice(1)).forEach(([g, n]) => { gRow.push(RQ_GRP_TXT[g]); for (let k = 1; k < n; k++) gRow.push(''); });
-      ws.addRow(gRow); ws.addRow(d.head); d.rows.forEach((r) => ws.addRow(r));
-      ws.mergeCells(1, 1, 2, 1); { let c0 = 2; rqSpans(d.head.slice(1)).forEach(([, n]) => { if (n > 1) ws.mergeCells(1, c0, 1, c0 + n - 1); c0 += n; }); }
-      [1, 2].forEach((rn) => { const row = ws.getRow(rn); row.font = { bold: true, color: { argb: 'FFFFFFFF' } }; row.eachCell((c) => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rn === 1 ? 'FF263238' : 'FF37474F' } }; c.alignment = { vertical: 'middle', wrapText: true }; c.border = { left: { style: 'thin', color: { argb: 'FF90A4AE' } } }; }); });
-      d.head.forEach((h, i) => { const col = ws.getColumn(i + 1); col.width = Math.min(60, Math.max(12, h.length + 2, ...d.rows.map((r) => Math.max(...String(r[i]).split('\n').map((x) => x.length)) + 2))); col.alignment = { vertical: 'top', wrapText: true }; col.numFmt = '@'; });
-      const buf = await wb.xlsx.writeBuffer(); bulkSave(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Реквизиты моих фирм ' + new Date().toLocaleDateString('ru-RU') + '.xlsx');
+    try { const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP';
+      const ws = wb.addWorksheet('Реквизиты', { views: [{ state: 'frozen', xSplit: 1, ySplit: 3 }], pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '2:3' } });
+      const argb = (h) => 'FF' + h.slice(1).toUpperCase(), spans = rqSpans(d.head.slice(1));
+      // строка 1 — заголовок и логотип, строка 2 — группы столбцов (цвет группы), строка 3 — названия столбцов
+      ws.addRow(['Реквизиты моих фирм — ' + rqToday() + ' · фирм: ' + d.rows.length]);
+      const gRow = ['Фирма']; spans.forEach(([g, n]) => { gRow.push(RQ_GRP_TXT[g]); for (let k = 1; k < n; k++) gRow.push(''); });
+      ws.addRow(gRow); ws.addRow(d.head.map(rqPlain));
+      const rows = d.rows.map((r) => ws.addRow(r.map(rqPlain)));
+      // столбцы — до оформления ячеек: свойства столбца ExcelJS переписывают стиль всех его ячеек
+      d.head.forEach((h, i) => { const col = ws.getColumn(i + 1); col.width = Math.min(60, Math.max(12, h.length + 2, ...d.rows.map((r) => Math.max(...rqPlain(r[i]).split('\n').map((x) => x.length)) + 2))); col.alignment = { vertical: 'top', horizontal: 'left', wrapText: true }; col.numFmt = '@'; });
+      rows.forEach((row) => { row.getCell(1).font = { bold: true }; });
+      // жирное (основной ОКЭД, основной счёт) и мелкое серое (откуда проверено) — тем же видом, что на экране
+      d.rows.forEach((r, n) => r.forEach((v, i) => { if (!/[\u0001\u0002]/.test(v)) return; const P = rqParts(v);
+        rows[n].getCell(i + 1).value = { richText: P.map((p, k) => ({ text: p.t + (k < P.length - 1 ? '\n' : ''), font: p.b ? { bold: true } : p.m ? { size: 9, color: { argb: 'FF777777' } } : {} })) }; }));
+      ws.mergeCells(2, 1, 3, 1); { let c0 = 2; spans.forEach(([, n]) => { if (n > 1) ws.mergeCells(2, c0, 2, c0 + n - 1); c0 += n; }); }
+      [2, 3].forEach((rn) => { const c = ws.getCell(rn, 1); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEEEEE' } }; });
+      { let c0 = 2; spans.forEach(([g, n]) => { const [bg, bd] = RQ_GRP_CLR[g]; for (let k = 0; k < n; k++) [2, 3].forEach((rn) => { const c = ws.getCell(rn, c0 + k); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(bg) } }; c.border = { bottom: { style: rn === 2 ? 'medium' : 'thin', color: { argb: argb(bd) } }, left: { style: 'thin', color: { argb: 'FFCCCCCC' } } }; }); c0 += n; }); }
+      [2, 3].forEach((rn) => ws.getRow(rn).eachCell((c) => { c.font = { bold: true, color: { argb: 'FF222222' }, size: rn === 2 ? 9 : 10 }; c.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }; }));
+      ws.getRow(1).height = 44; { const t = ws.getCell(1, 1); t.font = { bold: true, size: 14 }; t.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false }; }
+      { const lg = await rqLogo(); if (lg) { const id = wb.addImage({ base64: lg, extension: 'png' }); ws.addImage(id, { tl: { col: Math.max(1, d.head.length - 1), row: 0 }, ext: { width: 54, height: 54 } }); } }
+      const buf = await wb.xlsx.writeBuffer(); bulkSave(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Реквизиты моих фирм ' + rqToday() + '.xlsx');
     } catch (e) { alert('Не удалось сохранить Excel: ' + ((e && e.message) || e)); } b.disabled = false; };
-  // PDF «Реквизитов»: столбцы разбиваются по листам (по 5 на лист), «Фирма» повторяется на каждом листе, шрифт читаемый (решение Жанны 01.12.2026)
+  // PDF «Реквизитов» (решения Жанны 01.12 и 08.12.2026): столбцы по листам (по 5), «Фирма» в каждом; на каждой странице — логотип,
+  // заголовок, шапка таблицы (группы и названия); внизу слева «стр. N из M». PDF — настоящий текст через pdfmake (не картинка)
+  const RQ_PER = 5;
+  const rqChunks = (d) => { const cols = d.head.slice(1).map((h, i) => i + 1), parts = []; for (let i = 0; i < cols.length; i += RQ_PER) parts.push(cols.slice(i, i + RQ_PER)); if (!parts.length) parts.push([]); return parts; };
+  function rqPdfDoc(d, logo, today) {
+    const parts = rqChunks(d), ttl = 'Реквизиты моих фирм — ' + today;
+    const cell = (v) => { const P = rqParts(noEmojiKeep(v)); if (!P.length) return { text: '—', color: '#999' };
+      return { stack: P.map((p) => ({ text: p.t, bold: p.b, fontSize: p.m ? 7 : 8.5, color: p.m ? '#777' : '#111' })) }; };
+    const content = [];
+    parts.forEach((pc, k) => {
+      const heads = pc.map((i) => d.head[i]), spans = rqSpans(heads);
+      const r1 = [{ text: 'Фирма', rowSpan: 2, bold: true, fillColor: '#eeeeee' }];
+      spans.forEach(([g, n]) => { r1.push({ text: RQ_GRP_TXT[g].toUpperCase(), colSpan: n, bold: true, fontSize: 7.5, fillColor: RQ_GRP_CLR[g][0] }); for (let j = 1; j < n; j++) r1.push({}); });
+      const gOf = heads.map((h) => rqSrc(h));
+      const r2 = [{}, ...heads.map((h, j) => ({ text: rqPlain(h), bold: true, fillColor: RQ_GRP_CLR[gOf[j]][0] }))];
+      const body = [r1, r2, ...d.rows.map((r) => [{ text: rqPlain(r[0]), bold: true }, ...pc.map((i) => cell(r[i]))])];
+      content.push({ text: 'Фирм: ' + d.rows.length + (parts.length > 1 ? ' · лист ' + (k + 1) + ' из ' + parts.length + ': ' + heads.map(rqPlain).join(', ') : ''), fontSize: 8.5, color: '#555', margin: [0, 0, 0, 4], ...(k ? { pageBreak: 'before' } : {}) });
+      content.push({ table: { headerRows: 2, dontBreakRows: true, widths: [150, ...pc.map(() => '*')], body },
+        layout: { hLineWidth: () => 0.5, vLineWidth: () => 0.5, hLineColor: () => '#999', vLineColor: () => '#999', paddingLeft: () => 4, paddingRight: () => 4, paddingTop: () => 3, paddingBottom: () => 3 }, fontSize: 8.5 });
+    });
+    return { pageSize: 'A4', pageOrientation: 'landscape', pageMargins: [24, 54, 24, 30], defaultStyle: { font: 'Roboto', fontSize: 8.5, color: '#111' }, info: { title: ttl, creator: 'ESEP' }, content,
+      header: () => ({ columns: [{ text: ttl, bold: true, fontSize: 13, margin: [24, 20, 0, 0] }, logo ? { image: logo, width: 36, margin: [0, 10, 24, 0] } : { text: '' }], columnGap: 8 }),
+      footer: (p, n) => ({ text: ttl + ' · стр. ' + p + ' из ' + n, alignment: 'left', fontSize: 8, color: '#555', margin: [24, 8, 24, 0] }) };
+  }
+  // в PDF шрифт без эмодзи: значки статуса заменяем словами-символами, которые есть в шрифте
+  const noEmojiKeep = (v) => String(v == null ? '' : v).replace(/⏸\s?/g, '').replace(/⛔\s?/g, '').replace(/🔴\s?/g, '').replace(/⚠\s?/g, '! ').replace(/⏳\s?/g, '').replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '');
+  async function rqPdf(d, today) {
+    const pdfMake = await loadPdfMake(), logo = await rqLogo();
+    const blob = await new Promise((ok) => pdfMake.createPdf(rqPdfDoc(d, logo, today)).getBlob(ok));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'Реквизиты моих фирм ' + today + '.pdf'; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  // «🖨 Печать» (HTML): строка заголовка с логотипом и шапка — в thead, браузер повторяет их на каждой странице; номер страницы — внизу слева (@page, Chrome/Edge)
   $('rq-pdf').onclick = () => { const d = rqExpRows(); if (!d || !d.rows.length) return;
-    const e = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
-    const PER = 5, cols = d.head.slice(1).map((h, i) => i + 1), parts = []; for (let i = 0; i < cols.length; i += PER) parts.push(cols.slice(i, i + PER));
-    if (!parts.length) parts.push([]);
-    const today = new Date().toLocaleDateString('ru-RU');
-    const html = '<!doctype html><html><head><meta charset="utf-8"><title>Реквизиты моих фирм</title><style>@page{size:A4 landscape;margin:10mm}body{font:11px/1.4 Arial,sans-serif;color:#111}h1{font-size:15px;margin:0 0 4px}.p{font-size:11px;color:#555;margin:0 0 8px}.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto;break-after:auto}table{border-collapse:collapse;width:100%;table-layout:fixed}thead{display:table-header-group}tr{page-break-inside:avoid;break-inside:avoid}th,td{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere}th{background:#eee}td.f,th.f{width:22%;font-weight:700}th.g{background:#dfe3e8;font-size:10px;text-transform:uppercase;letter-spacing:.03em}@media screen{body{background:#d9d9de;margin:0;padding:12px}.pg{background:#fff;width:277mm;min-height:190mm;margin:0 auto 14px;padding:10mm;box-shadow:0 2px 8px rgba(0,0,0,.25)}}</style></head><body>'
-      + parts.map((pc, k) => '<div class="pg"><h1>Реквизиты моих фирм — ' + today + '</h1><p class="p">Фирм: ' + d.rows.length + (parts.length > 1 ? ' · лист ' + (k + 1) + ' из ' + parts.length + ': ' + pc.map((i) => e(d.head[i])).join(', ') : '') + '</p><table><thead><tr><th class="f" rowspan="2">Фирма</th>' + rqSpans(pc.map((i) => d.head[i])).map(([g, n]) => '<th class="g" colspan="' + n + '">' + RQ_GRP_TXT[g] + '</th>').join('') + '</tr><tr>' + pc.map((i) => '<th>' + e(d.head[i]) + '</th>').join('') + '</tr></thead><tbody>'
-        + d.rows.map((r) => '<tr><td class="f">' + e(r[0]) + '</td>' + pc.map((i) => '<td>' + e(r[i]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>').join('') + '</body></html>';
-    docPreview([{ title: 'Реквизиты моих фирм ' + today, html, landscape: true }], { note: 'Столбцы разбиты по листам по 5, «Фирма» — на каждом листе. Выгружаются только показанные фирмы и столбцы.' }); };
+    const e = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const cellH = (v) => { const P = rqParts(v); return P.length ? P.map((p) => p.b ? '<b>' + e(p.t) + '</b>' : p.m ? '<small>' + e(p.t) + '</small>' : e(p.t)).join('<br>') : '<span class="no">—</span>'; };
+    const parts = rqChunks(d), today = rqToday(), ttl = 'Реквизиты моих фирм — ' + today;
+    const css = '@page{size:A4 landscape;margin:10mm 10mm 14mm;@bottom-left{content:"' + ttl + ' · стр. " counter(page) " из " counter(pages);font:9px Arial,sans-serif;color:#555}}body{font:11px/1.4 Arial,sans-serif;color:#111}.pg{page-break-after:always;break-after:page}.pg:last-child{page-break-after:auto;break-after:auto}table{border-collapse:collapse;width:100%;table-layout:fixed}thead{display:table-header-group}tr{page-break-inside:avoid;break-inside:avoid}th,td{border:1px solid #999;padding:4px 6px;text-align:left;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere}th{background:#eee}td.f,th.f{width:22%;font-weight:700}th.g{font-size:10px;text-transform:uppercase;letter-spacing:.03em}th.t{border:0;background:none;padding:0 0 6px;font-size:15px}th.t img{float:right;height:36px;width:auto;margin-left:12px}th.t .p{display:block;font-size:11px;font-weight:400;color:#555}small{font-size:9px;color:#777}.no{color:#999}'
+      + Object.entries(RQ_GRP_CLR).map(([g, [bg, bd]]) => 'th.c-' + g + '{background:' + bg + '}th.g.c-' + g + '{border-bottom:2px solid ' + bd + '}').join('')
+      + '*{-webkit-print-color-adjust:exact;print-color-adjust:exact}@media screen{body{background:#d9d9de;margin:0;padding:12px}.pg{background:#fff;width:277mm;min-height:190mm;margin:0 auto 14px;padding:10mm;box-shadow:0 2px 8px rgba(0,0,0,.25)}}';
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>Реквизиты моих фирм</title><style>' + css + '</style></head><body>'
+      + parts.map((pc, k) => { const heads = pc.map((i) => d.head[i]);
+        return '<div class="pg"><table><thead><tr><th class="t" colspan="' + (pc.length + 1) + '"><img src="/img/esep-logo-ring@3x.png" alt="ESEP">' + e(ttl) + '<span class="p">Фирм: ' + d.rows.length + (parts.length > 1 ? ' · лист ' + (k + 1) + ' из ' + parts.length + ': ' + heads.map((h) => e(rqPlain(h))).join(', ') : '') + '</span></th></tr>'
+          + '<tr><th class="f" rowspan="2">Фирма</th>' + rqSpans(heads).map(([g, n]) => '<th class="g c-' + g + '" colspan="' + n + '">' + RQ_GRP_TXT[g] + '</th>').join('') + '</tr><tr>' + heads.map((h) => '<th class="c-' + rqSrc(h) + '">' + e(rqPlain(h)) + '</th>').join('') + '</tr></thead><tbody>'
+          + d.rows.map((r) => '<tr><td class="f">' + e(rqPlain(r[0])) + '</td>' + pc.map((i) => '<td>' + cellH(r[i]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>'; }).join('') + '</body></html>';
+    docPreview([{ title: 'Реквизиты моих фирм ' + today, html, landscape: true, pdf: () => rqPdf(d, today) }], { note: 'Столбцы разбиты по листам по 5, «Фирма» — на каждом листе; шапка и логотип — на каждой странице, внизу — номер страницы. Выгружаются только показанные фирмы и столбцы.' }); };
   // сортировка любого столбца: даты — по времени, числа — по величине, текст — по алфавиту; пустые всегда внизу
-  const rqKey = (v) => { const t = String(v || '').trim().toLowerCase(), m = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(t); return m ? m[3] + m[2] + m[1] : t; };
+  const rqKey = (v) => { const t = rqPlain(v).trim().toLowerCase(), m = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(t); return m ? m[3] + m[2] + m[1] : t; };
   const rqCmp = (a, b) => { const x = rqKey(a), y = rqKey(b); if (!x || !y) return x ? -1 : y ? 1 : 0; return x.localeCompare(y, 'ru', { numeric: true }) * rqSort.dir; };
+  // ячейка на экране: строки — блоками, жирная — <b>, мелкая серая — .tiny.muted
+  function rqTd(v) {
+    const P = rqParts(v), td = el('td', P.length ? null : 'muted', P.length ? null : '—');
+    P.forEach((p) => { const d = el('div', p.m ? 'tiny muted' : null); if (p.b) d.append(el('b', null, p.t)); else d.textContent = p.t; td.append(d); });
+    return td;
+  }
+  // полная перерисовка — при загрузке, смене группы, тем, сортировки, данных; ввод в поиск только прячет готовые строки (rqFilter)
   function rqPageDraw() {
-    const q = $('rq-q').value.toLowerCase().split(',').map((w) => w.trim().replace(/\s+/g, ' ')).filter(Boolean);
     const cols = rqCols(), tags = [...new Set(cols.map((c) => c.tag))];
     rqTagsOn = new Set([...rqTagsOn].filter((t) => tags.includes(t)));
     const tb = $('rq-ftags'); tb.replaceChildren(); tb.hidden = false;
@@ -9556,7 +9693,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       chip('Всё сразу', rqTagsOn.size === tags.length && tags.length > 0, () => { rqTagsOn = new Set(tags); rqPageDraw(); }));
     const show = rqTagsOn.size ? cols.filter((c) => rqTagsOn.has(c.tag)) : cols.filter((c) => c.main);
     { const ord = [...new Set(cols.map((c) => c.tag))]; show.sort((x, y) => RQ_GRP.indexOf(rqSrc(x.title)) - RQ_GRP.indexOf(rqSrc(y.title)) || ord.indexOf(x.tag) - ord.indexOf(y.tag)); }   // столбцы одной темы рядом: «НДС» и «На учёте по НДС с», оба адреса… (решение Жанны 01.12.2026)
-    const text = (f) => [f.name, f.full_name, ...cols.map((c) => c.get(f) || '')].join(' | ').toLowerCase().replace(/\s+/g, ' ');
     // группы фирм — те же, что на «Моих фирмах», и выбор общий
     const gb = $('rq-fg'), groups = fgList(rqAll), gpk = fgPick(rqAll);
     gb.hidden = rqAll.length < 2; gb.replaceChildren();
@@ -9570,34 +9706,44 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (autos.length) gb.append(el('span', 'fg-lbl', 'Готовые:'), ...autos.map((g) => gchip(g.name, g.ids.size, gpk.on(g.key), g.key, 'auto')));
     }
     const base = gpk.ids ? rqAll.filter((f) => gpk.ids.has(f.id)) : rqAll;
-    const list = base.filter((f) => !q.length || q.every((w) => text(f).includes(w)));
-    rqExp = { list, show };
-    rqShownList = list.filter((f) => can(f.role, 'req_edit')); $('rq-sync-all').hidden = !rqShownList.length;
-    $('rq-count').textContent = list.length === rqAll.length ? 'Фирм: ' + rqAll.length : 'Показано ' + list.length + ' из ' + rqAll.length;
+    // текст для поиска — один раз на перерисовку: по всем столбцам (и скрытым), без меток жирного
+    rqHay = new Map(base.map((f) => [f.id, [f.name, f.full_name, ...cols.map((c) => rqPlain(c.get(f)))].join(' | ').toLowerCase().replace(/\s+/g, ' ')]));
     const sc = rqSort.col === 'Фирма' ? null : cols.find((c) => c.title === rqSort.col);
     if (!sc) rqSort.col = 'Фирма';
-    list.sort((a, b) => (sc ? rqCmp(sc.get(a), sc.get(b)) : 0) || a.name.localeCompare(b.name, 'ru', { numeric: true }) * (sc ? 1 : rqSort.dir));
+    const all = base.slice().sort((a, b) => (sc ? rqCmp(sc.get(a), sc.get(b)) : 0) || a.name.localeCompare(b.name, 'ru', { numeric: true }) * (sc ? 1 : rqSort.dir));
+    rqExp = { all, list: all, show, gpk };
     const gr = el('tr'), hr = el('tr');
     { const f0 = el('th', null, 'Фирма' + (rqSort.col === 'Фирма' ? (rqSort.dir > 0 ? ' ▲' : ' ▼') : '')); f0.rowSpan = 2; f0.style.cursor = 'pointer'; f0.title = 'Сортировать: нажмите ещё раз — в обратном порядке';
       f0.onclick = () => { rqSort = rqSort.col === 'Фирма' ? { col: 'Фирма', dir: -rqSort.dir } : { col: 'Фирма', dir: 1 }; rqPageDraw(); }; gr.append(f0); }
-    rqSpans(show.map((c) => c.title)).forEach(([g, n]) => { const x = el('th', 'rq-grp', RQ_GRP_TXT[g]); x.colSpan = n; gr.append(x); });
+    rqSpans(show.map((c) => c.title)).forEach(([g, n]) => { const x = el('th', 'rq-grp g-' + g, RQ_GRP_TXT[g]); x.colSpan = n; gr.append(x); });
     { const e0 = el('th'); e0.rowSpan = 2; gr.append(e0); }
     show.map((c) => c.title).forEach((t) => { const on = rqSort.col === t, th = el('th', null, t + (on ? (rqSort.dir > 0 ? ' ▲' : ' ▼') : '')); th.style.cursor = 'pointer'; th.title = 'Сортировать: нажмите ещё раз — в обратном порядке';
       th.onclick = () => { rqSort = on ? { col: t, dir: -rqSort.dir } : { col: t, dir: 1 }; rqPageDraw(); }; hr.append(th); });
     $('rq-thead').replaceChildren(gr, hr);
     const body = $('rq-tbody'); body.replaceChildren();
-    list.forEach((f) => {
-      const tr = el('tr'); tr.style.cursor = 'pointer'; tr.title = 'Открыть реквизиты фирмы';
+    all.forEach((f) => {
+      const tr = el('tr'); tr.dataset.id = f.id; tr.style.cursor = 'pointer'; tr.title = 'Открыть реквизиты фирмы';
       const n = el('td', null, f.name); n.style.fontWeight = '600'; if (f.full_name && f.full_name !== f.name) n.append(el('div', 'tiny muted', f.full_name)); tr.append(n);
-      show.forEach((c) => { const v = c.get(f), td = el('td', v ? null : 'muted', v || '—'); td.style.whiteSpace = 'pre-line'; tr.append(td); });
+      show.forEach((c) => tr.append(rqTd(c.get(f))));
       const a = el('td'), b = el('button', 'linkbtn', can(f.role, 'req_edit') ? 'Изменить' : 'Открыть'); b.type = 'button'; a.append(b); tr.append(a);
       tr.onclick = () => rqOpen(f);
       body.append(tr);
     });
+    rqFilter();
+  }
+  // поиск (решение Жанны 08.12.2026 — «чётко и быстро, как в других местах»): только прячет и показывает готовые строки, таблица не пересобирается
+  function rqFilter() {
+    if (!rqExp) return;
+    const q = $('rq-q').value.toLowerCase().split(',').map((w) => w.trim().replace(/\s+/g, ' ')).filter(Boolean), gpk = rqExp.gpk;
+    const list = rqExp.all.filter((f) => !q.length || q.every((w) => (rqHay.get(f.id) || '').includes(w))), on = new Set(list.map((f) => f.id));
+    $('rq-tbody').querySelectorAll('tr[data-id]').forEach((tr) => { tr.hidden = !on.has(tr.dataset.id); });
+    rqExp.list = list;
+    rqShownList = list.filter((f) => can(f.role, 'req_edit')); $('rq-sync-all').hidden = !rqShownList.length;
+    $('rq-count').textContent = list.length === rqAll.length ? 'Фирм: ' + rqAll.length : 'Показано ' + list.length + ' из ' + rqAll.length;
     $('rq-none').hidden = !!list.length;
     // пусто из-за отбора групп — объяснить, что выбрано, и дать сброс
-    $('rq-none').replaceChildren(list.length || !gpk.ids ? 'Ничего не найдено.' : 'Нет фирм по отбору: «' + gpk.name + '». ');
-    if (!list.length && gpk.ids) { const rs = el('button', 'linkbtn', 'Сбросить отбор групп'); rs.type = 'button'; rs.onclick = () => { fgSelSet({ all: false, keys: [] }); fgBar(); rqPageDraw(); }; $('rq-none').append(rs); }
+    $('rq-none').replaceChildren(list.length || !gpk.ids || q.length ? 'Ничего не найдено.' : 'Нет фирм по отбору: «' + gpk.name + '». ');
+    if (!list.length && gpk.ids && !q.length) { const rs = el('button', 'linkbtn', 'Сбросить отбор групп'); rs.type = 'button'; rs.onclick = () => { fgSelSet({ all: false, keys: [] }); fgBar(); rqPageDraw(); }; $('rq-none').append(rs); }
     rqTopScroll();
   }
   // бегунок прокрутки вбок есть и над таблицей, и под ней — двигаются вместе
@@ -9641,7 +9787,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   });
   // щелчок по затемнению вокруг карточки тоже закрывает её
   $('rq-dialog').addEventListener('mousedown', (e) => { if (e.target !== $('rq-dialog')) return; const r = $('rq-dialog').getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) $('rq-dialog').close(); });
-  $('rq-q').oninput = rqPageDraw;
+  $('rq-q').oninput = rqFilter;
 
   // ---------- сверка реквизитов с госпорталами (функция registry): «было → стало», изменения принимает человек ----------
   const rgNorm = (v) => String(v || '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"'“”.,]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -10119,7 +10265,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-08.14';
+  const APP_VER = '2026-12-08.15';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

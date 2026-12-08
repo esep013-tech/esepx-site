@@ -6,7 +6,7 @@
 //   (в снимок, помощнику не передаются), ККМ, текущие «Дополнительные сведения» (статус), НДС, текущие ОКЭД и коды УГД; банковские счета — только
 //   у ТОО и только открытые (банк + ИИК);
 //   НЕ берём вообще (выбрасываем, даже из raw): документ, удостоверяющий личность, дату и место рождения, адреса физлица, РКА, ИИН руководителя
-//   и учредителей, факс, строки истории (с датой прекращения/закрытия/снятия). Любые 12 цифр, кроме БИН/ИИН фирмы, маскируются.
+//   и учредителей, факс, строки истории (дата прекращения/закрытия/снятия не позже сегодня; будущая — строка текущая, 08.12.2026). Любые 12 цифр, кроме БИН/ИИН фирмы, маскируются.
 import { shortForms } from './short.ts';
 import { normSpaces, normText } from '../_shared/text_norm.ts';
 import { addrJoinFull, addrShort } from '../_shared/addr.ts';
@@ -20,8 +20,14 @@ const low = (s: unknown) => String(s ?? '').toLowerCase().replace(/ё/g, 'е').r
 const FORBID = /рожд|документ|удостовер|паспорт|кем выдан|серия|(^|[^а-я])рка([^а-я]|$)|факс/;
 const PHYS = /физическ/;                         // «Сведения о физическом лице»
 const PHYS_OK = /^(иин|фамилия|имя|отчество)$/;  // из раздела физлица — только это
-const HIST = /дата\s*(прекращ|закрыт|снят)/;     // строка истории — с датой прекращения / закрытия / снятия
+const HIST = /дата\s*(прекращ|закрыт|снят)/;     // столбец даты прекращения / закрытия / снятия
 const dt = (v: string) => { const d = v.match(/(\d{2})\.(\d{2})\.(\d{4})/); if (d) return `${d[3]}-${d[2]}-${d[1]}`; const i = v.match(/(\d{4})-(\d{2})-(\d{2})/); return i ? i[0] : ''; };
+/** строка истории — только если в столбце прекращения / закрытия / снятия дата не позже сегодня (Алматы) или не дата («да» и т. п.);
+ *  пусто / «-» / дата в будущем — строка текущая (ТОО ТехСпецИндустрия: «Приостановление деятельности» 12.03.2026 – 11.03.2029, 08.12.2026) */
+export const histPast = (v: string, today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10)) => {
+  const x = (v ?? '').trim(); if (!x || /^[-–—]+$/.test(x)) return false;
+  const d = dt(x); return !d || d <= today;
+};
 const cap1 = (s: string) => s.charAt(0).toLocaleUpperCase('ru') + s.slice(1);
 /** марка ККМ без версии программы: «Kaspi Касса v2.3.1» → «Kaspi Касса», «WebKassa (версия 3.0)» → «WebKassa» (решение Жанны 06.12.2026 15:02);
  *  та же функция — kkmModel в cabinet/index.html */
@@ -71,9 +77,11 @@ export function kgdCard(items0: unknown, firmBin: string) {
       const hist = head0.map((h: string) => HIST.test(low(h)));
       // 12 цифр маскируем везде, кроме номеров ККМ (рег. номер ККМ в КГД — тоже 12 цифр)
       const plain = head0.map((h: string) => /ккм|кассов/.test(lt) && /номер/.test(low(h)));
-      const rows = rows0.filter((r) => !r.some((x, i) => hist[i] && x.trim() && x.trim() !== '-'))   // история — не берём
-        .map((r) => r.map((x, i) => (plain[i] ? x : mask(x))).filter((_, i) => keep[i] && !hist[i]));
-      tables.push({ title, head: head0.filter((_: string, i: number) => keep[i] && !hist[i]), rows });
+      // «Дополнительные сведения»: столбец прекращения оставляем — из него c.status[].to (у текущих строк дата только в будущем)
+      const drop = hist.map((h: boolean) => h && !/дополнительн/.test(lt));
+      const rows = rows0.filter((r) => !r.some((x, i) => hist[i] && histPast(x)))   // история (прекращено не позже сегодня) — не берём
+        .map((r) => r.map((x, i) => (plain[i] ? x : mask(x))).filter((_, i) => keep[i] && !drop[i]));
+      tables.push({ title, head: head0.filter((_: string, i: number) => keep[i] && !drop[i]), rows });
       continue;
     }
     const sec = normSpaces(String(it.section ?? '')).slice(0, 200), label = normSpaces(String(it.label ?? '')).replace(/[:*]+$/, '').trim().slice(0, 200);
@@ -135,8 +143,10 @@ export function kgdCard(items0: unknown, firmBin: string) {
   // «Дополнительные сведения»: текущие строки (статус налогоплательщика и т. п.)
   const tx = T(/дополнительн/);
   if (tx) {
-    const i = { name: col(tx, /наимен/), value: col(tx, /значен/), from: col(tx, /дата\s*начал|^дата/) };
-    c.status = tx.rows.map((r) => ({ name: normText(at(r, i.name), 'sentence'), value: normText(at(r, i.value), 'sentence'), from: dt(at(r, i.from)) || null }))
+    // to — дата прекращения (только будущая; старый робот 1.0.21 столбец не присылает — to нет)
+    const i = { name: col(tx, /наимен/), value: col(tx, /значен/), from: col(tx, /дата\s*начал|^дата/, HIST), to: col(tx, HIST) };
+    c.status = tx.rows.map((r) => { const to = dt(at(r, i.to));
+      return { name: normText(at(r, i.name), 'sentence'), value: normText(at(r, i.value), 'sentence'), from: dt(at(r, i.from)) || null, ...(to ? { to } : {}) }; })
       .filter((s) => s.name || s.value).slice(0, 30);
   }
   // НДС: плательщик — только если в строке есть дата постановки или тип постановки (не «-» и не пусто); раздел есть, но «-» / пусто — не плательщик;

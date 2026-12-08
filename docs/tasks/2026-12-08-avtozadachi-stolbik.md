@@ -56,7 +56,26 @@
 - Версия 2026-12-08.11: APP_VER, `cabinet/version.json`, строка в `cabinet/changelog.json`.
 - П.2 «Поручить» (после проверки контролёром п.1/3, коммиты сверху): SQL `supabase/migrations/20261208_auto_task_poruchit.sql` — применён в esep-test; проверено от имени демо-пользователя: task_save + auto_task_order → 1 связь, повтор → 0 (без дублей), my_auto_tasks → у строки given [{n: имя, done:false}], у другой строки — []; тестовая задача удалена task_delete — связь ушла. `cabinet/index.html`: tkOrder, taskDialog(t, fr), связь после сохранения, «поручено»/«поручить» в строке фирмы, tkAutoHint. GUIDE в `supabase/functions/assistant/index.ts` — `deno check` ОК; функция assistant в esep-test выложена загрузчиком. Версия 2026-12-08.12.
 
-## Проверка кода
+## Проверка кода (контролёр, 08.12)
+Контролёр, 08.12.2026 — **Доработать** (только SQL; кабинет — ОК).
+
+Важное:
+1. supabase/migrations/20261208_auto_task_who.sql:26 `execute d;` не обёрнут в `begin … exception when others then raise notice …; end;`. Если тело my_auto_tasks на db.esepx.kz отличается (нет псевдонима `rows`, нет `rows.company_id`, `profiles.blocked_at/archived_at/can_run_uipath`), create or replace упадёт с ошибкой — сервер остановит синхронизацию миграций. Должно: ошибка → notice «my_auto_tasks: also не поставлено — <sqlerrm>», без exception.
+2. Там же :25 — вырезается всё между `'kind', min(kind),` и `'items', jsonb_agg(` без проверки, что там было. Если в боевом теле между ними есть другое поле (не пробелы и не прежний `'also'`), оно молча пропадёт. Должно: взять `substr(d, i+len(a), j-i-len(a))`; если после btrim это не пусто и не начинается с `'also'` — notice и выход.
+3. Тело my_auto_tasks в репозитории нет; проверено только на esep-test. Боевое тело контролёр сверить не смог (нет доступа к базам). Перед merge в main: на db.esepx.kz `select position('''kind'', min(kind),' in d), position('''items'', jsonb_agg(' in d), position(' rows' in d)` по pg_get_functiondef(my_auto_tasks) — или сверить md5 тела тест/бой; после выпуска — проверить, что в теле есть `'also'`.
+
+Мелочи:
+- cabinet/index.html:12597 и :12603 — в раскрытой задаче «Вы и …» и «поставил кабинет» дважды (строка под названием и «Исполнители: …»). Так же сделано у обычных задач (:12790), поэтому не блокирует.
+- В «с кем» может быть 10+ имён на 6 фирм — длинная строка под названием; можно «Вы, А, Б и ещё N».
+- Сигнал версии (20261208_ver_11.sql) в ветке нет — это шаг выпускающего.
+
+Проверено, ок: фрагмент идемпотентен (при повторном запуске фрагмент заменяется, не дублируется); приватность — только full_name, только общие фирмы (join memberships), себя нет, заблокированные/архив нет; stat — owner / robot_ids null / statistics в robot_ids (как в notify_digest); ls — can_run_uipath; админ — только при членстве в фирме; assistant `also` в модель не передаёт; сводка Telegram (auth.uid из claims) не ломается. Производительность — подзапрос на группу задачи, нормально. CSS `.tk-firms.tk-col{1fr;max-width:720px}` — один столбик, без max-height/overflow, по левому краю; обычные задачи не задеты. Версия 2026-12-08.11 совпадает в APP_VER и version.json, строка в changelog за 08.12 — в начале. GUIDE не нужен. `tmmzufjavpczqgyxbgeh` нет.
+
+Исправлено (программист, 08.12):
+- п.1 и п.2 Важного — `execute d` в `begin … exception when others then raise notice`; между опорами — пусто или наш прежний фрагмент (`'also'` / `, 'given'`), иначе notice и выход. Так же в `20261208_auto_task_poruchit.sql` (вставка given). Коммит c0028ce.
+- п.3 — таблица `if not exists`, индекс `if not exists`, функция `create or replace` (сигнатура та же); файлы независимы по порядку (poruchit идёт раньше who — вставки в разных местах). Кабинет без also/given работает (`a.also || []`, `it.given || []`). Повторный прогон обоих файлов в esep-test: md5 тела my_auto_tasks до и после — d951f502306001d6a72f2408a5e304ad (не изменилось), also и given на месте. Сверка тела в бою (позиции опор) — шаг выпускающего перед merge в main, как написал контролёр.
+- Мелочи — в раскрытой задаче (и кабинета, и обычной) «с кем» и «поставил» только строкой «Исполнители: …» (полный список); в строке под названием больше 4 человек — «Вы, А, Б и ещё N». Коммит 0e09c74.
+- Сигнал версии — шаг выпускающего.
 
 ## Тест
 

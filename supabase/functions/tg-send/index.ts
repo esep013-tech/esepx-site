@@ -118,9 +118,11 @@ function digestText(d: any): string {
   const L: string[] = [], open: any[] = d.open || [], total = open.reduce((t, x) => t + (x.n || 0), 0), crit = open.reduce((t, x) => t + (x.crit || 0), 0);
   const day = dmy(String(d.date || ''));
   if (d.kind === 'morning') {
-    const eds: any[] = d.eds || [], edsN = new Set(eds.map((x) => String(x.name || '')));
-    // ЭЦП — по фирме одна запись (решение Жанны 09.12.2026): фирма есть в блоке «ЭЦП» — задача «Продление ключей ЭЦП» по ней в «к сроку» не повторяется
-    const due: any[] = (d.due || []).filter((x: any) => !(x.title === 'Продление ключей ЭЦП' && edsN.has(String(x.name || '')))), tasks: any[] = d.tasks || [];
+    const eds: any[] = d.eds || [], edsId = new Set(eds.map((x) => String(x.company_id || ''))), edsN = new Set(eds.map((x) => String(x.name || '')));
+    // ЭЦП — по фирме одна запись (решение Жанны 09.12.2026): фирма есть в блоке «ЭЦП» — задача «Продление ключей ЭЦП» (вид eds) по ней в «к сроку» не повторяется.
+    // Сверка по виду задачи и id фирмы (notify_digest_data, 20261209_ecp_svodka_eds.sql); в старых данных без kind / company_id — по названию и имени фирмы
+    const edsDup = (x: any) => (x.kind ? x.kind === 'eds' : x.title === 'Продление ключей ЭЦП') && (x.company_id ? edsId.has(String(x.company_id)) : edsN.has(String(x.name || '')));
+    const due: any[] = (d.due || []).filter((x: any) => !edsDup(x)), tasks: any[] = d.tasks || [];
     if (!total && !due.length && !tasks.length && !eds.length) return '';
     L.push('☀️ <b>Утренняя сводка ESEP · ' + day + '</b>');
     // отчётность: одинаковая форма с одним сроком — одной строкой со списком фирм; сначала просроченное

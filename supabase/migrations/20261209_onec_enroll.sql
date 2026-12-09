@@ -8,6 +8,8 @@
 -- временный пароль (выдан обработке, ещё не проверен сервером): шифротекст + отпечаток ключа и когда выдан
 alter table private.onec_cred add column if not exists tmp_kid text;
 alter table private.onec_cred add column if not exists tmp_at timestamptz;
+-- логин временного пароля (AAD шифрования): переносится в login только вместе с паролем (замечание 5 контролёра)
+alter table private.onec_cred add column if not exists tmp_login text;
 
 create table if not exists private.onec_enroll (
   id uuid primary key default gen_random_uuid(),
@@ -39,18 +41,26 @@ begin
   if p_base is null or p_base is distinct from private.onec_base(p_base) then return jsonb_build_object('ok', false, 'error', 'Адрес 1С записан неверно'); end if;
   select count(*) into v_n from private.onec_enroll where company_id = p_company and created_at > now() - interval '1 hour';
   if v_n >= 5 then return jsonb_build_object('ok', false, 'error', 'Слишком много попыток подключения за час — попробуйте позже'); end if;
+  -- пароль привязан к базе: если эту базу используют и другие фирмы, где у пользователя нет req_edit, — только администратор ESEP
+  -- (иначе фирма X, вписавшая адрес базы клиента Y, получила бы роботов по базе Y; замечание 3 контролёра, то же правило, что в onec_url_guard)
+  if p_user is not null and not exists (select 1 from public.platform_admins where user_id = p_user)
+     and exists (select 1 from public.companies co
+                  where co.archived_at is null and private.onec_base(co.onec_url) = p_base
+                    and not exists (select 1 from public.memberships m where m.company_id = co.id and m.user_id = p_user and public.role_can(m.role::text, 'req_edit'))) then
+    return jsonb_build_object('ok', false, 'error', 'Эту 1С используют и другие фирмы — подключить её может администратор ESEP. Напишите в ESEP.');
+  end if;
   update private.onec_enroll set step = 'cancelled'
    where base = p_base and step in ('new','opened','not_admin','claimed','error');
   insert into private.onec_enroll (code_hash, company_id, base, created_by, expires_at) values (p_hash, p_company, p_base, p_user, v_exp);
   return jsonb_build_object('ok', true, 'expires_at', v_exp);
 end $$;
 
--- код по хешу (для report / claim / finish): живой — не погашен, не завершён; для claim — ещё и не истёк
+-- код по хешу (для report / claim / finish): живой — не погашен, не завершён; для claim — ещё и не истёк (30 минут), для finish — 24 часа после выдачи пароля
 create or replace function public.onec_enroll_get(p_hash text)
 returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object('company_id', e.company_id, 'base', e.base, 'step', e.step, 'expires_at', e.expires_at,
     'claimed_at', e.claimed_at, 'expired', e.expires_at < now(),
-    'finish_late', e.claimed_at is not null and e.claimed_at < now() - interval '30 minutes')
+    'finish_late', e.claimed_at is not null and e.claimed_at < now() - interval '24 hours')
   from private.onec_enroll e where e.code_hash = p_hash and e.step not in ('cancelled','ok');
 $$;
 
@@ -65,7 +75,8 @@ begin
       opened_at = coalesce(opened_at, now()),
       error_text = case when p_step = 'opened' then error_text else left(p_error, 500) end,
       info = coalesce(p_info, info)
-   where code_hash = p_hash and step in ('new','opened','not_admin','claimed','error') and expires_at > now() - interval '30 minutes'
+   where code_hash = p_hash and step in ('new','opened','not_admin','claimed','error')
+     and ((claimed_at is null and expires_at > now() - interval '30 minutes') or claimed_at > now() - interval '24 hours')
   returning id into v_id;
   return jsonb_build_object('ok', v_id is not null);
 end $$;
@@ -80,9 +91,9 @@ begin
    where code_hash = p_hash and claimed_at is null and step in ('new','opened','not_admin','error') and expires_at > now() and base = p_base
   returning * into e;
   if e.id is null then return jsonb_build_object('ok', false); end if;
-  insert into private.onec_cred as c (base, login, tmp_ct, tmp_iv, tmp_kid, tmp_at, status)
-  values (p_base, p_login, decode(p_ct, 'base64'), decode(p_iv, 'base64'), p_kid, now(), 'tmp')
-  on conflict (base) do update set tmp_ct = excluded.tmp_ct, tmp_iv = excluded.tmp_iv, tmp_kid = excluded.tmp_kid, tmp_at = now(),
+  insert into private.onec_cred as c (base, login, tmp_ct, tmp_iv, tmp_kid, tmp_at, tmp_login, status)
+  values (p_base, p_login, decode(p_ct, 'base64'), decode(p_iv, 'base64'), p_kid, now(), p_login, 'tmp')
+  on conflict (base) do update set tmp_ct = excluded.tmp_ct, tmp_iv = excluded.tmp_iv, tmp_kid = excluded.tmp_kid, tmp_at = now(), tmp_login = excluded.tmp_login,
     status = case when c.status = 'ok' then 'ok' else 'tmp' end;
   return jsonb_build_object('ok', true, 'company_id', e.company_id);
 end $$;
@@ -90,9 +101,9 @@ end $$;
 -- временный пароль для проверки сервером (finish): только пока код в шаге claimed/error и выдан не позже 30 минут назад
 create or replace function public.onec_enroll_tmp(p_hash text)
 returns jsonb language sql stable security definer set search_path = '' as $$
-  select jsonb_build_object('base', c.base, 'login', c.login, 'ct', encode(c.tmp_ct, 'base64'), 'iv', encode(c.tmp_iv, 'base64'), 'kid', c.tmp_kid)
+  select jsonb_build_object('base', c.base, 'login', coalesce(c.tmp_login, c.login), 'ct', encode(c.tmp_ct, 'base64'), 'iv', encode(c.tmp_iv, 'base64'), 'kid', c.tmp_kid)
   from private.onec_enroll e join private.onec_cred c on c.base = e.base
-  where e.code_hash = p_hash and e.step in ('claimed','error') and e.claimed_at > now() - interval '30 minutes' and c.tmp_ct is not null;
+  where e.code_hash = p_hash and e.step in ('claimed','error') and e.claimed_at > now() - interval '24 hours' and c.tmp_ct is not null;
 $$;
 
 -- итог проверки: ok — временный пароль становится рабочим паролем базы, журнал и сообщение фирмам этой базы; иначе — ошибка у кода
@@ -100,14 +111,14 @@ create or replace function public.onec_enroll_finish(p_hash text, p_ok boolean, 
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare e private.onec_enroll; v_rep boolean;
 begin
-  select * into e from private.onec_enroll where code_hash = p_hash and step in ('claimed','error') and claimed_at > now() - interval '30 minutes';
+  select * into e from private.onec_enroll where code_hash = p_hash and step in ('claimed','error') and claimed_at > now() - interval '24 hours';
   if e.id is null then return jsonb_build_object('ok', false); end if;
   if not p_ok then
     update private.onec_enroll set step = 'error', error_text = left(p_error, 500) where id = e.id;
     return jsonb_build_object('ok', true);
   end if;
   select exists (select 1 from private.onec_cred where base = e.base and status = 'ok' and ct is not null) into v_rep;
-  update private.onec_cred set ct = tmp_ct, iv = tmp_iv, kid = tmp_kid, tmp_ct = null, tmp_iv = null, tmp_kid = null, tmp_at = null,
+  update private.onec_cred set login = coalesce(tmp_login, login), ct = tmp_ct, iv = tmp_iv, kid = tmp_kid, tmp_ct = null, tmp_iv = null, tmp_kid = null, tmp_at = null, tmp_login = null,
          status = 'ok', error_text = null, set_at = now(), set_by = e.created_by, checked_at = now()
    where base = e.base and tmp_ct is not null;
   if not found then return jsonb_build_object('ok', false); end if;
@@ -122,6 +133,40 @@ begin
   return jsonb_build_object('ok', true, 'replaced', v_rep);
 end $$;
 
+-- «Проверить ещё раз» из кабинета (замечание 2 контролёра): последний код фирмы, по которому пароль уже выдан, а проверка не прошла.
+-- Временный пароль живёт до удачной проверки, нового подключения или 24 часов.
+create or replace function public.onec_enroll_last(p_company uuid)
+returns text language sql stable security definer set search_path = '' as $$
+  select e.code_hash from private.onec_enroll e
+  where e.company_id = p_company and e.step in ('claimed','error') and e.claimed_at > now() - interval '24 hours'
+  order by e.created_at desc limit 1;
+$$;
+-- замечание к рабочему паролю базы (пароль принят, но, например, нет права OData) — видно в статусе
+create or replace function public.onec_cred_warn(p_base text, p_text text)
+returns void language sql security definer set search_path = '' as $$
+  update private.onec_cred set error_text = left(p_text, 500) where base = p_base and status = 'ok';
+$$;
+-- onec_cred_put (пароль задан администратором): дочищает и новые временные поля
+create or replace function public.onec_cred_put(p_base text, p_login text, p_ct text, p_iv text, p_kid text, p_by uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare v_rep boolean;
+begin
+  if p_base is null or p_base is distinct from private.onec_base(p_base) then return jsonb_build_object('ok', false, 'error', 'Адрес базы не https или не нормализован'); end if;
+  if coalesce(p_login, '') = '' or coalesce(p_ct, '') = '' or coalesce(p_iv, '') = '' then return jsonb_build_object('ok', false, 'error', 'Нет логина или пароля'); end if;
+  select exists (select 1 from private.onec_cred where base = p_base and status = 'ok') into v_rep;
+  insert into private.onec_cred as c (base, login, ct, iv, kid, tmp_ct, tmp_iv, status, error_text, set_at, set_by, checked_at)
+  values (p_base, p_login, decode(p_ct, 'base64'), decode(p_iv, 'base64'), p_kid, null, null, 'ok', null, now(), p_by, now())
+  on conflict (base) do update set login = excluded.login, ct = excluded.ct, iv = excluded.iv, kid = excluded.kid,
+    tmp_ct = null, tmp_iv = null, tmp_kid = null, tmp_at = null, tmp_login = null, status = 'ok', error_text = null, set_at = now(), set_by = excluded.set_by, checked_at = now();
+  insert into public.secret_log(company_id, kind, action, user_id, note)
+  select co.id, 'onec', case when v_rep then 'replaced' else 'accepted' end, p_by, 'Пароль «Робота» 1С задан'
+  from public.companies co where private.onec_base(co.onec_url) = p_base;
+  return jsonb_build_object('ok', true, 'replaced', v_rep);
+end $$;
+revoke all on function public.onec_enroll_last(uuid) from public, anon, authenticated;
+revoke all on function public.onec_cred_warn(text, text) from public, anon, authenticated;
+grant execute on function public.onec_enroll_last(uuid) to service_role;
+grant execute on function public.onec_cred_warn(text, text) to service_role;
 revoke all on function public.onec_enroll_start(uuid, uuid, text, text) from public, anon, authenticated;
 revoke all on function public.onec_enroll_get(text) from public, anon, authenticated;
 revoke all on function public.onec_enroll_report(text, text, text, jsonb) from public, anon, authenticated;
@@ -148,7 +193,8 @@ begin
   if e.id is not null then
     v_enr := jsonb_build_object('step', e.step, 'created_at', e.created_at, 'expires_at', e.expires_at, 'opened_at', e.opened_at,
       'claimed_at', e.claimed_at, 'done_at', e.done_at, 'error_text', e.error_text, 'info', e.info,
-      'stale', (e.step in ('new','opened','not_admin') and e.expires_at < now()) or (e.step in ('claimed','error') and e.claimed_at < now() - interval '30 minutes'));
+      'stale', (e.step in ('new','opened','not_admin') and e.expires_at < now()) or (e.step in ('claimed','error') and e.claimed_at < now() - interval '24 hours'),
+      'can_recheck', e.step in ('claimed','error') and e.claimed_at > now() - interval '24 hours');
   end if;
   if v_url is null then return jsonb_build_object('status', 'none', 'can_connect', false, 'enroll', v_enr); end if;
   v_base := private.onec_base(v_url);

@@ -1,10 +1,10 @@
 ﻿# Сборка обработки «Подключение ESEP» в пакетном режиме конфигуратора (без окон) — компьютер Жанны / компьютер ESEP с 1С.
 #   1) пустая файловая база %LOCALAPPDATA%\ESEP\build-ib (один раз);
 #   2) /LoadExternalDataProcessorOrReportFromFiles ops\1c\esep-connect\ПодключениеESEP.xml → cabinet\esep-connect.epf;
-#   3) проверка: выгрузка собранного файла обратно (/DumpExternalDataProcessorOrReportToFiles) и сравнение модулей .bsl с исходником;
+#   3) проверка: выгрузка собранного файла обратно (/DumpExternalDataProcessorOrReportToFiles) и сравнение модулей .bsl и Form.xml с исходником;
 #   4) sha256 и вшивка в помощник cabinet\esep-open-1c.js (var EPF / var EPF_SHA256).
 # Параметры: -V8 "C:\Program Files\1cv8\8.3.xx.xxxx\bin\1cv8.exe" — какой платформой собирать (по умолчанию самая старая 8.3 на компьютере:
-#            файл, сохранённый новой платформой, старая может не открыть); -Canon — заменить исходник выгрузкой платформы (после первой сборки).
+#            файл, сохранённый новой платформой, старая может не открыть); -Canon — заменить исходник выгрузкой платформы (обязательно при первой сборке: XML написан вручную).
 param([string]$V8 = '', [switch]$Canon)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -42,8 +42,10 @@ if (Test-Path $dump) { Remove-Item $dump -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $dump | Out-Null
 Run1C @('DESIGNER', '/F', "`"$ib`"", '/DisableStartupDialogs', '/DisableStartupMessages', '/DumpExternalDataProcessorOrReportToFiles', "`"$(Join-Path $dump $src.Name)`"", "`"$out`"", '/Out', "`"$log`"")
 $srcDir = Join-Path $PSScriptRoot 'esep-connect'
+# -Canon: исходник заменяется выгрузкой платформы (XML, написанный вручную, платформа переформатирует) — дальше сравнение один в один
+if ($Canon) { Copy-Item (Join-Path $dump '*') $srcDir -Recurse -Force; Write-Host "  исходник заменён выгрузкой платформы ($srcDir) — закоммитьте его" }
 $diff = 0
-foreach ($f in Get-ChildItem $srcDir -Recurse -Filter '*.bsl') {
+foreach ($f in @(Get-ChildItem $srcDir -Recurse -Filter '*.bsl') + @(Get-ChildItem $srcDir -Recurse -Filter 'Form.xml')) {
   $rel = $f.FullName.Substring($srcDir.Length)
   $d = Join-Path $dump $rel
   if (-not (Test-Path $d)) { Write-Host "  нет в выгрузке: $rel"; $diff++; continue }
@@ -51,9 +53,8 @@ foreach ($f in Get-ChildItem $srcDir -Recurse -Filter '*.bsl') {
   $b = (Get-Content $d -Raw -Encoding UTF8).TrimStart([char]0xFEFF).Replace("`r`n", "`n").TrimEnd()
   if ($a -ne $b) { Write-Host "  отличается: $rel"; $diff++ }
 }
-if ($diff) { throw "Выгрузка не совпала с исходником ($diff файлов) — .epf не вшит" }
-Write-Host '  модули .bsl совпадают с исходником'
-if ($Canon) { Copy-Item (Join-Path $dump '*') $srcDir -Recurse -Force; Write-Host "  исходник заменён выгрузкой платформы ($srcDir) — закоммитьте его" }
+if ($diff) { throw "Выгрузка не совпала с исходником ($diff файлов) — .epf не вшит. Первая сборка — с ключом -Canon." }
+Write-Host '  модули .bsl и формы (Form.xml) совпадают с исходником'
 
 $sha = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
 $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($out))

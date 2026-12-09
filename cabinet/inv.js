@@ -19,7 +19,8 @@
 
   // ---------- файл → текст и таблица (grid — строки из ячеек) ----------
   async function pdfLines(pdfjs, data) {
-    const doc = await pdfjs.getDocument({ data }).promise, lines = [];
+    // isEvalSupported:false — шрифт из файла не может выполнить свой код (CVE-2024-4367)
+    const doc = await pdfjs.getDocument({ data, isEvalSupported: false }).promise, lines = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const pg = await doc.getPage(p), vp = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent(), its = [];
       for (const it of tc.items) { if (!it.str || !it.str.trim()) continue; const t = pdfjs.Util.transform(vp.transform, it.transform); its.push({ s: it.str, x: t[4], y: t[5], w: it.width || 0 }); }

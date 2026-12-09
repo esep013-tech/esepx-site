@@ -367,7 +367,8 @@
 
   // ---------- чтение файла в браузере. libs: { pdfjs, XLSX } — подгружаются кабинетом только когда нужны
   async function pdfItems(pdfjs, data) {
-    const doc = await pdfjs.getDocument({ data }).promise, out = [];
+    // isEvalSupported:false — шрифт из файла не может выполнить свой код (CVE-2024-4367), даже если pdf.js снова окажется старым
+    const doc = await pdfjs.getDocument({ data, isEvalSupported: false }).promise, out = [];
     for (let p = 1; p <= doc.numPages; p++) {
       const pg = await doc.getPage(p), vp = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent();
       for (const it of tc.items) { if (!it.str || !it.str.trim()) continue; const t = pdfjs.Util.transform(vp.transform, it.transform);

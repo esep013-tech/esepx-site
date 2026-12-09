@@ -3985,7 +3985,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // подтверждение согласия клиента (решение Жанны 09.12.2026): кто и когда — в таблице согласий, её видит администратор ESEP
   const CONSENT_TEXT = 'Подтверждаю, что клиент согласен передать ESEP свои данные, ключ ЭЦП и доступ к 1С (по договору с ESEP)';
-  async function consentGive(ids, kind, source) { try { await sb.rpc('firm_consent_give', { p_companies: ids, p_kind: kind, p_source: source }); } catch (e) { /* запись подтверждения не должна ломать загрузку */ } }
+  // ошибка записи — текст ошибки (вызывающий показывает его и не продолжает), иначе null
+  async function consentGive(ids, kind, source) {
+    try { const { error } = await sb.rpc('firm_consent_give', { p_companies: ids, p_kind: kind, p_source: source }); return error ? 'Подтверждение согласия не записалось: ' + errText(error) : null; }
+    catch (e) { return 'Подтверждение согласия не записалось: ' + (e.message || String(e)); }
+  }
   function bulkShow(rows, fname) {
     const res = $('bulk-res'); res.innerHTML = ''; res.hidden = false;
     const ok = rows.filter((r) => !r.errs.length), bad = rows.filter((r) => r.errs.length);
@@ -4014,7 +4018,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       act.append(agL);
       go.onclick = async () => {
         if (!ag.checked) { msg($('bulk-msg'), 'Отметьте подтверждение согласия клиентов — без него фирмы не добавляются.', 'err'); return; }
-        go.disabled = true; ag.disabled = true; let k = 0;
+        go.disabled = true; ag.disabled = true; let k = 0, consentErr = null;
         for (const r of todo) {
           go.textContent = 'Добавляю… ' + (++k) + ' из ' + todo.length;
           const { data, error } = await sb.from('companies').insert(r.rec).select('id').single();
@@ -4022,9 +4026,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           r.done = true; r.id = data.id;
           if (r.autoName) { go.textContent = 'Беру название из КГД… ' + k + ' из ' + todo.length; const nm = await firmNameKgd(data.id); if (nm) r.autoNameDone = nm; }
           if (r.robots.length) { const { error: e2 } = await sb.rpc('set_firm_robots', { p_company: data.id, p_robots: r.robots.map((rb) => rb.id) }); if (e2) r.rbFail = errText(e2); }
+          // подтверждение — сразу по этой фирме; не записалось — останавливаемся (эта фирма добавлена, следующие — нет)
+          { const ce = await consentGive([data.id], 'client', 'bulk'); if (ce) { consentErr = ce; break; } }
         }
-        { const ids = todo.filter((r) => r.done && r.id).map((r) => r.id); if (ids.length) await consentGive(ids, 'client', 'bulk'); }
         renderFirms(); bulkShow(rows, fname);
+        if (consentErr) { msg($('bulk-msg'), consentErr + '. Добавление остановлено — добавлено фирм: ' + rows.filter((r) => r.done).length + '. Попробуйте ещё раз или напишите в «Обращения».', 'err'); return; }
         const added = rows.filter((r) => r.done).length, failed = rows.filter((r) => r.fail).length;
         msg($('bulk-msg'), 'Добавлено фирм: ' + added + (failed ? '. Не удалось: ' + failed + ' — причина в таблице.' : '.') + ' Роботов можно добавить или убрать в карточке фирмы; запуск сразу по многим фирмам — во вкладке «Запуск и отчёты».', failed ? 'err' : 'ok');
         // сразу предложить сверку с госреестрами: полное наименование, НДС, дата регистрации, у ТОО — адрес, руководитель, ОКЭД
@@ -8978,11 +8984,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         // пометка для компьютера ESEP: браузер прочитал ключ этим паролем, владелец и срок сверены — ГОСТ-ключ кладётся сразу, как RSA
         payload.verified = 'browser'; payload.cert = Object.assign({}, meta); delete payload.cert.name; delete payload.cert.checked;
       } else Object.entries(C.extra || {}).forEach(([k, v]) => { if (v) payload[k] = String(v); });
+      // подтверждение «Чья это фирма?» — до отправки: не записалось — ключ и пароль не отправляем
+      if (C.consent === 'need' && cn) { const ce = await consentGive([f.id], cn, C.kind === 'ecp' ? 'ecp' : 'secret'); if (ce) { say(ce); return; } C.consent = 'had'; }
       const env = await E.envelope(key, f.id, C.kind, payload);
       const mk = E.mask(pwd), n = Array.from(pwd).length;
       const { error } = await sb.rpc('secret_put', { p_company: f.id, p_kind: C.kind, p_kid: key.kid, p_env: env, p_mask: mk, p_len: n, p_meta: meta });
       if (error) { say(errText(error)); return; }
-      if (C.consent === 'need' && cn) await consentGive([f.id], cn, C.kind === 'ecp' ? 'ecp' : 'secret');
       { const m = rqSec.get(f.id) || {}; m[C.kind] = { kind: C.kind, status: 'wait', mask: mk, len: n }; rqSec.set(f.id, m); }   // таблица «Реквизиты моих фирм» — без перезагрузки
       secWipe(); secCtx = null; $('sec-dlg').close();
       // «Главная» → «Требует решения»: строки «загрузите ключ ЭЦП» / «нет ключа» / «не принят» по фирме — убрать сразу, не дожидаясь перезагрузки (09.12.2026)
@@ -11100,7 +11107,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const c = el('div', 'card stack'); c.style.gap = '8px';
       const n = (u.firms || []).length, who = u.name || u.email || 'пользователь';
       c.append(el('b', null, 'Подарок пользователю: «Оплачено до» всем его фирмам'),
-        el('div', 'small muted', who + ' — владелец ' + n + ' ' + plural(n, 'фирмы', 'фирм', 'фирм') + '. Дата ставится всем роботам этих фирм, фирмы получают сообщение «Роботы оплачены до …». Роботы, которых пользователь подключит позже (к этим или к новым своим фирмам), получат ту же дату, а не бесплатно бессрочно. Пробный период не меняется.'));
+        el('div', 'small muted', who + ' — владелец ' + n + ' ' + plural(n, 'фирмы', 'фирм', 'фирм') + '. Дата ставится роботам этих фирм, у которых даты нет или она раньше; более поздняя дата не уменьшается, пробный период не меняется. Фирмы получают сообщение «Роботы оплачены до …». Роботы, которых пользователь подключит позже (к этим или к новым своим фирмам), получат ту же дату, а не бесплатно бессрочно.'));
       if (u.gift) c.append(el('div', 'small', 'Сейчас действует: до ' + payD(u.gift.paid_until) + (u.gift.note ? ' («' + u.gift.note + '»)' : '') + ' · поставил' + (u.gift.set_by ? ' ' + u.gift.set_by : '') + ' ' + fmt(u.gift.set_at)));
       const row = el('div', 'row'); row.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
       const d = el('input'); d.type = 'date'; d.min = today; d.value = u.gift ? u.gift.paid_until : payAddDays(today, 365); d.style.cssText = 'width:auto;padding:5px 8px';
@@ -11108,8 +11115,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const go = el('button', 'btn small', 'Оплачено до — всем фирмам пользователя'); go.type = 'button';
       go.onclick = async () => {
         if (!d.value) { msg($('pay-msg'), 'Выберите дату «Оплачено до».', 'err'); return; }
-        if (!confirm('Поставить «Оплачено до» ' + payD(d.value) + ' всем роботам всех фирм пользователя ' + who + ' (' + n + ' ' + plural(n, 'фирма', 'фирмы', 'фирм') + ')? Роботы, подключённые позже, получат ту же дату.')) return;
         go.disabled = true;
+        const { data: pv, error: pe } = await sb.rpc('admin_user_gift_preview', { p_user: u.id, p_date: d.value });
+        if (pe) { go.disabled = false; msg($('pay-msg'), pe.message || errText(pe), 'err'); return; }
+        if (!confirm('«Оплачено до» ' + payD(d.value) + ' — фирмы пользователя ' + who + ' (' + pv.firms + ' ' + plural(pv.firms, 'фирма', 'фирмы', 'фирм') + ').\n\nПолучат дату: ' + pv.set + ' ' + plural(pv.set, 'подключение', 'подключения', 'подключений') + ' (без даты или с датой раньше).'
+          + (pv.later ? '\nНе меняются — уже оплачены дольше: ' + pv.later + '.' : '') + (pv.trial ? '\nНе меняются — пробный период: ' + pv.trial + '.' : '')
+          + '\n\nРоботы, подключённые позже, получат ту же дату. Продолжить?')) { go.disabled = false; return; }
         const { data: r, error: e } = await sb.rpc('admin_user_gift_set', { p_user: u.id, p_date: d.value, p_note: note.value.trim() || null });
         go.disabled = false;
         if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; }
@@ -11981,7 +11992,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const tb = el('tbody');
     (all ? L : L.slice(0, 50)).forEach((x) => { const tr = el('tr');
       tr.append(el('td', 'small', fmt(x.at)), el('td', 'small', [x.who, x.email].filter(Boolean).join(' · ') || '—'), el('td', 'small', (x.firm || 'фирма удалена') + (x.bin ? ' · ' + x.bin : '')),
-        el('td', 'small', x.kind === 'own' ? 'своя фирма' : 'фирма клиента, согласие клиента'), el('td', 'small', SRC[x.source] || x.source || '')); tb.append(tr); });
+        el('td', 'small', x.source === 'bulk' ? 'подтверждение согласия (свои фирмы или клиентов)' : x.kind === 'own' ? 'своя фирма' : 'фирма клиента, согласие клиента'), el('td', 'small', SRC[x.source] || x.source || '')); tb.append(tr); });
     t.append(tb); wrap.append(t); box.append(wrap);
     if (!all && L.length > 50) { const b = el('button', 'btn ghost small', 'Показать все (' + L.length + ')'); b.type = 'button'; b.onclick = () => drawConsents(true); box.append(b); }
   }

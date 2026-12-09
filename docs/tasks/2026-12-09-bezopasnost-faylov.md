@@ -209,6 +209,32 @@ add_header Content-Security-Policy "frame-ancestors 'self'" always;
 
 ## Проверка кода
 
+### Этап 1 — контролёр, 09.12.2026: **ОК — можно тестировать**
+Дифф `origin/main...dev/bezopasnost-faylov` (0693251) проверен сам, не по отчёту.
+
+Что проверено:
+- **Копии = пакеты npm.** `npm pack` каждого пакета той же версии (реестр сверяет sha512), sha256 всех 20 файлов в `cabinet/lib` **совпали** с файлами пакетов: supabase-js 2.45.4 (`dist/umd`, вкл. 591), pdfjs-dist 4.10.38 (`legacy/build`), xlsx 0.18.5, mammoth 1.13.1, html2pdf.js 0.14.0 (+LICENSE.txt), exceljs 4.4.0, pdfmake 0.2.10 (+vfs_fonts), flatpickr 4.6.13 (js, css, ru), tesseract.js 5.1.1 (tesseract.min.js, worker.min.js), tesseract.js-core 5.1.1 (lstm и simd-lstm), @tesseract.js-data/rus и eng 1.0.0 (`4.0.0_best_int`).
+- **Хеши sha384** посчитаны заново `openssl dgst -sha384`: все 15 в `LIBS`, тег supabase-js (`index.html:1885`) и `FORGE_SRI` — верны. У тега supabase-js есть `integrity` и `crossorigin="anonymous"`.
+- **Загрузчики.** `bankScript` (`index.html:4637`) — только имя из `LIBS` или свой модуль `^[a-z0-9-]+\.js\?v=` (bank/inv/akt/ecp); `loadJs` (6714), `loadExcelJs` (6709), css flatpickr (12781), html2pdf в рамке (5413) — все с integrity. Других загрузок скриптов в `cabinet/` нет.
+- **blob: после integrity.** `libBlob` (4642): `fetch(src, {integrity})` → `r.blob()` → `createObjectURL`. Промис fetch с integrity отклоняется при несовпадении до выдачи тела, blob делается только из проверенных байт — integrity работает. Ошибка → кэш сбрасывается, `LIB_ERR`.
+- **isEvalSupported:false** — во всех трёх `getDocument` (`bank.js:371`, `inv.js:23`, `akt.js:29`), других вызовов нет; в акте ещё `disableFontFace`.
+- **CDN.** Вне `cabinet/lib` ни одного адреса jsdelivr/unpkg/cdnjs/sheetjs/tessdata во всём репозитории. Внутри библиотек — только значения по умолчанию: tesseract (`workerPath`/`corePath`/`langPath` — все три переопределены в `tessOpts`, 4650), html2pdf (pdfobject — только для `output('pdfobjectnewwindow')`, кабинет зовёт `outputPdf('blob')`). Словари tesseract — свои, не CDN. pdf.js 4.10.38 сам ничего не тянет (`cMapUrl`/`standardFontDataUrl` не заданы, как и раньше; fake-worker не включится — задан `workerPort`).
+- **Поведение при сбое:** supabase-js не загрузился → текст «Кабинет загрузился не полностью…» вместо белого экрана (1906); остальные — понятная ошибка, повтор возможен (кэши промисов сбрасываются). Передача буфера в pdf.js (`[data.buffer]`) — как в 3.11.174, поведение не изменилось.
+- **Версия** `2026-12-09.10` — одинакова в `APP_VER` (10424), `version.json`, `changelog.json` (свежая дата сверху, одна строка, без техники). `GUIDE` менять не нужно (разделы не менялись). SQL нет. `tmmzufjavpczqgyxbgeh` в изменённых файлах нет.
+- **xlsx 0.18.5** — отклонение записано в «Сделано», рисках этапа 1 и `cabinet/lib/README.md` (порядок замены). Подтверждаю: cdn.sheetjs.com и из сети контролёра — proxy 403.
+- **Инструкция Plesk** — корректна: `add_header … always` в «Дополнительных директивах nginx» (уровень server) действуют и на ответы, проксируемые в Apache; в `.htaccess` своих `Header` нет — дублей не будет; шаг 4 правильно ловит случай, когда у Plesk-блока статики свои `add_header`. `SAMEORIGIN`/`frame-ancestors 'self'` не мешают: печать и PDF — `srcdoc`/пустые рамки (заголовков нет вовсе), `#calc` и `#useful` грузят `/kalkulyator.html`, `/polezno.html` того же сайта, главная — `/kalkulyator.html` того же сайта. `nosniff`: `.js`/`.css` nginx отдаёт с верным типом, `.mjs` и ядро идут через fetch→blob — тип сервера не важен. Откат (удалить строки) — описан.
+
+Мелочи (не мешают тесту, можно позже):
+1. `index.html:4647` — `pdfjsP` с общим `workerPort` кэшируется навсегда: если фоновый обработчик pdf.js упадёт (нехватка памяти на огромном PDF), до перезагрузки страницы PDF не читаются. В этапе 2 (пределы, таймаут) — при ошибке сбрасывать `pdfjsP`.
+2. `index.html:4636` — `LIBS[src]` без `Object.hasOwn`: имя `toString`/`constructor` дало бы «запись» без `src`. Вызовы только внутренние — косметика.
+3. `cabinet/lib/supabase-js-2.45.4/591.supabase.js` — грузится без integrity, но только если в браузере нет `WebSocket` (не бывает); можно удалить.
+4. `index.html:4648` — модульный обработчик pdf.js требует Firefox ≥ 114 (Chrome 80+, Safari 15+); старее — понятная ошибка, не белый экран. Тестировщику — Chrome 109 / Windows 7 и телефон Жанны.
+5. Если `/kalkulyator.html` встроен где-то на чужом сайте (партнёры, лендинги) — после заголовков Plesk он там перестанет показываться. В репозитории таких встраиваний нет.
+
+Важное для дальнейшего (не блокирует этап 1):
+- **xlsx 0.18.5 — уязвимости разбора Excel открыты** (CVE-2023-30533, CVE-2024-22363), Excel-выписки Kaspi читаются в основном потоке кабинета. Нужна отдельная строка в «Доме команды», чтобы не потерялось: файл 0.20.3 скачать человеку с доступом к cdn.sheetjs.com, либо этап 2 (обработчик + таймаут) — первым.
+- **Выпуск:** на `test` уже есть другие изменения 09.12; если в `main` до этого уйдёт другая версия 09.12 — поднять номер при слиянии; сигнал — `supabase/migrations/20261209_ver_N.sql` (в ветке его нет — по плану, делает выпускающий).
+
 ## Тест
 
 ## Жанна

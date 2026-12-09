@@ -51,6 +51,9 @@
 // 08.12.2026: vault_report {bins:[БИН…]} -> {ok, marked} — компьютер ESEP (vault-sync.ps1) сообщает, у каких фирм ключ ЭЦП есть в хранилище
 //      (пароль записи и «Путь к ЭЦП» или вложение .p12/.pfx) → companies.ecp_vault_at = now(). Только БИН, без паролей и путей; ключ робота,
 //      поле robot не нужно. БИН, которых нет в отчёте, не трогаются. Напоминание «нет ключа ЭЦП» в кабинете — пока нет свежего отчёта, молчит.
+// 09.12.2026: vault_report {bins, yandex?} — bins: у кого прежний ключ лежит в папке ключей компьютера ESEP (C:\ESEP\ЭЦП\<БИН>\прежний\);
+//      yandex — сколько записей ещё ссылаются на ключ вне этой папки (только число → «Управление → Ошибки»). Ключ ЭЦП «есть» — только загруженный
+//      в кабинете; прежний ключ — строка «загрузите ключ ЭЦП в кабинет» (карточка 2026-12-09-ecp-tolko-kabinet).
 // 08.12.2026: почтовый ящик ЭЦП и паролей порталов (ops/esep-pc/vault-inbox.ps1, логика — inbox.ts), только ключ почтового ящика, без поля robot:
 //      inbox_take {limit?} -> {count, items:[{id, company_id, bin, name, short_no, kind, kid, env, meta}]} — конверты (шифротекст), повтор через 15 мин без ответа;
 //      inbox_done {id, file:{name, valid_from, valid_to, owner_iin, owner_bin, owner_name, org, alg}} — принято: шифротекст стёрт, у фирмы «Принят»,
@@ -84,7 +87,7 @@ import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
 import { normText, normModeOf } from '../_shared/text_norm.ts';
 import { kgdCard } from './knp.ts';
-import { vaultBins, vaultFirms } from './vault.ts';
+import { vaultBins, vaultFirms, vaultLeft } from './vault.ts';
 import { inboxAdminText, inboxCode, inboxFile, inboxGostSkipText, inboxGostText } from './inbox.ts';
 import { gostAdminText, gostCert, gostCode, gostVerdict } from './gost.ts';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
@@ -333,7 +336,10 @@ Deno.serve(async (req) => {
       if (!bins) return json({ ok: false, error: 'bins — список БИН' }, 400);
       const { data, error } = await db.rpc('vault_report', { p_bins: bins });
       if (error) return json({ ok: false, error: error.message }, 500);
-      console.log('robot-api vault_report', bins.length, data?.marked ?? '');
+      // 09.12.2026: сколько ключей ещё вне папки ключей компьютера ESEP — только число; кривое — не сохраняем, отчёт не роняем
+      const left = vaultLeft(p.yandex);
+      if (left !== null) { const { error: le } = await db.rpc('vault_report_left', { p_left: left }); if (le) console.log('robot-api vault_report_left error', le.message.slice(0, 200)); }
+      console.log('robot-api vault_report', bins.length, data?.marked ?? '', left ?? '');
       return json({ ok: true, count: bins.length, marked: data?.marked ?? 0 });
     }
     // 08.12.2026: почтовый ящик ЭЦП и паролей порталов — только компьютер ESEP (ops/esep-pc/vault-inbox.ps1); не робот, поле robot не нужно.

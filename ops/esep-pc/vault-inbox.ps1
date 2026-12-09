@@ -10,6 +10,8 @@
 # при загрузке (пароль верный, владелец = фирма, срок действует — в конверте verified='browser' и сертификат) — сразу в папку фирмы и в
 # «Путь к ЭЦП» / «Пароль ЭЦП», прежний — в архив, как RSA. Браузер не прочитал — отказ «файл не читается». Робот UiPath ключи не проверяет.
 # Ключи прежней схемы («не проверен», need_check), у которых браузер уже прочитал сертификат, доводятся здесь же (robot-api inbox_gost_list).
+# Прежний ключ ESEP (передан до кабинета, <БИН>\прежний\ — vault-legacy-move.ps1) при приёме ключа из кабинета уходит в <БИН>\архив\<дата>\,
+# в заметке записи — «Прежний ключ заменён ключом из кабинета дд.мм.гггг» (09.12.2026).
 # Открытый текст — только в памяти; временных файлов вне папки ключей нет. В журнал — только БИН, вид и код результата.
 # Только PowerShell 7.4+ (AesGcm с размером тега; в Windows PowerShell 5.1 AES-GCM нет).
 #   -DryRun   забрать и проверить, но в хранилище не писать и кабинету не отвечать (конверты вернутся через 15 минут)
@@ -229,15 +231,27 @@ try {
           if (-not ($att | Where-Object { [string]$_.fileName -eq (Split-Path $path -Leaf) -and [string]$_.size -eq [string]$bytes.Length })) {
             Add-EsepVaultAttachment $vault $vi $(if ($same) { $path } else { $stage })
           }
+          $hadOld = Test-EsepLegacyEcp $dir   # прежний ключ ESEP (до кабинета) — уходит в архив вместе со старыми
           if (-not $same) {
             $moved = @(Move-EsepEcpToArchive $dir)
             Move-Item -LiteralPath $stage -Destination $path -Force
             Remove-Item -LiteralPath (Split-Path $stage) -Force -ErrorAction SilentlyContinue
             if ($moved.Count) {
               Add-EsepItemNote $vi ('ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + ($moved -join ', ') + ' — в архиве (' + (Join-Path $dir 'архив') + ')')
+              if ($hadOld) { Add-EsepItemNote $vi ('Прежний ключ заменён ключом из кабинета ' + (Get-Date -Format 'dd.MM.yyyy')) }
               Save-EsepVaultItem $vault $vi
             }
           } else {
+            # ключ из кабинета уже на месте (тот же файл или повтор после сбоя), а прежний ещё лежит в «прежний» — в архив
+            if ($hadOld) {
+              $lm = @(Move-EsepEcpToArchive $dir -LegacyOnly)
+              if ($lm.Count) {
+                # та же строка «ЭЦП заменена <дата>», что и при обычной замене, — ниже она второй раз не допишется
+                Add-EsepItemNote $vi ('ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + ($lm -join ', ') + ' — в архиве (' + (Join-Path $dir 'архив') + ')')
+                Add-EsepItemNote $vi ('Прежний ключ заменён ключом из кабинета ' + (Get-Date -Format 'dd.MM.yyyy'))
+                Save-EsepVaultItem $vault $vi
+              }
+            }
             # повтор после сбоя: ключ уже на месте и старый сегодня ушёл в архив, а строка «ЭЦП заменена» не записалась — дописываем
             $arc = Join-Path (Join-Path $dir 'архив') (Get-Date -Format 'yyyy-MM-dd')
             $today = 'ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy')

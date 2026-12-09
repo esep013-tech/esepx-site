@@ -32,3 +32,11 @@ export function vaultBins(x: unknown): string[] | null {
   }
   return [...seen];
 }
+
+// 09.12.2026: в том же отчёте — сколько записей хранилища ещё ссылаются на ключ вне папки ключей компьютера ESEP (Яндекс.Диск и пр.):
+// только число. Целое 0…100000 (строка из цифр тоже); иначе null — поле не сохраняется, отчёт о БИН проходит как обычно.
+export function vaultLeft(x: unknown): number | null {
+  if (typeof x === 'string' && /^\s*\d{1,6}\s*$/.test(x)) x = Number(x);
+  if (typeof x !== 'number' || !Number.isInteger(x) || x < 0 || x > 100000) return null;
+  return x;
+}

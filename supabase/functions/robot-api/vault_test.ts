@@ -1,5 +1,5 @@
 // Самопроверка списка фирм для хранилища ЭЦП: deno test supabase/functions/robot-api/vault_test.ts
-import { vaultBins, vaultFirms, VAULT_REPORT_MAX } from './vault.ts';
+import { vaultBins, vaultFirms, vaultLeft, VAULT_REPORT_MAX } from './vault.ts';
 
 const eq = (a: unknown, b: unknown) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error('ожидалось ' + y + ', получено ' + x); };
 
@@ -37,4 +37,10 @@ Deno.test('vault_report: не массив — null, пустой — пусто
 Deno.test('vault_report: не больше 5000', () => {
   const a = Array.from({ length: 6000 }, (_, i) => String(100000000000 + i));
   eq(vaultBins(a)!.length, VAULT_REPORT_MAX);
+});
+
+Deno.test('vault_report: yandex — только целое 0…100000', () => {
+  eq(vaultLeft(3), 3); eq(vaultLeft(0), 0); eq(vaultLeft('25'), 25);
+  eq(vaultLeft(-1), null); eq(vaultLeft(1.5), null); eq(vaultLeft('abc'), null); eq(vaultLeft(undefined), null); eq(vaultLeft(null), null);
+  eq(vaultLeft(100001), null); eq(vaultLeft({ n: 3 }), null); eq(vaultLeft('C:\\Users\\User\\YandexDisk'), null);
 });

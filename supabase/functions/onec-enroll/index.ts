@@ -94,9 +94,10 @@ Deno.serve(async (req) => {
       if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
       const [{ data: adm }, { data: can }] = await Promise.all([sbUser.rpc('am_i_admin'), sbUser.rpc('firm_can', { p_company: id, p_action: 'req_edit' })]);
       if (!adm && !can) return j({ ok: false, error: 'Нет доступа' }, 403);
-      const { data: h } = await srv.rpc('onec_enroll_last', { p_company: id });
-      if (!h) return j({ ok: false, error: 'Проверять нечего — нажмите «Подключить роботов ESEP» ещё раз' });
-      return j(await verify(String(h), null));
+      // не чаще раза в 30 секунд и не больше 10 в час (каждая проверка — вход «Робота» в 1С)
+      const { data: rc } = await srv.rpc('onec_enroll_recheck', { p_company: id });
+      if (!rc?.ok) return j({ ok: false, error: rc?.error || 'Проверять нечего — нажмите «Подключить роботов ESEP» ещё раз' });
+      return j(await verify(String(rc.hash), null));
     }
 
     // дальше — по коду (обработка из 1С — без входа в кабинет)
@@ -176,6 +177,8 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
   catch (x) { const e = x as Error; return fail((e.name === 'OnecError' ? e.message : e.name === 'AbortError' ? '1С не ответила серверу ESEP за 20 секунд.' : '1С недоступна с сервера ESEP: ' + clip(e.message, 200) + '.') + AGAIN); }
   if (r.status === 401) return fail('1С не приняла новый пароль «Робота».' + AGAIN + ' Если повторится — напишите в ESEP.');
   if (r.status >= 300 && r.status < 400) return fail('Сервер 1С перенаправляет запрос — проверьте адрес 1С в «Настройках фирмы».' + AGAIN);
+  // 403 = «1С приняла логин и пароль, прав нет» — только если ответ похож на ошибку OData самой 1С (не WAF/nginx облака; круг 2, замечание 3)
+  if (r.status === 403 && !/"odata\.error"|<m:error/i.test(r.text)) return fail('Сервер 1С отказал в доступе (403) не от имени 1С — возможно, адрес сервера ESEP закрыт у хостера 1С.' + AGAIN);
   if (r.status !== 200 && r.status !== 403) return fail('OData 1С ответила ошибкой ' + r.status + ' — проверьте, что в публикации базы включена OData.' + AGAIN);
   const warn: string[] = [];
   let cred = '';

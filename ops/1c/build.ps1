@@ -11,7 +11,7 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $src = Get-ChildItem (Join-Path $PSScriptRoot 'esep-connect') -Filter '*.xml' | Select-Object -First 1
 $out = Join-Path $root 'cabinet\esep-connect.epf'
 $ib = Join-Path $env:LOCALAPPDATA 'ESEP\build-ib'
-$dump = Join-Path $env:TEMP 'esep-connect-dump'
+$dump = Join-Path $env:LOCALAPPDATA 'ESEP\connect-dump'   # не %TEMP%: там бывает короткое имя пути (ABC~1), а пути ниже сравниваются по строке
 $log = Join-Path $env:TEMP 'esep-connect-build.log'
 
 if (-not $V8) {
@@ -42,19 +42,33 @@ if (Test-Path $dump) { Remove-Item $dump -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $dump | Out-Null
 Run1C @('DESIGNER', '/F', "`"$ib`"", '/DisableStartupDialogs', '/DisableStartupMessages', '/DumpExternalDataProcessorOrReportToFiles', "`"$(Join-Path $dump $src.Name)`"", "`"$out`"", '/Out', "`"$log`"")
 $srcDir = Join-Path $PSScriptRoot 'esep-connect'
-# -Canon: исходник заменяется выгрузкой платформы (XML, написанный вручную, платформа переформатирует) — дальше сравнение один в один
-if ($Canon) { Copy-Item (Join-Path $dump '*') $srcDir -Recurse -Force; Write-Host "  исходник заменён выгрузкой платформы ($srcDir) — закоммитьте его" }
-$diff = 0
-foreach ($f in @(Get-ChildItem $srcDir -Recurse -Filter '*.bsl') + @(Get-ChildItem $srcDir -Recurse -Filter 'Form.xml')) {
-  $rel = $f.FullName.Substring($srcDir.Length)
-  $d = Join-Path $dump $rel
-  if (-not (Test-Path $d)) { Write-Host "  нет в выгрузке: $rel"; $diff++; continue }
-  $a = (Get-Content $f.FullName -Raw -Encoding UTF8).TrimStart([char]0xFEFF).Replace("`r`n", "`n").TrimEnd()
-  $b = (Get-Content $d -Raw -Encoding UTF8).TrimStart([char]0xFEFF).Replace("`r`n", "`n").TrimEnd()
-  if ($a -ne $b) { Write-Host "  отличается: $rel"; $diff++ }
+function Same([string]$a, [string]$b) {
+  $x = (Get-Content $a -Raw -Encoding UTF8).TrimStart([char]0xFEFF).Replace("`r`n", "`n").TrimEnd()
+  $y = (Get-Content $b -Raw -Encoding UTF8).TrimStart([char]0xFEFF).Replace("`r`n", "`n").TrimEnd()
+  return $x -eq $y
 }
-if ($diff) { throw "Выгрузка не совпала с исходником ($diff файлов) — .epf не вшит. Первая сборка — с ключом -Canon." }
-Write-Host '  модули .bsl и формы (Form.xml) совпадают с исходником'
+# модули .bsl сравниваются всегда и ДО -Canon: молча изменённый платформой код должен быть виден (круг 2, замечание 6)
+$diff = 0
+foreach ($f in Get-ChildItem $srcDir -Recurse -Filter '*.bsl') {
+  $rel = $f.FullName.Substring($srcDir.Length); $d = Join-Path $dump $rel
+  if (-not (Test-Path $d)) { Write-Host "  нет в выгрузке: $rel"; $diff++; continue }
+  if (-not (Same $f.FullName $d)) { Write-Host "  отличается: $rel"; $diff++ }
+}
+if ($diff) { throw "Модули .bsl в выгрузке не совпали с исходником ($diff файлов) — .epf не вшит" }
+Write-Host '  модули .bsl совпадают с исходником'
+if ($Canon) {
+  # -Canon канонизирует только XML (написанный вручную XML платформа переформатирует); .bsl уже сверены выше
+  Get-ChildItem $dump -Recurse -File | Where-Object { $_.Extension -ne '.bsl' } | ForEach-Object {
+    $t = Join-Path $srcDir $_.FullName.Substring($dump.Length); New-Item -ItemType Directory -Force -Path (Split-Path $t) | Out-Null; Copy-Item $_.FullName $t -Force }
+  Write-Host "  XML исходника заменён выгрузкой платформы ($srcDir) — закоммитьте (git diff по .bsl должен быть пустым)"
+} else {
+  foreach ($f in Get-ChildItem $srcDir -Recurse -Filter 'Form.xml') {
+    $rel = $f.FullName.Substring($srcDir.Length); $d = Join-Path $dump $rel
+    if (-not (Test-Path $d) -or -not (Same $f.FullName $d)) { Write-Host "  отличается: $rel"; $diff++ }
+  }
+  if ($diff) { throw "Форма в выгрузке не совпала с исходником ($diff файлов) — .epf не вшит. Первая сборка — с ключом -Canon." }
+  Write-Host '  формы (Form.xml) совпадают с исходником'
+}
 
 $sha = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
 $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($out))

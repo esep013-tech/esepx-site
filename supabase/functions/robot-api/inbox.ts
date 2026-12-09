@@ -30,11 +30,27 @@ export function inboxCode(c: unknown): string {
 
 const dmy = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) ? d.split('-').reverse().join('.') : '';
 // служебное сообщение администратору (без названия фирмы — «Фирма №N», tgAdminSend подставит метку)
-// 09.12.2026: ГОСТ-ключ проверяет компьютер ESEP сам («Проверка ключа ЭЦП», robot-api gost_checked) — задачи сразу нет
+// 08.12.2026 22:57 (решение Жанны): ключ принимается, только если браузер прочитал его целиком — pending / need_check у новых загрузок
+// не бывает; тексты для них — на случай ответа старого vault-inbox.ps1 (ключ ждёт ручной проверки администратором)
 export function inboxAdminText(r: { kind?: string; replaced?: boolean; valid_to?: string | null; pending?: boolean; need_check?: boolean }, firm: string): string {
   if (r.kind !== 'ecp') return '';
-  if (r.pending) return firm + ': загружен ГОСТ-ключ ЭЦП — проверит компьютер ESEP («Проверка ключа ЭЦП»), роботы пока работают с прежним ключом.';
+  if (r.pending) return firm + ': загружен ключ ЭЦП, который компьютер ESEP не проверил — ждёт ручной проверки, роботы пока работают с прежним ключом.';
   const to = dmy(String(r.valid_to ?? ''));
   return firm + ': ' + (r.replaced ? 'заменён ключ ЭЦП' : 'принят новый ключ ЭЦП') + (to ? ' (до ' + to + ')' : '') + ' — в хранилище ESEP'
-    + (r.need_check ? '; ГОСТ — срок и пароль проверит компьютер ESEP.' : '.');
+    + (r.need_check ? '; срок и пароль не проверены — нужна ручная проверка.' : '.');
+}
+// ключ прежней схемы (прочитан браузером) переключён компьютером ESEP — служебное сообщение администратору
+export function inboxGostText(r: { mode?: string; valid_to?: string | null }, firm: string): string {
+  const to = dmy(String(r.valid_to ?? ''));
+  return firm + ': ключ ЭЦП, загруженный раньше и прочитанный браузером, ' + (r.mode === 'pending' ? 'переключён' : 'подтверждён') + ' компьютером ESEP' + (to ? ' (до ' + to + ')' : '') + '.';
+}
+// ключ прежней схемы сам не переключить — причина для «Управление» → «Ошибки» и задачи администратору (без секретов, до 300 знаков)
+const SKIP_RU: Record<string, string> = {
+  wrong_owner: 'владелец ключа не совпадает', expired: 'срок ключа закончился', not_yet: 'ключ ещё не начал действовать',
+  robot_error: 'в сертификате нет владельца или срока', vault_nothing: 'в хранилище нет непроверенного ключа этой фирмы',
+};
+export function inboxGostSkipText(code: string, text: string): string {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim();
+  const head = SKIP_RU[code] ?? (code || 'причина не указана');
+  return (t && t !== head ? head + ': ' + t : head).slice(0, 300);
 }

@@ -3,8 +3,6 @@
 # «Пароль ЭЦП» и «Путь к ЭЦП» очистить). Вызывает робот UiPath (ops/uipath/README-gost.md) через «Invoke Power Shell».
 # Паролей в аргументах нет: всё нужное берётся из записи фирмы в хранилище. -Cert — только несекретное (строка r-json со страницы).
 #   -List                          → DataTable фирм на проверке (robot-api gost_list); сначала досылает в кабинет неотправленные итоги
-#   -List -Bin <БИН>               → то же, но только эта фирма (запуск из кабинета «Управление» → «Проверить», аргумент in_БИН);
-#                                    фирмы нет на проверке — пустая таблица и строка в журнал
 #   -Bin <БИН> -Result <код> [-Cert <r-json>] [-Text <пояснение>]
 #        Result: ok — ключ подписал на странице; bad_password — NCALayer «Неверный пароль.»; wrong_owner / expired / revoked / bad_file;
 #        другое (ncalayer, canceled, robot_error, portal_down …) — временная неудача: хранилище не трогается, кабинет считает попытки.
@@ -69,18 +67,15 @@ if ($List) {
   foreach ($c in @('БИН', 'Наименование', 'Режим', 'Файл', 'Попыток', 'company_id')) { [void]$dt.Columns.Add($c, [string]) }
   try {
     Send-GostQueued
-    $only = $Bin -replace '\D', ''; if ($only.Length -ne 12) { $only = '' }
     $r = Invoke-EsepRobotApi @{ action = 'gost_list' }
     foreach ($it in @($r.items)) {
       $b = ([string]$it.bin) -replace '\D', ''; if ($b.Length -ne 12) { continue }
-      if ($only -and $b -ne $only) { continue }
       $row = $dt.NewRow()
       $row['БИН'] = $b; $row['Наименование'] = [string]$it.name; $row['Режим'] = [string]$it.mode; $row['Файл'] = [string]$it.file_name
       $row['Попыток'] = [string]$it.tries; $row['company_id'] = [string]$it.company_id
       $dt.Rows.Add($row)
     }
-    if ($only -and -not $dt.Rows.Count) { Write-EsepVaultLog $log ("$only — не на проверке") }
-    elseif ($dt.Rows.Count) { Write-EsepVaultLog $log ('на проверке: ' + $dt.Rows.Count + $(if ($only) { " (только $only)" } else { '' })) }
+    if ($dt.Rows.Count) { Write-EsepVaultLog $log ('на проверке: ' + $dt.Rows.Count) }
   } catch {
     Write-EsepVaultLog $log ('ОШИБКА списка: ' + $_.Exception.Message)
     Send-EsepVaultError ('Проверка ключа ЭЦП: список — ' + $_.Exception.Message) $ErrorRobot

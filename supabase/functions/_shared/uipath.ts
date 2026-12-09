@@ -1,5 +1,5 @@
 // Общий модуль: робот на компьютере ESEP (UiPath Orchestrator) — одно действие, одна функция для всех (решение Жанны 01.12.2026).
-// Подключают: orchestrator (кнопки «Управления», «Диагностика», очередь «↻ Обновить сейчас», «Проверка ключа ЭЦП» — gost_check).
+// Подключают: orchestrator (кнопки «Управления», «Диагностика», очередь «↻ Обновить сейчас»).
 // Секреты: UIPATH_CLIENT_ID, UIPATH_CLIENT_SECRET; необязательно UIPATH_ORG (esep), UIPATH_TENANT (DefaultTenant), UIPATH_FOLDER_ID (6103440).
 // UIPATH_FAKE=1 — заглушка для esep-test: в cloud.uipath.com не ходим вообще (занятость и результат изображает очередь в базе).
 // Пользователям названия инструментов не показываем: «робот на компьютере ESEP».
@@ -56,7 +56,6 @@ export async function orch(path: string, tk: string, init: RequestInit = {}) {
 
 // как процесс называется в кабинете; null — робот переехал на сервер кабинета, в списке запуска его не показываем
 const PROC: [RegExp, string | null][] = [
-  [/Проверка[\s._]*ключа/i, 'Проверка ключа ЭЦП (ГОСТ)'],   // 09.12.2026: «Управление» → «Доступ к 1С» → «Проверить»; в Orchestrator — «Проверка ключа ЭЦП» или «Проверка.ключа.ЭЦП»
   [/ДтКт|Дт\.?\s?Кт|контрагент/i, null],
   [/Неоплач|счета на оплату|Доверен/i, null],
   [/Диагност/i, 'Синхронизация с ИС ЭСФ (для диагностики)'],
@@ -109,13 +108,11 @@ export async function uipathJob(id: number, tk: string) {
 }
 
 // процесс по роботу кабинета
-// gost_check: имя процесса пишут и с пробелами, и с точками («Проверка ключа ЭЦП» / «Проверка.ключа.ЭЦП») — ищем по «ключа», выбираем по GOST_RE
-const FIND: Record<string, string> = { esf_diagnostics: 'Диагностик', kn_monitoring: 'Мониторинг', statistics: 'Статист', gost_check: 'ключа' };
-export const GOST_RE = /Проверка[\s._]*ключа/i;
+const FIND: Record<string, string> = { esf_diagnostics: 'Диагностик', kn_monitoring: 'Мониторинг', statistics: 'Статист' };
 export async function uipathRelease(code: string, tk: string): Promise<{ Key: string; Name: string } | null> {
   const part = FIND[code]; if (!part) return null;
   let b = await orch("/odata/Releases?$select=Key,Name&$filter=" + encodeURIComponent("contains(Name,'" + part + "')"), tk);
-  let rel = code === 'gost_check' ? (b.value || []).find((x: any) => GOST_RE.test(String(x.Name || ''))) : (b.value || [])[0];
+  let rel = (b.value || [])[0];
   if (!rel && code === 'kn_monitoring') { b = await orch("/odata/Releases?$select=Key,Name&$filter=" + encodeURIComponent("contains(Name,'КН')"), tk); rel = (b.value || []).find((x: any) => !/КНП/.test(x.Name)); }
   return rel || null;
 }

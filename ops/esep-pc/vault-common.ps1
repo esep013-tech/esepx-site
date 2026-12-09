@@ -306,13 +306,24 @@ function Get-EsepCabinetFirms {
 # Путь к ключу — в папке этой фирмы на компьютере ESEP (<EcpDir>\<БИН>\ и её подпапки: «прежний», «не проверен»)? (09.12.2026)
 # Ключи вне неё (Яндекс.Диск и любая другая папка) роботам не отдаются (vault-read.ps1) — ответ Жанны 09.12.2026, п. 1.
 # Сравнение без учёта регистра, путь приводится к полному (.. и лишние \ не обходят проверку). Пустой или кривой путь — $false.
+# Папка <БИН>\, подпапки и сам файл не должны быть символической ссылкой / junction (ReparsePoint): иначе ключ на деле лежит вне папки ключей
+# (замечание контролёра 09.12.2026). Несуществующие части пути не проверяются — их отсеет Test-Path у вызывающего.
 function Test-EsepEcpPathOk([string]$Path, [string]$Bin) {
   if (-not $Path -or -not $Path.Trim() -or $Bin.Length -ne 12) { return $false }
   try {
     $full = [IO.Path]::GetFullPath($Path.Trim())
-    $root = [IO.Path]::GetFullPath((Join-Path $script:EsepVault.EcpDir $Bin)).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $top = [IO.Path]::GetFullPath((Join-Path $script:EsepVault.EcpDir $Bin)).TrimEnd('\', '/')
   } catch { return $false }
-  return $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
+  if (-not $full.StartsWith($top + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+  $cur = $full
+  while ($cur -and $cur.Length -ge $top.Length) {
+    if (Test-Path -LiteralPath $cur) {
+      try { $fi = Get-Item -LiteralPath $cur -Force } catch { return $false }
+      if ($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    }
+    $cur = [IO.Path]::GetDirectoryName($cur)
+  }
+  return $true
 }
 function Test-EsepItemActive($Item) { return -not ($Item.PSObject.Properties['deletedDate'] -and $Item.deletedDate) }
 
@@ -591,13 +602,15 @@ function Switch-EsepEcpPending($Vault, $Item, [string]$Bin, [string]$FileName = 
   [void](Set-EsepItemField $Item $script:EsepGostPath '' 0)
   Add-EsepItemNote $Item ($line + ': ' + $fname)
   Save-EsepVaultItem $Vault $Item
+  $hadOld = Test-EsepLegacyEcp $dir   # прежний ключ ESEP (до кабинета) — в архив вместе со старыми, как в vault-inbox.ps1 (09.12.2026)
   if (-not $same) {
     $moved = @(Move-EsepEcpToArchive $dir)
     Move-Item -LiteralPath $stage -Destination $target -Force
-    if ($moved.Count) {
-      Add-EsepItemNote $Item ('ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + ($moved -join ', ') + ' — в архиве (' + (Join-Path $dir 'архив') + ')')
-      Save-EsepVaultItem $Vault $Item
-    }
+  } else { $moved = @(); if ($hadOld) { $moved = @(Move-EsepEcpToArchive $dir -LegacyOnly) } }
+  if ($moved.Count) {
+    Add-EsepItemNote $Item ('ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + ($moved -join ', ') + ' — в архиве (' + (Join-Path $dir 'архив') + ')')
+    if ($hadOld) { Add-EsepItemNote $Item ('Прежний ключ заменён ключом из кабинета ' + (Get-Date -Format 'dd.MM.yyyy')) }
+    Save-EsepVaultItem $Vault $Item
   }
   if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
   Remove-Item -LiteralPath $gp -Force -ErrorAction SilentlyContinue   # копия уже в папке фирмы и во вложении записи

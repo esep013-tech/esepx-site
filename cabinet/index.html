@@ -767,6 +767,10 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
 #vat-box .vat-alert.bad{background:color-mix(in srgb,var(--bad) 10%,var(--bg))}
 #vat-box .ctl-row+.ctl-row,#vat-box .vat-alert+.ctl-row{margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
 #firms-fold.todo-firms{border-top:0;padding-top:0;margin-top:0}#firms-fold>summary{display:none}
+/* страница задачи #tasks/<id> (09.12.2026): без внутренних бегунков — прокручивается сама страница; строка кнопок прилипает под шапкой, поле чата — к низу экрана */
+#tkp-body,#tkp-body:has(.tk-full-grid){overflow:visible;display:block;padding:14px 18px 20px}#tkp-body .tk-full-grid{display:grid}#tkp-body .tk-full-l,#tkp-body .tk-chat-log{overflow:visible}
+#tkp-body .tk-act-top{top:var(--top-h,64px)}#tkp-body .tk-chat .tk-cm-f{position:sticky;bottom:0;z-index:2}#tkp-body .tk-chat{border-radius:0 12px 12px 0}
+@media (max-width:820px){#tkp-body .tk-full-grid{display:block}#tkp-body{padding:12px}}
 </style>
 </head>
 <body>
@@ -13223,9 +13227,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (h === 'admin/switch' && isAdmin) { show('admin'); adminTab('switch'); return; }
     if (h === 'news') { show('news'); renderNews(); return; }
     // #tasks/<id> — задача отдельной страницей; панель закреплена рядом — задача открывается в ней, страница не нужна
-    { const mt = h.match(/^tasks\/(.+)$/); if (mt) { const id = decodeURIComponent(mt[1]); tkLayout();
-        if (tkDocked()) { history.replaceState(null, '', location.pathname + location.search + (tkPageFrom || '#home')); await route(); tkReveal(id); return; }
-        tkPageId = id; show('task'); tkPageDraw(); return; } }
+    { const mt = h.match(/^tasks\/(.+)$/); if (mt) { let id = ''; try { id = decodeURIComponent(mt[1]); } catch (e) { id = ''; }   // битый адрес (#tasks/%) — «задача не найдена», а не ошибка
+        tkLayout();
+        if (tkDocked() && id) { history.replaceState(null, '', location.pathname + location.search + (tkPageFrom || '#home')); await route(); tkReveal(id); return; }
+        tkPageId = id || '-'; show('task'); tkPageDraw(); return; } }
     if (h === 'billing' && isAdmin) { show('billing'); renderBilling(); return; }
     if (h === 'pay') { show('pay'); renderPayPage(); return; }
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }
@@ -13478,6 +13483,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if ($('v-task').hidden || !tkPageId) return;
     const o = prefGet('tk', {}), body = $('tkp-body');
     $('tkp-pin').textContent = o.pin === false ? '📌 Закрепить панель задач' : '📌 Открепить панель задач';
+    $('tkp-pin').hidden = $('tkp-side').hidden = o.pin !== false;   // закреплена, но окно узкое: открепить / перенести ничего не изменит — кнопок нет
     $('tkp-side').textContent = o.left ? 'Панель: слева ⇄ перенести вправо' : 'Панель: справа ⇄ перенести влево';
     $('tkp-note').textContent = o.pin !== false ? 'Окно узкое — панель не помещается рядом, поэтому задача открыта страницей.' : 'Панель задач откреплена — задачи открываются страницей. Закрепите — будут открываться в панели рядом.';
     tkInPage = true; let node; try { node = tkBuild(tkPageId); } finally { tkInPage = false; }
@@ -14578,8 +14584,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (tkShow(key)) return;   // панель не закреплена — задача отдельной страницей
     tkTab = 'mine'; { const f = tkFold(); if (f.delete('auto')) prefSet('tkFold', [...f]); }
     tkOpen.add(key); tasksDraw(); if (!document.body.classList.contains('tk-dock')) tkToggle(true);
-    const find = () => document.querySelector('#tasks [data-tk="' + key + '"]');
-    if (!find() && prefGet('tkfg', null)) { prefSet('tkfg', null); tasksDraw(); }   // задачу скрыл отбор по группе фирм — показать все
+    const find = () => document.querySelector('#tasks [data-tk="' + CSS.escape(key) + '"]');
+    // задачу скрыл отбор по группе фирм — показать все; задачи ещё не загрузились — отбор не трогаем (замечание контролёра 09.12.2026)
+    if (!find() && tasksReady && prefGet('tkfg', null) && (tasks.some((t) => t.id === key) || autoTasks.some((a) => 'auto:' + a.id === key))) { prefSet('tkfg', null); tasksDraw(); }
     setTimeout(() => { const r = find(); if (!r) return; r.scrollIntoView({ block: 'center', behavior: 'smooth' }); r.classList.add('tk-flash'); setTimeout(() => r.classList.remove('tk-flash'), 1800); }, 60);
   }
   $('nav-tasks').onclick = () => tkToggle(!document.body.classList.contains('tasks-open'));

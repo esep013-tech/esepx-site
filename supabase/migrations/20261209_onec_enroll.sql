@@ -71,7 +71,8 @@ declare v_id uuid;
 begin
   if p_step not in ('opened','not_admin','error') then return jsonb_build_object('ok', false); end if;
   update private.onec_enroll set
-      step = case when p_step = 'opened' and step in ('claimed','error') then step else p_step end,
+      -- после выдачи пароля шаг не меняется (иначе код пропадёт из onec_enroll_tmp/last и новый пароль потеряется; круг 2, замечание 4)
+      step = case when claimed_at is not null or (p_step = 'opened' and step = 'error') then step else p_step end,
       opened_at = coalesce(opened_at, now()),
       error_text = case when p_step = 'opened' then error_text else left(p_error, 500) end,
       info = coalesce(p_info, info)
@@ -141,6 +142,29 @@ returns text language sql stable security definer set search_path = '' as $$
   where e.company_id = p_company and e.step in ('claimed','error') and e.claimed_at > now() - interval '24 hours'
   order by e.created_at desc limit 1;
 $$;
+-- «Проверить ещё раз» с ограничением частоты (круг 2, замечание 7): не чаще раза в 30 секунд и не больше 10 в час на код —
+-- каждая проверка — вход «Робота» в 1С; при блокировке после неудачных попыток частые нажатия заблокировали бы «Робота».
+alter table private.onec_enroll add column if not exists recheck_at timestamptz;
+alter table private.onec_enroll add column if not exists recheck_n int not null default 0;
+alter table private.onec_enroll add column if not exists recheck_from timestamptz;
+create or replace function public.onec_enroll_recheck(p_company uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare e private.onec_enroll;
+begin
+  select * into e from private.onec_enroll
+   where company_id = p_company and step in ('claimed','error') and claimed_at > now() - interval '24 hours'
+   order by created_at desc limit 1 for update;
+  if e.id is null then return jsonb_build_object('ok', false, 'error', 'Проверять нечего — нажмите «Подключить роботов ESEP» ещё раз'); end if;
+  if e.recheck_at > now() - interval '30 seconds' then return jsonb_build_object('ok', false, 'error', 'Проверка уже была только что — подождите полминуты'); end if;
+  if e.recheck_from > now() - interval '1 hour' and e.recheck_n >= 10 then return jsonb_build_object('ok', false, 'error', 'Слишком много проверок за час — попробуйте позже или напишите в ESEP'); end if;
+  update private.onec_enroll set recheck_at = now(),
+    recheck_n = case when recheck_from > now() - interval '1 hour' then recheck_n + 1 else 1 end,
+    recheck_from = case when recheck_from > now() - interval '1 hour' then recheck_from else now() end
+   where id = e.id;
+  return jsonb_build_object('ok', true, 'hash', e.code_hash);
+end $$;
+revoke all on function public.onec_enroll_recheck(uuid) from public, anon, authenticated;
+grant execute on function public.onec_enroll_recheck(uuid) to service_role;
 -- замечание к рабочему паролю базы (пароль принят, но, например, нет права OData) — видно в статусе
 create or replace function public.onec_cred_warn(p_base text, p_text text)
 returns void language sql security definer set search_path = '' as $$

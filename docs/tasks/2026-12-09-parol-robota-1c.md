@@ -285,6 +285,7 @@ SQL `20261209_onec_cred.sql` (без DROP, идемпотентно; приме�
 3. `ops/kz/onec-key.sh`: если последняя строка `.env.functions` без перевода строки — сначала дописывается `\n`. В шапке — что делать, если `.env.functions` потерян (вернуть ключ из Vaultwarden, скрипт не запускать).
    `ops/kz/move.sh`: при повторном запуске `ONEC_KEY` из старого `.env.functions` сохраняется и дописывается обратно.
 4. В карточке путь ключа исправлен на `/opt/esep-db/.env.functions`.
+5. Выкладка: test `deb80c5` (cherry-pick), миграция `20261209_onec_cred_2` в esep-test; функции загрузчиком с хешем `deb80c50c4bb8ac6d462f4b1ec1faec64d0801b0`: onec-check v10, onec-need v9, robot-1c v23, inv-1c v17, akt-1c v14, bank-1c v12, bank-write v17, bill-1c v8 (verify_jwt как было). Все запускаются; probe `robot-1c` по «Демо Маркету» проходит проверку адреса.
 Замечание 5 (смена адреса на базу с паролем — только через администратора) — в этап 2.
 
 ## Тест

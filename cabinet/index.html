@@ -1203,6 +1203,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div class="stack" id="fp-1c-box" style="gap:4px">
           <div class="fp-1c-row"><label class="f">Адрес облачной 1С<input type="url" id="fp-1curl" placeholder="https://сервер/база"></label><button class="btn ghost small" type="button" id="fp-1c-check">Проверить связь с 1С</button><span class="c1-st" id="fp-1c-st"></span></div>
           <span class="small muted" id="fp-1c-det"></span>
+          <div class="stack" id="fp-robot" style="gap:4px" hidden></div>
         </div>
         <!-- отметка приостановки — в блоке «Налоги» выше (решение Жанны 06.12.2026 13:48); поля остаются скрытыми, fpSave отправляет их как есть -->
         <div class="fp-susp-row" hidden>
@@ -1480,6 +1481,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><div class="sub" id="onec-filter"><button type="button" data-f="open" aria-pressed="true">Ждут</button><button type="button" data-f="done" aria-pressed="false">Отработаны</button></div>
         <button type="button" class="btn small" id="onec-scan" title="По очереди проверить базы всех фирм с адресом 1С: выписки, счета, доверенности, акты и подключённые роботы">Проверить все фирмы</button><span class="tiny muted" id="onec-scan-st"></span></div>
       <div id="onec-msg" class="msg" hidden></div>
+      <details class="card" id="onec-cred-card"><summary><b>Пароли «Робота»</b> <span class="small muted" id="onec-cred-sum"></span></summary><div id="onec-cred" class="stack" style="gap:6px;margin-top:8px"></div></details>
       <div id="onec-list" class="stack"></div>
     </div>
     <div id="admin-err" class="stack" hidden>
@@ -1677,7 +1679,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div id="onec-app" class="stack" hidden style="gap:6px">
           <div class="small">Чтобы браузер мог запускать программу 1С, один раз установите помощник на этом компьютере (Windows, 1С:Предприятие уже установлена):</div>
           <ol class="small" style="margin:0;padding-left:20px"><li><a href="esep-open-1c.js" download="esep-open-1c.js">Скачайте помощник</a> (браузер может предупредить о файле — выберите «Сохранить»).</li><li>Откройте скачанный файл двойным щелчком — появится «Готово».</li><li>Нажмите ↗ у любого документа: браузер спросит разрешение — отметьте «Всегда разрешать» и «Открыть».</li></ol>
-          <div class="tiny muted">Помощник ставится только для вашего пользователя Windows и умеет одно: запустить 1С по ссылке из кабинета. После установки скачанный файл можно удалить — помощник сохраняет свою копию. Чтобы обновить помощник, скачайте и откройте файл ещё раз. Удалить: Win+R → <code>wscript "%LOCALAPPDATA%\ESEP\esep-open-1c.js" /remove</code></div>
+          <div class="tiny muted">Помощник ставится только для вашего пользователя Windows и умеет две вещи: запустить 1С по ссылке из кабинета и запустить в 1С подключение роботов ESEP по кнопке «Подключить роботов ESEP» в карточке фирмы (с вашего подтверждения). Логинов и паролей помощник не видит. После установки скачанный файл можно удалить — помощник сохраняет свою копию. Чтобы обновить помощник, скачайте и откройте файл ещё раз. Удалить: Win+R → <code>wscript "%LOCALAPPDATA%\ESEP\esep-open-1c.js" /remove</code></div>
         </div>
       </div>
     </details>
@@ -3918,7 +3920,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (!ip) { if (rec.has_employees === false) r.warns.push('у юрлица работники есть всегда (директор) — «Есть работники» будет «Да»'); rec.has_employees = true; }
         else if (rec.has_employees == null) e.push('у ИП заполните «Есть работники» (Да / Нет)');
         const url = v.onec_url.replace(/^#+|#+$/g, '').replace(/\/+$/, '');
-        if (url) { if (!/^https?:\/\//i.test(url)) e.push('адрес 1С должен начинаться с https://');
+        if (url) { if (!/^https:\/\//i.test(url)) e.push('адрес 1С должен начинаться с https://');
           else { rec.onec_type = 'cloud'; rec.onec_url = url; } }
         { const f = {}; BULK_RQ.forEach((k) => { if (v[k]) f[k] = v[k]; }); const q = {}; if (Object.keys(f).length) q.f = f;
           if (v.bank_iik) { const iik = v.bank_iik.replace(/\s+/g, '').toUpperCase(); if (!/^KZ[0-9A-Z]{18}$/.test(iik)) r.warns.push('ИИК «' + v.bank_iik + '» не похож на казахстанский счёт (KZ и 18 знаков) — проверьте'); q.banks = [[v.bank_name || '', v.bank_bik.replace(/\s+/g, '').toUpperCase(), iik, true]]; }
@@ -8723,7 +8725,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('fp-1curl').value = currentFirm.onec_url || '';
     $('fp-susp').checked = !!currentFirm.reports_suspended;
     $('fp-susp-until').value = currentFirm.reports_suspended_until || '';
-    c1Toggle(); c1Show(currentFirm.onec_check);
+    c1Toggle(); c1Show(currentFirm.onec_check); c1Robot();
     ['fp-name','fp-full','fp-bin','fp-regime','fp-emp','fp-1c','fp-1curl','fp-susp','fp-susp-until'].forEach((id) => { $(id).disabled = !isOwner(); });
     // отметку «Плательщик НДС» и дату постановки на учёт меняет ещё и главный бухгалтер
     ['fp-vat','fp-vat-date'].forEach((id) => { $(id).disabled = !isOwner() && !isChief(); });
@@ -10489,7 +10491,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.4';
+  const APP_VER = '2026-12-09.15';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -10837,7 +10839,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       onec_type: $('fp-1curl').value.trim() ? 'cloud' : (currentFirm.onec_type || null),
       onec_url: $('fp-1curl').value.trim().replace(/^#+|#+$/g, '').replace(/\/+$/, '') || null,
       reports_suspended: $('fp-susp').checked, reports_suspended_until: $('fp-susp').checked ? ($('fp-susp-until').value || null) : null };
-    if (upd.onec_url && !/^https?:\/\//i.test(upd.onec_url)) { msg($('fp-msg'), 'Адрес 1С должен начинаться с https://', 'err'); return false; }
+    if (upd.onec_url && !/^https:\/\//i.test(upd.onec_url)) { msg($('fp-msg'), 'Адрес 1С должен начинаться с https://', 'err'); return false; }
     const { error } = await sb.from('companies').update(upd).eq('id', currentFirm.id);
     if (error) { msg($('fp-msg'), errText(error), 'err'); return false; }
     if (upd.onec_url !== currentFirm.onec_url) currentFirm.onec_check = null;
@@ -10845,7 +10847,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('firm-title').textContent = upd.name; $('firm-nav-name').textContent = upd.name;
     const sn = suspNote(currentFirm); $('firm-susp').hidden = !sn; $('firm-susp').textContent = sn || '';
     knpHintDraw(currentFirm);
-    c1Show(currentFirm.onec_check);
+    c1Show(currentFirm.onec_check); c1Robot();
     msg($('fp-msg'), '', 'ok');
     return true;
   }
@@ -10859,8 +10861,189 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { data, error } = await sb.functions.invoke('onec-check', { body: { company_id: currentFirm.id } });
     b.disabled = false;
     if (error || !data || !data.ok) { $('fp-1c-st').className = 'c1-st err'; $('fp-1c-st').textContent = (data && data.error) || 'Не удалось выполнить проверку. Попробуйте ещё раз.'; return; }
-    currentFirm.onec_check = data.results[0]; c1Show(currentFirm.onec_check);
+    currentFirm.onec_check = data.results[0]; c1Show(currentFirm.onec_check); c1Robot();
   };
+  // ---------- «Пользователь «Робот» в 1С» и «Подключить роботов ESEP» (пароль «Робота» — свой у каждой базы; решения Жанны 09.12.2026) ----------
+  // Статус видят все участники фирмы; подключают владелец, главный бухгалтер и сопровождение (req_edit). Пароль кабинет не показывает никогда.
+  // Способы: в один клик (помощник esep-open-1c.js v2 → обработка «Подключение ESEP» в программе 1С), скачать обработку + код, вручную.
+  const HELPER_SINCE = '09.12.2026';   // помощник, установленный раньше, ссылку подключения не понимает
+  const ONEC_SOSTAV = 'Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав»';
+  const ONEC_EXT_FLAG = 'Администрирование → Печатные формы, отчёты и обработки → галочка «Дополнительные отчёты и обработки»';
+  let c1rSeq = 0, c1rLast = null;
+  async function c1Robot() {
+    const box = $('fp-robot'), f = currentFirm, seq = ++c1rSeq; if (!box || !f) return;
+    if (!f.onec_url) { box.replaceChildren(); box.hidden = true; return; }
+    const { data } = await sb.rpc('onec_cred_status', { p_company: f.id });
+    if (seq !== c1rSeq || currentFirm !== f) return;
+    c1rLast = data; box.replaceChildren(); box.hidden = !data;
+    if (!data) return;
+    const row = el('div', 'row'); row.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
+    const st = c1rText(data); row.append(el('span', 'small', 'Пользователь «Робот» в 1С: '), el('span', 'c1-st ' + st.cls, st.text));
+    if (data.can_connect && data.status !== 'not_https') {
+      const b = el('button', 'btn ghost small', data.status === 'ok' ? 'Подключить заново' : 'Подключить роботов ESEP'); b.type = 'button';
+      if (data.status !== 'ok') b.className = 'btn small';
+      b.onclick = () => c1rOpen(f); row.append(b);
+    }
+    box.append(row);
+    const n = ((data.enroll || {}).info || {}).notes || [];
+    if (data.status === 'ok' && n.length) box.append(el('div', 'tiny muted', 'Что ещё сделать в 1С: ' + n.join(' ')));
+  }
+  function c1rText(d) {
+    const e = d.enroll || {}, dt = (x) => x ? new Date(x).toLocaleDateString('ru-RU') : '';
+    const live = e.step && !e.stale && ['new', 'opened', 'claimed'].includes(e.step);
+    if (d.status === 'not_https') return { cls: 'err', text: '✕ Адрес 1С должен начинаться с https://' };
+    if (live && d.status !== 'ok') return { cls: '', text: '⏳ Подключение начато' };
+    if (d.status === 'ok') return { cls: 'ok', text: '✓ Подключён — отдельный пароль, задан ' + dt(d.set_at) };
+    if (e.step === 'not_admin' && !e.stale) return { cls: 'err', text: '✕ В 1С вошёл не администратор — подключить может только администратор 1С этой базы' };
+    if (e.step === 'error' && e.error_text) return { cls: 'err', text: '✕ ' + e.error_text };
+    if (e.stale && e.step !== 'cancelled') return { cls: 'err', text: 'Подключение не завершено — нажмите «Подключить роботов ESEP» ещё раз' };
+    if (d.status === 'common') return { cls: '', text: 'Общий пароль — нужно подключить заново' };
+    if (d.status === 'error') return { cls: 'err', text: '✕ 1С не пускает «Робота»' + (d.error_text ? ' — ' + d.error_text : '') };
+    return { cls: '', text: 'Не подключён' };
+  }
+  // окно подключения: три способа; пока окно открыто — статус раз в 5 секунд
+  let c1rDlg = null, c1rPoll = null;
+  function c1rOpen(f) {
+    if (!c1rDlg) { c1rDlg = el('dialog'); c1rDlg.id = 'c1r-dialog'; c1rDlg.style.width = 'min(680px,calc(100vw - 24px))'; document.body.append(c1rDlg);
+      c1rDlg.addEventListener('close', () => { clearInterval(c1rPoll); c1rPoll = null; if (currentFirm) c1Robot(); }); }
+    const d = c1rDlg, S = { f, code: null, link: null, exp: null, way: '', t0: 0 };
+    const box = el('div', 'stack'); box.style.gap = '10px'; d.replaceChildren(box);
+    const addr = (c1rLast && c1rLast.base_path) || f.onec_url.replace(/^https:\/\//i, '');
+    box.append(el('h3', null, 'Подключить роботов ESEP к 1С'),
+      el('div', 'small', 'База 1С: ' + addr + '. В базе появится пользователь «Робот» с профилями «Бухгалтер» и «Робот ESEP». Пароль «Робота» задаёт сервер ESEP — его не знает никто из людей и кабинет его не показывает.'),
+      el('div', 'small', 'Нужен администратор 1С этой базы. Один раз в базе должна стоять галочка: ' + ONEC_EXT_FLAG + ' — её ставит администратор 1С.'));
+    const tabs = el('div', 'sub'), body = el('div', 'stack'), m = el('div', 'msg'); m.hidden = true; body.style.gap = '8px';
+    const ways = [['click', 'В один клик — программа 1С на этом компьютере'], ['file', 'Скачать обработку и открыть в 1С самому'], ['manual', 'Сделать вручную по инструкции']];
+    const pick = (w) => { S.way = w; tabs.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.w === w)); draw(); };
+    ways.forEach(([w, t]) => { const b = el('button', null, t); b.type = 'button'; b.dataset.w = w; b.onclick = () => pick(w); tabs.append(b); });
+    const steps = el('div', 'stack small'); steps.style.gap = '2px';
+    const close = el('button', 'btn ghost small', 'Закрыть'); close.type = 'button'; close.onclick = () => d.close();
+    box.append(tabs, body, steps, m, el('div', 'row', null)); box.lastChild.append(close);
+    const start = async () => {
+      if (S.code && S.exp && new Date(S.exp) - Date.now() > 60000) return true;
+      msg(m, 'Готовлю код подключения…', 'tip');
+      const { data, error } = await sb.functions.invoke('onec-enroll', { body: { action: 'start', company_id: f.id } });
+      if (error || !data || !data.ok) { msg(m, (data && data.error) || errText(error) || 'Не получилось начать подключение', 'err'); return false; }
+      Object.assign(S, { code: data.code, link: data.link, exp: data.expires_at, t0: Date.now() }); msg(m, '', 'ok'); poll(); return true;
+    };
+    const copy = async (text, b) => { try { await navigator.clipboard.writeText(text); b.textContent = 'Скопировано ✓'; } catch (e) { b.textContent = 'Выделите и скопируйте вручную'; } };
+    function draw() {
+      body.replaceChildren(); steps.replaceChildren();
+      if (S.way === 'click') {
+        const h = el('div', 'small'); const a = el('a', null, 'скачайте помощник ESEP и откройте его'); a.href = 'esep-open-1c.js'; a.download = 'esep-open-1c.js';
+        h.append('Нужна программа 1С на этом компьютере (Windows) и помощник ESEP, установленный ' + HELPER_SINCE + ' или позже. Если не установлен или не уверены — ', a, ' (он обновится; браузер может предупредить о файле — выберите «Сохранить»).');
+        const go = el('button', 'btn small', 'Подключить'); go.type = 'button';
+        go.onclick = async () => { go.disabled = true; const ok = await start(); go.disabled = false; if (!ok) return;
+          if (!S.link) { msg(m, 'Для этого адреса 1С способ «в один клик» не подходит — выберите «Скачать обработку».', 'err'); return; }
+          location.href = S.link; drawSteps(); };
+        body.append(h, el('div', null, null), el('div', 'small', 'Нажмите «Подключить» → помощник спросит «Подключить роботов ESEP к базе …?» → «Да» → откроется 1С: войдите под администратором → в окне «Подключение ESEP» нажмите «Подключить».'));
+        body.children[1].append(go);
+      } else if (S.way === 'file') {
+        const a = el('a', null, 'Скачать обработку «Подключение ESEP» (esep-connect.epf)'); a.href = 'esep-connect.epf'; a.download = 'esep-connect.epf';
+        const ol = el('ol', 'small'); ol.style.cssText = 'margin:0;padding-left:20px';
+        ['Откройте 1С этой базы под администратором.', 'Файл → Открыть → выберите скачанный esep-connect.epf (1С спросит про защиту от опасных действий — «Да»).', 'Вставьте код подключения в поле «Код подключения из кабинета ESEP».', 'Нажмите «Подключить».'].forEach((t) => ol.append(el('li', null, t)));
+        const codeBox = el('div', 'stack'); codeBox.style.gap = '4px';
+        const get = el('button', 'btn small', 'Получить код подключения'); get.type = 'button';
+        const showCode = () => { codeBox.replaceChildren(); if (!S.code) { codeBox.append(get); return; }
+          const c = el('code', null, S.code); c.style.cssText = 'font-size:18px;user-select:all;word-break:break-all';
+          const cp = el('button', 'btn ghost small', 'Скопировать'); cp.type = 'button'; cp.onclick = () => copy(S.code, cp);
+          const r = el('div', 'row'); r.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap'; r.append(c, cp);
+          codeBox.append(r, el('div', 'tiny muted', 'Код действует до ' + new Date(S.exp).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + ' и только для этой базы 1С. Пароля в нём нет.')); };
+        get.onclick = async () => { get.disabled = true; const ok = await start(); get.disabled = false; if (ok) { showCode(); drawSteps(); } };
+        body.append(el('div', 'small', 'Подходит для 1С в браузере, Mac или другого компьютера.'), a, ol, codeBox); showCode();
+      } else if (S.way === 'manual') {
+        body.append(c1rManual(S, start, m, () => { c1Robot(); }));
+      }
+      if (S.code && S.way !== 'manual') drawSteps();
+    }
+    function drawSteps() {
+      steps.replaceChildren();
+      const d0 = c1rLast || {}, e = (d0.enroll || {}), mine = S.t0 && e.created_at && new Date(e.created_at).getTime() >= S.t0 - 60000;
+      if (!S.code || S.way === 'manual') return;
+      const ok = mine && e.step === 'ok', line = (done, t) => steps.append(el('div', done ? null : 'muted', (done ? '✓ ' : '○ ') + t));
+      line(mine && !!e.opened_at, '1С открыта, обработка запущена');
+      line(mine && (!!e.claimed_at || ok), 'пароль «Робота» поставлен');
+      line(ok, 'вход «Робота» проверен сервером ESEP');
+      if (ok) { steps.append(el('b', null, '✓ Роботы ESEP подключены к 1С. Окно можно закрыть.')); const n = (e.info || {}).notes || []; if (n.length) steps.append(el('div', 'small', 'Что ещё сделать в 1С: ' + n.join(' '))); }
+      if (mine && e.step === 'error' && e.error_text) steps.append(el('div', 'small', '✕ ' + e.error_text));
+      if (mine && e.step === 'not_admin') steps.append(c1rNotAdmin(f, () => pick('manual')));
+      if (S.way === 'click' && !(mine && e.opened_at) && Date.now() - S.t0 > 180000)
+        steps.append(el('div', 'small', 'Не открылась 1С? Скачайте помощник ESEP заново (ссылка выше) и откройте его — он обновится, или выберите «Скачать обработку».'));
+    }
+    function poll() {
+      clearInterval(c1rPoll);
+      c1rPoll = setInterval(async () => {
+        if (!d.open) { clearInterval(c1rPoll); return; }
+        const { data } = await sb.rpc('onec_cred_status', { p_company: f.id }); if (data) c1rLast = data;
+        drawSteps(); if (data && data.enroll && data.enroll.step === 'ok') { clearInterval(c1rPoll); c1rPoll = null; }
+      }, 5000);
+    }
+    pick(/Windows/i.test(navigator.userAgent) ? 'click' : 'file');
+    d.showModal();
+  }
+  // «не администратор»: кабинет предлагает передать инструкцию администратору 1С
+  function c1rNotAdmin(f, toManual) {
+    const w = el('div', 'bk-w yellow stack'); w.style.gap = '6px';
+    w.append(el('b', null, 'Подключить может только администратор 1С этой базы.'), el('div', 'small', 'Обычно это главный бухгалтер или ваша обслуживающая организация 1С. В базе ничего не изменено.'));
+    const r = el('div', 'row'); r.style.cssText = 'gap:8px;flex-wrap:wrap';
+    const cp = el('button', 'btn small', 'Скопировать инструкцию для администратора'); cp.type = 'button';
+    cp.onclick = async () => {
+      const link = location.href.split('#')[0] + '#f-' + f.id + '/team';
+      const t = 'Здравствуйте! Прошу подключить роботов ESEP к нашей 1С (' + f.onec_url + ').\n'
+        + '1) В 1С: ' + ONEC_EXT_FLAG + ' (если ещё не стоит).\n'
+        + '2) Войдите в кабинет ESEP: ' + link + ' → «Подключить роботов ESEP» → «В один клик» (программа 1С на этом компьютере) или «Скачать обработку».\n'
+        + '3) Войдите в 1С под администратором и в окне «Подключение ESEP» нажмите «Подключить».\n'
+        + 'Обработка создаст пользователя «Робот» с профилями «Бухгалтер» и «Робот ESEP», пароль задаст сервер ESEP — его не знает никто.\n'
+        + 'Если у вас нет доступа в кабинет ESEP — скажите, я приглашу вас в фирму.';
+      try { await navigator.clipboard.writeText(t); cp.textContent = 'Скопировано ✓'; } catch (e) { cp.textContent = 'Буфер недоступен'; }
+    };
+    const man = el('button', 'btn ghost small', 'Сделать вручную'); man.type = 'button'; man.onclick = toManual;
+    r.append(cp, man); w.append(r); return w;
+  }
+  // запасной путь «вручную» (путь Б, решение Жанны 09.12.2026): «Робот» по шагам; пароль даёт сервер ESEP — показывается здесь один раз,
+  // пользователь вводит его в 1С сам; «Готово — проверить» — сервер проверяет вход «Робота» и сохраняет пароль зашифрованным
+  function c1rManual(S, start, m, onDone) {
+    const w = el('div', 'stack'); w.style.gap = '8px';
+    const shot = (n, alt) => { const fig = el('figure'); fig.style.margin = '0'; const i = el('img'); i.src = 'img/1c-robot/' + n + '.png'; i.alt = alt; i.loading = 'lazy'; i.style.cssText = 'max-width:100%;height:auto;border:1px solid var(--line);border-radius:10px';
+      i.onerror = () => { fig.replaceChildren(el('div', 'tiny muted', '[снимок экрана «' + alt + '» — будет добавлен]')); }; fig.append(i); return fig; };
+    // пароль: один раз, на экране только пока окно открыто; в кабинете и браузере не сохраняется
+    const pw = el('div', 'stack'); pw.style.gap = '4px';
+    const show = el('button', 'btn small', 'Показать пароль для «Робота»'); show.type = 'button';
+    show.onclick = async () => {
+      if (!confirm('Пароль покажется один раз. Сразу вставьте его в 1С в оба поля пароля «Робота». Показать?')) return;
+      show.disabled = true; const ok = await start(); if (!ok) { show.disabled = false; return; }
+      const { data, error } = await sb.functions.invoke('onec-enroll', { body: { action: 'claim_manual', code: S.code } });
+      if (error || !data || !data.ok) { show.disabled = false; msg(m, (data && data.error) || errText(error) || 'Не получилось', 'err'); return; }
+      const c = el('code', null, data.password); c.style.cssText = 'font-size:16px;user-select:all;word-break:break-all';
+      const cp = el('button', 'btn ghost small', 'Скопировать'); cp.type = 'button';
+      cp.onclick = async () => { try { await navigator.clipboard.writeText(c.textContent); cp.textContent = 'Скопировано ✓'; } catch (e) { cp.textContent = 'Выделите и скопируйте вручную'; } };
+      const r = el('div', 'row'); r.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap'; r.append(c, cp);
+      pw.replaceChildren(r, el('div', 'tiny muted', 'Больше кабинет этот пароль не покажет. Пароль действует, только когда вы нажмёте «Готово — проверить» (в течение 30 минут).'));
+      data.password = '';
+    };
+    pw.append(show);
+    const S1 = [
+      ['01', 'Профиль «Робот ESEP»', 'Администрирование → Настройки пользователей и прав → Профили групп доступа → группа «Дополнительные профили» → Создать. Наименование — «Робот ESEP». На вкладке «Разрешённые действия (роли)» отметьте одну роль — «Удаленный доступ (OData)». Записать и закрыть.'],
+      ['02', 'Новый пользователь', 'Администрирование → Настройки пользователей и прав → Пользователи → Создать (уже есть «Робот» — откройте его). Полное имя и имя для входа — «Робот». «Вход в программу разрешён» — ✔, «Показывать в списке выбора» — снять.'],
+      ['03', 'Аутентификация и пароль', '«Аутентификация 1С:Предприятия» — ✔. «Потребовать установку пароля при входе» — ✔. «Пользователю запрещено изменять пароль» — снять. Аутентификация ОС и OpenID — снять. Пароль и подтверждение — пароль из кабинета:', pw],
+      ['04', 'Права доступа', 'Кнопка «Права доступа»: отметьте профили «Бухгалтер» и «Робот ESEP». Снимите «Администратор», «Полные права» и остальные. Записать.'],
+      ['05', 'Состав OData', 'Откройте для роботов нужные данные: ' + ONEC_SOSTAV + '.'],
+    ];
+    const ol = el('ol', 'small'); ol.style.cssText = 'margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px';
+    S1.forEach(([n, alt, t, extra]) => { const li = el('li', 'stack'); li.style.gap = '6px'; li.append(el('div', null, t)); if (extra) li.append(extra); li.append(shot(n, alt)); ol.append(li); });
+    const fin = el('button', 'btn small', 'Готово — проверить'); fin.type = 'button';
+    fin.onclick = async () => {
+      if (!S.code) { msg(m, 'Сначала нажмите «Показать пароль для «Робота»» и вставьте его в 1С.', 'err'); return; }
+      fin.disabled = true; msg(m, 'Проверяю вход «Робота» в 1С…', 'tip');
+      const { data, error } = await sb.functions.invoke('onec-enroll', { body: { action: 'finish', code: S.code } });
+      fin.disabled = false;
+      if (error || !data || !data.ok) { msg(m, (data && data.error) || errText(error) || 'Не получилось', 'err'); return; }
+      msg(m, '✓ Роботы ESEP подключены к 1С.' + ((data.warn || []).length ? ' Что ещё сделать в 1С: ' + data.warn.join(' ') : ''), 'ok'); onDone();
+    };
+    w.append(el('div', 'small', 'Если обработку открыть нельзя (нет программы 1С на компьютере или внешние обработки в базе запрещены) — создайте «Робота» сами. Пароль «Робота» при этом увидите вы — никому его не передавайте.'), ol, el('div', 'row', null));
+    w.lastChild.append(fin);
+    return w;
+  }
   $('f-invite').addEventListener('submit', async (e) => {
     e.preventDefault();
     const email = $('inv-email').value.trim().toLowerCase();
@@ -11795,8 +11978,27 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     renderOnec(); tasksLoad();
   };
   async function onecCount() { const { count } = await sb.from('onec_issues').select('id', { count: 'exact', head: true }).eq('status', 'open'); $('onec-count').textContent = count ? '(' + count + ')' : ''; }
+  // «Пароли «Робота»»: базы 1С фирм, статус пароля «Робота», последнее подключение (только администратор; без паролей)
+  async function onecCredDraw() {
+    const box = $('onec-cred'); if (!box) return;
+    const { data, error } = await sb.rpc('onec_cred_admin');
+    box.replaceChildren(); if (error) { box.append(el('div', 'small', errText(error))); return; }
+    const list = data || [], ST = { ok: '✓ свой пароль', common: 'общий пароль', none: 'не подключён', tmp: '⏳ подключение', error: '✕ ошибка' };
+    $('onec-cred-sum').textContent = '· баз ' + list.length + ', на общем пароле: ' + list.filter((x) => x.status === 'common').length + ', свой пароль: ' + list.filter((x) => x.status === 'ok').length;
+    if (!list.length) { box.append(el('div', 'small muted', 'Нет фирм с адресом 1С.')); return; }
+    const w = el('div'); w.style.overflowX = 'auto'; const t = el('table', 't'), hr = el('tr');
+    ['База 1С', 'Фирмы', 'Пароль «Робота»', 'Задан', 'Последнее подключение'].forEach((h) => hr.append(el('th', null, h)));
+    const th = el('thead'); th.append(hr); t.append(th); const tb = el('tbody'); t.append(tb);
+    list.forEach((x) => { const tr = el('tr'), fs = el('td');
+      (x.firms || []).forEach((f, i) => { if (i) fs.append(', '); const a = el('a', null, f.name); a.href = '#f-' + f.id + '/team'; fs.append(a); });
+      const e = x.enroll || {}, ES = { new: 'код выдан', opened: '1С открыта', not_admin: 'не администратор', claimed: 'пароль выдан, ждёт проверки', ok: 'готово', error: 'ошибка', cancelled: 'заменено новым' };
+      tr.append(el('td', null, x.base.replace(/^https:\/\//, '')), fs, el('td', null, ST[x.status] || x.status), el('td', null, x.set_at ? new Date(x.set_at).toLocaleDateString('ru-RU') : '—'),
+        el('td', null, e.step ? (ES[e.step] || e.step) + ' · ' + new Date(e.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (e.error_text ? ' — ' + e.error_text : '') : '—'));
+      tb.append(tr); });
+    w.append(t); box.append(w);
+  }
   async function renderOnec() {
-    const box = fresh('onec-list'); msg($('onec-msg'), '', 'ok'); onecCount();
+    const box = fresh('onec-list'); msg($('onec-msg'), '', 'ok'); onecCount(); onecCredDraw();
     const { data, error } = await sb.from('onec_issues').select('*,companies(name,onec_url)').eq('status', onecFilter).order(onecFilter === 'open' ? 'created_at' : 'done_at', { ascending: onecFilter === 'open' }).limit(1000);
     if (error) { msg($('onec-msg'), errText(error), 'err'); return; }
     if (!data || !data.length) { box.append(el('div', 'card empty', onecFilter === 'open' ? 'Никто не ждёт — всё открыто.' : 'Пока пусто.')); return; }

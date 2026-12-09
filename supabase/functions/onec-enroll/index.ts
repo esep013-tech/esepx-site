@@ -10,6 +10,8 @@
 //   claim  { code, conn }                 — обработка: conn = СтрокаСоединенияИнформационнойБазы(); база должна совпасть с базой кода.
 //                                           Один раз. Ответ: логин и новый пароль.
 //   finish { code, ok?, text?, info? }    — обработка: пароль поставлен (ok) или нет (text). Сервер сам идёт в OData новым паролем.
+//   claim_manual { code }                 — запасной путь «вручную»: кабинет (вход, req_edit) показывает пароль один раз, пользователь вводит его в 1С;
+//                                           потом кабинет вызывает finish тем же кодом.
 // Ошибки по коду одинаковые («код не подходит или устарел») — не раскрывают, есть ли такой код.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { onecBase, onecGenPassword, onecSeal, onecOpen, onecTryGet, onecHostPublic } from '../_shared/onec_auth.ts';
@@ -80,10 +82,28 @@ Deno.serve(async (req) => {
       return j({ ok: true, code, expires_at: r.expires_at, base, link: HELPER_RE.test(addr) ? 'esep1c://connect/' + addr + '?c=' + code : null });
     }
 
-    // дальше — обработка из 1С, по коду (без входа в кабинет)
+    // дальше — по коду (обработка из 1С — без входа в кабинет)
     const code = String(p.code || '');
     if (!CODE_RE.test(code) || !code.startsWith(PREFIX)) return j({ ok: false, error: BAD_CODE });
     const hash = await sha(code);
+
+    // запасной путь «вручную» (путь Б, решение Жанны 09.12.2026): пароль показывается в кабинете один раз, пользователь вводит его в 1С сам.
+    // Только с входом в кабинет и правом req_edit фирмы кода; базу сверить нельзя (обработки нет) — пароль пишется к базе кода.
+    if (action === 'claim_manual') {
+      const sbUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
+      const { data: u } = await sbUser.auth.getUser();
+      if (!u?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
+      const { data: e } = await srv.rpc('onec_enroll_get', { p_hash: hash });
+      if (!e || e.expired || e.claimed_at) return j({ ok: false, error: BAD_CODE });
+      const [{ data: adm }, { data: can }] = await Promise.all([sbUser.rpc('am_i_admin'), sbUser.rpc('firm_can', { p_company: e.company_id, p_action: 'req_edit' })]);
+      if (!adm && !can) return j({ ok: false, error: BAD_CODE });
+      try { await onecHostPublic(e.base); } catch (x) { return j({ ok: false, error: (x as Error).message }); }
+      const pass = newPassword();
+      const s = await onecSeal(e.base, LOGIN, pass);
+      const { data: c } = await srv.rpc('onec_enroll_claim', { p_hash: hash, p_base: e.base, p_login: LOGIN, p_ct: s.ct, p_iv: s.iv, p_kid: s.kid });
+      if (!c?.ok) return j({ ok: false, error: BAD_CODE });
+      return j({ ok: true, login: LOGIN, password: pass });
+    }
 
     if (action === 'report') {
       const step = String(p.step || '');

@@ -10561,7 +10561,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.21';
+  const APP_VER = '2026-12-09.22';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11176,10 +11176,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const missBox = el('div');
     const { data: miss } = await sb.rpc('admin_paid_until_missing');
     if (miss && miss.length) {
-      const BAS = { gift: 'подарок владельца', firm: 'оплаченный период фирмы', trial: 'пробный период фирмы', month: 'оплаты нет — до конца месяца' };
+      const BAS = { gift: 'подарок владельца', trial: 'пробный период фирмы', month: 'оплаты нет — до конца месяца' };
       const mc = el('div', 'card stack'); mc.style.gap = '8px';
       mc.append(el('b', null, 'Без даты «Оплачено до»: ' + miss.length + ' ' + plural(miss.length, 'подключение', 'подключения', 'подключений')),
-        el('div', 'small muted', 'Эти роботы работают бессрочно. Проверьте предложенную дату (по подарку владельца, оплаченному периоду фирмы, пробному периоду; иначе — конец месяца), отметьте строки и нажмите «Проставить даты отмеченным». Фирмы получат сообщение «Роботы оплачены до …».'));
+        el('div', 'small muted', 'Эти роботы работают бессрочно. Проверьте предложенную дату (по подарку владельца, пробному периоду фирмы; иначе — конец месяца), отметьте строки и нажмите «Проставить даты отмеченным». Фирмы получат сообщение «Роботы оплачены до …».'));
       const mw = el('div', 'bulk-wrap'), mt = el('table', 'bulk-tbl');
       mt.innerHTML = '<thead><tr><th></th><th>Фирма</th><th>Робот</th><th>Состояние</th><th>Предлагаемая дата</th><th>Почему</th></tr></thead>';
       const mb = el('tbody'); mt.append(mb); mw.append(mt);
@@ -11309,7 +11309,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       let d = '';
       if (l.action === 'settings_edit' && !('calc_key' in A)) d = Object.keys(A).map((k) => (KN[k] || k) + ': ' + val(k, B[k], l.seller_before) + ' → ' + val(k, A[k], l.seller_after)).join('; ');
       else if (l.action === 'user_gift') d = (A.user || '') + ': ' + (A.paid_until ? 'до ' + payD(A.paid_until) + (A.note ? ' («' + A.note + '»)' : '') + (A.firms != null ? ', фирм ' + A.firms + ', подключений ' + A.robots : '') + (B.paid_until ? ' (было до ' + payD(B.paid_until) + ')' : '') : 'правило снято (было до ' + payD(B.paid_until) + ')');
-      else if (l.action === 'paid_until_edit' && 'paid_until' in A) d = (payD(B.paid_until) || 'нет даты') + ' → ' + (payD(A.paid_until) || 'нет даты') + (A.resumed ? ', робот снова работает' : '') + (A.ready ? ' — «Готов к работе»: ' + ({ gift: 'по подарку владельца', firm: 'по оплаченному периоду фирмы', trial: 'по пробному периоду фирмы' }[A.basis] || A.basis || '') : '') + (A.fill ? ' — «Проставить даты отмеченным»' : '') + (A.gift_off ? ' — подарок снят при передаче фирмы' + (A.kept ? ' (робот отключён, дата сохранена)' : '') + (A.user_gift ? '; поставлен подарок нового владельца' : '') : A.user_gift ? ' — подарок пользователю (робот подключён позже)' : '');
+      else if (l.action === 'paid_until_edit' && 'paid_until' in A) d = (payD(B.paid_until) || 'нет даты') + ' → ' + (payD(A.paid_until) || 'нет даты') + (A.resumed ? ', робот снова работает' : '') + (A.ready ? ' — «Готов к работе»: ' + ({ gift: 'по подарку владельца', firm: 'по оплаченному периоду фирмы', trial: 'по пробному периоду фирмы' }[A.basis] || A.basis || '') : '') + (A.fill ? ' — «Проставить даты отмеченным»' : '') + (A.trial_paid ? ' — «Сделать платным»: до конца пробного периода' : '') + (A.gift_keep_off ? ' — робот подключён снова, подарок уже не действует: возвращена только оплаченная дата' : '') + (A.gift_off ? ' — подарок снят при передаче фирмы' + (A.kept ? ' (робот отключён, дата сохранена)' : '') + (A.user_gift ? '; поставлен подарок нового владельца' : '') : A.user_gift ? ' — подарок пользователю (робот подключён позже)' : '');
       else if (l.action === 'remind7' || l.action === 'remind1') d = 'оплачено до ' + payD(A.paid_until) + ', оплатить до ' + payD(A.pay_by);
       else if (l.action === 'robot_off') d = 'оплачено до ' + payD(A.paid_until) + (A.robots ? ': ' + A.robots : '');
       else if (A.invoice && l.action !== 'autorenew') d = 'счёт ' + A.invoice + (A.total ? ' на ' + payMoney(A.total) : '') + (A.amount ? ', оплата ' + payMoney(A.amount) + (A.left > 0 ? ', доплатить ' + payMoney(A.left) : '') : '') + (A.paid_until ? ', оплачено до ' + payD(A.paid_until) : '') + (A.auto ? ', закрыт лицевым счётом — подтверждён автоматически' : A.note ? ': ' + A.note : '');
@@ -12699,7 +12699,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           row.append(ext);
         }
         const pay = el('button', 'btn small', 'Сделать платным'); pay.type = 'button';
-        pay.onclick = async () => { if (!confirm('«' + (t.firm || '') + '»: роботы пробного периода становятся платными и работают без срока. Продолжить?')) return; pay.disabled = true; const { error } = await sb.rpc('admin_trial_make_paid', { p_company: t.company_id }); if (error) { pay.disabled = false; msg($('admin-msg'), error.message || errText(error), 'err'); } else renderAdmin(); };
+        pay.onclick = async () => { if (!confirm('«' + (t.firm || '') + '»: роботы пробного периода становятся платными, «Оплачено до» — последний день пробного периода, дальше — по оплате. Продолжить?')) return; pay.disabled = true; const { error } = await sb.rpc('admin_trial_make_paid', { p_company: t.company_id }); if (error) { pay.disabled = false; msg($('admin-msg'), error.message || errText(error), 'err'); } else renderAdmin(); };
         row.append(pay); c.append(row);
       }
       box.append(c);

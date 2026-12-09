@@ -2081,7 +2081,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   function msg(el, text, kind) {
     el.textContent = text; el.className = 'msg ' + kind; el.hidden = !text;
     if (kind === 'err' && text && el.id !== 'fb-msg' && srvErrIs(text)) {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn small'; b.style.padding = '0 6px'; b.textContent = 'Сообщить в ESEP';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn small fb-rep'; b.style.padding = '0 6px'; b.textContent = 'Сообщить в ESEP';
       b.onclick = () => fbOpen('complaint', { err: text }); el.append(' ', b);
     }
   }
@@ -5770,7 +5770,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { buf, libs } = await aktLibs(file), r = await window.EsepAkt.readFile(file.name, buf, libs, say);
     if (!r.ok) throw fbFileErr(r.error, file, 'akt');
     const P = window.EsepAkt.parse(r.pages), text = r.pages.map((p) => p.words.map((w) => w.t).join(' ')).join(' ');
-    if (!window.EsepAkt.looksAkt(text) && !P.sides.some((s) => s.entries.length)) throw fbFileErr('Не похоже на акт сверки' + (r.how === 'ocr' ? ' (или скан не распознался — пришлите фото ровнее и крупнее, либо PDF из программы)' : '') + '. Сканы и фото счетов не принимаются — счёт нужен PDF из программы, Excel или Word.');
+    if (!window.EsepAkt.looksAkt(text) && !P.sides.some((s) => s.entries.length)) throw fbFileErr('Не похоже на акт сверки' + (r.how === 'ocr' ? ' (или скан не распознался — пришлите фото ровнее и крупнее, либо PDF из программы)' : '') + '. Сканы и фото счетов не принимаются — счёт нужен PDF из программы, Excel или Word.', file, 'akt');
     return { P, pages: r.pages.map((p) => ({ img: p.img || '' })), how: r.how, text };
   }
   // чья фирма: БИН из акта, который есть среди фирм кабинета
@@ -13175,10 +13175,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   let fbS = null;   // { kind, ctx, shots: [{blob, url, name}], files: [{file, sha, fmt, ext, mime}] }
   // убрать из текста то, что не нужно ESEP: адреса (ссылки, серверы, IP — в т. ч. адрес 1С), логины и пароли, почта, телефоны, БИН/ИИН, счета, ключи и токены
   const fbMask = (t) => String(t == null ? '' : t).replace(/eyJ[\w-]{10,}\.[\w-]+\.[\w-]+/g, '[токен]')
+    .replace(/Bearer\s+[^\s"',;]+/gi, 'Bearer [токен]').replace(/(?<![\wа-яё])(api[_-]?key|apikey|access[_-]?token|token|secret|key)\s*[=:]\s*("[^"]*"|'[^']*'|[^\s&"',;]+)/gi, '$1=[скрыто]')
     .replace(/(?<![\wа-яё])(login|user(?:name)?|password|passwd|pass|pwd|логин|пароль)\s*[=:]\s*("[^"]*"|'[^']*'|\S+)/gi, '$1=[скрыто]')
     .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, '[адрес]').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[почта]')
     .replace(/\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b/g, '[адрес]').replace(/\b(?:[a-z0-9-]+\.)+(?:kz|ru|com|net|org|io|local|lan|online|site|pro|biz|info|cloud|app|dev|su|рф)(:\d+)?(\/[^\s"'<>]*)?/gi, '[адрес]')
-    .replace(/KZ[0-9A-Z]{18}/gi, '[счёт]').replace(/(\+?7|8)[\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}/g, '[телефон]').replace(/\b\d{12}\b/g, '[БИН]')
+    .replace(/KZ[0-9A-Z]{18}/gi, '[счёт]').replace(/\b\d{12}\b/g, '[БИН]').replace(/(\+?7|8)[\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}/g, '[телефон]')
     .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[ключ]').slice(0, 300);
   // последние ошибки кабинета — только в памяти вкладки, уходят лишь в обращении «Ошибка» с галочкой «Приложить технические сведения»
   const fbErrs = [];
@@ -13352,6 +13353,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // кнопка «Отправить файл в ESEP» под ошибкой чтения файла (x.fb = { file, what, reason })
   function fbFileBtn(node, x, many) {
     if (!x || !x.fb || !node) return;
+    node.querySelectorAll('.fb-rep').forEach((r) => r.remove());   // у нераспознанного файла — одна кнопка «Отправить файл в ESEP», без «Сообщить в ESEP»
     const b = el('button', 'btn ghost small', many ? 'Отправить «' + x.fb.file.name + '» в ESEP' : 'Отправить файл в ESEP'); b.type = 'button'; b.style.marginTop = '6px';
     b.onclick = () => fbOpen('file', x.fb); node.append(' ', b);
   }

@@ -7,7 +7,7 @@
 --   user_tasks со своим крайним сроком (tasks_repeat), так что это срок текущего периода.
 -- Тело notify_digest_data есть только в базе (20261204_tg_consent.sql, 20261208_ecp_inbox_1.sql — вставки), поэтому правка — вставкой
 -- по регулярному выражению (любые пробелы и переносы). raise exception не ставим (sync.sh — одна транзакция на файл). Итог проверяется
--- ПОСЛЕ правки: старого отбора не осталось и новый есть — иначе след private.settings 'schema_warn:notify_digest_data'
+-- ПОСЛЕ правки: старого отбора не осталось и новый есть — иначе след private.settings 'schema_warn:notify_digest_data_tasks' (свой ключ: блок ЭЦП той же функции правит 20261209_ecp_svodka_eds.sql со следом 'schema_warn:notify_digest_data')
 -- (admin_schema_warn → «Управление» → «Ошибки»); правка на месте — след снимается. Повторяемо: уже исправленное не трогает.
 
 do $$
@@ -37,11 +37,11 @@ begin
   -- проверка итога по факту
   select pg_get_functiondef(p.oid) into d from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'notify_digest_data' limit 1;
   if d is null or position(ok_new in d) = 0 or position('''due'', greatest(u.due_date, u.deadline)' in d) = 0 then
-    insert into private.settings (k, v) values ('schema_warn:notify_digest_data',
+    insert into private.settings (k, v) values ('schema_warn:notify_digest_data_tasks',
       to_char(now() at time zone 'Asia/Almaty', 'DD.MM.YYYY HH24:MI') || ' · 20261209_svodka_srok_zadach.sql: ' || coalesce(err, 'правки нет в теле функции'))
     on conflict (k) do update set v = excluded.v;
     raise notice 'notify_digest_data: задачи в утренней сводке не по крайнему сроку — %', coalesce(err, 'правки нет');
   else
-    delete from private.settings where k = 'schema_warn:notify_digest_data';
+    delete from private.settings where k = 'schema_warn:notify_digest_data_tasks';
   end if;
 end $$;

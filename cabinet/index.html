@@ -1882,7 +1882,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   </form>
 </dialog>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="lib/supabase-js-2.45.4/supabase.js" integrity="sha384-0w2KAL2YHP6wKOkUDzkCDGgVvfmHnj02DHeQ6XcHOgTfFsGyonKOpShMH1x6nk9o" crossorigin="anonymous"></script>
 <script src="/calc-core.js?v=20261204p3"></script>
 <script>
 (() => {
@@ -1902,6 +1902,8 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     },
     removeItem: (k) => { safe(() => localStorage.removeItem(k)); safe(() => sessionStorage.removeItem(k)); },
   };
+  // библиотека входа не загрузилась (нет сети или файл изменён и не прошёл проверку integrity) — понятный текст вместо белого экрана
+  if (!window.supabase) { const m = document.createElement('div'); m.textContent = 'Кабинет загрузился не полностью — обновите страницу (Ctrl+F5). Если не поможет, напишите администратору ESEP.'; m.style.cssText = 'margin:24px;padding:14px 18px;border-radius:16px;background:#fdecec;color:#8a1f1f;font:600 15px/1.4 Montserrat,sans-serif'; document.body.prepend(m); return; }
   const sb = supabase.createClient(SB_URL, SB_KEY, { auth: { storage: authStorage, persistSession: true } });
   const $ = (id) => document.getElementById(id);
   const views = ['auth','welcome','name','setpass','firms','firm','profile','admin','history','news','useful','billing','calc','pay'];
@@ -4611,7 +4613,47 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // строка вместо кнопки записи в 1С — у тех, чья роль в фирме не записывает (сопровождение)
   const noWriteNote = () => el('div', 'small muted', 'Записывают в 1С владелец, главный бухгалтер и оператор 1С.');
   let bankSt = null, bank1c = null, bankFilter = 'all', bankFirmId = null;
-  const bankScript = (src, has) => has() ? Promise.resolve() : new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = src; sc.onload = () => res(); sc.onerror = () => rej(new Error('Не удалось загрузить часть кабинета для чтения файла — проверьте интернет и попробуйте ещё раз')); document.head.append(sc); });
+  // ---------- библиотеки — только свои копии из cabinet/lib, у каждой integrity (SRI); откуда скачаны и как обновлять — lib/README.md ----------
+  // Чужие CDN не используются: подменённый там файл увёл бы вход, ключ ЭЦП и пароли (карточка 2026-12-09-bezopasnost-faylov). Без записи здесь библиотека не грузится.
+  const LIBS = {
+    pdfjs: { src: 'lib/pdfjs-4.10.38/pdf.min.mjs', sri: 'sha384-z/XbAtvhBXJoK+yvYimnFuTCF6/2wTCDSIFD09/HtIfwFtvDKOMdAe5Z3wOChkmW' },
+    pdfjsWorker: { src: 'lib/pdfjs-4.10.38/pdf.worker.min.mjs', sri: 'sha384-vbNBYP03jHFPlgtK4qSXtazEmGfmpTWlSsfq9OiU20MroW/Q9TbaEXiM7PpeWg+6' },
+    xlsx: { src: 'lib/xlsx-0.18.5.full.min.js', sri: 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw' },
+    mammoth: { src: 'lib/mammoth-1.13.1.browser.min.js', sri: 'sha384-bQoq4ieEm8Csj50AInBmWbAeEP4t5EXnDZS9LUXf3XyBh09kWLkOpaMb7BxarpIL' },
+    html2pdf: { src: 'lib/html2pdf-0.14.0.bundle.min.js', sri: 'sha384-EaWTV/aVUkLz3tfwg3+5ycX7Q/d9ET9ruOKUgUuFIRUCfzHO1eo2J62a844iWPmY' },
+    exceljs: { src: 'lib/exceljs-4.4.0.min.js', sri: 'sha384-Pqp51FUN2/qzfxZxBCtF0stpc9ONI6MYZpVqmo8m20SoaQCzf+arZvACkLkirlPz' },
+    pdfmake: { src: 'lib/pdfmake-0.2.10/pdfmake.min.js', sri: 'sha384-vseuUuO/VRMn00lXYd5m/Pk4l/7RjMqhXGf6G0RALy+On0txYb39dQsUQDAd7q5L' },
+    pdfmakeFonts: { src: 'lib/pdfmake-0.2.10/vfs_fonts.js', sri: 'sha384-zmD5tDN2awbMigS/yVcxHObSsdXXKh/27Y/bSII38WfNl+D7O/aVCIteAXsLY3p3' },
+    flatpickr: { src: 'lib/flatpickr-4.6.13/flatpickr.min.js', sri: 'sha384-5JqMv4L/Xa0hfvtF06qboNdhvuYXUku9ZrhZh3bSk8VXF0A/RuSLHpLsSV9Zqhl6' },
+    flatpickrRu: { src: 'lib/flatpickr-4.6.13/ru.js', sri: 'sha384-hiYbFn9RFta0VOSz0tWehgGvRCg4pOVM1gcoKY0Lv4d4c/4GAFPeWtxmIeRxEZ7C' },
+    flatpickrCss: { src: 'lib/flatpickr-4.6.13/flatpickr.min.css', sri: 'sha384-RkASv+6KfBMW9eknReJIJ6b3UnjKOKC5bOUaNgIY778NFbQ8MtWq9Lr/khUgqtTt' },
+    tesseract: { src: 'lib/tesseract-5.1.1/tesseract.min.js', sri: 'sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F' },
+    tessWorker: { src: 'lib/tesseract-5.1.1/worker.min.js', sri: 'sha384-zxn+VqofFzXpH99dUb3fa4ywoSBQJPy6/6oEaJHPlblZXr53a0g1Jl6720vgSzB7' },
+    tessCore: { src: 'lib/tesseract-5.1.1/core/tesseract-core-lstm.wasm.js', sri: 'sha384-EKWY5JDwphQoyxhvYU7eaCcyQ0EdV6fZK3L2vzfZcv2ichRdNd6pSnyWPNv6fMuR' },
+    tessCoreSimd: { src: 'lib/tesseract-5.1.1/core/tesseract-core-simd-lstm.wasm.js', sri: 'sha384-YM1G+zaWYy9VSRP2C101LCgzh7n3Hqb6OEm9qDoZYgCADsni3nnECskC3WialQB7' },
+  };
+  const LIB_ERR = 'Не удалось загрузить часть кабинета для чтения файла — проверьте интернет и попробуйте ещё раз';
+  // библиотека по имени из LIBS (с integrity) или свой модуль кабинета («bank.js?v=…»); адрес другого сайта не грузится
+  const bankScript = (src, has) => has() ? Promise.resolve() : new Promise((res, rej) => {
+    const L = LIBS[src]; if (!L && !/^[a-z0-9-]+\.js\?v=/.test(src)) { rej(new Error(LIB_ERR)); return; }
+    const sc = document.createElement('script'); sc.src = L ? L.src : src; if (L) { sc.integrity = L.sri; sc.crossOrigin = 'anonymous'; }
+    sc.onload = () => res(); sc.onerror = () => rej(new Error(LIB_ERR)); document.head.append(sc); });
+  // модуль и фоновые обработчики (pdf.js, распознавание) тегом не подключить — скачиваем с проверкой integrity и отдаём ссылкой blob:
+  const libBlobs = {};
+  const libBlob = (k) => libBlobs[k] || (libBlobs[k] = fetch(LIBS[k].src, { integrity: LIBS[k].sri }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })
+    .then((b) => URL.createObjectURL(new Blob([b], { type: 'text/javascript' }))).catch(() => { delete libBlobs[k]; throw new Error(LIB_ERR); }));
+  // pdf.js 4.x (модуль) и один общий фоновый обработчик; в каждом getDocument — isEvalSupported:false (bank.js, inv.js, akt.js)
+  let pdfjsP = null;
+  const pdfjsLoad = () => pdfjsP || (pdfjsP = Promise.all([libBlob('pdfjs'), libBlob('pdfjsWorker')])
+    .then(async ([m, w]) => { const lib = await import(m); lib.GlobalWorkerOptions.workerPort = new Worker(w, { type: 'module' }); return lib; })
+    .catch(() => { pdfjsP = null; throw new Error(LIB_ERR); }));
+  // распознавание сканов (akt.js): фоновый обработчик и ядро — с проверкой integrity (ядро с SIMD, если браузер умеет), словари rus/eng — свои копии
+  const tessOpts = async () => {
+    let simd = false; try { simd = WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])); } catch (e) { /* без SIMD */ }
+    const [workerPath, core] = await Promise.all([libBlob('tessWorker'), libBlob(simd ? 'tessCoreSimd' : 'tessCore')]);
+    // «#.js» в конце — чтобы tesseract взял ядро по ссылке как файл, а не искал его в папке на CDN
+    return { workerPath, workerBlobURL: false, corePath: core + '#.js', langPath: new URL('lib/tesseract-5.1.1/lang', location.href).href };
+  };
   const bkM = (v) => (v == null ? '—' : Number(v).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   const bkD = (d) => (d ? d.split('-').reverse().join('.') : '');
   // подсказка в отчётах, которые зависят от разнесённых выписок
@@ -4672,10 +4714,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const buf = await file.arrayBuffer(), b = new Uint8Array(buf.slice(0, 4)), libs = {};
     await bankScript('bank.js?v=' + APP_VER, () => !!window.EsepBank);
     if (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) {
-      await bankScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => !!window.pdfjsLib);
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; libs.pdfjs = window.pdfjsLib;
+      libs.pdfjs = await pdfjsLoad();
     } else if ((b[0] === 0x50 && b[1] === 0x4B) || (b[0] === 0xD0 && b[1] === 0xCF) || /\.xlsx?$/i.test(file.name)) {
-      await bankScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js', () => !!window.XLSX); libs.XLSX = window.XLSX;
+      await bankScript('xlsx', () => !!window.XLSX); libs.XLSX = window.XLSX;
     }
     const r = await window.EsepBank.readFile(file.name, buf, libs);
     if (!r.ok) {
@@ -4712,10 +4753,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (file.size > 15e6) throw new Error('Файл больше 15 МБ — на счёт не похоже.');
     await bankScript('inv.js?v=' + APP_VER, () => !!window.EsepInv);
     if (b[0] === 0x25 && b[1] === 0x50) {
-      await bankScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => !!window.pdfjsLib);
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; libs.pdfjs = window.pdfjsLib;
-    } else if (/\.docx$/.test(low)) { await bankScript('https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js', () => !!window.mammoth); libs.mammoth = window.mammoth; }
-    else if (/\.xlsx?$/.test(low) || (b[0] === 0x50 && b[1] === 0x4B) || (b[0] === 0xD0 && b[1] === 0xCF)) { await bankScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js', () => !!window.XLSX); libs.XLSX = window.XLSX; }
+      libs.pdfjs = await pdfjsLoad();
+    } else if (/\.docx$/.test(low)) { await bankScript('mammoth', () => !!window.mammoth); libs.mammoth = window.mammoth; }
+    else if (/\.xlsx?$/.test(low) || (b[0] === 0x50 && b[1] === 0x4B) || (b[0] === 0xD0 && b[1] === 0xCF)) { await bankScript('xlsx', () => !!window.XLSX); libs.XLSX = window.XLSX; }
     return { buf, libs };
   }
   // файл → данные счёта: стандартный счёт 1С кабинет разбирает сам, иначе — ИИ по тексту без реквизитов
@@ -5370,16 +5410,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return ov;
   }
   // PDF из формы: html2pdf загружается внутри отдельного окна-рамки, чтобы стили кабинета не смешивались с формой
-  const PDF_LIB = 'https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.2/dist/html2pdf.bundle.min.js';
+  const PDF_LIB = '<script src="' + new URL(LIBS.html2pdf.src, location.href).href + '" integrity="' + LIBS.html2pdf.sri + '" crossorigin="anonymous"><\/script>';
   async function docPdf(d) {
     const L = !!d.landscape, W = L ? 1060 : 718;   // альбомный лист — для широких таблиц (реквизиты)
     const box = el('iframe'); box.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + W + 'px;height:' + (L ? 718 : 1060) + 'px;border:0'; document.body.append(box);
     try {
-      box.srcdoc = d.html.replace('@media screen{', '@media not all{').replace('</head>', '<script src="' + PDF_LIB + '"><\/script></head>');   // экранный вид «листов» (серый фон, тени) в PDF не нужен
+      box.srcdoc = d.html.replace('@media screen{', '@media not all{').replace('</head>', PDF_LIB + '</head>');   // экранный вид «листов» (серый фон, тени) в PDF не нужен
       await new Promise((ok) => { box.onload = ok; });
       const w = box.contentWindow; if (!w.html2pdf) throw new Error('библиотека не загрузилась');
       const name = d.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.pdf';
-      const blob = await w.html2pdf().set({ margin: 10, image: { type: 'jpeg', quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: '#ffffff', windowWidth: W }, jsPDF: { unit: 'mm', format: 'a4', orientation: L ? 'landscape' : 'portrait' }, ...(L ? { pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' } } : {}) }).from(box.contentDocument.body).outputPdf('blob');
+      const blob = await w.html2pdf().set({ margin: 10, image: { type: 'jpeg', quality: 0.96 }, html2canvas: { scale: 2, backgroundColor: '#ffffff', windowWidth: W, useCORS: true }, jsPDF: { unit: 'mm', format: 'a4', orientation: L ? 'landscape' : 'portrait' }, ...(L ? { pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' } } : {}) }).from(box.contentDocument.body).outputPdf('blob');
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
     } finally { setTimeout(() => box.remove(), 1500); }
   }
@@ -5545,10 +5585,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const buf = await file.arrayBuffer(), b = new Uint8Array(buf.slice(0, 4)), libs = {}, low = file.name.toLowerCase();
     if (file.size > 25e6) throw new Error('Файл больше 25 МБ — сожмите фото или пришлите PDF.');
     await bankScript('akt.js?v=' + APP_VER, () => !!window.EsepAkt);
-    if (b[0] === 0x25 && b[1] === 0x50) { await bankScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', () => !!window.pdfjsLib); window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; libs.pdfjs = window.pdfjsLib; }
-    else if (/\.xlsx?$/.test(low) || (b[0] === 0x50 && b[1] === 0x4B) || (b[0] === 0xD0 && b[1] === 0xCF)) { await bankScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js', () => !!window.XLSX); libs.XLSX = window.XLSX; }
-    if (!libs.XLSX) await bankScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', () => !!window.Tesseract);
-    libs.Tesseract = window.Tesseract;
+    if (b[0] === 0x25 && b[1] === 0x50) libs.pdfjs = await pdfjsLoad();
+    else if (/\.xlsx?$/.test(low) || (b[0] === 0x50 && b[1] === 0x4B) || (b[0] === 0xD0 && b[1] === 0xCF)) { await bankScript('xlsx', () => !!window.XLSX); libs.XLSX = window.XLSX; }
+    if (!libs.XLSX) await bankScript('tesseract', () => !!window.Tesseract);
+    libs.Tesseract = window.Tesseract; libs.tessOpts = tessOpts;   // пути распознавания — только когда дойдёт до скана
     return { buf, libs };
   }
   // файл → распознанный акт
@@ -6666,16 +6706,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function loadExcelJs() {
     return xlsLib || (xlsLib = new Promise((ok, no) => {
       const sc = document.createElement('script');
-      sc.src = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+      sc.src = LIBS.exceljs.src; sc.integrity = LIBS.exceljs.sri; sc.crossOrigin = 'anonymous';
       sc.onload = () => ok(window.ExcelJS); sc.onerror = () => { xlsLib = null; no(new Error('Не удалось загрузить модуль Excel. Проверьте интернет и попробуйте ещё раз.')); };
       document.head.append(sc);
     }));
   }
-  const loadJs = (src) => new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = () => no(new Error('Не удалось загрузить модуль. Проверьте интернет и попробуйте ещё раз.')); document.head.append(sc); });
+  // библиотека только по имени из LIBS — с integrity
+  const loadJs = (k) => new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = LIBS[k].src; sc.integrity = LIBS[k].sri; sc.crossOrigin = 'anonymous'; sc.onload = ok; sc.onerror = () => no(new Error('Не удалось загрузить модуль. Проверьте интернет и попробуйте ещё раз.')); document.head.append(sc); });
   let pdfLib = null;   // модуль PDF грузится один раз, при первом нажатии
   function loadPdfMake() {
-    return pdfLib || (pdfLib = loadJs('https://cdn.jsdelivr.net/npm/pdfmake@0.2.10/build/pdfmake.min.js')
-      .then(() => loadJs('https://cdn.jsdelivr.net/npm/pdfmake@0.2.10/build/vfs_fonts.js')).then(() => window.pdfMake)
+    return pdfLib || (pdfLib = loadJs('pdfmake')
+      .then(() => loadJs('pdfmakeFonts')).then(() => window.pdfMake)
       .catch((e) => { pdfLib = null; throw e; }));
   }
   // логотип ESEP для отчётов (PDF, Excel, печать): берём один раз и держим как dataURL
@@ -10380,7 +10421,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-08.18';
+  const APP_VER = '2026-12-09.10';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11334,8 +11375,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const binL = (b) => /^\d{4}[456]/.test(String(b || '')) ? 'БИН' : 'ИИН';
     const css = '.b2 td,.b2 th{border:1px solid #000;padding:3px 5px;text-align:left}.b2 th{font-weight:700}.k{font-weight:700}.n{white-space:nowrap}.ttl{font-size:13pt;font-weight:700;border-bottom:2px solid #000;padding:10px 0 4px;margin-bottom:8px}.ln{display:flex;gap:12px;margin:6px 0}.ln>span:first-child{width:90px;flex:none}.qr{display:flex;gap:14px;align-items:flex-start;margin-top:12px;border:1px solid #000;padding:8px}.qr img{width:120px;height:120px}';
     const rows = (i.lines || []).map((l, k) => '<tr><td>' + (k + 1) + '</td><td>' + esc(l.firm) + (l.firm_bin ? '<div style="font-size:7.5pt">' + binL(l.firm_bin) + ' ' + esc(l.firm_bin) + '</div>' : '') + '</td><td>' + esc(l.title)
-      + (l.kind === 'sub' && l.days && l.days < l.days_in_month ? '<div style="font-size:7.5pt">' + l.days + ' из ' + l.days_in_month + ' дн.</div>' : '') + '</td><td class="n">' + (l.period_from ? esc(payD(l.period_from)) + ' – ' + esc(payD(l.period_to)) : 'разово') + '</td>'
-      + '<td class="n">' + (l.gift ? 'в подарок' : n2(l.price)) + '</td><td class="n">' + (l.gift ? '' : [Number(l.calc_pct) ? '−' + Number(l.calc_pct) + '%' : '', l.promo_pct ? 'акция −' + l.promo_pct + '%' : ''].filter(Boolean).join(', ')) + '</td><td class="n">' + n2(l.sum) + '</td></tr>').join('');
+      + (l.kind === 'sub' && l.days && l.days < l.days_in_month ? '<div style="font-size:7.5pt">' + l.days + ' из ' + l.days_in_month + ' дн.</div>' : '') + '</td><td>' + (l.period_from ? '<span class="n">' + esc(payD(l.period_from)) + ' –</span> <span class="n">' + esc(payD(l.period_to)) + '</span>' : 'разово') + '</td>'
+      + '<td class="n">' + (l.gift ? 'в подарок' : n2(l.price)) + '</td><td>' + (l.gift ? '' : [Number(l.calc_pct) ? '−' + Number(l.calc_pct) + '%' : '', l.promo_pct ? 'акция −' + l.promo_pct + '%' : ''].filter(Boolean).map((x) => '<span class="n">' + x + '</span>').join(', ')) + '</td><td class="n">' + n2(l.sum) + '</td></tr>').join('');
     const qr = i.kaspi_qr ? '<div class="qr"><img src="' + esc(i.kaspi_qr) + '" alt="Kaspi QR"><div><div class="k">Оплата по Kaspi QR</div><div>Отсканируйте QR в приложении Kaspi.kz и введите сумму ' + n2(i.total) + ' ₸.</div>'
       + (i.kaspi_link ? '<div style="margin-top:4px">Или по ссылке: ' + esc(i.kaspi_link) + '</div>' : '') + '<div style="margin-top:4px">После оплаты прикрепите чек к счёту в кабинете ESEP: раздел «Оплата» → «Мои счета» → «Прикрепить платёжку».</div></div></div>' : '';
     const logo = location.origin + '/img/esep-logo-ring@3x.png';
@@ -12737,8 +12778,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // ---------- календарь в стиле сайта (flatpickr), значение в поле остаётся ГГГГ-ММ-ДД
   let fpLib = null;
   const fpLoad = () => fpLib || (fpLib = new Promise((ok, no) => {
-    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css'; document.head.append(css);
-    loadJs('https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js').then(() => loadJs('https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/ru.js')).then(() => ok(window.flatpickr)).catch((e) => { fpLib = null; no(e); });
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = LIBS.flatpickrCss.src; css.integrity = LIBS.flatpickrCss.sri; css.crossOrigin = 'anonymous'; document.head.append(css);
+    loadJs('flatpickr').then(() => loadJs('flatpickrRu')).then(() => ok(window.flatpickr)).catch((e) => { fpLib = null; no(e); });
   }));
   const valDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
   function enhanceDate(inp) {

@@ -2984,7 +2984,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // ---------- главная: что сделать сейчас — счётчики сверху и список «Требует решения» (просроченная отчётность и важные отчёты роботов) ----------
   const statKey = (i) => (i.form || '') + '|' + (i.period || ''), statLeft = (e) => (e.details && Array.isArray(e.details.items) ? e.details.items : []).filter((i) => !(e._mk && e._mk.has(statKey(i)))).length;
   let homeTiles = [], homeTodo = [], homeEv = null, homeKey = '', homeD = null, homeW = null, homeDn = null, homeAu = [], homeCrit = [];
+  let homeLoadN = 0;   // номер загрузки: ответ более ранней загрузки (или начатой до загрузки ключа ЭЦП) не затирает свежие данные
   async function homeLoad() {
+    const nq = ++homeLoadN;
     // непрочитанные — по тем же признакам, что счётчик «Сообщения»: новое, не устарело и никто ещё не открыл (seen_at пусто; 09.12.2026)
     const [{ data: cr }, { count }] = await Promise.all([
       sb.from('events').select('id,title,company_id,created_at,companies!inner(name,archived_at)').eq('status', 'new').is('superseded_at', null).is('seen_at', null).eq('severity', 'critical').is('companies.archived_at', null).order('created_at', { ascending: false }).limit(30),
@@ -3006,6 +3008,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { data: sce } = await sb.rpc('my_secret_errors');
     // нет ключа ЭЦП, а подключённым роботам он нужен (в том числе ждут настройки и пробные) — у тех, кто меняет реквизиты (08.12.2026)
     const { data: ecm } = await sb.rpc('my_ecp_missing');
+    if (nq !== homeLoadN) return;
     homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [], secErr: Array.isArray(sce) ? sce : [], ecpMiss: Array.isArray(ecm) ? ecm : [] }; homeDraw(); homeView();
   }
   function homeDraw() {
@@ -8822,7 +8825,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const isEcp = kind === 'ecp', S = secCache[f.id] || {}, had = S[kind];
     $('sec-title').textContent = isEcp ? (had || rep ? 'Заменить ключ ЭЦП' : 'Загрузить ключ ЭЦП') : 'Пароль: ' + SEC_NAME[kind];
     $('sec-firm').textContent = f.name + (f.bin ? ' · ' + binLbl(f) + ' ' + f.bin : '');
-    $('sec-file-l').hidden = !isEcp; $('sec-file').value = ''; $('sec-pass').value = '';
+    // поле пароля — всегда видно: после «Верно?» прошлой загрузки оно было скрыто, и окно другой фирмы открывалось без него (09.12.2026)
+    $('sec-file-l').hidden = !isEcp; $('sec-pass-l').hidden = false; $('sec-file').value = ''; $('sec-pass').value = '';
     $('sec-pass-t').textContent = isEcp ? 'Пароль к ключу ЭЦП' : 'Пароль ' + SEC_NAME[kind];
     $('sec-warn').hidden = !(isEcp && had && had.status === 'ok');
     $('sec-warn').textContent = 'Старый ключ уйдёт в архив хранилища ESEP, роботы перейдут на новый после приёма.';
@@ -8851,7 +8855,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (!file) { say('Выберите файл ключа ЭЦП (.p12).'); return; }
         if (!/\.(p12|pfx)$/i.test(file.name)) { say('Это не файл ключа ЭЦП: нужен файл .p12, например AUTH_RSA256_… или GOSTKNCA_….'); return; }
         if (file.size > 32 * 1024) { say('Файл слишком большой для ключа ЭЦП (больше 32 КБ) — выберите файл ключа .p12.'); return; }
-        if (!pwd) { say('Введите пароль к ключу ЭЦП.'); return; }
+        if (!pwd) { say('Введите пароль к ключу ЭЦП.'); $('sec-pass').focus(); return; }
         const bytes = new Uint8Array(await file.arrayBuffer()), rd = E.readP12(window.forge, bytes, pwd);
         if (!rd.ok && rd.code === 'bad_password') { say('Пароль не подходит к ключу. Проверьте раскладку и Caps Lock.'); return; }
         if (!rd.ok && rd.code === 'bad_file') { say('Файл не читается как ключ ЭЦП — выберите файл .p12 из папки ключей НУЦ.'); return; }
@@ -8872,7 +8876,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       }
       // шифруем и отправляем
       const pwd = $('sec-pass').value;
-      if (!pwd) { say('Введите пароль.'); return; }
+      if (!pwd) { say('Введите пароль.'); if (!$('sec-pass-l').hidden) $('sec-pass').focus(); return; }
       const key = await E.loadKey(INBOX_KEY);
       const payload = { kind: C.kind, company_id: f.id, bin: f.bin || '', password: pwd, at: new Date().toISOString() };
       let meta = {};
@@ -8891,6 +8895,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (error) { say(errText(error)); return; }
       { const m = rqSec.get(f.id) || {}; m[C.kind] = { kind: C.kind, status: 'wait', mask: mk, len: n }; rqSec.set(f.id, m); }   // таблица «Реквизиты моих фирм» — без перезагрузки
       secWipe(); secCtx = null; $('sec-dlg').close();
+      // «Главная» → «Требует решения»: строки «загрузите ключ ЭЦП» / «нет ключа» / «не принят» по фирме — убрать сразу, не дожидаясь перезагрузки (09.12.2026)
+      if (C.kind === 'ecp' && homeEv) { homeEv.ecpMiss = (homeEv.ecpMiss || []).filter((x) => x.company_id !== f.id); homeEv.secErr = (homeEv.secErr || []).filter((x) => !(x.company_id === f.id && x.kind === 'ecp')); homeLoadN++; try { homeDraw(); } catch (e) { /* «Главная» ещё не готова */ } }
       if (C.kind === 'ecp') { if (currentFirm && currentFirm.id === f.id) { await renderEcp(f); msg($('ecp-msg'), 'Ключ отправлен в хранилище ESEP — ждёт приёма. Пароль: ' + mk + ' — сверьте первый и последний знак и длину (' + n + ').', 'ok'); } }
       else { await rqSecDraw(f); msg($('rq-msg'), 'Пароль ' + SEC_NAME[C.kind] + ' отправлен в хранилище ESEP: ' + mk + ' — сверьте первый и последний знак и длину (' + n + ').', 'ok'); }
     } catch (err) { say((err && err.message) || String(err)); }
@@ -10474,7 +10480,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.11';
+  const APP_VER = '2026-12-09.12';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

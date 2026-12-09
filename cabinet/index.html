@@ -11948,7 +11948,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const firms = {};
     if (ids.length) { const { data: cs } = await sb.from('companies').select('id,name').in('id', ids); (cs || []).forEach((c) => { firms[c.id] = c.name; }); }
     const box = fresh('err-list');
-    if (errFilter === 'open') { inboxAdminDraw(box); ecpAdminDraw(box); secAdminDraw(box); }
+    if (errFilter === 'open') { inboxAdminDraw(box); ecpAdminDraw(box); secAdminDraw(box); schemaWarnDraw(box); }
     // выбор нескольких ошибок: «Отметить все», «Прочитано» (в «Разобраны» / обратно), «Удалить» — навсегда, с подтверждением
     const bulk = $('err-bulk'), sel = () => [...$('err-list').querySelectorAll('input.err-ck:checked')].map((c) => c.value);
     const upd = () => { const n = sel().length, all = $('err-list').querySelectorAll('input.err-ck').length; $('err-read').disabled = $('err-del').disabled = !n; $('err-n').textContent = n ? 'выбрано: ' + n + ' из ' + all : 'показано: ' + all + (all >= 100 ? ' (первые 100)' : ''); $('err-all').textContent = n && n === all ? 'Снять отметки' : 'Отметить все'; };
@@ -11999,6 +11999,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         el('span', 'muted', 'действует до'), dt, b);
       row.append(w);
     });
+    box.prepend(row);
+  }
+  // правка схемы, которая на сервере не встала (миграция оставила след private.settings 'schema_warn:…' вместо ошибки — синхронизация не останавливается)
+  async function schemaWarnDraw(box) {
+    const { data: d, error } = await sb.rpc('admin_schema_warn'); if (error || !Array.isArray(d) || !d.length) return;
+    const row = el('div', 'errrow');
+    row.append(el('div', 'err-text', '⚠ Правка базы не применилась — нужен программист'));
+    d.forEach((x) => row.append(el('div', 'small', x.k + ': ' + x.v)));
     box.prepend(row);
   }
   // ключ ЭЦП или пароль портала не принят компьютером ESEP — фирма и причина (только администратор ESEP, только чтение; Жанна 09.12.2026:

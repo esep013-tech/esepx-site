@@ -1,6 +1,6 @@
 // Общий модуль: запись в 1С по OData — одно действие, одна функция для всех (решение Жанны 01.12.2026).
-// Подключает robot-1c (действия кабинета «Оригинал есть» и «Привязать» у подсказок роботов). Логин 1С — секреты ONEC_USER, ONEC_PASSWORD
-// (пароль может быть пустым — тестовая 1С). Ничего в 1С не удаляем; проведённые документы не перепроводим.
+// Подключает robot-1c (действия кабинета «Оригинал есть» и «Привязать» у подсказок роботов). Логин и пароль 1С — общий модуль onec_auth.ts
+// (пароль «Робота» этой базы, пока его нет — общий ONEC_USER / ONEC_PASSWORD). Ничего в 1С не удаляем; проведённые документы не перепроводим.
 //
 // Журнал отсутствующих оригиналов читает (robot-1c → missingDocs) и пишет здесь ровно те же объекты:
 //   принцип 'esep' — регистр сведений «Дополнительные сведения» (InformationRegister_ДополнительныеСведения: Объект, Свойство, Значение),
@@ -8,23 +8,22 @@
 //      «Документ_РеализацияТоваровУслуг» / «Документ_ПоступлениеТоваровУслуг»): «дов» в названии — доверенность, «оригинал|наличие» — сам документ;
 //   принцип '1c' — регистр «Состояния оригиналов первичных документов» (общее состояние, ОбщееСостояние = true), состояние «Оригинал получен».
 
-const USER = Deno.env.get('ONEC_USER') || '';
-const PASS = Deno.env.get('ONEC_PASSWORD') || '';
-export const onecReady = () => !!USER && !!PASS;   // пустой пароль = не задан (решение Жанны 09.12.2026)
+import { onecFetch, onecAuthErr } from './onec_auth.ts';
+// логин и пароль «Робота» — общий модуль onec_auth.ts (пароль базы, если задан, иначе общий); '' — можно идти в 1С, иначе текст ошибки
+export const onecReady = (base: string) => onecAuthErr(base);
 
-function basic() { const b = new TextEncoder().encode(USER + ':' + PASS); let s = ''; b.forEach((x) => (s += String.fromCharCode(x))); return 'Basic ' + btoa(s); }
 const enc = encodeURIComponent;
 export type OneCRes = { status: number; js: any; err: string };
 export async function onecCall(base: string, path: string, method = 'GET', body?: unknown): Promise<OneCRes> {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 50000);
   try {
-    const r = await fetch(base.replace(/\/+$/, '') + '/odata/standard.odata/' + path, { method, headers: { Accept: 'application/json', Authorization: basic(), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
-    const txt = await r.text(); let js: any = null; try { js = JSON.parse(txt); } catch { /* не JSON */ }
+    const r = await onecFetch(base, path, { method, body, ms: 50000 });
+    const txt = r.text; let js: any = null; try { js = JSON.parse(txt); } catch { /* не JSON */ }
     const err = js && js['odata.error'] ? String(js['odata.error'].message?.value || '') : '';
-    return { status: r.status, js, err: err || (r.ok ? '' : txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300)) };
+    return { status: r.status, js, err: err || (r.status >= 200 && r.status < 300 ? '' : txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300)) };
   } catch (e) {
-    return { status: 0, js: null, err: (e as Error).name === 'AbortError' ? '1С не ответила за 50 секунд' : '1С недоступна: ' + (e as Error).message };
-  } finally { clearTimeout(t); }
+    const x = e as Error;
+    return { status: 0, js: null, err: x.name === 'AbortError' ? '1С не ответила за 50 секунд' : x.name === 'OnecError' ? x.message : '1С недоступна: ' + x.message };
+  }
 }
 // понятный текст ошибки записи
 export function onecErr(r: OneCRes, what: string) {

@@ -9,22 +9,19 @@
 //        Шапка и список счетов — из последнего акта в базе. Право записи — как у выписок (bank_can_write).
 //   Сам акт кабинет в базе не хранит.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { onecFetch, onecAuthErr } from '../_shared/onec_auth.ts';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 import { volTake, volDone, volRefusal } from '../_shared/pay_volume.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-const USER = Deno.env.get('ONEC_USER') || '', PASS = Deno.env.get('ONEC_PASSWORD') || '';
 const ZERO = '00000000-0000-0000-0000-000000000000';
-function basic() { const b = new TextEncoder().encode(USER + ':' + PASS); let s = ''; b.forEach((x) => (s += String.fromCharCode(x))); return 'Basic ' + btoa(s); }
+// логин и пароль 1С, https, без переадресаций — общий модуль _shared/onec_auth.ts
 async function call(base: string, path: string, method = 'GET', body?: unknown) {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 50000);
-  try {
-    const r = await fetch(base.replace(/\/+$/, '') + '/odata/standard.odata/' + path, { method, headers: { Accept: 'application/json', Authorization: basic(), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
-    const txt = await r.text(); let js: any = null; try { js = JSON.parse(txt); } catch { /* не JSON */ }
-    const err = js && js['odata.error'] ? String(js['odata.error'].message?.value || '') : '';
-    return { status: r.status, js, err: err || (r.ok ? '' : txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)) };
-  } finally { clearTimeout(t); }
+  const r = await onecFetch(base, path, { method, body, ms: 50000 });
+  const txt = r.text; let js: any = null; try { js = JSON.parse(txt); } catch { /* не JSON */ }
+  const err = js && js['odata.error'] ? String(js['odata.error'].message?.value || '') : '';
+  return { status: r.status, js, err: err || (r.status >= 200 && r.status < 300 ? '' : txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)) };
 }
 const q = (s: string) => encodeURIComponent(s);
 const guid = (x: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(x || '')) ? String(x) : '';
@@ -61,8 +58,7 @@ async function handle(req: Request, held: { done?: (ok: boolean) => Promise<unkn
     if (!srv) { const { data: mine } = await sbUser.from('companies').select('id').eq('id', id).maybeSingle(); if (!mine) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403); }
     const { data: f } = await sbSrv.from('companies').select('id,name,full_name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
-    if (!USER)   // пароль может быть пустым (тестовая 1С)
-    return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
+    { const ne = await onecAuthErr(f.onec_url); if (ne) return j({ ok: false, error: ne }); }
     const base = f.onec_url as string;
     const get = async (path: string) => { const r = await call(base, path); if (r.status !== 200) throw new Error('1С: ' + (r.err || 'ошибка ' + r.status)); return r.js; };
     const list = async (path: string) => ((await get(path)).value || []) as any[];

@@ -10,10 +10,11 @@
 -- Откуда дата «Оплачено до» у подключения: подарок или нет.
 -- Идём по журналу оплат от свежих записей: подряд идущие записи подарка (paid_until_edit с user_gift) — подарок;
 -- первая же запись оплаты (robot_on по счёту с этим роботом, ручная дата администратора) — дата оплачена не подарком.
--- is_gift — текущая дата p_date поставлена подарком; before — дата, которая была до подарка (null — даты не было).
+-- is_gift — текущая дата p_date поставлена подарком; before — до какой даты робот оплачен не подарком: дата до подарка
+-- или срок счёта, оплаченного уже под подарком на меньший срок (что позже; null — не оплачен).
 create or replace function private.user_gift_origin(p_company uuid, p_robot uuid, p_date date, out is_gift boolean, out before date)
 language plpgsql stable security definer set search_path = '' as $$
-declare l record;
+declare l record; v_money date; v_paid date;
 begin
   is_gift := false; before := null;
   if p_date is null then return; end if;
@@ -23,11 +24,13 @@ begin
               and (pl.robot_id = p_robot or pl.robot_id is null)
             order by pl.id desc loop
     if l.robot_id is null then
-      -- оплата счёта пишется по фирме целиком: считаем её, только если в счёте есть этот робот
-      if not exists (select 1 from public.invoices i join public.invoice_lines il on il.invoice_id = i.id
-                      where i.number = l.a->>'invoice' and il.company_id = p_company and il.robot_id = p_robot) then
-        continue;
-      end if;
+      -- оплата счёта пишется по фирме целиком: считаем её, только если в счёте есть этот робот; срок — конец строк счёта по роботу
+      select max(il.period_to) into v_paid from public.invoices i join public.invoice_lines il on il.invoice_id = i.id
+       where i.number = l.a->>'invoice' and il.company_id = p_company and il.robot_id = p_robot and il.kind in ('sub', 'gift');
+      if v_paid is null then continue; end if;
+      -- оплата, пришедшая после подарка, но на меньший срок, подарочную дату не ставила (pay_confirm берёт greatest):
+      -- цепочку не обрывает, её срок запоминаем как «оплачено деньгами до»
+      if not is_gift and v_paid < p_date then v_money := greatest(v_money, v_paid); continue; end if;
       exit;
     end if;
     if coalesce((l.a->>'user_gift')::boolean, false) is not true then exit; end if;
@@ -37,7 +40,8 @@ begin
     end if;
     before := (l.b->>'paid_until')::date;
   end loop;
-  if not is_gift then before := null; end if;
+  if not is_gift then before := null; return; end if;
+  before := greatest(before, v_money);   -- вернуть: оплаченное деньгами, дата до подарка или (ниже) сегодня — что позже
 end $$;
 revoke all on function private.user_gift_origin(uuid, uuid, date) from public, anon, authenticated;
 
@@ -51,7 +55,7 @@ begin
   if v_old is null then return null; end if;                                -- у прежнего владельца подарка нет — ничего не трогаем
   select g.paid_until into v_new from public.user_gifts g where g.user_id = new.owner_id and g.paid_until >= v_today;
 
-  for r in select cr.robot_id, cr.paid_until, rb.name
+  for r in select cr.robot_id, cr.paid_until, rb.name, cr.enabled and cr.status = 'active' as works
              from public.company_robots cr join public.robots rb on rb.id = cr.robot_id
             where cr.company_id = new.id and not cr.gift and not cr.is_trial and cr.paid_until >= v_today
             order by rb.sort_order loop
@@ -69,7 +73,7 @@ begin
     perform private.pay_log('paid_until_edit', new.id, r.robot_id, jsonb_build_object('paid_until', r.paid_until),
                             jsonb_build_object('paid_until', v_to, 'gift_off', true)
                               || case when v_to = v_new then jsonb_build_object('user_gift', true) else '{}'::jsonb end);
-    if v_to = v_today then names := names || r.name; end if;
+    if v_to = v_today and r.works then names := names || r.name; end if;   -- в сообщении — только работающие роботы
   end loop;
 
   -- отключённые роботы, чья дата сохранена до повторного подключения (pay_keep), — та же замена

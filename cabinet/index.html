@@ -2670,14 +2670,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const live = !!(opt && opt.live);
     backupTip();
     const tk = ($('firms-list')._q = ($('firms-list')._q || 0) + 1);
-    const [{ data: firms }, { data: news }, { data: lastEv }, { data: trials }] = await Promise.all([
+    const [{ data: firms }, { data: news }, { data: lastEv }, { data: trials }, { data: ecpP }] = await Promise.all([
       sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,has_employees,eds_valid_until,reports_suspended,reports_suspended_until,tags,onec_url,knp_status:kgd_card->status,memberships!inner(role,user_id),company_robots(status,enabled,robots(code,name,sort_order))').eq('memberships.user_id', user.id).is('archived_at', null).order('name'),
       sb.from('events').select('company_id').eq('status', 'new').is('superseded_at', null).is('seen_at', null),
       // время последнего сообщения роботов по каждой фирме — для порядка в списке «Фирмы»
       sb.from('events').select('company_id,created_at').gte('created_at', new Date(Date.now() - 90 * 864e5).toISOString()).order('created_at', { ascending: false }).limit(3000),
       // пробные периоды моих фирм — метка «пробный до ДД.ММ»
       sb.from('robot_trials').select('company_id,started_at,ends_at,ended_at,paid_at').not('company_id', 'is', null),
+      // новый ключ ЭЦП ждёт приёма — «ЭЦП на исходе» по его сроку
+      sb.rpc('my_ecp_pending'),
     ]);
+    ecpPendSet(ecpP);
     const trialOf = {}; (trials || []).forEach((t) => { trialOf[t.company_id] = t; });
     const lastAt = {};
     (lastEv || []).forEach((e) => { lastAt[e.company_id] = lastAt[e.company_id] || e.created_at; });
@@ -2686,16 +2689,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { data: ws } = await sb.rpc('my_work_stats', { p_from: null });
     if ($('firms-list')._q !== tk) return;
     // без прыжков: те же данные — список не трогаем; новые — встают одной заменой, порядок применяется сразу (ответ Жанны 07.12.2026)
-    let fsig = null; try { fsig = JSON.stringify([firms, news, lastAt, trials, ws && ws.progress, recentGet()]); } catch (e) { fsig = null; }
+    let fsig = null; try { fsig = JSON.stringify([firms, news, lastAt, trials, ws && ws.progress, recentGet(), ecpP]); } catch (e) { fsig = null; }
     if (live && calmSame($('firms-list'), fsig, 'firms-list')) return;
     const box = calm('firms-list', { key: 'firms', sig: fsig, name: 'firms-list' });
     const cnt = {}; (news || []).forEach((r) => { cnt[r.company_id] = (cnt[r.company_id] || 0) + 1; });
     $('firms-empty').hidden = !!(firms && firms.length);
     renderMulti(firms || []);
     renderPeople(firms || []);
-    $('firms-fold-sum').textContent = firms && firms.length ? 'всего ' + firms.length + (() => { const a = firms.filter((f) => cnt[f.id] || edsAlert(f.eds_valid_until)).length; return a ? ' · требуют внимания: ' + a : ' · новых сообщений нет'; })() + ' · таблица по фирмам: роботы и сообщения' : '';
+    $('firms-fold-sum').textContent = firms && firms.length ? 'всего ' + firms.length + (() => { const a = firms.filter((f) => cnt[f.id] || edsAlert(edsDue(f))).length; return a ? ' · требуют внимания: ' + a : ' · новых сообщений нет'; })() + ' · таблица по фирмам: роботы и сообщения' : '';
     if (!firms || !firms.length) { box.done(); return; }
-    const list = firms.map((f) => ({ f, n: cnt[f.id] || 0, ea: edsAlert(f.eds_valid_until) }));
+    const list = firms.map((f) => ({ f, n: cnt[f.id] || 0, ea: edsAlert(edsDue(f)) }));
     // наверх — у кого новые сообщения (больше — выше), затем ЭЦП на исходе, остальные по алфавиту
     list.sort((x, y) => (y.n > 0) - (x.n > 0) || y.n - x.n || (!!y.ea) - (!!x.ea) || x.f.name.localeCompare(y.f.name, 'ru'));
     const att = list.filter((x) => x.n || x.ea).length;
@@ -2977,6 +2980,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const statKey = (i) => (i.form || '') + '|' + (i.period || ''), statLeft = (e) => (e.details && Array.isArray(e.details.items) ? e.details.items : []).filter((i) => !(e._mk && e._mk.has(statKey(i)))).length;
   let homeTiles = [], homeTodo = [], homeEv = null, homeKey = '', homeD = null, homeW = null, homeDn = null, homeAu = [], homeCrit = [];
   let homeLoadN = 0;   // номер загрузки: ответ более ранней загрузки (или начатой до загрузки ключа ЭЦП) не затирает свежие данные
+  // новый ключ ЭЦП загружен и ждёт приёма или проверки (my_ecp_pending): id фирмы → срок нового ключа (нет срока — null).
+  // Срок для напоминаний — по новому ключу, а не по старому eds_valid_until: «я загрузила — должно пропасть» (Жанна 09.12.2026)
+  let ecpPend = new Map();
+  const ecpPendSet = (d) => { if (Array.isArray(d)) ecpPend = new Map(d.map((x) => [x.company_id, x.valid_to || null])); };
+  const edsDue = (f) => f && ecpPend.has(f.id) ? ecpPend.get(f.id) : f && f.eds_valid_until;
   async function homeLoad() {
     const nq = ++homeLoadN;
     // непрочитанные — по тем же признакам, что счётчик «Сообщения»: новое, не устарело и никто ещё не открыл (seen_at пусто; 09.12.2026)
@@ -3000,7 +3008,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { data: sce } = await sb.rpc('my_secret_errors');
     // нет ключа ЭЦП, а подключённым роботам он нужен (в том числе ждут настройки и пробные) — у тех, кто меняет реквизиты (08.12.2026)
     const { data: ecm } = await sb.rpc('my_ecp_missing');
+    const { data: ecpP } = await sb.rpc('my_ecp_pending');
     if (nq !== homeLoadN) return;
+    ecpPendSet(ecpP);
     homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [], secErr: Array.isArray(sce) ? sce : [], ecpMiss: Array.isArray(ecm) ? ecm : [] }; homeDraw(); homeView();
   }
   function homeDraw() {
@@ -3087,7 +3097,20 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const b = el('button', 'btn small' + (main ? '' : ' ghost'), btn); b.type = 'button'; b.onclick = go; r.append(el('span', 'need-tag ' + cls, tag), m, b); return r; };
     const names = (items) => { const n = [...new Set(items.map((i) => i.name).filter(Boolean))]; return n.length > 5 ? n.slice(0, 5).join(', ') + ' и ещё ' + (n.length - 5) : n.join(', '); };
     const openTask = (a) => () => { tkReveal('auto:' + a.id); };
-    au.filter((x) => x.late.length).sort((p, q) => String(p.late.map((i) => i.due).sort()[0]).localeCompare(String(q.late.map((i) => i.due).sort()[0])))
+    // ЭЦП — по фирме одна запись (решение Жанны 09.12.2026 «по одному ключу — одна задача»): у кого меняет реквизиты — строка темы «ЭЦП»
+    // (не принят / загрузите в кабинет / нет ключа / срок), и в ней же срок; задача «Продление ключей ЭЦП» здесь эту фирму не повторяет.
+    // У кого нет права менять реквизиты — строки темы нет, остаётся задача (панель задач — там одна запись с «загрузить»)
+    const reqEd = (fid) => can(((fgFirms.find((f) => f.id === fid) || {}).memberships || []).find((x) => x.user_id === me)?.role, 'req_edit');
+    const errEcp = new Set(((homeEv && homeEv.secErr) || []).filter((x) => x.kind === 'ecp').map((x) => x.company_id));
+    const missEcp = new Set(((homeEv && homeEv.ecpMiss) || []).filter((x) => !errEcp.has(x.company_id)).map((x) => x.company_id));
+    const edsDays = (d) => d ? Math.ceil((new Date(d + 'T23:59:59+05:00') - new Date()) / 864e5) : null;
+    const ecpOwn = new Set([...errEcp, ...missEcp, ...fgFirms.filter((f) => edsDue(f) && edsDays(edsDue(f)) <= 30 && reqEd(f.id)).map((f) => f.id)].filter((id) => !G || G.has(id)));   // как строки темы — с учётом выбранной группы фирм
+    const auR = au.map((x) => x.a.kind !== 'eds' ? x : { a: x.a, late: x.late.filter((i) => !ecpOwn.has(i.company_id)), soon: x.soon.filter((i) => !ecpOwn.has(i.company_id)) });
+    // срок прежнего ключа — в строке «не принят» / «загрузите в кабинет»: «прежний действует до …» / «прежний истёк …»
+    const oldEds = (fid, near) => { const f = fgFirms.find((x) => x.id === fid), d = f && f.eds_valid_until, n = edsDays(d); if (!d || (near && n > 30)) return '';
+      return n < 0 ? ' · прежний ключ истёк ' + dRu(d) : ' · прежний действует до ' + dRu(d); };
+    const oldBad = (fid) => { const f = fgFirms.find((x) => x.id === fid), n = edsDays(f && f.eds_valid_until); return n != null && n < 0; };
+    auR.filter((x) => x.late.length).sort((p, q) => String(p.late.map((i) => i.due).sort()[0]).localeCompare(String(q.late.map((i) => i.due).sort()[0])))
       .forEach((x) => row('Просрочено', 'bad', x.a.title, (names(x.late) || 'пунктов: ' + x.late.length) + ' · срок был ' + dRu(x.late.map((i) => i.due).sort()[0]), 'Открыть', openTask(x.a), true));
     // важный отчёт робота — это сообщение (#f-<id>/ev/<id>): отчёт на странице робота — страница робота фирмы, иначе лента только с ним (09.12.2026)
     crit.slice(0, 8).forEach((e) => row('Важно', 'warn', (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), 'отчёт робота от ' + fmt(e.created_at), 'Разобрать', () => { location.hash = '#f-' + e.company_id + '/ev/' + e.id; }, true, [[e.company_id, e.companies && e.companies.name]]));
@@ -3122,15 +3145,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
     // срок ЭЦП (решение Жанны 08.12.2026: везде за 30 дней) — тем, кто меняет реквизиты: «загрузите новый» → «Настройки фирмы», блок «ЭЦП»
     const goEcp = (fid, part) => () => { if (part && part !== 'firm-ecp') { location.hash = '#f-' + fid + '/team'; setTimeout(() => { const t = $(part); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 700); } else location.hash = '#f-' + fid + '/team/ecp'; };
-    fgFirms.filter((f) => f.eds_valid_until && (!G || G.has(f.id)) && can(((f.memberships || []).find((x) => x.user_id === me) || {}).role, 'req_edit')).forEach((f) => {
-      const end = new Date(f.eds_valid_until + 'T23:59:59+05:00'), days = Math.ceil((end - new Date()) / 864e5); if (days > 30) return;
-      const ds = dRu(f.eds_valid_until);
+    // новый ключ загружен — срок по нему (edsDue); ключ не принят — только строка «не принят — загрузите заново» ниже (09.12.2026)
+    fgFirms.filter((f) => edsDue(f) && !errEcp.has(f.id) && !missEcp.has(f.id) && (!G || G.has(f.id)) && can(((f.memberships || []).find((x) => x.user_id === me) || {}).role, 'req_edit')).forEach((f) => {
+      const due = edsDue(f), end = new Date(due + 'T23:59:59+05:00'), days = Math.ceil((end - new Date()) / 864e5); if (days > 30) return;
+      const ds = dRu(due);
       if (days < 0) row('⛔ ЭЦП', 'bad', f.name + ': ключ ЭЦП истёк ' + ds + ' — загрузите новый', 'роботы не смогут войти в кабинет налогоплательщика и на порталы', 'Загрузить', goEcp(f.id), true, [[f.id, f.name]]);
       else row('ЭЦП', 'warn', f.name + ': ключ ЭЦП действует до ' + ds + ' — загрузите новый', (days === 0 ? 'последний день' : 'осталось ' + days + ' ' + plural(days, 'день', 'дня', 'дней')) + ' · новый ключ — в НУЦ РК, потом «Настройки фирмы» → «ЭЦП»', 'Загрузить', goEcp(f.id), false, [[f.id, f.name]]);
     });
     ((homeEv && homeEv.secErr) || []).filter((x) => !G || G.has(x.company_id)).forEach((x) => {
       const ecp = x.kind === 'ecp';
-      row(ecp ? 'ЭЦП' : 'Пароль', 'warn', x.name + ': ' + (ecp ? 'ключ ЭЦП' : 'пароль ' + (SEC_NAME[x.kind] || x.kind)) + ' не принят — загрузите заново', (x.error_text || 'компьютер ESEP не принял') + (x.at ? ' · загружен ' + fmt(x.at) : ''), ecp ? 'Загрузить' : 'Внести', goEcp(x.company_id, ecp ? 'firm-ecp' : 'rq-acc'), false, [[x.company_id, x.name]]);
+      const bad = ecp && oldBad(x.company_id);
+      row(ecp ? (bad ? '⛔ ЭЦП' : 'ЭЦП') : 'Пароль', bad ? 'bad' : 'warn', x.name + ': ' + (ecp ? 'ключ ЭЦП' : 'пароль ' + (SEC_NAME[x.kind] || x.kind)) + ' не принят — загрузите заново', 'причина: ' + (x.error_text || 'компьютер ESEP не принял') + (ecp ? oldEds(x.company_id) : '') + (x.at ? ' · загружен ' + fmt(x.at) : ''), ecp ? 'Загрузить' : 'Внести', goEcp(x.company_id, ecp ? 'firm-ecp' : 'rq-acc'), false, [[x.company_id, x.name]]);
     });
     // ключ ЭЦП не загружен в кабинет, а роботам он нужен (решения Жанны 08.12 и 09.12.2026): строка на фирму; больше 5 фирм — одна строка с перечнем.
     // legacy — роботы пока работают на прежнем ключе ESEP (передан до кабинета): «загрузите ключ ЭЦП в кабинет»; иначе — «нет ключа ЭЦП».
@@ -3141,11 +3166,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const susp = (x) => x.suspended && (x.robots || []).some((r) => r.code === 'kn_monitoring' || r.code === 'statistics') ? ' · сдача отчётности приостановлена, но «Мониторинг кабинета налогоплательщика» и «Статистика» работают' : '';
       const LL = L0.filter((x) => x.legacy), L = L0.filter((x) => !x.legacy);
       if (LL.length > 5) row('ЭЦП', 'warn', 'Загрузите ключ ЭЦП в кабинет: ' + LL.length + ' ' + plural(LL.length, 'фирма', 'фирмы', 'фирм'), names(LL) + ' · роботы пока работают на прежнем ключе ESEP', 'Загрузить', goEcp(LL[0].company_id), false, LL.map((x) => [x.company_id, x.name]));
-      else LL.forEach((x) => row('ЭЦП', 'warn', x.name + ': загрузите ключ ЭЦП в кабинет', 'роботы пока работают на прежнем ключе ESEP: ' + rbs(x) + susp(x), 'Загрузить', goEcp(x.company_id), false, [[x.company_id, x.name]]));
+      else LL.forEach((x) => row(oldBad(x.company_id) ? '⛔ ЭЦП' : 'ЭЦП', oldBad(x.company_id) ? 'bad' : 'warn', x.name + ': загрузите ключ ЭЦП в кабинет', 'роботы пока работают на прежнем ключе ESEP: ' + rbs(x) + susp(x) + oldEds(x.company_id, true), 'Загрузить', goEcp(x.company_id), false, [[x.company_id, x.name]]));
       if (L.length > 5) row('ЭЦП', 'warn', 'Нет ключа ЭЦП: ' + L.length + ' ' + plural(L.length, 'фирма', 'фирмы', 'фирм') + ' — загрузите', names(L) + ' · без ключа роботы не войдут в кабинет налогоплательщика и на порталы', 'Загрузить', goEcp(L[0].company_id), false, L.map((x) => [x.company_id, x.name]));
-      else L.forEach((x) => row('ЭЦП', 'warn', x.name + ': нет ключа ЭЦП — загрузите', 'без него не работают: ' + rbs(x) + susp(x), 'Загрузить', goEcp(x.company_id), false, [[x.company_id, x.name]])); }
+      else L.forEach((x) => row('ЭЦП', 'warn', x.name + ': нет ключа ЭЦП — загрузите', 'без него не работают: ' + rbs(x) + susp(x) + oldEds(x.company_id, true), 'Загрузить', goEcp(x.company_id), false, [[x.company_id, x.name]])); }
     const d3 = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE');
-    au.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
+    auR.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
       .forEach((x) => { const d = x.soon.map((i) => i.due).sort()[0]; row(d === today ? 'Сегодня' : 'Скоро', 'soon', x.a.title, (names(x.soon) || 'пунктов: ' + x.soon.length) + ' · срок ' + dRu(d), 'Открыть', openTask(x.a), false); });
     // отпечаток — всё, что написано на плитках и в строках (порядок, классы, числа, подписи); те же — ничего не трогаем
     const sigT = JSON.stringify([fgFirms.length, T.map((t) => [t.k, t.cls, t.label, t.n, t.sub, t.ok]), hfCur ? hfCur.name : '', hfList.map((f) => [f.id, f.name]), prefGet('homeFirmsOpen', null)]);
@@ -4590,7 +4615,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       a.title = h.app ? 'Открыть базу 1С этой фирмы в программе на этом компьютере' : 'Открыть базу 1С этой фирмы в новой вкладке (1С спросит ваш логин и пароль)'; } }
     recentAdd(f.id);
     $('firm-title').textContent = f.name; $('firm-nav-name').textContent = f.name;
-    const ea = edsAlert(f.eds_valid_until); $('firm-eds').hidden = !ea; $('firm-eds').textContent = ea || '';
+    const ea = edsAlert(edsDue(f)); $('firm-eds').hidden = !ea; $('firm-eds').textContent = ea || '';
     const sn = suspNote(f); $('firm-susp').hidden = !sn; $('firm-susp').textContent = sn || '';
     knpHintDraw(currentFirm);
     vatNote(f);
@@ -8888,7 +8913,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       { const m = rqSec.get(f.id) || {}; m[C.kind] = { kind: C.kind, status: 'wait', mask: mk, len: n }; rqSec.set(f.id, m); }   // таблица «Реквизиты моих фирм» — без перезагрузки
       secWipe(); secCtx = null; $('sec-dlg').close();
       // «Главная» → «Требует решения»: строки «загрузите ключ ЭЦП» / «нет ключа» / «не принят» по фирме — убрать сразу, не дожидаясь перезагрузки (09.12.2026)
-      if (C.kind === 'ecp' && homeEv) { homeEv.ecpMiss = (homeEv.ecpMiss || []).filter((x) => x.company_id !== f.id); homeEv.secErr = (homeEv.secErr || []).filter((x) => !(x.company_id === f.id && x.kind === 'ecp')); homeLoadN++; try { homeDraw(); } catch (e) { /* «Главная» ещё не готова */ } }
+      // 09.12.2026: и «ключ ЭЦП истёк / действует до … — загрузите новый» (срок — по новому ключу), и «пароль … не принят» у паролей порталов;
+      // затем свежая загрузка Главной и задач кабинета («Продление ключей ЭЦП» — по сроку нового ключа, my_auto_tasks)
+      if (C.kind === 'ecp') { ecpPend.set(f.id, meta.valid_to || null);
+        // задача «Продление ключей ЭЦП» — без этой фирмы сразу (сервер ответит так же), если срок нового ключа больше 30 дней или неизвестен
+        if (!meta.valid_to || new Date(meta.valid_to + 'T23:59:59+05:00') - new Date() > 30 * 864e5) {
+          autoTasks = autoTasks.map((a) => a.kind === 'eds' ? { ...a, items: (a.items || []).filter((i) => i.company_id !== f.id) } : a).filter((a) => a.kind !== 'eds' || a.items.length);
+          try { tasksDraw(); } catch (e) { /* панель задач ещё не готова */ } } }
+      if (homeEv) { if (C.kind === 'ecp') homeEv.ecpMiss = (homeEv.ecpMiss || []).filter((x) => x.company_id !== f.id); homeEv.secErr = (homeEv.secErr || []).filter((x) => !(x.company_id === f.id && x.kind === C.kind)); homeLoadN++; try { homeDraw(); } catch (e) { /* «Главная» ещё не готова */ } }
+      if (C.kind === 'ecp' && currentFirm && currentFirm.id === f.id) { const ea = edsAlert(edsDue(currentFirm)); $('firm-eds').hidden = !ea; $('firm-eds').textContent = ea || ''; }
+      homeLoad().catch(() => {}); tasksLoad({ live: true }).catch(() => {});
       if (C.kind === 'ecp') { if (currentFirm && currentFirm.id === f.id) { await renderEcp(f); msg($('ecp-msg'), 'Ключ отправлен в хранилище ESEP — ждёт приёма. Пароль: ' + mk + ' — сверьте первый и последний знак и длину (' + n + ').', 'ok'); } }
       else { await rqSecDraw(f); msg($('rq-msg'), 'Пароль ' + SEC_NAME[C.kind] + ' отправлен в хранилище ESEP: ' + mk + ' — сверьте первый и последний знак и длину (' + n + ').', 'ok'); }
     } catch (err) { say((err && err.message) || String(err)); }
@@ -10453,7 +10487,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.3';
+  const APP_VER = '2026-12-09.13';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11927,7 +11961,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const firms = {};
     if (ids.length) { const { data: cs } = await sb.from('companies').select('id,name').in('id', ids); (cs || []).forEach((c) => { firms[c.id] = c.name; }); }
     const box = fresh('err-list');
-    if (errFilter === 'open') { inboxAdminDraw(box); ecpAdminDraw(box); }
+    if (errFilter === 'open') { inboxAdminDraw(box); ecpAdminDraw(box); secAdminDraw(box); schemaWarnDraw(box); }
     // выбор нескольких ошибок: «Отметить все», «Прочитано» (в «Разобраны» / обратно), «Удалить» — навсегда, с подтверждением
     const bulk = $('err-bulk'), sel = () => [...$('err-list').querySelectorAll('input.err-ck:checked')].map((c) => c.value);
     const upd = () => { const n = sel().length, all = $('err-list').querySelectorAll('input.err-ck').length; $('err-read').disabled = $('err-del').disabled = !n; $('err-n').textContent = n ? 'выбрано: ' + n + ' из ' + all : 'показано: ' + all + (all >= 100 ? ' (первые 100)' : ''); $('err-all').textContent = n && n === all ? 'Снять отметки' : 'Отметить все'; };
@@ -11976,6 +12010,29 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         // компьютер ESEP сообщил, почему сам не переключит (inbox_gost_skip: «manual: <причина>») — один раз, без повторов
         /^manual:/.test(String(g.check_error || '')) ? el('span', 'err-text', 'не переключён: ' + String(g.check_error).replace(/^manual:\s*/, '')) : '',
         el('span', 'muted', 'действует до'), dt, b);
+      row.append(w);
+    });
+    box.prepend(row);
+  }
+  // правка схемы, которая на сервере не встала (миграция оставила след private.settings 'schema_warn:…' вместо ошибки — синхронизация не останавливается)
+  async function schemaWarnDraw(box) {
+    const { data: d, error } = await sb.rpc('admin_schema_warn'); if (error || !Array.isArray(d) || !d.length) return;
+    const row = el('div', 'errrow');
+    row.append(el('div', 'err-text', '⚠ Правка базы не применилась — нужен программист'));
+    d.forEach((x) => row.append(el('div', 'small', x.k + ': ' + x.v)));
+    box.prepend(row);
+  }
+  // ключ ЭЦП или пароль портала не принят компьютером ESEP — фирма и причина (только администратор ESEP, только чтение; Жанна 09.12.2026:
+  // «отклонил — должен пойти в ошибки с объяснением причины»). Клиенту в это же время — «не принят — загрузите заново» в «Требует решения»;
+  // после новой загрузки строка уходит сама (статус «ждёт приёма»)
+  async function secAdminDraw(box) {
+    const { data: d, error } = await sb.rpc('admin_secret_errors'); if (error || !Array.isArray(d) || !d.length) return;
+    const row = el('div', 'errrow');
+    row.append(el('div', null, '🔑 Ключи ЭЦП и пароли, не принятые компьютером ESEP: ' + d.length + ' · у клиента — «загрузите заново» в «Требует решения»'));
+    d.forEach((x) => {
+      const w = el('div', 'small'), a = el('a', null, x.name); a.href = '#f-' + x.company_id + (x.kind === 'ecp' ? '/team/ecp' : '/team');
+      w.append(el('span', 'err-text', (x.kind === 'ecp' ? 'Ключ ЭЦП не принят: ' : 'Пароль ' + (SEC_NAME[x.kind] || x.kind) + ' не принят: ') + (x.error_text || 'причина не указана') + ' · '), a,
+        el('span', 'muted', (x.at ? ' · загружен ' + fmt(x.at) : '') + (x.by ? ', ' + x.by : '') + (x.old_works ? ' · роботы работают на прежнем ключе' : '')));
       row.append(w);
     });
     box.prepend(row);
@@ -13070,6 +13127,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const d = el('small', 'muted' + (!it.done && it.due && it.due < today ? ' err-text' : ''), (it.due ? ' до ' + dRu(it.due) : '') + (it.done && it.who ? ' · ' + it.who : ''));
         d.style.marginLeft = 'auto'; d.style.whiteSpace = 'nowrap'; l.append(c, tx);
         // переход сразу на страницу робота этой фирмы (тот же адрес #f-<id>/rb/<код>, что у «Открыть» в сообщениях робота): «Статистика» — отчёты к сдаче, лицевые счета — «Мониторинг кабинета налогоплательщика»
+        // «Продление ключей ЭЦП»: по фирме — одна запись (решение Жанны 09.12.2026 «по одному ключу — одна задача»): ключ не принят — причина здесь же,
+        // и одна ссылка «загрузить» на блок «ЭЦП» фирмы
+        if (a.kind === 'eds' && it.company_id && !it.done) { const se = ((homeEv && homeEv.secErr) || []).find((s) => s.kind === 'ecp' && s.company_id === it.company_id);
+          if (se) { const w = el('small', 'err-text', ' · ключ не принят: ' + (se.error_text || 'компьютер ESEP не принял')); w.style.marginLeft = '8px'; l.append(w); }
+          // ссылка — только тем, кто меняет реквизиты (как блок «ЭЦП» и страница робота); остальным — кто загружает
+          if (can(myRoles[it.company_id], 'req_edit')) { const fl = el('span', 'tk-fl'), x = el('a', null, se ? 'загрузить заново' : 'загрузить'); x.href = '#f-' + it.company_id + '/team/ecp'; x.title = 'Загрузить ключ ЭЦП этой фирмы — «Настройки фирмы» → «ЭЦП»'; x.onclick = (e) => e.stopPropagation(); fl.append(x); l.append(fl); }
+          else { const w = el('small', 'muted', ' · ключ загружают владелец, главный бухгалтер или сопровождение'); w.style.marginLeft = '8px'; l.append(w); }
+          d.style.marginLeft = '8px'; }
         const rc = a.kind === 'stat' ? 'statistics' : a.kind === 'ls' ? 'kn_monitoring' : '', cid = it.company_id || (it.event_id && (((homeEv && homeEv.stat) || []).find((e) => e.id === it.event_id) || {}).company_id);
         if (rc && cid) { const fl = el('span', 'tk-fl'), x = el('a', null, a.kind === 'stat' ? 'отчёт робота' : 'робот'); x.href = '#f-' + cid + '/rb/' + rc; x.title = a.kind === 'stat' ? 'Открыть робота «Статистика» этой фирмы — отчёты к сдаче' : 'Открыть робота «Мониторинг кабинета налогоплательщика» этой фирмы'; x.onclick = (e) => e.stopPropagation(); fl.append(x); l.append(fl); d.style.marginLeft = '8px'; }
         // поручено: кому (имена исполнителя и соисполнителей); открыть — если поручение есть в моих задачах
@@ -13097,7 +13162,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   function tkAutoHint(kind) {
     return (kind === 'ls' ? 'Задачу ставит кабинет за 3 дня до дня X — по фирмам с роботом «Мониторинг КН». Подготовьте ноутбук и ключи и запустите робота в ночь на день X. Когда робот возьмёт лицевой счёт, фирма уйдёт из задачи сама; если не взял — задача останется красной.'
-        : kind === 'eds' ? 'Задачу ставит кабинет за 30 дней до конца срока ключа. Когда кабинет узнает новый срок ЭЦП (новый ключ принят в хранилище ESEP или его увидел робот), фирма уйдёт из задачи сама.'
+        : kind === 'eds' ? 'Задачу ставит кабинет за 30 дней до конца срока ключа. Загрузили новый ключ в «Настройках фирмы» → «ЭЦП» — фирма уйдёт из задачи сразу; не принят — вернётся с причиной в «Требует решения».'
         : kind === 'fno' ? 'Задачу ставит кабинет с начала срока сдачи — по фирмам, где эта форма указана. Когда робот увидит «принят», фирма уйдёт из задачи сама.'
         : 'Отчёты из последней проверки робота «Статистика». Срок задачи — самый ранний из несданных. Галочки те же, что «Сдано» в отчёте робота.');
   }

@@ -3123,9 +3123,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // открывает задачу «Ключи ЭЦП» во весь экран (там «Загрузить» у каждой фирмы, окно загрузки — поверх). Срок, «не принят», «нет ключа»,
     // «загрузите в кабинет» — пункты этой задачи (ecpMerge); отдельных строк по фирмам больше нет. У кого нет права менять реквизиты — остаются строки срока задачи
     const reqEd = (fid) => can(((fgFirms.find((f) => f.id === fid) || {}).memberships || []).find((x) => x.user_id === me)?.role, 'req_edit');
-    const ecpT = autoTasks.find((a) => a.ecp), ecpL = ecpT ? ecpT.items.filter((i) => !i.done && reqEd(i.company_id) && (!G || G.has(i.company_id))) : [];
-    const ecpOwn = new Set(ecpL.map((i) => i.company_id));
-    const auR = au.map((x) => x.a.kind !== 'eds' ? x : { a: x.a, late: x.late.filter((i) => !ecpOwn.has(i.company_id)), soon: x.soon.filter((i) => !ecpOwn.has(i.company_id)) });
+    const ecpT = autoTasks.find((a) => a.ecp && !a.renew), ecpL = ecpT ? ecpT.items.filter((i) => !i.done && reqEd(i.company_id) && (!G || G.has(i.company_id))) : [];
+    // продление (09.12.2026 16:15): по ключу своя задача «Продлить ключ ЭЦП <фирма> до <дата>»; на «Главной» — тема «Ключи ЭЦП: заканчивается срок — продлить»
+    const renL = autoTasks.filter((a) => a.renew && !a.items[0].done && (!G || G.has(a.items[0].company_id)));
+    const auR = au.filter((x) => !x.a.ecp);   // «Ключи ЭЦП» — своими строками ниже, без «Просрочено / Скоро»
     const edsDays = (d) => d ? Math.ceil((new Date(d + 'T23:59:59+05:00') - new Date()) / 864e5) : null;
     const oldBad = (fid) => { const f = fgFirms.find((x) => x.id === fid), n = edsDays(f && f.eds_valid_until); return n != null && n < 0; };
     auR.filter((x) => x.late.length).sort((p, q) => String(p.late.map((i) => i.due).sort()[0]).localeCompare(String(q.late.map((i) => i.due).sort()[0])))
@@ -3164,12 +3165,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // переход в «Настройки фирмы» к блоку пароля порталов (строка «пароль … не принят»)
     const goEcp = (fid, part) => () => { if (part && part !== 'firm-ecp') { location.hash = '#f-' + fid + '/team'; setTimeout(() => { const t = $(part); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 700); } else location.hash = '#f-' + fid + '/team/ecp'; };
     if (ecpL.length) { const n = ecpL.length, cnt = (k, w) => k ? k + ' ' + w : '';
-      const exp = ecpL.filter((i) => !i.err && i.due && i.due < today).length, soon = ecpL.filter((i) => !i.err && i.due && i.due >= today).length,
-        err = ecpL.filter((i) => i.err).length, leg = ecpL.filter((i) => !i.err && !i.due && i.miss && i.miss.legacy).length, none = ecpL.filter((i) => !i.err && !i.due && i.miss && !i.miss.legacy).length;
-      const bad = exp || ecpL.some((i) => (i.err || i.miss) && oldBad(i.company_id));
-      const why = [cnt(err, 'не принят'), cnt(exp, 'истёк'), cnt(soon, 'срок до 30 дней'), cnt(leg, 'не загружен в кабинет'), cnt(none, 'нет ключа')].filter(Boolean).join(' · ');
-      row(bad ? '⛔ ЭЦП' : 'ЭЦП', bad ? 'bad' : 'warn', 'Ключи ЭЦП: ' + n + ' ' + plural(n, 'фирма', 'фирмы', 'фирм') + ' — загрузить', names(ecpL) + (why ? ' · ' + why : ''), 'Загрузить', () => tkReveal('auto:' + ecpT.id), !!bad, ecpL.map((i) => [i.company_id, i.name]));
+      const err = ecpL.filter((i) => i.err).length, leg = ecpL.filter((i) => !i.err && i.miss && i.miss.legacy).length, none = ecpL.filter((i) => !i.err && i.miss && !i.miss.legacy).length;
+      const bad = ecpL.some((i) => (i.due && i.due < today) || oldBad(i.company_id));
+      const why = [cnt(err, 'не принят'), cnt(leg, 'не загружен в кабинет'), cnt(none, 'нет ключа')].filter(Boolean).join(' · ');
+      row(bad ? '⛔ ЭЦП' : 'ЭЦП', bad ? 'bad' : 'warn', 'Ключи ЭЦП: загрузить — ' + n + ' ' + plural(n, 'фирма', 'фирмы', 'фирм'), names(ecpL) + (why ? ' · ' + why : ''), 'Загрузить', () => tkReveal('auto:' + ecpT.id), !!bad, ecpL.map((i) => [i.company_id, i.name]));
     }
+    renL.forEach((a) => { const it = a.items[0], late = it.due < today, days = edsDays(it.due);
+      row(late ? '⛔ Продлить' : 'Продлить', late ? 'bad' : 'warn', 'Ключи ЭЦП: заканчивается срок — продлить: ' + it.name + (late ? ', истёк ' : ', до ') + dRu(it.due),
+        (late ? 'роботы не смогут войти в кабинет налогоплательщика и на порталы' : days === 0 ? 'последний день' : 'осталось ' + days + ' ' + plural(days, 'день', 'дня', 'дней')) + ' · новый ключ — на сайте НУЦ РК pki.gov.kz, загрузить — в задаче',
+        'Продлить', () => tkReveal('auto:' + a.id), late, [[it.company_id, it.name]]); });
     // пароль портала не принят — строка по фирме, как раньше
     ((homeEv && homeEv.secErr) || []).filter((x) => x.kind !== 'ecp' && (!G || G.has(x.company_id))).forEach((x) => {
       row('Пароль', 'warn', x.name + ': пароль ' + (SEC_NAME[x.kind] || x.kind) + ' не принят — загрузите заново', 'причина: ' + (x.error_text || 'компьютер ESEP не принял') + (x.at ? ' · загружен ' + fmt(x.at) : ''), 'Внести', goEcp(x.company_id, 'rq-acc'), false, [[x.company_id, x.name]]);
@@ -3192,12 +3196,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // «Требует решения» по темам (решение Жанны 08.12.2026: блок слишком большой — сворачивать): тема — одна строка «ЭЦП — 7 фирм ▸»,
   // строки темы — по нажатию. Сначала темы с красным (просрочено, ключ истёк), потом с жёлтым, потом остальные; внутри — по порядку NEED_ORD.
   // Тема из одной строки показывается самой строкой. Раскрытые темы помнятся в этом браузере (localStorage).
-  const NEED_G = { 'Просрочено': 'late', '⛔ ЭЦП': 'ecp', 'ЭЦП': 'ecp', 'Важно': 'crit', 'Пароль': 'pwd', 'Подписка': 'pay', 'Пробный': 'pay', 'Статус': 'susp', 'Реквизиты': 'req', 'Сегодня': 'soon', 'Скоро': 'soon' };
+  const NEED_G = { 'Просрочено': 'late', '⛔ ЭЦП': 'ecp', 'ЭЦП': 'ecp', '⛔ Продлить': 'eds', 'Продлить': 'eds', 'Важно': 'crit', 'Пароль': 'pwd', 'Подписка': 'pay', 'Пробный': 'pay', 'Статус': 'susp', 'Реквизиты': 'req', 'Сегодня': 'soon', 'Скоро': 'soon' };
   // тема: [метка, заголовок, слова для счёта строк — если в строках нет фирм, 1 — всегда считать строки, а не фирмы]
-  const NEED_T = { late: ['Просрочено', 'Просроченная отчётность', ['задача', 'задачи', 'задач']], ecp: ['ЭЦП', 'ЭЦП'], crit: ['Важно', 'Важные отчёты роботов', ['отчёт', 'отчёта', 'отчётов'], 1],
+  const NEED_T = { late: ['Просрочено', 'Просроченная отчётность', ['задача', 'задачи', 'задач']], ecp: ['ЭЦП', 'ЭЦП'], eds: ['Продлить', 'Ключи ЭЦП: заканчивается срок — продлить'], crit: ['Важно', 'Важные отчёты роботов', ['отчёт', 'отчёта', 'отчётов'], 1],
     pwd: ['Пароль', 'Пароли порталов не приняты'], pay: ['Подписка', 'Подписка на роботов и пробный период'], susp: ['Статус', 'Статус в кабинете налогоплательщика'],
     req: ['Реквизиты', 'Реквизиты от роботов'], soon: ['Скоро', 'Сроки сдачи в ближайшие 3 дня', ['задача', 'задачи', 'задач']], etc: ['Прочее', 'Прочее', ['пункт', 'пункта', 'пунктов']] };
-  const NEED_ORD = ['late', 'ecp', 'crit', 'pwd', 'pay', 'susp', 'req', 'soon', 'etc'], NEED_RANK = { bad: 0, warn: 1, soon: 2 };
+  const NEED_ORD = ['late', 'ecp', 'eds', 'crit', 'pwd', 'pay', 'susp', 'req', 'soon', 'etc'], NEED_RANK = { bad: 0, warn: 1, soon: 2 };
   const needKey = () => 'esep-need-open-' + (user ? user.id : '');
   const needOpenGet = () => { try { const v = JSON.parse(localStorage.getItem(needKey()) || '[]'); return new Set(Array.isArray(v) ? v : []); } catch (e) { return new Set(); } };
   const needOpenSet = (g, on) => { try { const s = needOpenGet(); if (on) s.add(g); else s.delete(g); localStorage.setItem(needKey(), JSON.stringify([...s])); } catch (e) { /* без localStorage — просто не запоминаем */ } };
@@ -13076,7 +13080,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // по фирме одна запись. Собирается в браузере, SQL не меняется; id задачи — 'eds' (поручения auto_task_order — только по пунктам срока).
   // Загрузили в этой вкладке — фирма остаётся в задаче строкой «✓ загружен, ждёт приёма» (счёт «загружено N из M»), после обновления страницы уходит.
   let autoRaw = [], ecpSrc = { miss: [], err: [], at: 0 }, ecpFocusNext = false;
-  const ecpUpNow = new Map();   // company_id → { name, at } — загружено в этой вкладке
+  const ecpUpNow = new Map(), ecpRenSeen = new Map();   // ecpRenSeen: фирма → [задача, пункт] продления, какой её видели последней   // company_id → { name, at } — загружено в этой вкладке
   // at — когда ушёл запрос (не когда пришёл ответ): ошибка «не принят» снимает «✓ загружен», только если данные запрошены после загрузки
   const ecpSrcSet = (miss, err, t0) => { ecpSrc = { miss: Array.isArray(miss) ? miss : [], err: Array.isArray(err) ? err : [], at: t0 || Date.now() }; };
   // один запрос my_ecp_missing + my_secret_errors на «Главную» и панель задач: идущий запрос переиспользуется (если ушёл после последней загрузки ключа),
@@ -13091,22 +13095,36 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       .catch(() => null).finally(() => { if (ecpReq === q) ecpReq = null; });
     ecpReq = q; ecpReqT0 = t0; return q;
   }
+  // 09.12.2026 16:15 (Жанна): две разные задачи, чтобы продление не выглядело недоделкой —
+  //  «Ключи ЭЦП: загрузить» (id 'ecp'): ключ не принят (my_secret_errors) или не загружен в кабинет / нет ключа (my_ecp_missing), с «Загрузить» у каждой фирмы;
+  //  «Продлить ключ ЭЦП <фирма> до <дата>» (id 'eds:<фирма>') — по задаче на ключ из пунктов «Продления ключей ЭЦП» (my_auto_tasks, kind 'eds'), только тем,
+  //  кто вправе загружать ключ (req_edit): где получить новый ключ (НУЦ РК) и «Загрузить новый ключ». По фирме по-прежнему одна запись:
+  //  ключ не принят или не загружен в кабинет — фирма в «загрузить» (со сроком прежнего), а не в продлении.
   function ecpMerge(au) {
     // компьютер ESEP не принял ключ, загруженный в этой вкладке (ошибка в данных, запрошенных после загрузки) — снова «не принят — загрузить заново»
     ecpSrc.err.forEach((x) => { const u = x.kind === 'ecp' && ecpUpNow.get(x.company_id); if (u && ecpSrc.at > Date.parse(u.at)) ecpUpNow.delete(x.company_id); });
     const all = au || [], srv = all.find((a) => a.kind === 'eds'), rest = all.filter((a) => a.kind !== 'eds');
+    const sv = new Map(((srv && srv.items) || []).map((it) => [it.company_id, it]));
     const items = [], by = new Map(), add = (it) => { if (by.has(it.company_id)) return by.get(it.company_id); by.set(it.company_id, it); items.push(it); return it; };
-    ((srv && srv.items) || []).forEach((it) => add({ ...it, srv: true }));
-    ecpSrc.err.filter((x) => x.kind === 'ecp').forEach((x) => { add({ company_id: x.company_id, name: x.name, due: null, key: 'ecp:err', label: null, done: false }).err = x; });
-    ecpSrc.miss.forEach((x) => { const it = add({ company_id: x.company_id, name: x.name, due: null, key: 'ecp:miss', label: null, done: false }); if (!it.err) it.miss = x; });
-    ecpUpNow.forEach((v, cid) => add({ company_id: cid, name: v.name, due: null, key: 'ecp:up', label: null, done: true }));
-    if (!items.length) return rest;
+    const srvOf = (cid) => { const s0 = sv.get(cid); return s0 ? { due: s0.due } : {}; };
+    ecpSrc.err.filter((x) => x.kind === 'ecp').forEach((x) => { add({ company_id: x.company_id, name: x.name, due: null, key: 'ecp:err', label: null, done: false, ...srvOf(x.company_id) }).err = x; });
+    ecpSrc.miss.forEach((x) => { const it = add({ company_id: x.company_id, name: x.name, due: null, key: 'ecp:miss', label: null, done: false, ...srvOf(x.company_id) }); if (!it.err) it.miss = x; });
+    // продление: по ключу — своя задача (кто вправе загружать ключ); фирма уже в «загрузить» — здесь не повторяется
+    const ren = [], renOne = (base, it, cid) => { const u = ecpUpNow.get(cid), one = { ...it, srv: true, ...(u ? { done: true, up: u } : {}) };
+      ren.push({ ...base, id: 'eds:' + cid, srvId: base.id, title: 'Продлить ключ ЭЦП ' + it.name + ' до ' + dRu(it.due), items: [one], ecp: true, renew: true }); };
+    sv.forEach((it, cid) => { if (by.has(cid) || !can(myRoles[cid], 'req_edit')) return; ecpRenSeen.set(cid, [srv, it]); renOne(srv, it, cid); });
+    // загруженные в этой вкладке — остаются «✓ загружен, ждёт приёма» там, где были: продление (сервер уже не отдаёт — по сроку нового ключа) или «загрузить»
+    ecpUpNow.forEach((v, cid) => { if (sv.has(cid) && !by.has(cid)) return; if (by.has(cid)) return;
+      if (ecpRenSeen.has(cid)) { const [b0, it0] = ecpRenSeen.get(cid); renOne(b0, it0, cid); }
+      else add({ company_id: cid, name: v.name, due: null, key: 'ecp:up', label: null, done: true }); });
     items.forEach((it) => { const u = ecpUpNow.get(it.company_id); if (u) Object.assign(it, { done: true, up: u }); });
-    // сверху — не принятые, потом по сроку (истёкшие первыми), потом без срока; загруженные — внизу
+    // сверху — не принятые, потом со сроком прежнего (истёкшие первыми), потом без срока; загруженные — внизу
     const rk = (it) => it.up ? 3 : it.err ? 0 : it.due ? 1 : 2;
     items.sort((p, q) => rk(p) - rk(q) || String(p.due || '').localeCompare(String(q.due || '')) || String(p.name || '').localeCompare(String(q.name || ''), 'ru', { numeric: true }));
-    const a = { ...(srv || { id: 'eds', kind: 'eds', also: [] }), title: 'Ключи ЭЦП', items, ecp: true };
-    const i = all.findIndex((x) => x.kind === 'eds'), out = rest.slice(); out.splice(i < 0 ? 0 : Math.min(i, out.length), 0, a); return out;
+    ren.sort((p, q) => String(p.items[0].due).localeCompare(String(q.items[0].due)));
+    const out = rest.slice(), at = Math.max(0, all.findIndex((x) => x.kind === 'eds'));
+    const add2 = [...(items.length ? [{ id: 'ecp', kind: 'eds', also: [], title: 'Ключи ЭЦП: загрузить', items, ecp: true }] : []), ...ren];
+    out.splice(Math.min(at, out.length), 0, ...add2); return out;
   }
   // «Загрузить» у фирмы в задаче «Ключи ЭЦП»: то же окно «Загрузить ключ ЭЦП», что в «Настройках фирмы», — поверх панели задач или «Главной», без перехода
   async function ecpTaskLoad(cid, name) {
@@ -13342,11 +13360,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const ic = el('span', 'tk-ic', a.kind === 'eds' ? '🔑' : a.kind === 'ls' ? '🤖' : a.kind === 'fno' ? '📄' : '📊');
     const main = el('div', 'tk-main'); main.append(tkHead(a.title, id));
     const m = el('div', 'tk-m');
-    if (a.due) m.append(el('span', 'due' + (late ? ' bad' : a.due === today ? ' today' : ''), a.due === today ? 'сегодня' : 'до ' + dRu(a.due)));
+    if (a.due && a.renew) { if (late) m.append(el('span', 'due bad', 'срок истёк')); }   // дата — уже в названии «Продлить ключ ЭЦП … до …»
+    else if (a.due) m.append(el('span', 'due' + (late ? ' bad' : a.due === today ? ' today' : ''), a.due === today ? 'сегодня' : 'до ' + dRu(a.due)));
     // с кем задача (замечание Жанны 08.12.2026): «Вы» и остальные люди общих фирм, у кого та же задача кабинета (also из my_auto_tasks)
     const who = tkWho({ ak: true, aid: user.id, also: a.also || [], src: '' }), open = tkInFull || (tkOpen.has(id) && !tkPhone());
     // «Ключи ЭЦП»: загружено в этой вкладке; кто не загружает ключи (нет права менять реквизиты ни по одной фирме задачи) — прежний счёт по галочкам
-    if (a.ecp && a.items.some((i) => can(myRoles[i.company_id], 'req_edit'))) m.append(el('span', null, 'загружено: ' + a.items.filter((i) => i.up).length + ' из ' + a.items.length));
+    if (a.renew) { /* одна фирма — счёт не нужен */ }
+    else if (a.ecp && a.items.some((i) => can(myRoles[i.company_id], 'req_edit'))) m.append(el('span', null, 'загружено: ' + a.items.filter((i) => i.up).length + ' из ' + a.items.length));
     else m.append(el('span', null, (a.kind === 'stat' ? 'отчёты: ' : 'фирмы: ') + (a.items.length - a.left) + ' из ' + a.items.length));
     if (!open) { const sp = el('span', null, who.ppl); sp.title = 'С кем задача: ' + who.all; m.append(sp, el('span', null, 'поставил кабинет')); }   // раскрыта — то же строкой «Исполнители»
     main.append(m); if (!tkInFull) main.onclick = () => { if (tkShow(id)) return; if (tkPhone()) { tkFullId = id; tasksDraw(); return; } if (tkOpen.has(id)) tkOpen.delete(id); else tkOpen.add(id); tasksDraw(); }; else main.style.cursor = 'default';
@@ -13357,8 +13377,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       x.append(el('div', 'tk-who small muted', 'Исполнители: ' + who.all + ' · поставил: кабинет'));
       // «Поручить…» (решение Жанны 08.12.2026, вариант Б): обычная задача исполнителю и соисполнителям из людей фирм задачи; задача кабинета остаётся как есть
       { const left = a.items.filter((it) => !it.done && (!a.ecp || it.srv)); if (left.length) { const pr = el('div', 'row small'); pr.style.cssText = 'gap:8px;margin:0 0 6px'; const b = el('button', 'linkbtn', '👤 Поручить…'); b.type = 'button';
-        b.title = 'Поставить обычную задачу по несделанным фирмам — исполнителю и соисполнителям из людей этих фирм'; b.onclick = (e) => { e.stopPropagation(); tkOrder(a, left); }; pr.append(b); x.append(pr); } }
-      if (a.ecp) ecpTaskTop(a, x);
+        b.title = 'Поставить обычную задачу по несделанным фирмам — исполнителю и соисполнителям из людей этих фирм'; b.onclick = (e) => { e.stopPropagation(); tkOrder(a.srvId ? { ...a, id: a.srvId } : a, left); }; pr.append(b); x.append(pr); } }
+      if (a.ecp && !a.renew) ecpTaskTop(a, x);
       a.items.forEach((it) => {
         if (a.ecp) { const n = ecpItemRow(a, it, today); if (n) fb.append(n); return; }
         const l = el('label', it.done ? 'on' : null), c = el('input'); c.type = 'checkbox'; c.checked = !!it.done;
@@ -13376,7 +13396,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           po.onclick = (e) => { e.preventDefault(); e.stopPropagation(); tkOrder(a, [it]); }; l.append(po); }
         l.append(d); fb.append(l);
       });
-      x.append(fb, el('div', 'tiny muted', tkAutoHint(a.kind)));
+      x.append(fb, el('div', 'tiny muted', tkAutoHint(a.renew ? 'eds-renew' : a.ecp ? 'ecp' : a.kind)));
       tkHideBar(x); r.append(x);
     }
     return r;
@@ -13399,18 +13419,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const l = el('label', 'ecp-row' + (it.up ? ' ecp-up' : it.done ? ' on' : '')), tx = el('span', null, it.name);
     const why = it.up ? ['ok-text', '✓ загружен, ждёт приёма']
       : it.err ? ['err-text', 'ключ не принят: ' + (it.err.error_text || 'компьютер ESEP не принял') + (it.due ? ' · срок прежнего ' + dRu(it.due) : '')]
-      : it.due ? [it.due < today ? 'err-text' : 'muted', (it.due < today ? 'ключ истёк ' : 'ключ действует до ') + dRu(it.due)]
-      : it.miss && it.miss.legacy ? ['muted', 'не загружен в кабинет — роботы пока на прежнем ключе ESEP']
+      : it.miss && it.miss.legacy ? [it.due && it.due < today ? 'err-text' : 'muted', 'не загружен в кабинет — роботы пока на прежнем ключе ESEP' + (it.due ? (it.due < today ? ' (истёк ' : ' (действует до ') + dRu(it.due) + ')' : '')]
       : it.miss ? ['warn-text', 'нет ключа — без него не работают: ' + (it.miss.robots || []).map((r) => '«' + r.name + '»').join(', ')]
+      : it.due ? [it.due < today ? 'err-text' : 'muted', (it.due < today ? 'ключ истёк ' : 'ключ действует до ') + dRu(it.due)]
       : ['muted', ''];
     const d = el('small', why[0], why[1] + (it.done && !it.up && it.who ? ' · отметил(а) ' + it.who : '')); d.style.marginLeft = '8px';
     if (!it.up && !ed && it.srv) { const c = el('input'); c.type = 'checkbox'; c.checked = !!it.done; c.onchange = () => { c.disabled = true; tkDo('auto_mark', { p_company: it.company_id, p_key: it.key, p_done: c.checked }); }; l.append(c); }
     l.append(tx, d);
-    if (!it.up && ed) { const fl = el('span', 'tk-fl'), b = el('button', 'btn small' + (it.err ? '' : ' ghost'), it.err ? 'Загрузить заново' : 'Загрузить'); b.type = 'button';
+    if (!it.up && ed && a.renew) { const nu = el('a', 'small', 'где получить новый ключ — НУЦ РК'); nu.href = 'https://pki.gov.kz/'; nu.target = '_blank'; nu.rel = 'noopener'; nu.title = 'Сайт НУЦ РК pki.gov.kz: перевыпуск (продление) регистрационного свидетельства — новый ключ ЭЦП'; nu.style.marginLeft = '8px'; nu.onclick = (e) => e.stopPropagation(); l.append(nu); }
+    if (!it.up && ed) { const fl = el('span', 'tk-fl'), b = el('button', 'btn small' + (it.err || a.renew ? '' : ' ghost'), it.err ? 'Загрузить заново' : a.renew ? 'Загрузить новый ключ' : 'Загрузить'); b.type = 'button';
       b.title = 'Открыть окно «Загрузить ключ ЭЦП» этой фирмы — здесь же, без перехода'; b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); ecpTaskLoad(it.company_id, it.name); }; fl.append(b); l.append(fl); }
     else if (!it.up) l.append(el('small', 'muted', ' · ключ загружают владелец, главный бухгалтер или сопровождение'));
     if (!it.up && it.srv && !it.done) { const po = el('a', null, 'поручить'); po.href = '#'; po.title = 'Поручить эту фирму — обычной задачей'; po.style.cssText = 'margin-left:8px;font-size:12px;color:var(--muted);text-decoration:underline dotted;text-underline-offset:2px;white-space:nowrap';
-      po.onclick = (e) => { e.preventDefault(); e.stopPropagation(); tkOrder(a, [it]); }; l.append(po); }
+      po.onclick = (e) => { e.preventDefault(); e.stopPropagation(); tkOrder(a.srvId ? { ...a, id: a.srvId } : a, [it]); }; l.append(po); }
     return l;
   }
   // окно «Новая задача», заполненное из задачи кабинета: название, срок, фирмы, текст со ссылкой на робота; после сохранения — связь auto_task_order
@@ -13426,7 +13447,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   function tkAutoHint(kind) {
     return (kind === 'ls' ? 'Задачу ставит кабинет за 3 дня до дня X — по фирмам с роботом «Мониторинг КН». Подготовьте ноутбук и ключи и запустите робота в ночь на день X. Когда робот возьмёт лицевой счёт, фирма уйдёт из задачи сама; если не взял — задача останется красной.'
-        : kind === 'eds' ? 'В задаче — фирмы, где ключ ЭЦП нужно загрузить в кабинет: срок кончается в ближайшие 30 дней или истёк, ключ не принят, ключ не загружен в кабинет или его нет, а роботам он нужен. «Загрузить» открывает окно загрузки ключа здесь же; загруженная фирма уходит из задачи, не принятый ключ вернётся с причиной.'
+        : kind === 'ecp' ? 'В задаче — фирмы, где ключ ЭЦП нужно загрузить в кабинет: ключ не принят, не загружен в кабинет или его нет, а роботам он нужен. «Загрузить» открывает окно загрузки ключа здесь же; загруженная фирма остаётся строкой «✓ загружен, ждёт приёма», не принятый ключ вернётся с причиной.'
+        : kind === 'eds-renew' ? 'Срок ключа ЭЦП заканчивается (кабинет ставит задачу за 30 дней) или истёк. Получите новый ключ на сайте НУЦ РК pki.gov.kz — перевыпуск регистрационного свидетельства — и нажмите «Загрузить новый ключ»: окно загрузки откроется здесь же. Задача закроется сама, когда компьютер ESEP примет новый ключ; не принят — фирма появится в задаче «Ключи ЭЦП: загрузить» с причиной.'
+        : kind === 'eds' ? 'Задачу ставит кабинет за 30 дней до конца срока ключа ЭЦП. Новый ключ — на сайте НУЦ РК pki.gov.kz, загрузить — «Настройки фирмы» → «ЭЦП».'
         : kind === 'fno' ? 'Задачу ставит кабинет с начала срока сдачи — по фирмам, где эта форма указана. Когда робот увидит «принят», фирма уйдёт из задачи сама.'
         : 'Отчёты из последней проверки робота «Статистика». Срок задачи — самый ранний из несданных. Галочки те же, что «Сдано» в отчёте робота.');
   }

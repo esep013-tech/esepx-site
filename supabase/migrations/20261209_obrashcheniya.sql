@@ -31,6 +31,8 @@ alter table public.feedback add column if not exists team_card text;
 alter table public.feedback add column if not exists closed_at timestamptz;
 alter table public.feedback add column if not exists sample_done_at timestamptz;  -- «Образец разобран» (вид «Не распознан файл»)
 alter table public.feedback add column if not exists auto boolean not null default false;  -- запись поставил сам кабинет (файл не прочитан), без анкеты
+alter table public.feedback add column if not exists withdrawn_at timestamptz;     -- автор отозвал обращение (решение Жанны 09.12.2026)
+alter table public.feedback add column if not exists withdraw_reason text;         -- self — нашёл причину сам, mistake — по ошибке, other — другое (+ текст)
 
 alter table public.feedback alter column no set default nextval('public.feedback_no_seq');
 alter sequence public.feedback_no_seq owned by public.feedback.no;
@@ -47,7 +49,7 @@ create index if not exists feedback_parent_idx on public.feedback(parent_id) whe
 alter table public.feedback drop constraint if exists feedback_kind_check;
 alter table public.feedback add constraint feedback_kind_check check (kind in ('idea', 'complaint', 'request', 'file', 'question'));
 alter table public.feedback drop constraint if exists feedback_status_check;
-alter table public.feedback add constraint feedback_status_check check (status in ('new', 'in_work', 'need_info', 'done', 'rejected'));
+alter table public.feedback add constraint feedback_status_check check (status in ('new', 'in_work', 'need_info', 'done', 'rejected', 'withdrawn'));
 alter table public.feedback drop constraint if exists feedback_urgency_check;
 alter table public.feedback add constraint feedback_urgency_check check (urgency is null or urgency in ('low', 'month', 'blocks', 'cant'));
 
@@ -95,7 +97,7 @@ begin
   if not p_write then return v_user = (select auth.uid()) or private.is_admin(); end if;
   if v_user is distinct from (select auth.uid()) then return false; end if;
   select status, user_id into v_st, v_owner from public.feedback where id = v_fb;
-  if v_owner is distinct from v_user or v_st in ('done', 'rejected') then return false; end if;
+  if v_owner is distinct from v_user or v_st in ('done', 'rejected', 'withdrawn') then return false; end if;
   if lower(split_part(p_name, '/', 3)) !~ '^[a-z0-9_-]{1,60}\.(jpg|pdf|xlsx|xls|docx|txt|csv)$' then return false; end if;
   if (select count(*) from storage.objects where bucket_id = 'fb-files' and name like v_user::text || '/' || v_fb::text || '/%') >= 8 then return false; end if;
   if (select count(*) from storage.objects where bucket_id = 'fb-files' and name like v_user::text || '/%' and created_at > now() - interval '1 day') >= 60 then return false; end if;
@@ -125,8 +127,8 @@ begin
   if (new.status is distinct from old.status and new.status <> 'new') or new.answer is distinct from old.answer or new.done_ver is distinct from old.done_ver then
     new.changed_at := now();
   end if;
-  if new.status in ('done', 'rejected') and old.status not in ('done', 'rejected') then new.closed_at := now();
-  elsif new.status not in ('done', 'rejected') then new.closed_at := null; end if;
+  if new.status in ('done', 'rejected', 'withdrawn') and old.status not in ('done', 'rejected', 'withdrawn') then new.closed_at := now();
+  elsif new.status not in ('done', 'rejected', 'withdrawn') then new.closed_at := null; end if;
   new.updated_at := now();
   return new;
 end $function$;
@@ -143,7 +145,7 @@ create or replace function private.fb_to_children()
 begin
   if new.parent_id is null and (new.status is distinct from old.status or new.done_ver is distinct from old.done_ver) then
     update public.feedback set status = case when new.status = 'need_info' then 'in_work' else new.status end, done_ver = new.done_ver
-     where parent_id = new.id and (status, coalesce(done_ver, '')) is distinct from (case when new.status = 'need_info' then 'in_work' else new.status end, coalesce(new.done_ver, ''));
+     where parent_id = new.id and status <> 'withdrawn' and (status, coalesce(done_ver, '')) is distinct from (case when new.status = 'need_info' then 'in_work' else new.status end, coalesce(new.done_ver, ''));
   end if;
   return null;
 end $function$;
@@ -191,7 +193,7 @@ begin
   -- та же подпись у своего открытого обращения: автозапись не повторяется; анкета дописывается в своё обращение (автозапись становится обращением с анкетой)
   if v_sig is not null then
     select id, no, auto, answers into mine from public.feedback
-     where user_id = me and sig = v_sig and status not in ('done', 'rejected') order by created_at desc limit 1;
+     where user_id = me and sig = v_sig and status not in ('done', 'rejected', 'withdrawn') order by created_at desc limit 1;
     if mine.id is not null then
       if p_auto then return jsonb_build_object('id', mine.id, 'no', mine.no, 'again', true); end if;
       if mine.auto then
@@ -215,7 +217,7 @@ begin
   end if;
 
   -- такое же открытое обращение другого человека — присоединяем к нему
-  select id, no into m from public.feedback where v_sig is not null and sig = v_sig and parent_id is null and user_id <> me and status not in ('done', 'rejected') order by created_at limit 1;
+  select id, no into m from public.feedback where v_sig is not null and sig = v_sig and parent_id is null and user_id <> me and status not in ('done', 'rejected', 'withdrawn') order by created_at limit 1;
   -- присоединённому — только статус и версия основного, не текст ответа
   insert into public.feedback (kind, body, company_id, user_id, answers, page, app_ver, meta, urgency, sig, parent_id, auto, status, done_ver)
   select p_kind, left(v_body, 4000), p_company, me, p_answers, left(p_page, 200), left(p_app_ver, 40), p_meta, p_urgency, v_sig, m.id, coalesce(p_auto, false),
@@ -240,7 +242,7 @@ begin
   if p_kind not in ('shot', 'file') then raise exception 'Вид вложения'; end if;
   select id, user_id, status into f from public.feedback where id = p_feedback;
   if f.id is null or f.user_id <> me then raise exception 'Обращение не найдено' using errcode = '42501'; end if;
-  if f.status in ('done', 'rejected') then raise exception 'Обращение закрыто — вложения не добавить'; end if;
+  if f.status in ('done', 'rejected', 'withdrawn') then raise exception 'Обращение закрыто — вложения не добавить'; end if;
   if split_part(p_path, '/', 1) <> me::text or split_part(p_path, '/', 2) <> p_feedback::text then raise exception 'Путь вложения'; end if;
   if exists (select 1 from public.feedback_files where path = p_path) then return jsonb_build_object('ok', true, 'again', true); end if;
   if (select count(*) from public.feedback_files where feedback_id = p_feedback) >= 8 then raise exception 'К обращению — не больше 8 вложений'; end if;
@@ -269,7 +271,7 @@ begin
   if length(t) > 2000 then raise exception 'Ответ — не больше 2000 знаков'; end if;
   select id, user_id, status, parent_id into f from public.feedback where id = p_id;
   if f.id is null or f.user_id <> me then raise exception 'Обращение не найдено' using errcode = '42501'; end if;
-  if f.status in ('done', 'rejected') then raise exception 'Обращение закрыто'; end if;
+  if f.status in ('done', 'rejected', 'withdrawn') then raise exception 'Обращение закрыто'; end if;
   if (select count(*) from jsonb_array_elements(coalesce((select answers from public.feedback where id = p_id), '[]'::jsonb)) x where x ->> 'k' = 'more') >= 20 then
     raise exception 'К этому обращению уже много уточнений — напишите новое обращение'; end if;
   update public.feedback set answers = coalesce(answers, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('k', 'more', 'l', 'Уточнение ' || to_char(now() at time zone 'Asia/Almaty', 'DD.MM HH24:MI'), 'v', t)),
@@ -288,6 +290,38 @@ create or replace function public.fb_seen(p_ids uuid[])
 $function$;
 revoke all on function public.fb_seen(uuid[]) from public, anon;
 grant execute on function public.fb_seen(uuid[]) to authenticated, service_role;
+
+-- автор отзывает своё обращение (нашёл причину сам / отправил по ошибке / другое) — пока оно не «Сделано» и не «Не будем делать» (решение Жанны 09.12.2026).
+-- Основное с присоединёнными: основным становится следующее по времени присоединённое (ответ ESEP не переносится — он был только автору);
+-- присоединённое: отсоединяется, у основного «+N» меньше. Своё действие счётчик «Мои обращения» не зажигает.
+create or replace function public.fb_withdraw(p_id uuid, p_reason text default null, p_text text default null)
+ returns jsonb language plpgsql security definer set search_path = '' as $function$
+declare me uuid := (select auth.uid()); f record; v_new uuid; v_r text := nullif(btrim(coalesce(p_reason, '')), ''); v_t text := nullif(btrim(coalesce(p_text, '')), '');
+begin
+  if me is null then raise exception 'Войдите в кабинет' using errcode = '42501'; end if;
+  select id, user_id, status, parent_id into f from public.feedback where id = p_id;
+  if f.id is null or f.user_id <> me then raise exception 'Обращение не найдено' using errcode = '42501'; end if;
+  if f.status in ('done', 'rejected', 'withdrawn') then raise exception 'Обращение уже закрыто'; end if;
+  if v_r is not null and v_r not in ('self', 'mistake', 'other') then raise exception 'Причина'; end if;
+  if length(coalesce(v_t, '')) > 500 then raise exception 'Причина — не больше 500 знаков'; end if;
+  if f.parent_id is null then
+    select id into v_new from public.feedback where parent_id = f.id and status <> 'withdrawn' order by created_at limit 1;
+    if v_new is not null then
+      update public.feedback set parent_id = null where id = v_new;
+      update public.feedback set parent_id = v_new where parent_id = f.id;
+      update public.feedback set votes = 1 + (select count(*) from public.feedback where parent_id = v_new and status <> 'withdrawn') where id = v_new;
+    end if;
+  else
+    update public.feedback set votes = greatest(1, votes - 1) where id = f.parent_id;
+  end if;
+  update public.feedback set status = 'withdrawn', parent_id = null, votes = 1, withdrawn_at = now(),
+         withdraw_reason = left(coalesce(v_r, 'other') || case when v_t is not null then ': ' || v_t else '' end, 520)
+   where id = f.id;
+  update public.feedback set user_seen_at = now() where id = f.id;
+  return jsonb_build_object('ok', true, 'new_main', v_new);
+end $function$;
+revoke all on function public.fb_withdraw(uuid, text, text) from public, anon;
+grant execute on function public.fb_withdraw(uuid, text, text) to authenticated, service_role;
 
 -- ===== 8. Администратор: статус и ответ, объединить, «Образец разобран» =====
 create or replace function public.fb_admin_set(p_id uuid, p_status text, p_answer text default null, p_done_ver text default null)
@@ -324,7 +358,7 @@ begin
   if t.id = f.id then raise exception 'Нельзя объединить обращение с самим собой'; end if;
   if f.parent_id is not null then update public.feedback set votes = greatest(1, votes - 1) where id = f.parent_id; end if;
   update public.feedback set parent_id = t.id, votes = 1 where parent_id = f.id or id = f.id;
-  update public.feedback set status = case when t.status = 'need_info' then 'in_work' else t.status end, done_ver = t.done_ver where parent_id = t.id;
+  update public.feedback set status = case when t.status = 'need_info' then 'in_work' else t.status end, done_ver = t.done_ver where parent_id = t.id and status <> 'withdrawn';
   update public.feedback set votes = 1 + (select count(*) from public.feedback where parent_id = t.id) where id = t.id;
   return jsonb_build_object('ok', true, 'into', t.no);
 end $function$;

@@ -1545,6 +1545,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div class="sub" id="fb-filter">
           <button type="button" data-f="open" aria-pressed="true">Открытые</button>
           <button type="button" data-f="done" aria-pressed="false">Закрытые</button>
+          <button type="button" data-f="withdrawn" aria-pressed="false">Отозванные</button>
         </div>
         <select id="fb-f-kind" aria-label="Вид" style="width:auto"><option value="">Все виды</option><option value="idea">Идеи</option><option value="complaint">Ошибки</option><option value="file">Не распознан файл</option><option value="question">Вопросы</option><option value="request">Запросы</option></select>
         <select id="fb-f-st" aria-label="Статус" style="width:auto"><option value="">Все статусы</option><option value="new">Принято</option><option value="in_work">В работе</option><option value="need_info">Нужны уточнения</option><option value="done">Сделано</option><option value="rejected">Не будем делать</option></select>
@@ -10659,7 +10660,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.23';
+  const APP_VER = '2026-12-09.24';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12794,12 +12795,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     renderFb();
   });
   const FB_ST = { new: 'Принято', in_work: 'В работе', need_info: 'Нужны уточнения', done: 'Сделано', rejected: 'Не будем делать' };
+  const FB_WR = { self: 'нашёл причину сам', mistake: 'отправил по ошибке', other: 'другое' };
+  const fbWrText = (w) => { const m = /^(self|mistake|other)(?::\s*([\s\S]*))?$/.exec(String(w || '')); return m ? FB_WR[m[1]] + (m[2] ? ': ' + m[2] : '') : String(w || ''); };
   ['fb-f-kind', 'fb-f-st', 'fb-f-urg'].forEach((id) => { $(id).onchange = () => renderFb(); });
   // «Управление → Обращения»: основные обращения (присоединённые — списком «+N»), анкета, авто-сведения, вложения (только «Скачать»), ответ и статус, «Объединить с №…»
   async function renderFb() {
-    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,done_ver,urgency,page,app_ver,meta,votes,sample_done_at,auto,created_at,user_id,company_id,companies(name),feedback_files(id,kind,name,path,mime,size)')
+    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,done_ver,withdrawn_at,withdraw_reason,urgency,page,app_ver,meta,votes,sample_done_at,auto,created_at,user_id,company_id,companies(name),feedback_files(id,kind,name,path,mime,size)')
       .is('parent_id', null).order('created_at', { ascending: false }).limit(200);
-    q = fbFilter === 'done' ? q.in('status', ['done', 'rejected']) : q.not('status', 'in', '(done,rejected)');
+    // отозванные автором — отдельный отбор (решение Жанны 09.12.2026)
+    q = fbFilter === 'done' ? q.in('status', ['done', 'rejected']) : fbFilter === 'withdrawn' ? q.eq('status', 'withdrawn') : q.not('status', 'in', '(done,rejected,withdrawn)');
     if ($('fb-f-kind').value) q = q.eq('kind', $('fb-f-kind').value);
     if ($('fb-f-st').value) q = q.eq('status', $('fb-f-st').value);
     if ($('fb-f-urg').value) q = $('fb-f-urg').value === 'low' ? q.eq('urgency', 'low') : q.eq('urgency', $('fb-f-urg').value);
@@ -12815,17 +12819,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // без прыжков: блок пересобирается, когда всё уже загружено (07.12.2026)
     const box = fresh('fb-list');
     if (error) { box.append(el('div', 'msg err', errText(error))); return; }
-    if (!rows.length) { box.append(el('div', 'card empty', fbFilter === 'done' ? 'Пока пусто.' : 'Открытых обращений нет.')); return; }
+    if (!rows.length) { box.append(el('div', 'card empty', fbFilter === 'open' ? 'Открытых обращений нет.' : 'Пока пусто.')); return; }
     const who = (id) => { const p = ppl[id] || {}; return p.full_name || p.email || '—'; };
     for (const r of rows) {
       const c = el('article', 'card ev stack' + (r.kind === 'complaint' && r.urgency === 'cant' ? ' critical' : '')); c.style.gap = '8px';
       const h = el('div', 'row'); h.style.cssText = 'gap:8px;align-items:center';
-      h.append(el('b', null, '№' + (r.no || '—')), el('span', 'kind ' + r.kind, FB_KIND[r.kind] || r.kind), el('span', 'fb-st ' + r.status, FB_ST[r.status] + (r.status === 'done' && r.done_ver ? ' в версии ' + r.done_ver : '')));
+      h.append(el('b', null, '№' + (r.no || '—')), el('span', 'kind ' + r.kind, FB_KIND[r.kind] || r.kind), el('span', 'fb-st ' + r.status, (r.status === 'withdrawn' ? 'Отозвано автором' : FB_ST[r.status]) + (r.status === 'done' && r.done_ver ? ' в версии ' + r.done_ver : '')));
       if (r.urgency) h.append(el('span', 'small', 'срочность: ' + (FB_URG[r.urgency] || r.urgency)));
       if ((r.votes || 1) > 1) h.append(el('span', 'nbadge', '+' + r.votes));
       if (r.auto) h.append(el('span', 'small muted', 'запись кабинета, без файла'));
       h.append(el('span', 'muted small', fmt(r.created_at)));
       c.append(h, fbQa(r.answers, r.body));
+      if (r.status === 'withdrawn') c.append(el('div', 'small', 'Отозвано ' + (r.withdrawn_at ? fmt(r.withdrawn_at) : '') + (r.withdraw_reason ? ' — ' + fbWrText(r.withdraw_reason) : '')));
       const p = ppl[r.user_id] || {};
       c.append(el('div', 'small muted', [p.full_name, p.email, p.phone ? '+' + p.phone : null, r.companies ? 'фирма: ' + r.companies.name : null].filter(Boolean).join(' · ')));
       // авто-сведения: страница ссылкой, версия, браузер, ошибки, файл
@@ -12848,6 +12853,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const row = el('div', 'row'); row.style.cssText = 'gap:8px;align-items:center';
       const sel = el('select'); sel.style.width = 'auto';
       Object.entries(FB_ST).forEach(([v, t]) => { const o = el('option', null, t); o.value = v; o.selected = v === r.status; sel.append(o); });
+      if (r.status === 'withdrawn') { const o = el('option', null, 'Отозвано автором'); o.value = 'withdrawn'; o.disabled = true; o.selected = true; sel.append(o); }
       const ver = el('input'); ver.type = 'text'; ver.placeholder = 'версия'; ver.style.width = '140px'; ver.value = r.done_ver || vers[0]; ver.title = 'Сделано в версии';
       const dl = el('datalist'); dl.id = 'fb-vers-' + r.id; vers.forEach((v) => { const o = el('option'); o.value = v; dl.append(o); }); ver.setAttribute('list', dl.id);
       const vl = el('label', 'small'); vl.append('в версии ', ver, dl); vl.hidden = sel.value !== 'done'; sel.onchange = () => { vl.hidden = sel.value !== 'done'; };
@@ -13372,7 +13378,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
 
   // ---------- «Мои обращения» (#appeals): свои обращения, статус, ответ ESEP, «Ответить» на «Нужны уточнения» ----------
-  const FB_ST_USER = { new: 'Принято', in_work: 'В работе', need_info: 'Нужны уточнения', done: 'Сделано', rejected: 'Не будем делать' };
+  const FB_ST_USER = { new: 'Принято', in_work: 'В работе', need_info: 'Нужны уточнения', done: 'Сделано', rejected: 'Не будем делать', withdrawn: 'Отозвано' };
+  const FB_CLOSED = ['done', 'rejected', 'withdrawn'];
   let apFilter = 'open';
   document.querySelectorAll('#ap-filter button').forEach((b) => { b.onclick = () => {
     apFilter = b.dataset.f; document.querySelectorAll('#ap-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderAppeals(); }; });
@@ -13406,9 +13413,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function renderAppeals() {
     if (!user) return;
     const tk = ($('ap-list')._q = ($('ap-list')._q || 0) + 1);
-    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,answered_at,done_ver,created_at,changed_at,user_seen_at,parent_id,feedback_files(id,kind,name,path,mime,size)')
+    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,answered_at,done_ver,withdrawn_at,withdraw_reason,created_at,changed_at,user_seen_at,parent_id,feedback_files(id,kind,name,path,mime,size)')
       .eq('user_id', user.id).order('created_at', { ascending: false }).limit(200);
-    q = apFilter === 'closed' ? q.in('status', ['done', 'rejected']) : q.not('status', 'in', '(done,rejected)');
+    q = apFilter === 'closed' ? q.in('status', FB_CLOSED) : q.not('status', 'in', '(done,rejected,withdrawn)');
     const { data: rows, error } = await q;
     if ($('ap-list')._q !== tk) return;
     const box = fresh('ap-list');
@@ -13434,7 +13441,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderAppeals(); };
         c.append(t, b);
       }
-      if (!['done', 'rejected'].includes(r.status) && (r.feedback_files || []).length < 8) {
+      if (r.status === 'withdrawn') c.append(el('div', 'small muted', 'Вы отозвали обращение' + (r.withdrawn_at ? ' ' + fmt(r.withdrawn_at) : '') + (r.withdraw_reason ? ' — ' + fbWrText(r.withdraw_reason) : '') + '.'));
+      if (!FB_CLOSED.includes(r.status) && (r.feedback_files || []).length < 8) {
         const inp = el('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp'; inp.hidden = true;
         const b = el('button', 'linkbtn small', '🖼 Добавить скриншот'); b.type = 'button'; b.onclick = () => inp.click();
         inp.onchange = async () => { const f = inp.files[0]; inp.value = ''; if (!f) return; msg(mb, 'Загружаю…', 'tip');
@@ -13442,13 +13450,28 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           catch (e) { msg(mb, 'Это не картинка или она не открылась.', 'err'); } };
         const w = el('div'); w.append(b, inp); c.append(w);
       }
+      // «Отозвать»: нашёл причину сам или отправил по ошибке — пока не «Сделано» и не «Не будем делать» (решение Жанны 09.12.2026)
+      if (!FB_CLOSED.includes(r.status)) {
+        const wb = el('button', 'linkbtn small', '↩ Отозвать обращение'); wb.type = 'button';
+        const box2 = el('div', 'stack'); box2.style.gap = '6px'; box2.hidden = true;
+        const rs = el('select'); rs.style.width = 'auto'; [['', '— причина (необязательно) —'], ['self', 'Нашёл причину сам'], ['mistake', 'Отправил по ошибке'], ['other', 'Другое']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; rs.append(o); });
+        const rt = el('input'); rt.type = 'text'; rt.maxLength = 500; rt.placeholder = 'Комментарий (необязательно)';
+        const go = el('button', 'btn ghost small', 'Отозвать'); go.type = 'button'; go.style.justifySelf = 'start';
+        const no = el('button', 'linkbtn small', 'Не отзывать'); no.type = 'button'; no.onclick = () => { box2.hidden = true; wb.hidden = false; };
+        wb.onclick = () => { box2.hidden = false; wb.hidden = true; };
+        go.onclick = async () => { go.disabled = true; const { error: e2 } = await sb.rpc('fb_withdraw', { p_id: r.id, p_reason: rs.value || null, p_text: rt.value || null }); go.disabled = false;
+          if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderAppeals(); updateBadges(); };
+        const row = el('div', 'row'); row.style.cssText = 'gap:8px;align-items:center'; row.append(go, no);
+        box2.append(el('div', 'small', 'Отозвать обращение №' + r.no + '? Оно закроется со статусом «Отозвано».'), rs, rt, row);
+        const w2 = el('div'); w2.append(wb); c.append(w2, box2);
+      }
       c.append(mb); box.append(c);
     }
     // открыл «Мои обращения» — прочитаны новые ответы только у показанных обращений; новое в другом отборе — пометка на кнопке
     const unseen = (r) => r.changed_at && (!r.user_seen_at || r.user_seen_at < r.changed_at), shown = rows.filter(unseen).map((r) => r.id);
     if (shown.length) { await sb.rpc('fb_seen', { p_ids: shown }); updateBadges(); }
     const { data: all } = await sb.from('feedback').select('id,status,changed_at,user_seen_at').eq('user_id', user.id).not('changed_at', 'is', null).limit(500);
-    const other = (all || []).filter((r) => unseen(r) && !shown.includes(r.id) && (apFilter === 'closed') !== ['done', 'rejected'].includes(r.status)).length;
+    const other = (all || []).filter((r) => unseen(r) && !shown.includes(r.id) && (apFilter === 'closed') !== FB_CLOSED.includes(r.status)).length;
     document.querySelectorAll('#ap-filter button').forEach((b) => { b.textContent = (b.dataset.f === 'closed' ? 'Закрытые' : 'Открытые') + (b.dataset.f !== apFilter && other ? ' · новое ' + other : ''); });
   }
 

@@ -1320,7 +1320,7 @@ async function eventFor(sbUser: any, id: string, kind: string) {
   if (!can) throw new Error('Записывать в 1С из отчёта могут владелец, главный бухгалтер, оператор 1С и сопровождение');
   const { data: f } = await db.from('companies').select('id,onec_url').eq('id', ev.company_id).maybeSingle();
   if (!f || !f.onec_url) throw new Error('У фирмы не указан адрес 1С');
-  if (!onecReady()) throw new Error('Логин 1С не задан в секретах кабинета');
+  if (!onecReady()) throw new Error('Логин и пароль 1С не заданы в секретах кабинета');
   return { ev, base: String(f.onec_url) };
 }
 async function origMarkAction(req: Request, p: any) {

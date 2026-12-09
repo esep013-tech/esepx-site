@@ -1454,10 +1454,10 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div id="u-list" class="stack" style="gap:0"></div>
         <div id="u-msg" class="msg" hidden></div>
       </div>
-      <!-- кто и когда подтвердил согласие клиента (загрузка списком, ключ ЭЦП, пароли), 09.12.2026 -->
+      <!-- кто и когда подтвердил согласие клиента (загрузка списком; ключ ЭЦП и пароли — только записи 09.12.2026), 09.12.2026 -->
       <div class="card stack" style="gap:6px">
         <h3 style="margin:0">Подтверждения согласия клиентов</h3>
-        <p class="small muted" style="margin:0">Пользователь отмечает при загрузке фирм списком и при первой загрузке ключа ЭЦП или пароля по фирме: «моя фирма» или «фирма клиента — клиент согласен передать ESEP данные, ключ ЭЦП и доступ к 1С (по договору с ESEP)».</p>
+        <p class="small muted" style="margin:0">Пользователь подтверждает при загрузке фирм списком: свои фирмы или фирмы клиентов — клиент согласен передать ESEP данные, ключ ЭЦП и доступ к 1С (по договору с ESEP). Записи «ключ ЭЦП» и «пароль портала» — от первых загрузок ключа и пароля 09.12.2026; при загрузке ключа и пароля кабинет больше не спрашивает.</p>
         <div id="u-cons" class="stack" style="gap:6px"></div>
       </div>
     </div>
@@ -1796,12 +1796,6 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <label class="f" id="sec-file-l">Файл ключа ЭЦП (.p12) — один файл, например AUTH_RSA256_… или GOSTKNCA_…<input type="file" id="sec-file" accept=".p12,.pfx"></label>
     <label class="f" id="sec-pass-l"><span id="sec-pass-t">Пароль</span><input type="password" id="sec-pass" autocomplete="off" maxlength="128" spellcheck="false"></label>
     <div id="sec-check" class="stack" style="gap:4px" hidden></div>
-    <!-- чья фирма: один раз на фирму, запись — в таблице согласий (решение Жанны 09.12.2026) -->
-    <fieldset id="sec-consent" class="stack" style="gap:6px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:0" hidden>
-      <legend class="small" style="padding:0 4px">Чья это фирма?</legend>
-      <label class="row small" style="gap:8px;align-items:flex-start"><input type="radio" name="sec-cn" value="own" style="margin-top:3px"><span>Моя собственная фирма (я её руководитель или ИП)</span></label>
-      <label class="row small" style="gap:8px;align-items:flex-start"><input type="radio" name="sec-cn" value="client" style="margin-top:3px"><span>Фирма моего клиента. Подтверждаю, что клиент согласен передать ESEP свои данные, ключ ЭЦП и доступ к 1С (по договору с ESEP)</span></label>
-    </fieldset>
     <div id="sec-msg" class="msg" hidden></div>
     <div class="row"><button class="btn small" type="submit" id="sec-go">Сохранить</button><button class="btn ghost small" type="button" id="sec-back" hidden>Нет, выбрать другой</button></div>
     <p class="tiny muted" style="margin:0" id="sec-note">🔒 Пароль и файл ключа шифруются у вас в браузере и уходят в зашифрованное хранилище ESEP в Казахстане. Кабинет их не видит и не хранит — только маску пароля (первый и последний знак) и срок ключа.</p>
@@ -8913,10 +8907,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       : '🔒 Пароль шифруется у вас в браузере и уходит в зашифрованное хранилище ESEP в Казахстане. Кабинет его не видит и не хранит — только маску (первый и последний знак).';
     $('sec-go').textContent = isEcp ? 'Проверить ключ' : 'Сохранить'; $('sec-go').disabled = false;
     msg($('sec-msg'), '', 'ok');
-    // «Чья это фирма?» — только если этот пользователь ещё не подтверждал по этой фирме
-    $('sec-consent').hidden = true; secCtx.consent = null; document.querySelectorAll('input[name="sec-cn"]').forEach((x) => { x.checked = false; });
-    { const ctx = secCtx; ctx.consentP = sb.from('firm_data_consents').select('id').eq('company_id', f.id).eq('user_id', user.id).limit(1)
-      .then(({ data, error }) => { ctx.consent = !error && data && data.length ? 'had' : 'need'; if (secCtx === ctx) $('sec-consent').hidden = ctx.consent !== 'need'; }, () => { ctx.consent = 'need'; if (secCtx === ctx) $('sec-consent').hidden = false; }); }
     $('sec-dlg').showModal(); (isEcp ? $('sec-file') : $('sec-pass')).focus();
     if (isEcp) ecpLoad().catch(() => {});   // модуль чтения ключа — заранее, пока выбирают файл
   }
@@ -8929,10 +8919,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('sec-form').onsubmit = async (e) => {
     e.preventDefault(); if (!secCtx) return;
     const C = secCtx, f = C.f, go = $('sec-go'), say = (t, k) => msg($('sec-msg'), t, k || 'err');
-    // без ответа «Чья это фирма?» ключ и пароли не отправляются (решение Жанны 09.12.2026)
-    if (!C.consent && C.consentP) await C.consentP;
-    const cn = (document.querySelector('input[name="sec-cn"]:checked') || {}).value || '';
-    if (C.consent === 'need' && !cn) { say('Отметьте, чья это фирма: ваша собственная или клиента (с подтверждением его согласия).'); return; }
+    // вопрос «Чья это фирма?» при загрузке ключа ЭЦП и пароля убран (решение Жанны 09.12.2026 16:15) — согласие только при добавлении фирм списком
     go.disabled = true;
     try {
       const E = await ecpLoad();
@@ -8975,8 +8962,6 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         // пометка для компьютера ESEP: браузер прочитал ключ этим паролем, владелец и срок сверены — ГОСТ-ключ кладётся сразу, как RSA
         payload.verified = 'browser'; payload.cert = Object.assign({}, meta); delete payload.cert.name; delete payload.cert.checked;
       } else Object.entries(C.extra || {}).forEach(([k, v]) => { if (v) payload[k] = String(v); });
-      // подтверждение «Чья это фирма?» — до отправки: не записалось — ключ и пароль не отправляем
-      if (C.consent === 'need' && cn) { const ce = await consentGive([f.id], cn, C.kind === 'ecp' ? 'ecp' : 'secret'); if (ce) { say(ce); return; } C.consent = 'had'; }
       const env = await E.envelope(key, f.id, C.kind, payload);
       const mk = E.mask(pwd), n = Array.from(pwd).length;
       const { error } = await sb.rpc('secret_put', { p_company: f.id, p_kind: C.kind, p_kid: key.kid, p_env: env, p_mask: mk, p_len: n, p_meta: meta });

@@ -122,7 +122,9 @@ function digestText(d: any): string {
     // ЭЦП — по фирме одна запись (решение Жанны 09.12.2026): фирма есть в блоке «ЭЦП» — задача «Продление ключей ЭЦП» (вид eds) по ней в «к сроку» не повторяется.
     // Сверка по виду задачи и id фирмы (notify_digest_data, 20261209_ecp_svodka_eds.sql); в старых данных без kind / company_id — по названию и имени фирмы
     const edsDup = (x: any) => (x.kind ? x.kind === 'eds' : x.title === 'Продление ключей ЭЦП') && (x.company_id ? edsId.has(String(x.company_id)) : edsN.has(String(x.name || '')));
-    const due: any[] = (d.due || []).filter((x: any) => !edsDup(x)), tasks: any[] = d.tasks || [];
+    // названия — как в кабинете (09.12.2026): задача о сроке ключа — «Ключи ЭЦП: заканчивается срок — продлить»
+    const EDS_T = 'Ключи ЭЦП: заканчивается срок — продлить';
+    const due: any[] = (d.due || []).filter((x: any) => !edsDup(x)).map((x: any) => (x.kind ? x.kind === 'eds' : x.title === 'Продление ключей ЭЦП') ? { ...x, title: EDS_T } : x), tasks: any[] = d.tasks || [];
     if (!total && !due.length && !tasks.length && !eds.length) return '';
     L.push('☀️ <b>Утренняя сводка ESEP · ' + day + '</b>');
     // отчётность: одинаковая форма с одним сроком — одной строкой со списком фирм; сначала просроченное
@@ -143,9 +145,12 @@ function digestText(d: any): string {
     }
     // err — новый ключ не принят компьютером ESEP: «не принят — загрузите заново» с причиной (срок — прежнего ключа, если есть); загруженный и ждущий приёма ключ
     // сюда не попадает (notify_digest_data → private.digest_eds, срок по private.ecp_eds_due)
-    if (eds.length) { L.push('', '🔑 <b>ЭЦП</b>'); eds.slice(0, 10).forEach((x) => L.push('• ' + esc(x.name || '') + ' — '
-      + (x.err ? 'ключ ЭЦП не принят — загрузите заново (' + esc(String(x.err)) + ')' + (x.until ? ', прежний ' + (String(x.until) < String(d.date) ? 'истёк ' : 'до ') + dmy(String(x.until)) : '')
-        : 'до ' + dmy(String(x.until || '')) + (String(x.until) < String(d.date) ? ' ❗ истекла' : '')))); }
+    // два блока, как задачи кабинета: не принят — «Ключи ЭЦП: загрузить», срок — «Ключи ЭЦП: заканчивается срок — продлить»
+    const edsE = eds.filter((x) => x.err), edsS = eds.filter((x) => !x.err);
+    if (edsE.length) { L.push('', '🔑 <b>Ключи ЭЦП: загрузить</b>'); edsE.slice(0, 10).forEach((x) => L.push('• ' + esc(x.name || '') + ' — '
+      + 'ключ ЭЦП не принят — загрузите заново (' + esc(String(x.err)) + ')' + (x.until ? ', прежний ' + (String(x.until) < String(d.date) ? 'истёк ' : 'до ') + dmy(String(x.until)) : ''))); }
+    if (edsS.length) { L.push('', '🔑 <b>' + EDS_T + '</b>'); edsS.slice(0, 10).forEach((x) => L.push('• ' + esc(x.name || '') + ' — '
+      + 'до ' + dmy(String(x.until || '')) + (String(x.until) < String(d.date) ? ' ❗ истекла' : ''))); }
     if (total) {
       L.push('', '🤖 <b>Не отработано в отчётах роботов: ' + total + (crit ? ' (важных ' + crit + ')' : '') + '</b>');
       const br: any[] = d.by_robot || [];

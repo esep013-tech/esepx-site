@@ -2,7 +2,8 @@
 # Новая фирма в кабинете → запись «<название> — <БИН>» в коллекции «ЭЦП фирм» с пустыми паролем ЭЦП и путём к ключу;
 # Жанна только дописывает. Существующие записи (и удалённые в корзину) не трогает никогда; фирма ушла в архив — запись остаётся.
 # Затем сообщает кабинету (robot-api vault_report), у каких фирм ключ ЭЦП уже есть в хранилище — только БИН (без паролей и путей):
-# по этому кабинет не напоминает «загрузите ключ ЭЦП» и пишет в блоке «ЭЦП» «есть в хранилище ESEP» (08.12.2026).
+# по этому кабинет пишет «роботы пока работают на прежнем ключе ESEP» вместо «нет ключа ЭЦП» (08.12.2026; с 09.12.2026 — только ключи,
+# лежащие в папке фирмы C:\ESEP\ЭЦП\<БИН>\, и число записей с ключом вне неё — Яндекс.Диск, для «Управление → Ошибки»).
 # Журнал: C:\ESEP\vault\logs\vault-sync-ГГГГ-ММ.log — только счёт и БИН, без паролей.
 # Ошибка → «Управление» → «Ошибки» кабинета (не чаще раза в 6 часов на одинаковый текст).
 #   -DryRun      только показать, какие записи были бы созданы
@@ -36,16 +37,18 @@ try {
   if ($made.Count -or $DryRun) {
     Write-EsepVaultLog $log ("фирм в кабинете {0}, записей в хранилище было {1}, {2} {3}: {4}" -f $firms.Count, $before, $what, $made.Count, ($made -join ', '))
   }
-  # у каких фирм ключ ЭЦП есть в хранилище — в кабинет только БИН; в журнал — только число, когда оно изменилось
+  # у каких фирм ключ ЭЦП лежит в папке ключей — в кабинет только БИН и число ключей вне папки; в журнал — только числа, когда изменились
   $ecp = @(Get-EsepVaultEcpBins $items)
-  if ($DryRun) { Write-EsepVaultLog $log ("ключ ЭЦП в хранилище у {0} фирм — отправил бы в кабинет" -f $ecp.Count) }
+  $out = Get-EsepVaultOutsideCount $items
+  if ($DryRun) { Write-EsepVaultLog $log ("ключ ЭЦП в папке ключей у {0} фирм, вне папки (Яндекс.Диск) — {1} — отправил бы в кабинет" -f $ecp.Count, $out) }
   else {
-    $rep = Send-EsepVaultReport $ecp
+    $rep = Send-EsepVaultReport $ecp $out
     $nf = Join-Path $script:EsepVault.Logs 'vault-report-count.txt'
     $last = ''; if (Test-Path $nf) { $last = (Get-Content $nf -Raw -Encoding UTF8).Trim() }
-    if ($last -ne [string]$ecp.Count) {
-      Write-EsepVaultLog $log ("ключ ЭЦП в хранилище у {0} фирм, отмечено в кабинете {1}" -f $ecp.Count, $rep.marked)
-      try { [IO.File]::WriteAllText($nf, [string]$ecp.Count, [Text.Encoding]::UTF8) } catch { }
+    $now = [string]$ecp.Count + '/' + [string]$out
+    if ($last -ne $now) {
+      Write-EsepVaultLog $log ("ключ ЭЦП в папке ключей у {0} фирм, отмечено в кабинете {1}; вне папки (Яндекс.Диск) — {2}" -f $ecp.Count, $rep.marked, $out)
+      try { [IO.File]::WriteAllText($nf, $now, [Text.Encoding]::UTF8) } catch { }
     }
   }
   if ($failed.Count) { throw ('не создал записи: ' + ($failed -join '; ')) }

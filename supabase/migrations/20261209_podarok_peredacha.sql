@@ -115,21 +115,29 @@ create or replace trigger zz_user_gift_owner after update of owner_id on public.
 -- (до подарка или счёт под подарком на меньший срок, правило user_gift_origin), или пусто — как у нового подключения.
 -- Закрывает: подарок → удалить робота → подарок снят (правилом или передачей фирмы) → подключить снова → бесплатная дата.
 -- Порядок BEFORE INSERT по имени: pay_guard → zz_pay_keep_gift → zz_user_gift (подарок нынешнего владельца). Без DROP.
+-- Пробные строки (start_firm_trial) тоже проверяются: иначе подарочная дата вернулась бы под пробным и осталась после «Сделать платным».
+-- Вернулась прошедшая дата (не пробный, подарка нет) — робот не включается: «ждёт оплаты» (enabled = false, paid_off_at).
 create or replace function private.pay_keep_gift_check()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare o record; v_cur date; v_today date := (now() at time zone 'Asia/Almaty')::date;
 begin
-  if new.paid_until is null or coalesce(new.gift, false) or coalesce(new.is_trial, false) then return new; end if;
-  select * into o from private.user_gift_origin(new.company_id, new.robot_id, new.paid_until);
-  if not o.is_gift then return new; end if;                                  -- оплачено деньгами — возвращается как было
+  if new.paid_until is null then return new; end if;
   select g.paid_until into v_cur from public.companies c join public.user_gifts g on g.user_id = c.owner_id
    where c.id = new.company_id and g.paid_until >= v_today;
   if v_cur is not null and v_cur >= new.paid_until then return new; end if;  -- подарок нынешнего владельца действует и не короче
-  perform private.pay_log('paid_until_edit', new.company_id, new.robot_id, jsonb_build_object('paid_until', new.paid_until),
-                          jsonb_build_object('paid_until', o.before, 'gift_keep_off', true));
-  new.paid_until := o.before;                                                -- null — оплаты не было: как новое подключение
-  if o.before is null then new.paid_off_at := null; end if;
-  new.paid_warned7_at := null; new.paid_warned1_at := null;
+  select * into o from private.user_gift_origin(new.company_id, new.robot_id, new.paid_until);
+  if o.is_gift then
+    perform private.pay_log('paid_until_edit', new.company_id, new.robot_id, jsonb_build_object('paid_until', new.paid_until),
+                            jsonb_build_object('paid_until', o.before, 'gift_keep_off', true));
+    new.paid_until := o.before;                                              -- null — оплаты не было: как новое подключение
+    if o.before is null then new.paid_off_at := null; end if;
+    new.paid_warned7_at := null; new.paid_warned1_at := null;
+  end if;
+  -- прошедшая дата (оплаченная деньгами или до подарка): робот не включается с ней — ждёт оплаты; пробный работает по своему сроку
+  if new.paid_until < v_today and not coalesce(new.is_trial, false) and not coalesce(new.gift, false)
+     and (v_cur is null or v_cur < v_today) then
+    new.enabled := false; new.paid_off_at := coalesce(new.paid_off_at, now());
+  end if;
   return new;
 end $$;
 revoke all on function private.pay_keep_gift_check() from public, anon, authenticated;

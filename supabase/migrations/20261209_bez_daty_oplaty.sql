@@ -37,6 +37,7 @@ begin
   if s.d is not null then
     perform private.pay_log('paid_until_edit', new.company_id, new.robot_id, jsonb_build_object('paid_until', new.paid_until),
                             jsonb_build_object('paid_until', s.d, 'ready', true, 'basis', s.basis));
+    if not new.enabled and new.paid_off_at is not null then new.enabled := true; end if;   -- была пауза по оплате (ждёт оплаты) — дата есть, работает
     new.paid_until := s.d; new.paid_off_at := null; new.paid_warned7_at := null; new.paid_warned1_at := null;
     return new;
   end if;
@@ -179,9 +180,10 @@ end $$;
 -- 5) «Сделать платным» в «Пробных» (кнопка администратора; pay_confirm сюда не ходит — он зовёт private.trial_make_paid с роботами
 --    счёта и ставит дату по строкам счёта): «Оплачено до» = конец пробного периода фирмы, дальше — по оплате (напоминание, пауза pay_tick).
 --    Тело — как в 20261204_oplata_2e.sql + дата. Подарочные контролёры (gift) — по своим правилам.
+--    Пробный уже кончился (дата прошла) — настроенные роботы не включаются: «ждёт оплаты», фирме одно сообщение.
 create or replace function public.admin_trial_make_paid(p_company uuid)
  returns void language plpgsql security definer set search_path = '' as $function$
-declare v_end date; v_ids uuid[]; r record;
+declare v_end date; v_ids uuid[]; r record; v_today date := (now() at time zone 'Asia/Almaty')::date; v_names text[] := '{}'; v_firm text;
 begin
   if not private.is_admin() then raise exception 'Только для администратора ESEP'; end if;
   -- конец пробного фирмы — до того, как trial_make_paid снимет отметку и trial_until
@@ -200,6 +202,24 @@ begin
     perform private.pay_log('paid_until_edit', p_company, r.robot_id, jsonb_build_object('paid_until', r.paid_until),
                             jsonb_build_object('paid_until', v_end, 'trial_paid', true));
   end loop;
+  if v_end >= v_today then return; end if;
+  -- пробный уже кончился: с прошедшей датой не включаем — ждёт оплаты (включит оплата счёта или дата администратора)
+  for r in select cr.robot_id, rb.name from public.company_robots cr join public.robots rb on rb.id = cr.robot_id
+            where cr.company_id = p_company and cr.robot_id = any(v_ids) and not cr.gift and not cr.is_trial
+              and cr.status = 'active' and cr.paid_until < v_today order by rb.sort_order loop
+    update public.company_robots set enabled = false, paid_off_at = coalesce(paid_off_at, now())
+     where company_id = p_company and robot_id = r.robot_id;
+    perform private.pay_log('wait_pay', p_company, r.robot_id, null, jsonb_build_object('paid_until', v_end, 'robot', r.name, 'trial_paid', true));
+    v_names := v_names || r.name;
+  end loop;
+  if array_length(v_names, 1) > 0 then
+    select name into v_firm from public.companies where id = p_company;
+    insert into public.events(company_id, title, body, severity, status, details)
+    values (p_company, 'Роботы ждут оплаты',
+            'Пробный период по фирме «' || coalesce(v_firm, '') || '» закончился ' || to_char(v_end, 'DD.MM.YYYY') || '. Роботы ждут оплаты: '
+              || array_to_string(v_names, ', ') || '. Оплатите их в разделе «Оплата» — роботы включатся сразу после оплаты.',
+            'warning', 'new', jsonb_build_object('kind', 'pay_sub', 'step', 'wait_pay'));
+  end if;
 end $function$;
 revoke all on function public.admin_trial_make_paid(uuid) from public, anon;
 grant execute on function public.admin_trial_make_paid(uuid) to authenticated, service_role;

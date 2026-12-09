@@ -18,7 +18,7 @@ declare l record; v_money date; v_paid date;
 begin
   is_gift := false; before := null;
   if p_date is null then return; end if;
-  for l in select pl.robot_id, pl.action, pl.before as b, pl.after as a
+  for l in select pl.robot_id, pl.action, pl.at, pl.before as b, pl.after as a
              from public.pay_log pl
             where pl.company_id = p_company and pl.action in ('paid_until_edit', 'robot_on') and pl.after ? 'paid_until'
               and (pl.robot_id = p_robot or pl.robot_id is null)
@@ -33,7 +33,11 @@ begin
       if not is_gift and v_paid < p_date then v_money := greatest(v_money, v_paid); continue; end if;
       exit;
     end if;
-    if coalesce((l.a->>'user_gift')::boolean, false) is not true then exit; end if;
+    -- подарок: отметка user_gift; или дата, поставленная кнопкой «Оплачено до — всем фирмам пользователя» в первой редакции
+    -- (через admin_set_paid_until, без отметки) — рядом в той же транзакции запись user_gift с той же датой
+    if coalesce((l.a->>'user_gift')::boolean, false) is not true
+       and not (l.action = 'paid_until_edit' and exists (select 1 from public.pay_log g where g.action = 'user_gift' and g.at = l.at
+                                                          and g.after->>'paid_until' = l.a->>'paid_until')) then exit; end if;
     if not is_gift then
       if (l.a->>'paid_until')::date is distinct from p_date then exit; end if;   -- последняя запись подарка не про текущую дату
       is_gift := true;

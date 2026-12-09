@@ -13849,7 +13849,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     ren.sort((p, q) => String(p.items[0].due).localeCompare(String(q.items[0].due)));
     const out = rest.slice(), at = Math.max(0, all.findIndex((x) => x.kind === 'eds'));
     const add2 = [...(items.length ? [{ id: 'ecp', kind: 'eds', also: [], title: 'Ключи ЭЦП: загрузить', items, ecp: true }] : []), ...ren];
-    out.splice(Math.min(at, out.length), 0, ...add2); return out;
+    out.splice(Math.min(at, out.length), 0, ...add2);
+    if (ren.some((r) => !ecpWho.has(r.items[0].company_id))) setTimeout(() => ecpWhoLoad(ren.map((r) => r.items[0].company_id)), 0);   // «Исполнители» продления — догрузить
+    return out;
   }
   // «Загрузить» у фирмы в задаче «Ключи ЭЦП»: то же окно «Загрузить ключ ЭЦП», что в «Настройках фирмы», — поверх панели задач или «Главной», без перехода
   async function ecpTaskLoad(cid, name) {
@@ -13889,7 +13891,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     { const td = tkToday(), nx = (data || []).map((t) => { t.due0 = t.due; t.aid = t.assignee_id; { const co = t.co_ids || []; if (co.length) { t.team = [t.assignee, ...(t.co || [])].join(', '); if (co.includes(user.id)) t.assignee_id = user.id; } } if (t.deadline) { if (!t.due) Object.assign(t, { due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); else if (t.due <= td && t.deadline > t.due) Object.assign(t, { start: t.due, due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); } return t; });
       const sig = raw + '|' + td + '|' + nx.filter((t) => tkLate(t, td)).map((t) => t.id).join();
       if (opt && opt.live && sig === tkSig) { calmLog('skip tasks'); return; }
-      tkSig = sig; tasks = nx; } calmLog('draw tasks'); autoRaw = au || []; autoTasks = ecpMerge(autoRaw); ecpWhoLoad(autoTasks.filter((a) => a.renew).map((a) => a.items[0].company_id)); tasksReady = true; tasksDraw(); if (tkTab === 'rep') tkRepLoad(); if (!$('v-firms').hidden) homeDraw();
+      tkSig = sig; tasks = nx; } calmLog('draw tasks'); autoRaw = au || []; autoTasks = ecpMerge(autoRaw); tasksReady = true; tasksDraw(); if (tkTab === 'rep') tkRepLoad(); if (!$('v-firms').hidden) homeDraw();
   }
   // перерисовка списка задач не должна прокручивать его наверх (отметка пункта чек-листа, фирмы и т.п.)
   function tasksDraw() {

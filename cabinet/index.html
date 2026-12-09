@@ -12557,6 +12557,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // ответ и статус
       const ctl = el('div', 'stack'); ctl.style.gap = '6px';
       const ans = el('textarea'); ans.rows = 2; ans.maxLength = 2000; ans.placeholder = 'Ответ пользователю (виден в «Мои обращения»)'; ans.value = r.answer || '';
+      if (ks.length) ctl.append(el('div', 'small muted', 'Ответ увидит только автор №' + r.no + '. Присоединённым (' + ks.length + ') уходят только статус и «Сделано в версии …» («Нужны уточнения» у них — «В работе»).'));
       const row = el('div', 'row'); row.style.cssText = 'gap:8px;align-items:center';
       const sel = el('select'); sel.style.width = 'auto';
       Object.entries(FB_ST).forEach(([v, t]) => { const o = el('option', null, t); o.value = v; o.selected = v === r.status; sel.append(o); });
@@ -12566,7 +12567,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const save = el('button', 'btn small', 'Сохранить'); save.type = 'button';
       save.onclick = async () => { save.disabled = true;
         const { error: e2 } = await sb.rpc('fb_admin_set', { p_id: r.id, p_status: sel.value, p_answer: ans.value, p_done_ver: sel.value === 'done' ? ver.value : null }); save.disabled = false;
-        if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } msg(mb, 'Сохранено — автор' + (ks.length ? ' и присоединённые (' + ks.length + ')' : '') + ' увидит статус и ответ в «Мои обращения».', 'ok'); loadFbCount(); updateBadges(); };
+        if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } msg(mb, 'Сохранено — автор увидит статус и ответ в «Мои обращения»' + (ks.length ? ', присоединённые (' + ks.length + ') — только статус' : '') + '.', 'ok'); loadFbCount(); updateBadges(); };
       row.append(sel, vl, save);
       // объединить с другим обращением
       const mn = el('input'); mn.type = 'number'; mn.min = '1'; mn.placeholder = '№'; mn.style.width = '90px';
@@ -12884,8 +12885,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     question: 'Спросите, как сделать что-то в кабинете, — ответ придёт в «Мои обращения».',
   };
   let fbS = null;   // { kind, ctx, shots: [{blob, url, name}], files: [{file, sha, fmt, ext, mime}] }
-  // убрать из текста то, что не нужно ESEP: почта, телефоны, БИН/ИИН, счета, ключи и токены
-  const fbMask = (t) => String(t == null ? '' : t).replace(/eyJ[\w-]{10,}\.[\w-]+\.[\w-]+/g, '[токен]').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[почта]')
+  // убрать из текста то, что не нужно ESEP: адреса (ссылки, серверы, IP — в т. ч. адрес 1С), логины и пароли, почта, телефоны, БИН/ИИН, счета, ключи и токены
+  const fbMask = (t) => String(t == null ? '' : t).replace(/eyJ[\w-]{10,}\.[\w-]+\.[\w-]+/g, '[токен]')
+    .replace(/(?<![\wа-яё])(login|user(?:name)?|password|passwd|pass|pwd|логин|пароль)\s*[=:]\s*("[^"]*"|'[^']*'|\S+)/gi, '$1=[скрыто]')
+    .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, '[адрес]').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[почта]')
+    .replace(/\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b/g, '[адрес]').replace(/\b(?:[a-z0-9-]+\.)+(?:kz|ru|com|net|org|io|local|lan|online|site|pro|biz|info|cloud|app|dev|su|рф)(:\d+)?(\/[^\s"'<>]*)?/gi, '[адрес]')
     .replace(/KZ[0-9A-Z]{18}/gi, '[счёт]').replace(/(\+?7|8)[\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}/g, '[телефон]').replace(/\b\d{12}\b/g, '[БИН]')
     .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[ключ]').slice(0, 300);
   // последние ошибки кабинета — только в памяти вкладки, уходят лишь в обращении «Ошибка» с галочкой «Приложить технические сведения»
@@ -12974,7 +12978,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
     const c = fbS.ctx || {};
     if (k === 'file') { if (c.what) box.querySelector('[data-k=what]').value = c.what; if (c.bank && !box.querySelector('[data-k=bank]').value) box.querySelector('[data-k=bank]').value = c.bank; }
-    if (k === 'complaint' && c.err && !box.querySelector('[data-k=got]').value) box.querySelector('[data-k=got]').value = 'Ошибка: ' + c.err;
+    if (k === 'complaint' && c.err && !box.querySelector('[data-k=got]').value) box.querySelector('[data-k=got]').value = 'Ошибка: ' + fbMask(c.err);   // без адресов, логинов, почты, телефонов, счетов
     $('fb-tech-l').hidden = k !== 'complaint';
   }
   // открыть анкету: kind — вид; ctx — { file, what, reason, bank } (файл не прочитан) или { err } (ошибка в окне)
@@ -13068,7 +13072,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function fbAutoFile(file, what, reason) {
     try {
       const buf = await file.arrayBuffer(), t = fbFileType(file.name, new Uint8Array(buf.slice(0, 16))) || { fmt: 'other' }, head = await fbSha(buf.slice(0, 1024));
-      await sb.rpc('fb_submit', { p_kind: 'file', p_answers: [{ k: 'what', l: 'Что за файл', v: FB_WHAT[what] }, { k: 'auto', l: 'Файл', v: '«' + file.name + '», ' + Math.max(1, Math.round(file.size / 1024)) + ' КБ — кабинет не прочитал. Причина: ' + reason }],
+      await sb.rpc('fb_submit', { p_kind: 'file', p_answers: [{ k: 'what', l: 'Что за файл', v: FB_WHAT[what] }, { k: 'auto', l: 'Файл', v: '«' + file.name + '», ' + Math.max(1, Math.round(file.size / 1024)) + ' КБ — кабинет не прочитал. Причина: ' + fbMask(reason) }],
         p_page: fbPage(), p_company: currentFirm ? currentFirm.id : null, p_meta: { file: { what, fmt: t.fmt, size: file.size, reason: fbMask(reason) } }, p_urgency: null,
         p_sig: 'file:' + what + '::' + t.fmt + ':' + head, p_file_sha: null, p_auto: true, p_app_ver: APP_VER });
     } catch (e) { /* сообщение не обязательно */ }
@@ -13088,7 +13092,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // вложения: скриншоты — картинкой (они уже перерисованы кабинетом), файлы — только «Скачать»
   async function fbAttDraw(files, box, msgBox) {
     if (!files || !files.length) return;
-    const row = el('div', 'fb-att'), shots = files.filter((f) => f.kind === 'shot' && /^image\//.test(f.mime || 'image/'));
+    // картинкой — только скриншоты JPEG (их перерисовал кабинет); всё остальное — только «Скачать»
+    const row = el('div', 'fb-att'), shots = files.filter((f) => f.kind === 'shot' && f.mime === 'image/jpeg');
     let urls = {};
     if (shots.length) { const { data } = await sb.storage.from('fb-files').createSignedUrls(shots.map((f) => f.path), 600); (data || []).forEach((x) => { if (x.signedUrl) urls[x.path] = x.signedUrl; }); }
     files.forEach((f) => {
@@ -13146,8 +13151,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       }
       c.append(mb); box.append(c);
     }
-    // открыл «Мои обращения» — новые ответы прочитаны
-    if (rows.some((r) => r.changed_at && (!r.user_seen_at || r.user_seen_at < r.changed_at))) { await sb.rpc('fb_seen'); updateBadges(); }
+    // открыл «Мои обращения» — прочитаны новые ответы только у показанных обращений; новое в другом отборе — пометка на кнопке
+    const unseen = (r) => r.changed_at && (!r.user_seen_at || r.user_seen_at < r.changed_at), shown = rows.filter(unseen).map((r) => r.id);
+    if (shown.length) { await sb.rpc('fb_seen', { p_ids: shown }); updateBadges(); }
+    const { data: all } = await sb.from('feedback').select('id,status,changed_at,user_seen_at').eq('user_id', user.id).not('changed_at', 'is', null).limit(500);
+    const other = (all || []).filter((r) => unseen(r) && !shown.includes(r.id) && (apFilter === 'closed') !== ['done', 'rejected'].includes(r.status)).length;
+    document.querySelectorAll('#ap-filter button').forEach((b) => { b.textContent = (b.dataset.f === 'closed' ? 'Закрытые' : 'Открытые') + (b.dataset.f !== apFilter && other ? ' · новое ' + other : ''); });
   }
 
   // ---------- история действий ----------

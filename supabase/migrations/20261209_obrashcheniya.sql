@@ -77,13 +77,15 @@ do $$ begin
   end if;
 end $$;
 
--- бакет fb-files: закрытый, до 15 МБ, только документы и картинки (без HTML, SVG, ZIP, EXE)
+-- бакет fb-files: закрытый, до 15 МБ, только документы и JPEG (скриншоты кабинет перерисовывает в JPEG; без PNG/WebP, HTML, SVG, ZIP, EXE)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('fb-files', 'fb-files', false, 15728640, array['application/pdf', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/plain', 'text/csv', 'image/jpeg', 'image/png', 'image/webp'])
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/plain', 'text/csv', 'image/jpeg'])
 on conflict (id) do update set public = false, file_size_limit = 15728640, allowed_mime_types = excluded.allowed_mime_types;
 
--- путь <user_id>/<feedback_id>/<имя>: писать — только в своё незакрытое обращение, вложений меньше 8; читать — автор или администратор
+-- путь <user_id>/<feedback_id>/<имя>: писать — только в своё незакрытое обращение; лимиты считаются по самим объектам бакета (не по feedback_files —
+-- туда строка попадает только после fb_attach): не больше 8 объектов на обращение, 60 в сутки и 200 МБ в месяц на пользователя; имя — <буквы/цифры>.<расширение из списка>.
+-- Размер одного объекта ≤ 15 МБ держит file_size_limit бакета. Читать — автор или администратор.
 create or replace function public.fb_file_path_ok(p_name text, p_write boolean)
  returns boolean language plpgsql stable security definer set search_path = '' as $function$
 declare v_user uuid; v_fb uuid; v_st text; v_owner uuid;
@@ -94,7 +96,12 @@ begin
   if v_user is distinct from (select auth.uid()) then return false; end if;
   select status, user_id into v_st, v_owner from public.feedback where id = v_fb;
   if v_owner is distinct from v_user or v_st in ('done', 'rejected') then return false; end if;
-  return (select count(*) from public.feedback_files where feedback_id = v_fb) < 8;
+  if lower(split_part(p_name, '/', 3)) !~ '^[a-z0-9_-]{1,60}\.(jpg|pdf|xlsx|xls|docx|txt|csv)$' then return false; end if;
+  if (select count(*) from storage.objects where bucket_id = 'fb-files' and name like v_user::text || '/' || v_fb::text || '/%') >= 8 then return false; end if;
+  if (select count(*) from storage.objects where bucket_id = 'fb-files' and name like v_user::text || '/%' and created_at > now() - interval '1 day') >= 60 then return false; end if;
+  -- месячная квота: уже загруженное + запас на этот файл (до 15 МБ) не больше 200 МБ
+  return (select coalesce(sum(coalesce((metadata ->> 'size')::bigint, 15728640)), 0) from storage.objects
+           where bucket_id = 'fb-files' and name like v_user::text || '/%' and created_at > date_trunc('month', now())) + 15728640 <= 200 * 1024 * 1024;
 end $function$;
 revoke all on function public.fb_file_path_ok(text, boolean) from public, anon;
 grant execute on function public.fb_file_path_ok(text, boolean) to authenticated, service_role;
@@ -110,7 +117,8 @@ do $$ begin
   end if;
 end $$;
 
--- ===== 4. Статус и ответ основного обращения — всем присоединённым; время изменения — для счётчика у автора =====
+-- ===== 4. Статус и версия основного обращения — всем присоединённым (текст ответа — только автору основного: в нём могут быть данные его фирмы);
+--         «Нужны уточнения» присоединённым показывается как «В работе»; время изменения — для счётчика у автора =====
 create or replace function private.fb_changed()
  returns trigger language plpgsql security definer set search_path = '' as $function$
 begin
@@ -133,9 +141,9 @@ end $$;
 create or replace function private.fb_to_children()
  returns trigger language plpgsql security definer set search_path = '' as $function$
 begin
-  if new.parent_id is null and (new.status is distinct from old.status or new.answer is distinct from old.answer or new.done_ver is distinct from old.done_ver) then
-    update public.feedback set status = new.status, answer = new.answer, answered_at = new.answered_at, done_ver = new.done_ver
-     where parent_id = new.id and (status, coalesce(answer, ''), coalesce(done_ver, '')) is distinct from (new.status, coalesce(new.answer, ''), coalesce(new.done_ver, ''));
+  if new.parent_id is null and (new.status is distinct from old.status or new.done_ver is distinct from old.done_ver) then
+    update public.feedback set status = case when new.status = 'need_info' then 'in_work' else new.status end, done_ver = new.done_ver
+     where parent_id = new.id and (status, coalesce(done_ver, '')) is distinct from (case when new.status = 'need_info' then 'in_work' else new.status end, coalesce(new.done_ver, ''));
   end if;
   return null;
 end $function$;
@@ -159,7 +167,9 @@ begin
   if me is null then raise exception 'Войдите в кабинет' using errcode = '42501'; end if;
   if p_kind not in ('idea', 'complaint', 'file', 'question', 'request') then raise exception 'Вид обращения'; end if;
   if jsonb_typeof(p_answers) <> 'array' or jsonb_array_length(p_answers) = 0 or jsonb_array_length(p_answers) > 12 then raise exception 'Заполните анкету'; end if;
+  if length(p_answers::text) > 20000 then raise exception 'Слишком длинное обращение'; end if;
   for a in select * from jsonb_array_elements(p_answers) loop
+    if length(coalesce(a ->> 'l', '')) > 200 or length(coalesce(a ->> 'k', '')) > 40 then raise exception 'Анкета'; end if;
     if length(coalesce(a ->> 'v', '')) > 2000 then raise exception 'Слишком длинный ответ: «%» — не больше 2000 знаков', left(a ->> 'l', 60); end if;
     v_total := v_total + length(coalesce(a ->> 'v', ''));
     if btrim(coalesce(a ->> 'v', '')) <> '' then v_body := v_body || case when v_body = '' then '' else E'\n' end || coalesce(nullif(a ->> 'l', '') || ': ', '') || btrim(a ->> 'v'); end if;
@@ -189,6 +199,8 @@ begin
                page = coalesce(left(p_page, 200), page), app_ver = coalesce(left(p_app_ver, 40), app_ver), company_id = coalesce(p_company, company_id)
          where id = mine.id;
       else
+        if (select count(*) from jsonb_array_elements(coalesce(mine.answers, '[]'::jsonb)) x where x ->> 'k' = 'more') >= 20 then
+          raise exception 'К обращению №% уже много дополнений — напишите новое обращение', mine.no; end if;
         update public.feedback set answers = coalesce(answers, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('k', 'more', 'l', 'Дополнение ' || to_char(now() at time zone 'Asia/Almaty', 'DD.MM HH24:MI'), 'v', left(v_body, 2000)))
          where id = mine.id;
       end if;
@@ -204,9 +216,10 @@ begin
 
   -- такое же открытое обращение другого человека — присоединяем к нему
   select id, no into m from public.feedback where v_sig is not null and sig = v_sig and parent_id is null and user_id <> me and status not in ('done', 'rejected') order by created_at limit 1;
-  insert into public.feedback (kind, body, company_id, user_id, answers, page, app_ver, meta, urgency, sig, parent_id, auto, status, answer, answered_at, done_ver)
+  -- присоединённому — только статус и версия основного, не текст ответа
+  insert into public.feedback (kind, body, company_id, user_id, answers, page, app_ver, meta, urgency, sig, parent_id, auto, status, done_ver)
   select p_kind, left(v_body, 4000), p_company, me, p_answers, left(p_page, 200), left(p_app_ver, 40), p_meta, p_urgency, v_sig, m.id, coalesce(p_auto, false),
-         coalesce(x.status, 'new'), x.answer, x.answered_at, x.done_ver
+         case when x.status = 'need_info' then 'in_work' else coalesce(x.status, 'new') end, x.done_ver
     from (select 1) one left join public.feedback x on x.id = m.id
   returning id, no into v_id, v_no;
   if m.id is not null then
@@ -234,6 +247,9 @@ begin
   select name, metadata into o from storage.objects where bucket_id = 'fb-files' and name = p_path;
   if o.name is null then raise exception 'Файл не загрузился — попробуйте ещё раз'; end if;
   v_size := coalesce((o.metadata ->> 'size')::bigint, 0);
+  -- скриншот — только JPEG (его перерисовал кабинет); файл — не картинка
+  if p_kind = 'shot' and coalesce(o.metadata ->> 'mimetype', '') <> 'image/jpeg' then raise exception 'Скриншот — только JPEG'; end if;
+  if p_kind = 'file' and coalesce(o.metadata ->> 'mimetype', '') like 'image/%' then raise exception 'Картинку прикладывайте как скриншот'; end if;
   select coalesce(sum(size), 0) into v_month from public.feedback_files where user_id = me and created_at > date_trunc('month', now());
   if v_month + v_size > 200 * 1024 * 1024 then raise exception 'Вложений за месяц больше 200 МБ — напишите обращение без файла или подождите до следующего месяца'; end if;
   insert into public.feedback_files (feedback_id, user_id, path, kind, name, size, mime, sha256)
@@ -254,6 +270,8 @@ begin
   select id, user_id, status, parent_id into f from public.feedback where id = p_id;
   if f.id is null or f.user_id <> me then raise exception 'Обращение не найдено' using errcode = '42501'; end if;
   if f.status in ('done', 'rejected') then raise exception 'Обращение закрыто'; end if;
+  if (select count(*) from jsonb_array_elements(coalesce((select answers from public.feedback where id = p_id), '[]'::jsonb)) x where x ->> 'k' = 'more') >= 20 then
+    raise exception 'К этому обращению уже много уточнений — напишите новое обращение'; end if;
   update public.feedback set answers = coalesce(answers, '[]'::jsonb) || jsonb_build_array(jsonb_build_object('k', 'more', 'l', 'Уточнение ' || to_char(now() at time zone 'Asia/Almaty', 'DD.MM HH24:MI'), 'v', t)),
          updated_at = now() where id = p_id;
   -- ответ на «Нужны уточнения» возвращает основное обращение в «Принято»
@@ -263,12 +281,13 @@ end $function$;
 revoke all on function public.fb_reply(uuid, text) from public, anon;
 grant execute on function public.fb_reply(uuid, text) to authenticated, service_role;
 
-create or replace function public.fb_seen()
+-- отметить увиденными только показанные автору обращения
+create or replace function public.fb_seen(p_ids uuid[])
  returns void language sql security definer set search_path = '' as $function$
-  update public.feedback set user_seen_at = now() where user_id = (select auth.uid()) and changed_at is not null and (user_seen_at is null or user_seen_at < changed_at);
+  update public.feedback set user_seen_at = now() where user_id = (select auth.uid()) and id = any(coalesce(p_ids, '{}')) and changed_at is not null and (user_seen_at is null or user_seen_at < changed_at);
 $function$;
-revoke all on function public.fb_seen() from public, anon;
-grant execute on function public.fb_seen() to authenticated, service_role;
+revoke all on function public.fb_seen(uuid[]) from public, anon;
+grant execute on function public.fb_seen(uuid[]) to authenticated, service_role;
 
 -- ===== 8. Администратор: статус и ответ, объединить, «Образец разобран» =====
 create or replace function public.fb_admin_set(p_id uuid, p_status text, p_answer text default null, p_done_ver text default null)
@@ -305,7 +324,7 @@ begin
   if t.id = f.id then raise exception 'Нельзя объединить обращение с самим собой'; end if;
   if f.parent_id is not null then update public.feedback set votes = greatest(1, votes - 1) where id = f.parent_id; end if;
   update public.feedback set parent_id = t.id, votes = 1 where parent_id = f.id or id = f.id;
-  update public.feedback set status = t.status, answer = t.answer, answered_at = t.answered_at, done_ver = t.done_ver where parent_id = t.id;
+  update public.feedback set status = case when t.status = 'need_info' then 'in_work' else t.status end, done_ver = t.done_ver where parent_id = t.id;
   update public.feedback set votes = 1 + (select count(*) from public.feedback where parent_id = t.id) where id = t.id;
   return jsonb_build_object('ok', true, 'into', t.no);
 end $function$;
@@ -323,15 +342,27 @@ revoke all on function public.fb_sample_done(uuid, boolean) from public, anon;
 grant execute on function public.fb_sample_done(uuid, boolean) to authenticated, service_role;
 
 -- ===== 9. Счётчик «Управление»: присоединённые не считаются отдельно =====
-create or replace function public.admin_badge()
- returns jsonb language plpgsql stable security definer set search_path = '' as $function$
-declare v_seen timestamptz;
+-- Тело admin_badge есть только в базе (в бою может быть новее) — правка вставкой по опоре; итог проверяется после правки,
+-- не получилось — след private.settings 'schema_warn:admin_badge_feedback' («Управление» → «Ошибки»), получилось — след снимается. Повторяемо.
+do $$
+declare d text; d2 text; err text;
+  ok_new constant text := 'from public.feedback where status = ''new'' and parent_id is null';
 begin
-  if not private.is_admin() then return null; end if;
-  select coalesce(users_seen_at, now() - interval '7 days') into v_seen from public.platform_admins where user_id = auth.uid();
-  return jsonb_build_object(
-    'feedback', (select count(*) from public.feedback where status = 'new' and parent_id is null),
-    'setup', (select count(*) from public.company_robots where status = 'setup' and enabled),
-    'errors', (select count(*) from public.robot_runs where status = 'error' and resolved_at is null),
-    'new_users', (select count(*) from public.profiles p where p.id <> auth.uid() and not private.is_pending(p.id) and private.joined_at(p.id) > v_seen));
-end $function$;
+  select pg_get_functiondef(p.oid) into d from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'admin_badge' limit 1;
+  if d is null then err := 'функция admin_badge не найдена';
+  elsif position(ok_new in d) = 0 then
+    d2 := regexp_replace(d, 'from\s+public\.feedback\s+where\s+status\s*=\s*''new''\s*\)', ok_new || ')');
+    if d2 = d then err := 'не найдена опора «from public.feedback where status = ''new'')» — присоединённые обращения считаются в счётчике';
+    else begin execute d2; exception when others then err := 'create or replace не прошёл: ' || sqlerrm; end;
+    end if;
+  end if;
+  select pg_get_functiondef(p.oid) into d from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'admin_badge' limit 1;
+  if d is null or position(ok_new in d) = 0 then
+    insert into private.settings (k, v) values ('schema_warn:admin_badge_feedback',
+      to_char(now() at time zone 'Asia/Almaty', 'DD.MM.YYYY HH24:MI') || ' · 20261209_obrashcheniya.sql: ' || coalesce(err, 'правки нет в теле функции'))
+    on conflict (k) do update set v = excluded.v;
+    raise notice 'admin_badge: присоединённые обращения считаются отдельно — %', coalesce(err, 'правки нет');
+  else
+    delete from private.settings where k = 'schema_warn:admin_badge_feedback';
+  end if;
+end $$;

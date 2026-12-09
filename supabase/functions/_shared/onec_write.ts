@@ -10,7 +10,7 @@
 
 const USER = Deno.env.get('ONEC_USER') || '';
 const PASS = Deno.env.get('ONEC_PASSWORD') || '';
-export const onecReady = () => !!USER;   // пустой пароль допустим (тестовая 1С, решение 03.12.2026)
+export const onecReady = () => !!USER && !!PASS;   // пустой пароль = не задан (решение Жанны 09.12.2026)
 
 function basic() { const b = new TextEncoder().encode(USER + ':' + PASS); let s = ''; b.forEach((x) => (s += String.fromCharCode(x))); return 'Basic ' + btoa(s); }
 const enc = encodeURIComponent;

@@ -6,7 +6,7 @@
 //   и сохранить его зашифрованным для этой базы (этап 1 — без кнопки в кабинете; пароль в ответ и в журнал не попадает).
 // Результат пишется в companies.onec_check = { ok, code, message, detail?, objects?, at }.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { onecBase, onecFetch, onecOwn, onecCredPut, onecTry } from '../_shared/onec_auth.ts';
+import { onecBase, onecFetch, onecOwn, onecCredPut, onecTry, onecLoginOk } from '../_shared/onec_auth.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -86,6 +86,7 @@ Deno.serve(async (req) => {
       const { data: u } = await sbUser.auth.getUser();
       const id = String(p.company_id || ''), login = String(p.login || 'Робот').trim(), pass = String(p.password || '');
       if (!/^[0-9a-f-]{36}$/i.test(id) || !pass) return j({ ok: false, error: 'Не указаны фирма или пароль' }, 400);
+      if (!onecLoginOk(login)) return j({ ok: false, error: 'Логин «Робота» пустой или содержит «:»' }, 400);
       const { data: f } = await sbSrv.from('companies').select('onec_url').eq('id', id).maybeSingle();
       if (!f || !f.onec_url) return j({ ok: false, error: 'В профиле фирмы не указан адрес 1С' });
       try {

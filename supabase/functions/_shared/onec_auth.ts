@@ -20,15 +20,33 @@ export class OnecError extends Error {
 }
 
 // Адрес базы: https, хост в нижнем регистре без :443, путь как есть, без «#…» и «/» на конце. Повторяет private.onec_base в SQL.
+// Однозначный вид (проверка кода 09.12.2026): хост — только латиница, цифры, «.» и «-», с точкой, последняя часть начинается с буквы
+// (никаких IP, [::1], «kong», «\», «%», юникода, точки на конце); порт 1–65535 без ведущих нулей; в пути нет «\», %2e, %2f, %5c, «/./», «/../».
+const BAD_URL = 'Адрес 1С записан неверно — проверьте адрес 1С';
+const asciiLower = (x: string) => x.replace(/[A-Z]/g, (c) => c.toLowerCase());
 export function onecBase(url: string): string {
   const s = String(url || '').trim().replace(/#.*$/, '').replace(/\/+$/, '');
   if (!/^https:\/\//i.test(s)) throw new OnecError('not_https', 'Адрес 1С должен начинаться с https://');
-  const m = s.match(/^https:\/\/([^/?#@\s]+)(\/[^?#\s]*)?$/i);
-  if (!m) throw new OnecError('bad_url', 'Адрес 1С записан неверно — проверьте адрес 1С');
-  const host = m[1].toLowerCase().replace(/:443$/, ''), path = (m[2] || '').replace(/\/+$/, '');
-  try { new URL('https://' + host + path); } catch { throw new OnecError('bad_url', 'Адрес 1С записан неверно — проверьте адрес 1С'); }
-  return 'https://' + host + path;
+  const m = s.match(/^https:\/\/([^/?#]+)(\/[^?#]*)?$/i);
+  if (!m) throw new OnecError('bad_url', BAD_URL);
+  const hp = asciiLower(m[1]).match(/^([a-z0-9.-]+)(?::([0-9]{1,5}))?$/);
+  if (!hp) throw new OnecError('bad_url', BAD_URL);
+  const name = hp[1], port = hp[2];
+  if (!/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$/.test(name)) throw new OnecError('bad_url', BAD_URL);
+  if (port !== undefined && (!/^[1-9][0-9]*$/.test(port) || Number(port) > 65535)) throw new OnecError('bad_url', BAD_URL);
+  const path = (m[2] || '').replace(/\/+$/, '');
+  if (/[\\\s]|%2e|%2f|%5c/i.test(path) || /(^|\/)\.\.?(\/|$)/.test(path)) throw new OnecError('bad_url', BAD_URL);
+  const host = port && port !== '443' ? name + ':' + port : name, base = 'https://' + host + path;
+  // контроль: так же адрес поймёт и fetch (кириллица в пути у URL закодирована — сравниваем раскодированное)
+  let u: URL;
+  try { u = new URL(base); } catch { throw new OnecError('bad_url', BAD_URL); }
+  let up = '', pp = '';
+  try { up = decodeURI(u.pathname); pp = decodeURI(path || '/'); } catch { throw new OnecError('bad_url', BAD_URL); }
+  if (u.origin !== 'https://' + host || u.username || u.password || u.search || up !== pp) throw new OnecError('bad_url', BAD_URL);
+  return base;
 }
+// логин «Робота»: не пустой, без «:» (ломает Basic) и переводов строки
+export function onecLoginOk(login: string) { return !!login && !/[:\r\n]/.test(login); }
 
 let srv: ReturnType<typeof createClient> | null = null;
 const db = () => srv ??= createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -129,7 +147,7 @@ export async function onecFetch(url: string, path: string, o: { method?: string;
 // Сохранить пароль базы (зашифрованным). Вызывает только сервер; в журнал (secret_log) — без пароля.
 export async function onecCredPut(url: string, login: string, password: string, by: string | null): Promise<void> {
   const base = onecBase(url);
-  if (!login || !password) throw new OnecError('no_secret', 'Не задан логин или пароль');
+  if (!onecLoginOk(login) || !password) throw new OnecError('no_secret', 'Не задан логин или пароль, или в логине есть «:»');
   const e = await onecSeal(base, login, password);
   const { error } = await db().rpc('onec_cred_put', { p_base: base, p_login: login, p_ct: e.ct, p_iv: e.iv, p_kid: e.kid, p_by: by });
   if (error) throw new OnecError('cred_write', 'Не удалось сохранить пароль «Робота» 1С: ' + error.message);
@@ -137,6 +155,7 @@ export async function onecCredPut(url: string, login: string, password: string, 
 }
 // Проверить логин и пароль на базе, ничего не сохраняя (только GET корня OData, без переадресаций)
 export async function onecTry(url: string, login: string, password: string): Promise<number> {
+  if (!onecLoginOk(login)) throw new OnecError('no_secret', 'Логин «Робота» пустой или содержит «:»');
   const base = onecBase(url), ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
   try {
     const r = await fetch(base + '/odata/standard.odata/?$format=json', { headers: { Accept: 'application/json', Authorization: basic(login, password) }, redirect: 'manual', signal: ctl.signal });

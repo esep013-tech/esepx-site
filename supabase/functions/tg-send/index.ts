@@ -118,7 +118,9 @@ function digestText(d: any): string {
   const L: string[] = [], open: any[] = d.open || [], total = open.reduce((t, x) => t + (x.n || 0), 0), crit = open.reduce((t, x) => t + (x.crit || 0), 0);
   const day = dmy(String(d.date || ''));
   if (d.kind === 'morning') {
-    const due: any[] = d.due || [], tasks: any[] = d.tasks || [], eds: any[] = d.eds || [];
+    const eds: any[] = d.eds || [], edsN = new Set(eds.map((x) => String(x.name || '')));
+    // ЭЦП — по фирме одна запись (решение Жанны 09.12.2026): фирма есть в блоке «ЭЦП» — задача «Продление ключей ЭЦП» по ней в «к сроку» не повторяется
+    const due: any[] = (d.due || []).filter((x: any) => !(x.title === 'Продление ключей ЭЦП' && edsN.has(String(x.name || '')))), tasks: any[] = d.tasks || [];
     if (!total && !due.length && !tasks.length && !eds.length) return '';
     L.push('☀️ <b>Утренняя сводка ESEP · ' + day + '</b>');
     // отчётность: одинаковая форма с одним сроком — одной строкой со списком фирм; сначала просроченное
@@ -136,7 +138,11 @@ function digestText(d: any): string {
       tasks.slice(0, 10).forEach((x) => L.push('• ' + esc(x.title || '') + (x.start ? ' · с ' + dmy(String(x.start)) + ', крайний срок ' + dmy(String(x.due)) : String(x.due) < String(d.date) ? ' · срок был ' + dmy(String(x.due)) : '')));
       if (tasks.length > 10) L.push('… и ещё ' + (tasks.length - 10));
     }
-    if (eds.length) { L.push('', '🔑 <b>ЭЦП заканчивается</b>'); eds.slice(0, 10).forEach((x) => L.push('• ' + esc(x.name || '') + ' — до ' + dmy(String(x.until || '')) + (String(x.until) < String(d.date) ? ' ❗ истекла' : ''))); }
+    // err — новый ключ не принят компьютером ESEP: «не принят — загрузите заново» с причиной (срок — прежнего ключа, если есть); загруженный и ждущий приёма ключ
+    // сюда не попадает (notify_digest_data → private.digest_eds, срок по private.ecp_eds_due)
+    if (eds.length) { L.push('', '🔑 <b>ЭЦП</b>'); eds.slice(0, 10).forEach((x) => L.push('• ' + esc(x.name || '') + ' — '
+      + (x.err ? 'ключ ЭЦП не принят — загрузите заново (' + esc(String(x.err)) + ')' + (x.until ? ', прежний ' + (String(x.until) < String(d.date) ? 'истёк ' : 'до ') + dmy(String(x.until)) : '')
+        : 'до ' + dmy(String(x.until || '')) + (String(x.until) < String(d.date) ? ' ❗ истекла' : '')))); }
     if (total) {
       L.push('', '🤖 <b>Не отработано в отчётах роботов: ' + total + (crit ? ' (важных ' + crit + ')' : '') + '</b>');
       const br: any[] = d.by_robot || [];

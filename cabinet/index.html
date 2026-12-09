@@ -3104,7 +3104,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const errEcp = new Set(((homeEv && homeEv.secErr) || []).filter((x) => x.kind === 'ecp').map((x) => x.company_id));
     const missEcp = new Set(((homeEv && homeEv.ecpMiss) || []).filter((x) => !errEcp.has(x.company_id)).map((x) => x.company_id));
     const edsDays = (d) => d ? Math.ceil((new Date(d + 'T23:59:59+05:00') - new Date()) / 864e5) : null;
-    const ecpOwn = new Set([...errEcp, ...missEcp, ...fgFirms.filter((f) => edsDue(f) && edsDays(edsDue(f)) <= 30 && reqEd(f.id)).map((f) => f.id)]);
+    const ecpOwn = new Set([...errEcp, ...missEcp, ...fgFirms.filter((f) => edsDue(f) && edsDays(edsDue(f)) <= 30 && reqEd(f.id)).map((f) => f.id)].filter((id) => !G || G.has(id)));   // как строки темы — с учётом выбранной группы фирм
     const auR = au.map((x) => x.a.kind !== 'eds' ? x : { a: x.a, late: x.late.filter((i) => !ecpOwn.has(i.company_id)), soon: x.soon.filter((i) => !ecpOwn.has(i.company_id)) });
     // срок прежнего ключа — в строке «не принят» / «загрузите в кабинет»: «прежний действует до …» / «прежний истёк …»
     const oldEds = (fid, near) => { const f = fgFirms.find((x) => x.id === fid), d = f && f.eds_valid_until, n = edsDays(d); if (!d || (near && n > 30)) return '';
@@ -13131,7 +13131,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         // и одна ссылка «загрузить» на блок «ЭЦП» фирмы
         if (a.kind === 'eds' && it.company_id && !it.done) { const se = ((homeEv && homeEv.secErr) || []).find((s) => s.kind === 'ecp' && s.company_id === it.company_id);
           if (se) { const w = el('small', 'err-text', ' · ключ не принят: ' + (se.error_text || 'компьютер ESEP не принял')); w.style.marginLeft = '8px'; l.append(w); }
-          const fl = el('span', 'tk-fl'), x = el('a', null, se ? 'загрузить заново' : 'загрузить'); x.href = '#f-' + it.company_id + '/team/ecp'; x.title = 'Загрузить ключ ЭЦП этой фирмы — «Настройки фирмы» → «ЭЦП»'; x.onclick = (e) => e.stopPropagation(); fl.append(x); l.append(fl); d.style.marginLeft = '8px'; }
+          // ссылка — только тем, кто меняет реквизиты (как блок «ЭЦП» и страница робота); остальным — кто загружает
+          if (can(myRoles[it.company_id], 'req_edit')) { const fl = el('span', 'tk-fl'), x = el('a', null, se ? 'загрузить заново' : 'загрузить'); x.href = '#f-' + it.company_id + '/team/ecp'; x.title = 'Загрузить ключ ЭЦП этой фирмы — «Настройки фирмы» → «ЭЦП»'; x.onclick = (e) => e.stopPropagation(); fl.append(x); l.append(fl); }
+          else { const w = el('small', 'muted', ' · ключ загружают владелец, главный бухгалтер или сопровождение'); w.style.marginLeft = '8px'; l.append(w); }
+          d.style.marginLeft = '8px'; }
         const rc = a.kind === 'stat' ? 'statistics' : a.kind === 'ls' ? 'kn_monitoring' : '', cid = it.company_id || (it.event_id && (((homeEv && homeEv.stat) || []).find((e) => e.id === it.event_id) || {}).company_id);
         if (rc && cid) { const fl = el('span', 'tk-fl'), x = el('a', null, a.kind === 'stat' ? 'отчёт робота' : 'робот'); x.href = '#f-' + cid + '/rb/' + rc; x.title = a.kind === 'stat' ? 'Открыть робота «Статистика» этой фирмы — отчёты к сдаче' : 'Открыть робота «Мониторинг кабинета налогоплательщика» этой фирмы'; x.onclick = (e) => e.stopPropagation(); fl.append(x); l.append(fl); d.style.marginLeft = '8px'; }
         // поручено: кому (имена исполнителя и соисполнителей); открыть — если поручение есть в моих задачах

@@ -8710,7 +8710,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('f-invite').hidden = !isOwner();
     $('leave-firm').hidden = isOwner();
     renderReq(currentFirm);
-    renderEcp(currentFirm);
+    ecpDrawP = renderEcp(currentFirm);
     renderRobots();
     // роль не подставляется сама — выбирают явно, чтобы не пригласить человека не с той ролью (решение Жанны 01.12.2026)
     if (!$('inv-role').options.length) { const o0 = el('option', null, '— выберите роль —'); o0.value = ''; o0.disabled = true; o0.selected = true; $('inv-role').append(o0); $('inv-role').required = true; Object.entries(ROLE).filter(([k]) => k !== 'owner').forEach(([k, v]) => { const o = el('option', null, v); o.value = k; $('inv-role').append(o); }); }
@@ -8754,10 +8754,25 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   const secWho = (r) => r && r.uploaded_at ? 'Загружен ' + fullTime(r.uploaded_at) + (r.uploaded_by ? ', ' + r.uploaded_by : '') : '';
   // блок «ЭЦП» в «Настройках фирмы»: файл, срок «с … по …», владелец, маска пароля, кто и когда загрузил, статус; кнопка — у тех, кто меняет реквизиты
-  // #f-<id>/team/ecp: экран — на блок «ЭЦП», короткая подсветка (08.12.2026)
-  function ecpReveal() {
-    const t = $('firm-ecp'); if (!t) return;
-    t.scrollIntoView({ behavior: 'smooth', block: 'start' }); t.classList.add('ecp-flash'); setTimeout(() => t.classList.remove('ecp-flash'), 1800);
+  // #f-<id>/team/ecp: экран — на блок «ЭЦП», короткая подсветка и сразу окно загрузки ключа (08.12.2026; 09.12.2026 — «Загрузить» вело на поле 1С / реквизиты).
+  // Ждём, пока блок отрисуется; прокрутка мгновенная и считается действием человека — перерисовка других блоков (calm) её не откатывает.
+  // Пока человек сам не листал, ещё 1,5 с держим блок под шапкой (выше могут догрузиться реквизиты). Адрес меняется на #f-<id>/team —
+  // «Назад» и обновление страницы окно снова не открывают, а повторное «Загрузить» снова срабатывает
+  let ecpDrawP = Promise.resolve();
+  async function ecpReveal(fid) {
+    await ecpDrawP.catch(() => null);
+    const t = $('firm-ecp'), here = () => currentFirm && currentFirm.id === fid && !$('v-firm').hidden && !$('firm-team').hidden;
+    if (!t || !here()) return;
+    const put = () => {
+      const nav = $('firm-nav'), top = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top-h')) || 64) + (nav ? nav.offsetHeight : 0) + 12;
+      const d = t.getBoundingClientRect().top - top; if (Math.abs(d) > 4) window.scrollTo(0, Math.max(0, window.scrollY + d));
+      calmUserAt = Date.now(); return calmUserAt;
+    };
+    let mine = put();
+    [250, 700, 1500].forEach((ms) => setTimeout(() => { if (calmUserAt === mine && here()) mine = put(); }, ms));
+    t.classList.add('ecp-flash'); setTimeout(() => t.classList.remove('ecp-flash'), 1800);
+    if (location.hash === '#f-' + fid + '/team/ecp') history.replaceState(null, '', location.pathname + location.search + '#f-' + fid + '/team');
+    if (can(currentFirm.role, 'req_edit') && !$('sec-dlg').open) secOpen(currentFirm, 'ecp');
   }
   // роботы фирмы, которым нужен ключ ЭЦП, и есть ли ключ у ESEP (firm_ecp_state: без секретов — да/нет, дата отчёта хранилища, названия роботов)
   async function ecpState(fid) { const { data } = await sb.rpc('firm_ecp_state', { p_company: fid }); return data || null; }
@@ -9784,8 +9799,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     try { const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP';
       const ws = wb.addWorksheet('Реквизиты', { views: [{ state: 'frozen', xSplit: 1, ySplit: 3 }], pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '2:3' } });
       const argb = (h) => 'FF' + h.slice(1).toUpperCase(), spans = rqSpans(d.head.slice(1));
-      // строка 1 — заголовок и логотип, строка 2 — группы столбцов (цвет группы), строка 3 — названия столбцов
-      ws.addRow(['Реквизиты моих фирм — ' + rqToday() + ' · фирм: ' + d.rows.length]);
+      // строка 1 — логотип (A1, как в шаблоне загрузки фирм: всегда на виду, столбец «Фирма» закреплён) и заголовок (B1),
+      // строка 2 — группы столбцов (цвет группы), строка 3 — названия столбцов. Раньше логотип стоял над последним столбцом — за краем экрана (09.12.2026)
+      ws.addRow(['', 'Реквизиты моих фирм — ' + rqToday() + ' · фирм: ' + d.rows.length]);
       const gRow = ['Фирма']; spans.forEach(([g, n]) => { gRow.push(RQ_GRP_TXT[g]); for (let k = 1; k < n; k++) gRow.push(''); });
       ws.addRow(gRow); ws.addRow(d.head.map(rqPlain));
       const rows = d.rows.map((r) => ws.addRow(r.map(rqPlain)));
@@ -9799,8 +9815,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       [2, 3].forEach((rn) => { const c = ws.getCell(rn, 1); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEEEEE' } }; });
       { let c0 = 2; spans.forEach(([g, n]) => { const [bg, bd] = RQ_GRP_CLR[g]; for (let k = 0; k < n; k++) [2, 3].forEach((rn) => { const c = ws.getCell(rn, c0 + k); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(bg) } }; c.border = { bottom: { style: rn === 2 ? 'medium' : 'thin', color: { argb: argb(bd) } }, left: { style: 'thin', color: { argb: 'FFCCCCCC' } } }; }); c0 += n; }); }
       [2, 3].forEach((rn) => ws.getRow(rn).eachCell((c) => { c.font = { bold: true, color: { argb: 'FF222222' }, size: rn === 2 ? 9 : 10 }; c.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }; }));
-      ws.getRow(1).height = 44; { const t = ws.getCell(1, 1); t.font = { bold: true, size: 14 }; t.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false }; }
-      { const lg = await rqLogo(); if (lg) { const id = wb.addImage({ base64: lg, extension: 'png' }); ws.addImage(id, { tl: { col: Math.max(1, d.head.length - 1), row: 0 }, ext: { width: 54, height: 54 } }); } }
+      ws.getRow(1).height = 44; { const t = ws.getCell(1, 2); t.font = { bold: true, size: 14 }; t.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false }; }
+      { const lg = await rqLogo(); if (lg) { const id = wb.addImage({ base64: lg, extension: 'png' }); ws.addImage(id, { tl: { col: 0.15, row: 0.1 }, ext: { width: 54, height: 54 } }); } }
       const buf = await wb.xlsx.writeBuffer(); bulkSave(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Реквизиты моих фирм ' + rqToday() + '.xlsx');
     } catch (e) { alert('Не удалось сохранить Excel: ' + ((e && e.message) || e)); } b.disabled = false; };
   // PDF «Реквизитов» (решения Жанны 01.12 и 08.12.2026): столбцы по листам (по 5), «Фирма» в каждом; на каждой странице — логотип,
@@ -10458,7 +10474,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.10';
+  const APP_VER = '2026-12-09.11';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12735,7 +12751,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       return;
     }
     // #f-<id>/team/ecp — «Настройки фирмы» сразу на блоке «ЭЦП» (ссылки из «Требует решения», страницы робота, задач; 08.12.2026)
-    if (m && m[2] === 'team' && m[3] === 'ecp') { setTeamPart('prof'); openFirm(m[1], 'team').then(() => setTimeout(ecpReveal, 300)); return; }
+    if (m && m[2] === 'team' && m[3] === 'ecp') { setTeamPart('prof'); openFirm(m[1], 'team').then(() => ecpReveal(m[1])); return; }
     if (m) { setTeamPart(m[2] === 'team' ? (m[3] || 'prof') : 'prof'); openFirm(m[1], m[2] || 'robots'); return; }
     homeKey = h.indexOf('home/') === 0 ? decodeURIComponent(h.slice(5)) : '';
     setFmPart(h === 'people' ? 'people' : h === 'runall' ? 'run' : h === 'req' ? 'req' : h === 'firms' ? 'firms' : 'home');

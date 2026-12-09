@@ -43,40 +43,28 @@
       <AssemblyReference>System.Collections</AssemblyReference>
       <AssemblyReference>UiPath.System.Activities</AssemblyReference>
       <AssemblyReference>UiPath.Studio.Constants</AssemblyReference>
+      <AssemblyReference>System.Diagnostics.Process</AssemblyReference>
+      <AssemblyReference>System.ComponentModel.Primitives</AssemblyReference>
     </sco:Collection>
   </TextExpression.ReferencesForImplementation>
-  <!-- Общий шаг роботов: таблица ЭЦП фирм из хранилища vault.esepx.kz вместо Access «Список партнеров» (решение Жанны 06.12.2026).
+  <!-- Общий шаг роботов «Мониторинг КН», «Статистика», «Диагностика поступлений и реализаций»: таблица ЭЦП фирм из хранилища ESEP
+       вместо Access «Список партнеров» на Яндекс.Диске (решения Жанны 06.12.2026 и 09.12.2026 «уходим с Яндекс Диска»).
        Столбцы как в Access: «Наименование компании», «БИН/ИИН», «Путь к эцп», «Пароль ЭЦП», «URL», «Chat ID» (пусто), «ТооИп».
        Всю работу делает C:\ESEP\vault\vault-read.ps1 (ops/esep-pc): разблокировать служебной учёткой (пароль — Диспетчер учётных
-       данных Windows), прочитать коллекцию «ЭЦП фирм», заблокировать. in_БИН — пусто (все фирмы) или БИН через запятую.
-       in_Непроверенный = True (только «Проверка ключа ЭЦП», ops/uipath/README-gost.md) — путь и пароль из полей «(не проверен)», если заполнены.
-       Пароли не логировать: в журнал — только число фирм; у действий с паролем — Private (UiPath не пишет значения в журнал Orchestrator). -->
+       данных Windows), прочитать коллекцию «ЭЦП фирм», заблокировать. Ключ отдаётся, только если файл лежит в папке фирмы
+       C:\ESEP\ЭЦП\БИН\ (ключ из кабинета или «прежний»); иначе «Путь к эцп» и «Пароль ЭЦП» пустые — робот пишет «нет ключа».
+       Запуск — внешним PowerShell 7 (C:\Program Files\PowerShell\7\pwsh.exe) через Invoke Code: встроенный Invoke PowerShell
+       в Studio 27 падает. in_БИН — пусто (все фирмы) или БИН через запятую.
+       in_Непроверенный = True (только «Проверка ключа ЭЦП», не используется с 08.12.2026) — путь и пароль из полей «(не проверен)».
+       Пароли не логировать: в журнал — только число фирм. -->
   <Sequence DisplayName="Хранилище ЭЦП" sap2010:WorkflowViewState.IdRef="Sequence_1">
-    <Sequence.Variables>
-      <Variable x:TypeArguments="x:String" Default="C:\ESEP\vault" Name="папкаСкриптов" />
-      <Variable x:TypeArguments="sco:Collection(sd:DataTable)" Name="результат" />
-    </Sequence.Variables>
-    <ui:InvokePowerShell x:TypeArguments="sd:DataTable" CommandText="[&quot;Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; &amp; '&quot; + папкаСкриптов + &quot;\vault-read.ps1' -Bin ('&quot; + If(in_БИН, &quot;&quot;).Replace(&quot;'&quot;, &quot;&quot;) + &quot;' -split ',')&quot; + If(in_Непроверенный, &quot; -Pending&quot;, &quot;&quot;)]" DisplayName="Прочитать хранилище ЭЦП" IsScript="True" Output="[результат]" Private="True" sap2010:WorkflowViewState.IdRef="InvokePowerShell`1_1">
-      <ui:InvokePowerShell.Parameters>
-        <scg:List x:TypeArguments="InArgument" Capacity="0" />
-      </ui:InvokePowerShell.Parameters>
-      <ui:InvokePowerShell.PowerShellVariables>
-        <scg:List x:TypeArguments="InArgument" Capacity="0" />
-      </ui:InvokePowerShell.PowerShellVariables>
-    </ui:InvokePowerShell>
-    <If Condition="[результат Is Nothing OrElse результат.Count = 0 OrElse результат(0) Is Nothing]" DisplayName="Таблица пришла?" sap2010:WorkflowViewState.IdRef="If_1">
-      <If.Then>
-        <Throw DisplayName="Нет таблицы" Exception="[New Exception(&quot;Хранилище ЭЦП не вернуло таблицу фирм&quot;)]" sap2010:WorkflowViewState.IdRef="Throw_1" />
-      </If.Then>
-    </If>
-    <Assign DisplayName="ТаблицаЭЦП" sap2010:WorkflowViewState.IdRef="Assign_1">
-      <Assign.To>
-        <OutArgument x:TypeArguments="sd:DataTable">[ТаблицаЭЦП]</OutArgument>
-      </Assign.To>
-      <Assign.Value>
-        <InArgument x:TypeArguments="sd:DataTable">[результат(0)]</InArgument>
-      </Assign.Value>
-    </Assign>
+    <ui:InvokeCode ContinueOnError="{x:Null}" Code="' Внешний PowerShell 7 вместо встроенного Invoke PowerShell (в Studio 27 он падает из-за папки ref) — как в «Проверке ключа ЭЦП».&#xA;' vault-read.ps1 отдаёт строки таблицы; каждое значение — Base64 (UTF-8), чтобы пароль с любыми знаками не ломал разбор.&#xA;' В командную строку идут только БИН; пароли — только в памяти (вывод процесса), в журнал не пишутся.&#xA;Dim cols As String() = {&quot;Наименование компании&quot;, &quot;БИН/ИИН&quot;, &quot;Путь к эцп&quot;, &quot;Пароль ЭЦП&quot;, &quot;URL&quot;, &quot;Chat ID&quot;, &quot;ТооИп&quot;}&#xA;Dim bins As New System.Collections.Generic.List(Of String)&#xA;For Each x As String In If(inBin, &quot;&quot;).Split(&quot;,&quot;c)&#xA;  Dim d As String = System.Text.RegularExpressions.Regex.Replace(x, &quot;\D&quot;, &quot;&quot;)&#xA;  If d &lt;&gt; &quot;&quot; Then bins.Add(&quot;'&quot; &amp; d &amp; &quot;'&quot;)&#xA;Next&#xA;Dim cmd As String = &quot;$r = &amp; 'C:\ESEP\vault\vault-read.ps1'&quot;&#xA;If bins.Count &gt; 0 Then cmd &amp;= &quot; -Bin @(&quot; &amp; String.Join(&quot;,&quot;, bins) &amp; &quot;)&quot;&#xA;If inPending Then cmd &amp;= &quot; -Pending&quot;&#xA;Dim names As New System.Collections.Generic.List(Of String)&#xA;For Each c As String In cols&#xA;  names.Add(&quot;'&quot; &amp; c &amp; &quot;'&quot;)&#xA;Next&#xA;cmd &amp;= &quot;; $cols = @(&quot; &amp; String.Join(&quot;,&quot;, names) &amp; &quot;)&quot;&#xA;cmd &amp;= &quot;; $rows = @($r | ForEach-Object { if ($_ -is [Data.DataTable]) { $_.Rows } else { $_ } } | Where-Object { $_ -is [Data.DataRow] })&quot;&#xA;cmd &amp;= &quot;; foreach ($x in $rows) { 'ROW|' + (($cols | ForEach-Object { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$x[$_])) }) -join '|') }&quot;&#xA;cmd &amp;= &quot;; 'DONE|' + $rows.Count&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;C:\Program Files\PowerShell\7\pwsh.exe&quot;)&#xA;psi.Arguments = &quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand &quot; &amp; Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(&quot;[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; &quot; &amp; cmd))&#xA;psi.UseShellExecute = False : psi.RedirectStandardOutput = True : psi.RedirectStandardError = True : psi.CreateNoWindow = True&#xA;psi.StandardOutputEncoding = System.Text.Encoding.UTF8 : psi.StandardErrorEncoding = System.Text.Encoding.UTF8&#xA;Dim outText As String = &quot;&quot;, errText As String = &quot;&quot;&#xA;Using proc As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)&#xA;  Dim t = proc.StandardError.ReadToEndAsync()&#xA;  outText = proc.StandardOutput.ReadToEnd()&#xA;  proc.WaitForExit(600000)&#xA;  errText = t.Result&#xA;End Using&#xA;errText = System.Text.RegularExpressions.Regex.Replace(errText, ChrW(27) &amp; &quot;\[[0-9;]*m&quot;, &quot;&quot;)&#xA;Dim tab As New System.Data.DataTable(&quot;ЭЦП фирм&quot;)&#xA;For Each c As String In cols&#xA;  tab.Columns.Add(c, GetType(String))&#xA;Next&#xA;Dim done As Boolean = False&#xA;For Each l As String In outText.Split({vbLf}, StringSplitOptions.RemoveEmptyEntries)&#xA;  Dim s As String = l.Trim()&#xA;  If s.StartsWith(&quot;ROW|&quot;) Then&#xA;    Dim parts As String() = s.Substring(4).Split(&quot;|&quot;c)&#xA;    If parts.Length = cols.Length Then&#xA;      Dim r As System.Data.DataRow = tab.NewRow()&#xA;      For i As Integer = 0 To cols.Length - 1&#xA;        r(i) = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(parts(i)))&#xA;      Next&#xA;      tab.Rows.Add(r)&#xA;    End If&#xA;  ElseIf s.StartsWith(&quot;DONE|&quot;) Then&#xA;    done = True&#xA;  End If&#xA;Next&#xA;If Not done Then Throw New Exception(&quot;Хранилище ЭЦП не вернуло таблицу фирм (C:\ESEP\vault\vault-read.ps1)&quot; &amp; If(errText.Trim() &lt;&gt; &quot;&quot;, &quot;: &quot; &amp; Left(errText.Trim(), 300), &quot;&quot;))&#xA;If errText.Trim() &lt;&gt; &quot;&quot; Then Console.WriteLine(&quot;vault-read: &quot; &amp; Left(errText.Trim(), 300))&#xA;outT = tab" DisplayName="Прочитать хранилище ЭЦП (vault-read.ps1)" sap2010:WorkflowViewState.IdRef="InvokeCode_1">
+      <ui:InvokeCode.Arguments>
+        <InArgument x:TypeArguments="x:String" x:Key="inBin">[in_БИН]</InArgument>
+        <InArgument x:TypeArguments="x:Boolean" x:Key="inPending">[in_Непроверенный]</InArgument>
+        <OutArgument x:TypeArguments="sd:DataTable" x:Key="outT">[ТаблицаЭЦП]</OutArgument>
+      </ui:InvokeCode.Arguments>
+    </ui:InvokeCode>
     <ui:LogMessage DisplayName="Сколько фирм" Level="Info" Message="[&quot;Хранилище ЭЦП: фирм &quot; + ТаблицаЭЦП.Rows.Count.ToString]" sap2010:WorkflowViewState.IdRef="LogMessage_1" />
   </Sequence>
 </Activity>

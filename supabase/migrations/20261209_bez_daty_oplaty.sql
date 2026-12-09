@@ -180,10 +180,13 @@ end $$;
 -- 5) «Сделать платным» в «Пробных» (кнопка администратора; pay_confirm сюда не ходит — он зовёт private.trial_make_paid с роботами
 --    счёта и ставит дату по строкам счёта): «Оплачено до» = конец пробного периода фирмы, дальше — по оплате (напоминание, пауза pay_tick).
 --    Тело — как в 20261204_oplata_2e.sql + дата. Подарочные контролёры (gift) — по своим правилам.
+--    У владельца действует подарок (paid_until_suggest, как «Готов к работе») — дата подарка, если она позже конца пробного.
 --    Пробный уже кончился (дата прошла) — настроенные роботы не включаются: «ждёт оплаты», фирме одно сообщение.
+--    Ненастроенным (setup) прошедшую дату не ставим: pay_tick не пришлёт по ним «Подписка закончилась» и задачу администратору,
+--    а заявка остаётся в «Настройке» (там только enabled); дату или «ждёт оплаты» даст «Готов к работе».
 create or replace function public.admin_trial_make_paid(p_company uuid)
  returns void language plpgsql security definer set search_path = '' as $function$
-declare v_end date; v_ids uuid[]; r record; v_today date := (now() at time zone 'Asia/Almaty')::date; v_names text[] := '{}'; v_firm text;
+declare v_end date; v_ids uuid[]; r record; v_today date := (now() at time zone 'Asia/Almaty')::date; v_names text[] := '{}'; v_firm text; s record;
 begin
   if not private.is_admin() then raise exception 'Только для администратора ESEP'; end if;
   -- конец пробного фирмы — до того, как trial_make_paid снимет отметку и trial_until
@@ -194,13 +197,17 @@ begin
   end if;
   perform private.trial_make_paid(p_company, null);
   if v_end is null or v_ids is null then return; end if;   -- пробный не начинался: дату поставит «Готов к работе» (иначе — «ждёт оплаты»)
+  select * into s from private.paid_until_suggest(p_company, null);   -- пробных уже нет: подарок владельца или ничего
+  if s.basis = 'gift' and s.d > v_end then v_end := s.d; end if;
   for r in select cr.robot_id, cr.paid_until from public.company_robots cr
             where cr.company_id = p_company and cr.robot_id = any(v_ids) and not cr.gift and not cr.is_trial
-              and (cr.paid_until is null or cr.paid_until < v_end) loop
+              and (cr.paid_until is null or cr.paid_until < v_end)
+              and (cr.status = 'active' or v_end >= v_today) loop
     update public.company_robots set paid_until = v_end, paid_warned7_at = null, paid_warned1_at = null
      where company_id = p_company and robot_id = r.robot_id;
     perform private.pay_log('paid_until_edit', p_company, r.robot_id, jsonb_build_object('paid_until', r.paid_until),
-                            jsonb_build_object('paid_until', v_end, 'trial_paid', true));
+                            jsonb_build_object('paid_until', v_end, 'trial_paid', true)
+                              || case when v_end = s.d and s.basis = 'gift' then jsonb_build_object('user_gift', true) else '{}'::jsonb end);
   end loop;
   if v_end >= v_today then return; end if;
   -- пробный уже кончился: с прошедшей датой не включаем — ждёт оплаты (включит оплата счёта или дата администратора)

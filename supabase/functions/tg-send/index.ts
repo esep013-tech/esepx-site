@@ -133,7 +133,8 @@ function digestText(d: any): string {
     }
     if (tasks.length) {
       L.push('', '✅ <b>Мои задачи на сегодня и просроченные: ' + tasks.length + '</b>');
-      tasks.slice(0, 10).forEach((x) => L.push('• ' + esc(x.title || '') + (x.start ? ' · с ' + dmy(String(x.start)) + ', крайний срок ' + dmy(String(x.due)) : String(x.due) < String(d.date) ? ' · срок был ' + dmy(String(x.due)) : '')));
+      // due — крайний срок задачи (позднее из «Срока» и «Крайнего срока», notify_digest_data); просрочка — по нему (09.12.2026)
+      tasks.slice(0, 10).forEach((x) => L.push('• ' + esc(x.title || '') + (x.due ? ' · до ' + dmy(String(x.due)) + (x.time ? ' ' + esc(String(x.time)) : '') + (String(x.due) < String(d.date) ? ' ❗ просрочено' : '') : ' · без срока')));
       if (tasks.length > 10) L.push('… и ещё ' + (tasks.length - 10));
     }
     if (eds.length) { L.push('', '🔑 <b>ЭЦП заканчивается</b>'); eds.slice(0, 10).forEach((x) => L.push('• ' + esc(x.name || '') + ' — до ' + dmy(String(x.until || '')) + (String(x.until) < String(d.date) ? ' ❗ истекла' : ''))); }

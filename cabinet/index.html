@@ -3233,8 +3233,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (now.length) out.push({ g: 'today', tag: 'Сегодня', cls: 'soon', t: a.title, s: (names(now) || 'пунктов: ' + now.length) + ' · срок сегодня', go: openAuto(a) }); });
     const mine = (tasks || []).filter((t) => t.assignee_id === me && (t.status === 'new' || t.status === 'work'));
     const lateT = mine.filter((t) => tkLate(t, today)), todayT = mine.filter((t) => !tkLate(t, today) && t.due === today), rev = (tasks || []).filter((t) => t.created_by === me && t.status === 'review');
-    if (lateT.length) out.push({ g: 'late', tag: 'Просрочено', cls: 'bad', t: 'Мои задачи: просрочено ' + lateT.length, s: lateT.slice(0, 3).map((t) => t.title).join(' · '), go: openTasks });
-    if (todayT.length) out.push({ g: 'today', tag: 'Сегодня', cls: 'soon', t: 'Мои задачи на сегодня: ' + todayT.length, s: todayT.slice(0, 3).map((t) => t.title).join(' · '), go: openTasks });
+    // у задачи — крайний срок «до ДД.ММ.ГГГГ» (t.due после tasksLoad — крайний срок, если он позже «Срока»; 09.12.2026)
+    const tDue = (t) => t.title + ' (до ' + dRu(t.due) + (t.due_time ? ' ' + t.due_time : '') + ')';
+    if (lateT.length) out.push({ g: 'late', tag: 'Просрочено', cls: 'bad', t: 'Мои задачи: просрочено ' + lateT.length, s: lateT.slice(0, 3).map(tDue).join(' · '), go: openTasks });
+    if (todayT.length) out.push({ g: 'today', tag: 'Сегодня', cls: 'soon', t: 'Мои задачи на сегодня: ' + todayT.length, s: todayT.slice(0, 3).map(tDue).join(' · '), go: openTasks });
     if (rev.length) out.push({ g: 'today', tag: 'Проверить', cls: 'soon', t: 'Задачи ждут вашей проверки: ' + rev.length, s: rev.slice(0, 3).map((t) => t.title).join(' · '), go: openTasks });
     const crit = homeEv ? homeEv.crit || [] : [];
     crit.slice(0, 5).forEach((e) => out.push({ g: 'rob', tag: 'Важно', cls: 'warn', t: (e.companies && e.companies.name ? e.companies.name + ': ' : '') + String(e.title || '').replace(/^Диагностика поступлений и реализаций: требует внимания · /, ''), s: 'сообщение робота от ' + fmt(e.created_at), go: () => { location.hash = '#f-' + e.company_id + '/ev/' + e.id; } }));
@@ -10501,7 +10503,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.13';
+  const APP_VER = '2026-12-09.14';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

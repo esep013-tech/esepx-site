@@ -184,9 +184,11 @@ const RUN: Record<string, (c: Ctx, a: any) => Promise<string>> = {
     const today = kzToday(), ST: Record<string, string> = { new: 'новая', work: 'в работе', review: 'ждёт проверки' };
     let T: any[] = ((await c.sb.rpc('my_tasks')).data || []).filter((t: any) => t.status !== 'done');
     if (f) T = T.filter((t: any) => (t.firms || []).some((x: any) => x.company_id === f.id || norm(x.name) === norm(f.name)));
-    if (a?.overdue) T = T.filter((t: any) => t.due && t.due < today);
+    // крайний срок задачи — позднее из «Срока» (due, когда планируют сделать) и «Крайнего срока» (deadline), как на панели задач; просрочка — по нему (09.12.2026)
+    const dl = (t: any) => [t.due, t.deadline].filter(Boolean).sort().pop() || '';
+    if (a?.overdue) T = T.filter((t: any) => dl(t) && dl(t) < today);
     if (!T.length) return a?.overdue ? 'Просроченных задач нет.' : 'Незавершённых задач нет.';
-    return '**Задачи: ' + T.length + '**\n' + T.slice(0, 40).map((t: any) => '- ' + t.title + ' — ' + (t.due ? 'срок ' + dmy(t.due) + (t.due < today ? ' (просрочена)' : '') : 'без срока') + ', ' + (ST[t.status] || t.status)).join('\n')
+    return '**Задачи: ' + T.length + '**\n' + T.slice(0, 40).map((t: any) => '- ' + t.title + ' — ' + (dl(t) ? 'до ' + dmy(dl(t)) + (dl(t) < today ? ' (просрочена)' : '') : 'без срока') + ', ' + (ST[t.status] || t.status)).join('\n')
       + (T.length > 40 ? '\n… и ещё ' + (T.length - 40) : '') + '\nВсе задачи — на панели задач справа.';
   },
   async robot_todo(c, a) {

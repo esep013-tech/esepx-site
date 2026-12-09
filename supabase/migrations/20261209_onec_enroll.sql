@@ -70,14 +70,14 @@ begin
   return jsonb_build_object('ok', v_id is not null);
 end $$;
 
--- выдача пароля обработке: один раз, пока код не истёк, и только для той базы, к которой выдан код.
+-- выдача пароля обработке: один раз, пока код не истёк, и только для той базы, к которой выдан код (после «не та база» — можно в нужной).
 -- Пароль (уже зашифрованный функцией) пишется как временный; рабочий пароль базы (если был) не трогается до проверки (finish).
 create or replace function public.onec_enroll_claim(p_hash text, p_base text, p_login text, p_ct text, p_iv text, p_kid text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare e private.onec_enroll;
 begin
   update private.onec_enroll set claimed_at = now(), step = 'claimed', opened_at = coalesce(opened_at, now()), error_text = null
-   where code_hash = p_hash and claimed_at is null and step in ('new','opened','not_admin') and expires_at > now() and base = p_base
+   where code_hash = p_hash and claimed_at is null and step in ('new','opened','not_admin','error') and expires_at > now() and base = p_base
   returning * into e;
   if e.id is null then return jsonb_build_object('ok', false); end if;
   insert into private.onec_cred as c (base, login, tmp_ct, tmp_iv, tmp_kid, tmp_at, status)

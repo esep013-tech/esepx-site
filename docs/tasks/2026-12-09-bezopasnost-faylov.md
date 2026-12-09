@@ -185,7 +185,7 @@ add_header Content-Security-Policy "frame-ancestors 'self'" always;
 3. Модули pdf.js и обработчики tesseract идут через `blob:` (иначе integrity к ним не приложить). **Для этапа 3 (CSP):** в `script-src` нужен `blob:` (import модуля pdf.js и `importScripts` ядра в обработчике), в `worker-src` — `blob:` (уже есть в плане); `connect-src 'self'` покрывает скачивание библиотек и словарей. Адрес словарей tesseract в CSP не нужен — они свои.
 4. Сигнал версии (`supabase/migrations/2026120X_ver_N.sql`) в ветку не кладу — его делает выпускающий при слиянии в `main` (как в прошлых выпусках). На тесте сигнал — SQL в esep-test.
 
-Проверил сам (test.esepx.kz из моей сети недоступен — proxy 403; поэтому проверка локально в Chrome 14x через Playwright, тот же код из `index.html` — блок `LIBS`…`tessOpts`, `loadJs`, `PDF_LIB` вырезан из файла и выполнен на странице-стенде; файлы-образцы сделаны в Chrome):
+Проверил сам (test.esepx.kz из моей сети недоступен — proxy 403; поэтому проверка локально в Chrome 153 через Playwright, тот же код из `index.html` — блок `LIBS`…`tessOpts`, `loadJs`, `PDF_LIB` вырезан из файла и выполнен на странице-стенде; файлы-образцы сделаны в Chrome):
 - `node --check` — `bank.js`, `inv.js`, `akt.js`; встроенный скрипт `index.html` разбирается без ошибок.
 - Сеть стенда: **все запросы только к своему адресу** (ни jsdelivr, ни sheetjs).
 - pdf.js 4.10.38 против 3.11.174 на одних файлах (акт и счёт — PDF из Chrome, кириллица): `getTextContent` — **одинаково** (29 и 31 элемент, координаты и текст совпали); `EsepInv.readFile` и `EsepAkt.readFile` (текстовый PDF) — результат **совпал** с прежней библиотекой.

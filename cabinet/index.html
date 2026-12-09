@@ -9790,8 +9790,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     try { const ExcelJS = await loadExcelJs(); const wb = new ExcelJS.Workbook(); wb.creator = 'ESEP';
       const ws = wb.addWorksheet('Реквизиты', { views: [{ state: 'frozen', xSplit: 1, ySplit: 3 }], pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '2:3' } });
       const argb = (h) => 'FF' + h.slice(1).toUpperCase(), spans = rqSpans(d.head.slice(1));
-      // строка 1 — заголовок и логотип, строка 2 — группы столбцов (цвет группы), строка 3 — названия столбцов
-      ws.addRow(['Реквизиты моих фирм — ' + rqToday() + ' · фирм: ' + d.rows.length]);
+      // строка 1 — логотип (A1, как в шаблоне загрузки фирм: всегда на виду, столбец «Фирма» закреплён) и заголовок (B1),
+      // строка 2 — группы столбцов (цвет группы), строка 3 — названия столбцов. Раньше логотип стоял над последним столбцом — за краем экрана (09.12.2026)
+      ws.addRow(['', 'Реквизиты моих фирм — ' + rqToday() + ' · фирм: ' + d.rows.length]);
       const gRow = ['Фирма']; spans.forEach(([g, n]) => { gRow.push(RQ_GRP_TXT[g]); for (let k = 1; k < n; k++) gRow.push(''); });
       ws.addRow(gRow); ws.addRow(d.head.map(rqPlain));
       const rows = d.rows.map((r) => ws.addRow(r.map(rqPlain)));
@@ -9805,8 +9806,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       [2, 3].forEach((rn) => { const c = ws.getCell(rn, 1); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEEEEE' } }; });
       { let c0 = 2; spans.forEach(([g, n]) => { const [bg, bd] = RQ_GRP_CLR[g]; for (let k = 0; k < n; k++) [2, 3].forEach((rn) => { const c = ws.getCell(rn, c0 + k); c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(bg) } }; c.border = { bottom: { style: rn === 2 ? 'medium' : 'thin', color: { argb: argb(bd) } }, left: { style: 'thin', color: { argb: 'FFCCCCCC' } } }; }); c0 += n; }); }
       [2, 3].forEach((rn) => ws.getRow(rn).eachCell((c) => { c.font = { bold: true, color: { argb: 'FF222222' }, size: rn === 2 ? 9 : 10 }; c.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }; }));
-      ws.getRow(1).height = 44; { const t = ws.getCell(1, 1); t.font = { bold: true, size: 14 }; t.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false }; }
-      { const lg = await rqLogo(); if (lg) { const id = wb.addImage({ base64: lg, extension: 'png' }); ws.addImage(id, { tl: { col: Math.max(1, d.head.length - 1), row: 0 }, ext: { width: 54, height: 54 } }); } }
+      ws.getRow(1).height = 44; { const t = ws.getCell(1, 2); t.font = { bold: true, size: 14 }; t.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false }; }
+      { const lg = await rqLogo(); if (lg) { const id = wb.addImage({ base64: lg, extension: 'png' }); ws.addImage(id, { tl: { col: 0.15, row: 0.1 }, ext: { width: 54, height: 54 } }); } }
       const buf = await wb.xlsx.writeBuffer(); bulkSave(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Реквизиты моих фирм ' + rqToday() + '.xlsx');
     } catch (e) { alert('Не удалось сохранить Excel: ' + ((e && e.message) || e)); } b.disabled = false; };
   // PDF «Реквизитов» (решения Жанны 01.12 и 08.12.2026): столбцы по листам (по 5), «Фирма» в каждом; на каждой странице — логотип,

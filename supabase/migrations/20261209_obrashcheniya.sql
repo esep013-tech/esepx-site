@@ -9,8 +9,7 @@ revoke all on public.feedback from anon;
 revoke all on public.feedback from authenticated;
 grant select on public.feedback to authenticated;
 grant all on public.feedback to service_role;
-drop policy if exists "feedback: author creates" on public.feedback;
-drop policy if exists "feedback: admin updates" on public.feedback;
+-- старые политики «author creates» / «admin updates» остаются, но без прав INSERT/UPDATE не действуют
 
 -- ===== 2. Новые столбцы =====
 create sequence if not exists public.feedback_no_seq;
@@ -71,9 +70,12 @@ alter table public.feedback_files enable row level security;
 revoke all on public.feedback_files from anon, authenticated;
 grant select on public.feedback_files to authenticated;
 grant all on public.feedback_files to service_role;
-drop policy if exists "feedback_files: author or admin reads" on public.feedback_files;
-create policy "feedback_files: author or admin reads" on public.feedback_files for select to authenticated
-  using (user_id = (select auth.uid()) or private.is_admin());
+do $$ begin
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'feedback_files' and policyname = 'feedback_files: author or admin reads') then
+    create policy "feedback_files: author or admin reads" on public.feedback_files for select to authenticated
+      using (user_id = (select auth.uid()) or private.is_admin());
+  end if;
+end $$;
 
 -- бакет fb-files: закрытый, до 15 МБ, только документы и картинки (без HTML, SVG, ZIP, EXE)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -121,9 +123,12 @@ begin
   return new;
 end $function$;
 revoke all on function private.fb_changed() from public, anon, authenticated;
-drop trigger if exists feedback_changed on public.feedback;
-create trigger feedback_changed before update of status, answer, done_ver on public.feedback
-  for each row execute function private.fb_changed();
+do $$ begin
+  if not exists (select 1 from pg_trigger where tgrelid = 'public.feedback'::regclass and tgname = 'feedback_changed') then
+    create trigger feedback_changed before update of status, answer, done_ver on public.feedback
+      for each row execute function private.fb_changed();
+  end if;
+end $$;
 
 create or replace function private.fb_to_children()
  returns trigger language plpgsql security definer set search_path = '' as $function$
@@ -135,9 +140,12 @@ begin
   return null;
 end $function$;
 revoke all on function private.fb_to_children() from public, anon, authenticated;
-drop trigger if exists feedback_to_children on public.feedback;
-create trigger feedback_to_children after update of status, answer, done_ver on public.feedback
-  for each row execute function private.fb_to_children();
+do $$ begin
+  if not exists (select 1 from pg_trigger where tgrelid = 'public.feedback'::regclass and tgname = 'feedback_to_children') then
+    create trigger feedback_to_children after update of status, answer, done_ver on public.feedback
+      for each row execute function private.fb_to_children();
+  end if;
+end $$;
 
 -- ===== 5. Отправить обращение =====
 -- p_answers: [{k, l, v}]; p_sig — подпись для дублей (только file:… и err:…); p_file_sha — sha256 всего файла (тот же файл от того же человека второй раз не принимается);

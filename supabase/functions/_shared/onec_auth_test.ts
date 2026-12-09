@@ -1,18 +1,52 @@
 // Самопроверка адреса базы 1С и генератора пароля: deno test supabase/functions/_shared/onec_auth_test.ts
 // onecBase должен совпадать с private.onec_base в SQL (20261209_onec_cred.sql).
-import { onecBase, onecGenPassword } from './onec_auth.ts';
+import { onecBase, onecGenPassword, onecLoginOk } from './onec_auth.ts';
 
 const eq = (a: unknown, b: unknown) => { if (a !== b) throw new Error('ожидалось ' + JSON.stringify(b) + ', получено ' + JSON.stringify(a)); };
-const bad = (u: string) => { try { onecBase(u); } catch { return; } throw new Error('адрес должен отклоняться: ' + u); };
 
+// [адрес, ожидаемая база или null — отказ]. Те же случаи сверяются с private.onec_base на esep-test.
+export const CASES: [string, string | null][] = [
+  ['https://www.trever.freeddns.org:444/JNEsepx/', 'https://www.trever.freeddns.org:444/JNEsepx'],
+  ['HTTPS://VC04.vci.kz:443/База_1#/x', 'https://vc04.vci.kz/База_1'],
+  [' https://h.kz/b// ', 'https://h.kz/b'],
+  ['https://vc04.vci.kz', 'https://vc04.vci.kz'],
+  ['https://vc04.vci.kz/Base Name', null],
+  ['https://vc04.vci.kz/ТОО%20Мечта', 'https://vc04.vci.kz/ТОО%20Мечта'],
+  ['http://vc04.vci.kz/a', null],
+  ['https://user@evil.kz/a', null],
+  ['https://h.kz/a?x=1', null],
+  ['', null],
+  ['https://evil.com\\vc04.vci.kz/base', null],
+  ['https://vc04%2evci.kz/b', null],
+  ['https://vc04.vci.kz/b\\..\\c', null],
+  ['https://vc04.vci.kz/b/../c', null],
+  ['https://vc04.vci.kz/b/./c', null],
+  ['https://vc04.vci.kz/b/%2e%2e/c', null],
+  ['https://vc04.vci.kz/b%2Fc', null],
+  ['https://вц04.kz/b', null],
+  ['https://vc04.vci.kz:0443/b', null],
+  ['https://vc04.vci.kz:99999/b', null],
+  ['https://vc04.vci.kz./b', null],
+  ['https://.vc04.vci.kz/b', null],
+  ['https://vc04..vci.kz/b', null],
+  ['https://127.0.0.1/b', null],
+  ['https://[::1]/b', null],
+  ['https://kong:8000/b', null],
+  ['https://localhost/b', null],
+  ['https://-a.kz/b', null],
+];
 Deno.test('адрес базы 1С', () => {
-  eq(onecBase('https://www.trever.freeddns.org:444/JNEsepx/'), 'https://www.trever.freeddns.org:444/JNEsepx');
-  eq(onecBase('HTTPS://VC04.vci.kz:443/База_1#/x'), 'https://vc04.vci.kz/База_1');
-  eq(onecBase(' https://h.kz/b// '), 'https://h.kz/b');
-  bad('http://vc04.vci.kz/a');
-  bad('https://user@evil.kz/a');
-  bad('https://h/a?x=1');
-  bad('');
+  for (const [u, want] of CASES) {
+    let got: string | null = null;
+    try { got = onecBase(u); } catch (e) { if ((e as Error).name !== 'OnecError') throw e; }
+    if (got !== want) throw new Error(JSON.stringify(u) + ': ожидалось ' + JSON.stringify(want) + ', получено ' + JSON.stringify(got));
+  }
+});
+
+Deno.test('логин «Робота»', () => {
+  eq(onecLoginOk('Робот'), true);
+  eq(onecLoginOk(''), false);
+  eq(onecLoginOk('Ро:бот'), false);
 });
 
 Deno.test('пароль «Робота»', () => {

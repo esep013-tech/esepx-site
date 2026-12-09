@@ -1,0 +1,146 @@
+// Общий модуль: логин и пароль «Робота» для облачной 1С и сам запрос в OData — одна функция для всех (решение Жанны 01.12.2026).
+// Подключают onec-check, onec-need, robot-1c, inv-1c, akt-1c, bank-1c, bank-write, bill-1c и _shared/onec_write.ts.
+//
+// Пароль «Робота» — свой у каждой базы 1С (решение Жанны 09.12.2026, карточка docs/tasks/2026-12-09-parol-robota-1c.md):
+//   private.onec_cred — шифротекст AES-256-GCM, ключ ONEC_KEY только в окружении функций (в базе его нет);
+//   AAD = адрес базы + логин: запись, перенесённая к другому адресу, не расшифровывается.
+// Нет пароля базы — пока идёт переход, общий логин ONEC_USER / ONEC_PASSWORD (выключается private.settings onec_common_off = 'true').
+// Правила: только https; переадресация = ошибка (по ней не идём и пароль не шлём); пароль уходит только на адрес своей базы.
+// Пароль и заголовок Authorization не пишутся в логи, ответы и ошибки.
+import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+
+const USER = Deno.env.get('ONEC_USER') || '';
+const PASS = Deno.env.get('ONEC_PASSWORD') || '';
+const KEY = Deno.env.get('ONEC_KEY') || '';   // base64, 32 байта
+export const NO_COMMON = 'Логин и пароль 1С не заданы в секретах кабинета';
+
+export class OnecError extends Error {
+  code: string;
+  constructor(code: string, message: string) { super(message); this.code = code; this.name = 'OnecError'; }
+}
+
+// Адрес базы: https, хост в нижнем регистре без :443, путь как есть, без «#…» и «/» на конце. Повторяет private.onec_base в SQL.
+export function onecBase(url: string): string {
+  const s = String(url || '').trim().replace(/#.*$/, '').replace(/\/+$/, '');
+  if (!/^https:\/\//i.test(s)) throw new OnecError('not_https', 'Адрес 1С должен начинаться с https://');
+  const m = s.match(/^https:\/\/([^/?#@\s]+)(\/[^?#\s]*)?$/i);
+  if (!m) throw new OnecError('bad_url', 'Адрес 1С записан неверно — проверьте адрес 1С');
+  const host = m[1].toLowerCase().replace(/:443$/, ''), path = (m[2] || '').replace(/\/+$/, '');
+  try { new URL('https://' + host + path); } catch { throw new OnecError('bad_url', 'Адрес 1С записан неверно — проверьте адрес 1С'); }
+  return 'https://' + host + path;
+}
+
+let srv: ReturnType<typeof createClient> | null = null;
+const db = () => srv ??= createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+
+function basic(u: string, p: string) {
+  const b = new TextEncoder().encode(u + ':' + p); let s = ''; b.forEach((x) => (s += String.fromCharCode(x)));   // 1С понимает логин кириллицей в UTF-8
+  return 'Basic ' + btoa(s);
+}
+const b64 = (u: Uint8Array) => { let s = ''; u.forEach((x) => (s += String.fromCharCode(x))); return btoa(s); };
+const unb64 = (s: string) => { const t = atob(s), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
+const aad = (base: string, login: string) => new TextEncoder().encode('onec|' + base + '|' + login);
+
+let keyP: Promise<{ key: CryptoKey; kid: string }> | null = null;
+function key() {
+  if (!KEY) throw new OnecError('no_key', 'На сервере не задан ключ ONEC_KEY — пароли «Робота» 1С не расшифровать');
+  return keyP ??= (async () => {
+    let raw = new Uint8Array(0);
+    try { raw = unb64(KEY.trim()); } catch { /* не base64 */ }
+    if (raw.length !== 32) throw new OnecError('no_key', 'Ключ ONEC_KEY на сервере неверный: нужно 32 байта в base64');
+    const h = new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
+    const kid = [...h.slice(0, 4)].map((x) => x.toString(16).padStart(2, '0')).join('');
+    return { key: await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']), kid };
+  })();
+}
+
+// Шифрование пароля базы: AES-256-GCM, AAD — адрес базы и логин (переложить запись к другому адресу нельзя — не расшифруется)
+export async function onecSeal(base: string, login: string, password: string) {
+  const k = await key(), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad(base, login) }, k.key, new TextEncoder().encode(password)));
+  return { ct: b64(ct), iv: b64(iv), kid: k.kid };
+}
+export async function onecOpen(base: string, login: string, c: { ct: string; iv: string; kid?: string | null }) {
+  const k = await key();
+  if (c.kid && c.kid !== k.kid) throw new OnecError('bad_cred', 'Пароль «Робота» для этой 1С зашифрован другим ключом — задайте пароль заново');
+  try { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(c.iv), additionalData: aad(base, login) }, k.key, unb64(c.ct))); }
+  catch { throw new OnecError('bad_cred', 'Пароль «Робота» для этой 1С не расшифровывается — задайте пароль заново'); }
+}
+
+// Случайный пароль «Робота»: 24 знака, латиница и цифры без похожих 0 O 1 l I и без «:».
+export function onecGenPassword(n = 24) {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', out: string[] = [];
+  while (out.length < n) { const r = crypto.getRandomValues(new Uint8Array(n * 2)); for (const x of r) if (x < 256 - (256 % abc.length) && out.length < n) out.push(abc[x % abc.length]); }
+  return out.join('');
+}
+
+type Auth = { auth: string; own: boolean };
+const cache = new Map<string, { at: number; p: Promise<Auth> }>();   // на минуту: роботы делают сотни запросов к одной базе
+
+async function load(base: string): Promise<Auth> {
+  const { data, error } = await db().rpc('onec_cred_get', { p_base: base });
+  if (error) throw new OnecError('cred_read', 'Не удалось прочитать пароль «Робота» 1С: ' + error.message);
+  const c = (data || {}) as any;
+  if (c.status === 'ok' && c.ct && c.iv) {
+    return { auth: basic(String(c.login), await onecOpen(base, String(c.login), c)), own: true };
+  }
+  if (c.common_off) throw new OnecError('no_secret', 'Пароль «Робота» для этой 1С не задан');
+  if (!USER || !PASS) throw new OnecError('no_secret', NO_COMMON);   // пустой пароль = не задан (решение Жанны 09.12.2026)
+  return { auth: basic(USER, PASS), own: false };
+}
+async function auth(base: string): Promise<Auth> {
+  const now = Date.now(), c = cache.get(base);
+  if (c && now - c.at < 60000) return c.p;
+  const p = load(base); cache.set(base, { at: now, p });
+  p.catch(() => cache.delete(base));
+  return p;
+}
+
+// Готова ли 1С к запросу: '' — да, иначе понятный текст (адрес не https, пароль не задан, ключ…). В 1С не ходит.
+export async function onecAuthErr(url: string): Promise<string> {
+  try { await auth(onecBase(url)); return ''; } catch (e) { return (e as Error).message; }
+}
+// Есть ли у базы свой пароль (для текстов проверки связи)
+export async function onecOwn(url: string): Promise<boolean> {
+  try { return (await auth(onecBase(url))).own; } catch { return false; }
+}
+
+// Запрос в OData базы: путь после /odata/standard.odata/. Возвращает статус и текст ответа.
+// Ошибки адреса и пароля — OnecError (в 1С при этом ничего не уходит); сеть и таймаут — как у fetch (AbortError).
+export async function onecFetch(url: string, path: string, o: { method?: string; body?: unknown; accept?: boolean; ms?: number } = {}): Promise<{ status: number; text: string }> {
+  const base = onecBase(url), a = await auth(base);
+  // «../» в пути не должен увести пароль к соседней базе на том же сервере
+  const b = new URL(base + '/'), u = new URL(base + '/odata/standard.odata/' + path);
+  if (u.origin !== b.origin || !u.pathname.startsWith(b.pathname)) throw new OnecError('bad_url', 'Запрос не к адресу этой 1С');
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), o.ms ?? 50000);
+  try {
+    const r = await fetch(u.href, {
+      method: o.method || 'GET', redirect: 'manual', signal: ctl.signal,
+      headers: { ...(o.accept === false ? {} : { Accept: 'application/json' }), Authorization: a.auth, ...(o.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+    });
+    const text = await r.text().catch(() => '');
+    if (r.status >= 300 && r.status < 400) throw new OnecError('redirect', 'Сервер 1С перенаправляет запрос на другой адрес — проверьте адрес 1С (https, порт)');
+    if (r.status === 401) cache.delete(base);   // пароль могли сменить — в следующий раз перечитать
+    return { status: r.status, text };
+  } finally { clearTimeout(t); }
+}
+
+// Сохранить пароль базы (зашифрованным). Вызывает только сервер; в журнал (secret_log) — без пароля.
+export async function onecCredPut(url: string, login: string, password: string, by: string | null): Promise<void> {
+  const base = onecBase(url);
+  if (!login || !password) throw new OnecError('no_secret', 'Не задан логин или пароль');
+  const e = await onecSeal(base, login, password);
+  const { error } = await db().rpc('onec_cred_put', { p_base: base, p_login: login, p_ct: e.ct, p_iv: e.iv, p_kid: e.kid, p_by: by });
+  if (error) throw new OnecError('cred_write', 'Не удалось сохранить пароль «Робота» 1С: ' + error.message);
+  cache.delete(base);
+}
+// Проверить логин и пароль на базе, ничего не сохраняя (только GET корня OData, без переадресаций)
+export async function onecTry(url: string, login: string, password: string): Promise<number> {
+  const base = onecBase(url), ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch(base + '/odata/standard.odata/?$format=json', { headers: { Accept: 'application/json', Authorization: basic(login, password) }, redirect: 'manual', signal: ctl.signal });
+    await r.body?.cancel().catch(() => {});
+    return r.status;
+  } finally { clearTimeout(t); }
+}

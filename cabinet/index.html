@@ -127,6 +127,7 @@ textarea{width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(
 .fb-kinds{display:flex;gap:6px;flex-wrap:wrap}
 .fb-att{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start}
 .fb-att .th{position:relative;border:1px solid var(--line);border-radius:10px;padding:4px;background:var(--bg-3);display:flex;flex-direction:column;gap:4px;align-items:flex-start;font-size:12px;max-width:160px}
+.fb-att .th span{word-break:break-all}
 .fb-att .th img{display:block;max-width:150px;max-height:100px;border-radius:6px}
 .fb-att .th .x{position:absolute;top:2px;right:2px;border:0;border-radius:999px;background:var(--bg-2);color:var(--fg);cursor:pointer;font-size:12px;line-height:1;padding:3px 6px}
 .fb-qa{display:grid;gap:4px;margin:0}
@@ -13021,7 +13022,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (e2) bad.push('«' + name + '»: ' + ((e2 && e2.message) || 'не загрузился'));
     };
     for (const s of shots) await put(s.blob, 'shot', String(s.name).replace(/\.[a-z0-9]+$/i, '') + '.jpg', 'jpg', 'image/jpeg');
-    for (const f of files) await put(f.file, 'file', f.file.name, f.ext, f.mime, f.sha);
+    for (const f of files) await put(new Blob([f.file], { type: f.mime }), 'file', f.file.name, f.ext, f.mime, f.sha);   // тип — по проверке кабинета, а не по браузеру
     return bad;
   }
   $('f-fb').addEventListener('submit', async (e) => {
@@ -13132,7 +13133,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       await fbAttDraw(r.feedback_files, c, mb);
       if (r.status === 'need_info') {
         const t = el('textarea'); t.rows = 3; t.maxLength = 2000; t.placeholder = 'Ваш ответ на вопрос ESEP';
-        const b = el('button', 'btn small', 'Ответить'); b.type = 'button';
+        const b = el('button', 'btn small', 'Ответить'); b.type = 'button'; b.style.justifySelf = 'start';
         b.onclick = async () => { b.disabled = true; const { error: e2 } = await sb.rpc('fb_reply', { p_id: r.id, p_text: t.value }); b.disabled = false;
           if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderAppeals(); };
         c.append(t, b);

@@ -6,7 +6,7 @@
 # Запуск: python3 -I patch_ecp_hranilishche.py <исходный Main.xaml> <папка для результата>
 # В папку результата: Main.xaml (правленый) и копия «Хранилище ЭЦП.xaml» (рядом со скриптом). Исходник не меняется.
 # Правка — текстовая (BOM, переводы строк и экранирование файла сохраняются); любое неожиданное место — остановка без записи.
-import os, re, shutil, sys, xml.dom.minidom
+import html, os, re, shutil, sys, xml.dom.minidom
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VAULT = 'Хранилище ЭЦП.xaml'
@@ -195,12 +195,12 @@ WHERE = '«Мои фирмы» → фирма → «Настройки фирм�
 TEXTS = [
     # «Мониторинг КН», «Статистика» → кабинет (action error)
     ('&quot;Нет ЭЦП в файле паролей на компьютере ESEP (Access «Список партнеров», БИН/ИИН &quot; &amp; kv.Key &amp; &quot;, «Путь к эцп») — фирма пропущена.&quot;',
-     '&quot;Нет ключа ЭЦП у ESEP — фирма пропущена. Загрузите ключ в кабинет: ' + WHERE + '.&quot;'),
+     '&quot;Нет ключа ЭЦП у ESEP — фирма пропущена. Загрузите ключ ЭЦП в кабинет: ' + WHERE + '.&quot;'),
     # «Диагностика поступлений и реализаций» → кабинет (action error)
     ('&quot;Синхронизация с ИС ЭСФ: фирмы нет в файле паролей на компьютере ESEP (Access «Список партнеров», БИН/ИИН &quot; &amp; kv.Key &amp; &quot;) или не заполнен «Путь к эцп» — фирма пропущена.&quot;',
-     '&quot;Синхронизация с ИС ЭСФ: нет ключа ЭЦП у ESEP — фирма пропущена. Загрузите ключ в кабинет: ' + WHERE + '.&quot;'),
+     '&quot;Синхронизация с ИС ЭСФ: нет ключа ЭЦП у ESEP — фирма пропущена. Загрузите ключ ЭЦП в кабинет: ' + WHERE + '.&quot;'),
     ('&quot;ошибка и на втором круге — проверьте ЭЦП фирмы в базе Access (Путь к эцп, Пароль ЭЦП) и вход в 1С. &quot;',
-     '&quot;ошибка и на втором круге — проверьте вход в 1С; если ключ ЭЦП не подошёл — загрузите действующий ключ в кабинет: ' + WHERE + '. &quot;'),
+     '&quot;ошибка и на втором круге — проверьте вход в 1С; если ключ ЭЦП не подошёл — загрузите действующий ключ ЭЦП в кабинет: ' + WHERE + '. &quot;'),
     # журнал робота (Output), в кабинет не уходит
     ('список фирм не получен — работаем по файлу паролей.', 'список фирм не получен — работаем по хранилищу ЭЦП.'),
     ('в файле паролей нет столбца БИН/ИИН — работаем по файлу', 'в хранилище ЭЦП нет столбца БИН/ИИН — работаем по хранилищу'),
@@ -218,7 +218,21 @@ for bad in ('Access «Список партнеров», БИН/ИИН', 'в б�
     if bad in s:
         stop('текст для кабинета не заменён (другая версия робота?): «%s»' % bad)
 
-# 8) проверки
+# 8) столбцы: всё, к чему робот обращается по имени в строках таблицы (CurrentRow("…"), row("…"), Filter/Sort Data Table), должно быть
+#    среди столбцов «Хранилище ЭЦП.xaml» — или робот добавляет/проверяет столбец сам (Columns.Add / Columns.Contains). Иначе робот упадёт
+#    на первой фирме («Column '…' does not belong to table») — остановка.
+vx = xml.dom.minidom.parse(os.path.join(HERE, VAULT)).getElementsByTagName('ui:InvokeCode')[0].getAttribute('Code')
+VCOLS = {c.lower() for c in re.findall(r'"([^"]+)"', re.search(r'Dim cols As String\(\) = \{([^}]*)\}', vx).group(1))}
+u = html.unescape(s)
+own = {c.lower() for c in re.findall(r'Columns\.(?:Add|Contains)\("([^"]+)"', u)}
+need = set(re.findall(r'\b(?:CurrentRow|row|r|nr)\("([^"]+)"\)', u))
+need |= set(re.findall(r'<ui:FilterOperationArgument\.Column>\s*<InArgument[^>]*>\["([^"]+)"\]', u))
+need |= set(re.findall(r'<ui:SortDataTable [^>]*ColumnName="([^"]+)"', u))
+miss = sorted(c for c in need if c.lower() not in VCOLS and c.lower() not in own)
+if miss:
+    stop('робот обращается к столбцам, которых нет в «%s»: %s — добавьте их в cols' % (VAULT, ', '.join(miss)))
+
+# 9) проверки
 if CONN in s:
     stop('переменная %s ещё используется' % CONN)
 for bad in ('accdb', 'OleDb', 'OLEDB', 'YandexDisk', 'Database1', 'DatabaseConnect', 'ExecuteQuery', 'DatabaseDisconnect',

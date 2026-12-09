@@ -71,6 +71,8 @@
 //      (только «Статистика»). С only_requisites процесс «Статистика» читает только
 //      «Мой профиль» (requisites) и отчёты не проверяет (event / status stat_check не шлёт — прежний отчёт и отметка остаются). Старый процесс
 //      признак не читает — работает как раньше. Задание robot_runs заявки закрывает очередь (uipath_queue_mark), как в v24.
+// 09.12.2026: eds {valid_until} — у фирмы с принятым кабинетным ключом ЭЦП срок не перезаписывается (срок — по ключу кабинета),
+//      срок ключа, по которому вошёл робот, — companies.eds_robot_until (для сведения); ответ: updated, cabinet_key, note.
 // 09.12.2026: автопроверка ГОСТ-ключа ЭЦП (ops/esep-pc/vault-gost.ps1, логика — gost.ts), ключ робота (scope 'robot'), поле robot не нужно:
 //      gost_list {} -> {count, items:[{company_id, bin, name, short_no, file_name, mode:'pending'|'active', uploaded_at, tries, check_at}]}
 //      gost_checked {bin, result:'ok'|код, cert:{iin, bin, owner, org, from, to, issuer, alg, serial}, text?} — ok перепроверяется
@@ -611,9 +613,19 @@ Deno.serve(async (req) => {
       const ids = await firmIds(p, robot.id);
       if (ids === null) return json({ ok: true, updated: 0, note: 'БИН/ИИН не из 12 цифр — пропущено' });
       if (!ids.length) return json({ ok: true, updated: 0, note: 'Этой фирмы нет в кабинете — пропущено' });
-      const { error } = await db.from('companies').update({ eds_valid_until: v, eds_checked_at: new Date().toISOString() }).in('id', ids);
-      if (error) return json({ ok: false, error: error.message }, 500);
-      return json({ ok: true, updated: ids.length });
+      // 09.12.2026: у фирмы с принятым кабинетным ключом ЭЦП (firm_secrets.ecp ok со сроком) срок ЭЦП — по нему; робот пока входит
+      // по прежнему ключу — его срок только для сведения (eds_robot_until), eds_valid_until не трогаем (в базе ещё триггер companies_eds_cabinet_key)
+      const now = new Date().toISOString();
+      const { data: kc } = await db.from('firm_secrets').select('company_id,file').eq('kind', 'ecp').eq('status', 'ok').in('company_id', ids);
+      const keyed = new Set((kc ?? []).filter((x: any) => /^\d{4}-\d{2}-\d{2}$/.test(String(x.file?.valid_to ?? ''))).map((x: any) => x.company_id));
+      const rest = ids.filter((id) => !keyed.has(id));
+      if (rest.length) {
+        const { error } = await db.from('companies').update({ eds_valid_until: v, eds_checked_at: now }).in('id', rest);
+        if (error) return json({ ok: false, error: error.message }, 500);
+      }
+      const { error: er2 } = await db.from('companies').update({ eds_robot_until: v, eds_robot_at: now }).in('id', ids);
+      if (er2) console.error('eds_robot_until:', er2.message);
+      return json({ ok: true, updated: rest.length, ...(keyed.size ? { cabinet_key: keyed.size, note: 'Срок ЭЦП — по ключу, загруженному в кабинет; срок робота записан для сведения' } : {}) });
     }
 
     // v25: «Мой профиль» кабинета статистики → снимок companies.stat_card; пустое в «Реквизитах» заполняется само (stat_card_save)

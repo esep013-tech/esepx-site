@@ -121,6 +121,22 @@ textarea{width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(
 .kind{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px}
 .kind.idea{background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green)}
 .kind.complaint{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
+.kind.file,.kind.question,.kind.request{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--fg)}
+#fb-dialog{width:min(640px,calc(100vw - 32px))}
+#fb-dialog.drop{outline:2px dashed var(--accent);outline-offset:-6px}
+.fb-kinds{display:flex;gap:6px;flex-wrap:wrap}
+.fb-att{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start}
+.fb-att .th{position:relative;border:1px solid var(--line);border-radius:10px;padding:4px;background:var(--bg-3);display:flex;flex-direction:column;gap:4px;align-items:flex-start;font-size:12px;max-width:160px}
+.fb-att .th img{display:block;max-width:150px;max-height:100px;border-radius:6px}
+.fb-att .th .x{position:absolute;top:2px;right:2px;border:0;border-radius:999px;background:var(--bg-2);color:var(--fg);cursor:pointer;font-size:12px;line-height:1;padding:3px 6px}
+.fb-qa{display:grid;gap:4px;margin:0}
+.fb-qa dt{font-size:12px;color:var(--muted)}
+.fb-qa dd{margin:0 0 4px;white-space:pre-line}
+.fb-ans{border-left:3px solid var(--accent);padding:6px 10px;background:var(--bg-3);border-radius:0 10px 10px 0;white-space:pre-line}
+.fb-st{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px;background:var(--bg-3)}
+.fb-st.need_info{background:color-mix(in srgb,var(--warn) 22%,transparent)}
+.fb-st.done{background:color-mix(in srgb,var(--green) 20%,transparent)}
+.fb-st.rejected{background:color-mix(in srgb,var(--bad) 16%,transparent)}
 .recent-logins{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:-6px;font-size:13px;color:var(--muted)}
 .recent-logins button{font:600 13px var(--body);background:var(--bg-3);color:var(--fg);border:1px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer}
 .recent-logins button:hover{border-color:var(--green)}
@@ -785,6 +801,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <a href="#admin" data-n="admin" id="nav-admin" hidden><svg class="ni" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Управление<span class="nbadge" id="nb-admin" hidden></span></a>
       <a href="#calc" data-n="calc" id="nav-calc" hidden title="Расчёт стоимости роботов и выгоды — видите только вы"><svg class="ni" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/></svg>Калькулятор</a>
       <a href="#news" data-n="news" title="История изменений кабинета"><svg class="ni" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.5 5 5.5.8-4 3.9.9 5.5L12 15.6 7.1 18.2l.9-5.5-4-3.9 5.5-.8z"/></svg>Что нового<span class="nbadge" id="nb-news" hidden>•</span></a>
+      <a href="#appeals" data-n="appeals" title="Ваши обращения в ESEP: номер, статус и ответ"><svg class="ni" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H8l-4 4z"/><path d="M8 9h8M8 12h5"/></svg>Мои обращения<span class="nbadge" id="nb-appeals" hidden></span></a>
       <a href="#profile" data-n="profile"><svg class="ni" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Профиль</a>
       <div class="nav-foot">
         <a href="#useful" data-n="useful" title="Расчётные показатели, ставки и пределы по годам"><svg class="ni" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21a2 2 0 0 0 2 2h13v-4"/></svg>Полезное</a>
@@ -1504,10 +1521,15 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     </div>
 
     <div id="admin-fb" class="stack" hidden>
-      <p class="muted" style="margin:0">Идеи и жалобы клиентов. Меняйте статус, когда берёте в работу и когда сделали.</p>
-      <div class="sub" id="fb-filter">
-        <button type="button" data-f="open" aria-pressed="true">Новые и в работе</button>
-        <button type="button" data-f="done" aria-pressed="false">Готово</button>
+      <p class="muted" style="margin:0">Обращения пользователей: идеи, ошибки, нераспознанные файлы, вопросы и запросы. Статус и ответ автор видит у себя в «Мои обращения». Файлы только скачиваются — в кабинете не открываются.</p>
+      <div class="row" style="gap:8px;align-items:center">
+        <div class="sub" id="fb-filter">
+          <button type="button" data-f="open" aria-pressed="true">Открытые</button>
+          <button type="button" data-f="done" aria-pressed="false">Закрытые</button>
+        </div>
+        <select id="fb-f-kind" aria-label="Вид" style="width:auto"><option value="">Все виды</option><option value="idea">Идеи</option><option value="complaint">Ошибки</option><option value="file">Не распознан файл</option><option value="question">Вопросы</option><option value="request">Запросы</option></select>
+        <select id="fb-f-st" aria-label="Статус" style="width:auto"><option value="">Все статусы</option><option value="new">Принято</option><option value="in_work">В работе</option><option value="need_info">Нужны уточнения</option><option value="done">Сделано</option><option value="rejected">Не будем делать</option></select>
+        <select id="fb-f-urg" aria-label="Срочность" style="width:auto"><option value="">Любая срочность</option><option value="cant">Не могу работать</option><option value="blocks">Мешает</option><option value="month">В этом месяце</option><option value="low">Можно подождать / мелочь</option></select>
       </div>
       <div id="fb-list" class="feed"></div>
     </div>
@@ -1565,6 +1587,19 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <h1>Что нового в кабинете</h1>
     <p class="small muted" style="margin:0">История изменений: что появилось и где это найти. Свежее — сверху.</p>
     <div id="news-list" class="stack"></div>
+  </section>
+  <section id="v-appeals" class="stack" hidden>
+    <h1>Мои обращения</h1>
+    <p class="small muted" style="margin:0">Идеи, ошибки, нераспознанные файлы и вопросы, которые вы отправили в ESEP: номер, статус и ответ. Новое обращение — кнопка ниже или «✉️ Написать в ESEP» внизу любой страницы.</p>
+    <div class="row" style="gap:8px;align-items:center">
+      <div class="sub" id="ap-filter">
+        <button type="button" data-f="open" aria-pressed="true">Открытые</button>
+        <button type="button" data-f="closed" aria-pressed="false">Закрытые</button>
+      </div>
+      <button class="btn small" type="button" id="ap-new">✉️ Написать в ESEP</button>
+    </div>
+    <div id="ap-msg" class="msg" hidden></div>
+    <div id="ap-list" class="feed"></div>
   </section>
   <section id="v-history" class="stack" hidden>
     <h1>История действий</h1>
@@ -1690,8 +1725,8 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   </section>
 
   <div id="fb-bar" class="fb-bar" hidden>
-    <button class="btn ghost small" type="button" data-kind="idea">💡 Предложить идею</button>
-    <button class="btn ghost small" type="button" data-kind="complaint">⚠️ Пожаловаться</button>
+    <button class="btn ghost small" type="button" data-kind="idea">✉️ Написать в ESEP</button>
+    <a class="btn ghost small" href="#appeals">Мои обращения</a>
   </div>
 </main>
 
@@ -1882,10 +1917,30 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   </form>
 </dialog>
 <dialog id="fb-dialog">
-  <form id="f-fb" class="stack" method="dialog">
-    <h2 id="fb-title">Предложить идею</h2>
+  <form id="f-fb" class="stack" method="dialog" novalidate>
+    <h2 id="fb-title" style="margin:0">Написать в ESEP</h2>
+    <div class="sub fb-kinds" id="fb-kinds">
+      <button type="button" data-k="idea" aria-pressed="true">💡 Идея</button>
+      <button type="button" data-k="complaint" aria-pressed="false">🐞 Ошибка / не работает</button>
+      <button type="button" data-k="file" aria-pressed="false">📄 Не распознан файл</button>
+      <button type="button" data-k="question" aria-pressed="false">❓ Вопрос</button>
+    </div>
     <p class="small muted" style="margin:0" id="fb-hint"></p>
-    <textarea id="fb-text" rows="5" required minlength="3" maxlength="4000"></textarea>
+    <div class="msg tip" id="fb-test" hidden>Тестовый сайт: прикладывайте только демо-файлы, не выписки клиентов.</div>
+    <div id="fb-fields" class="stack" style="gap:10px"></div>
+    <label class="f">Фирма<select id="fb-firm"></select></label>
+    <div class="stack" style="gap:6px">
+      <div class="row" style="gap:8px;align-items:center">
+        <button class="btn ghost small" type="button" id="fb-shot-btn">🖼 Добавить скриншот</button>
+        <button class="btn ghost small" type="button" id="fb-file-btn">📎 Приложить файл</button>
+        <span class="tiny muted">Скриншот можно вставить сочетанием Ctrl+V или перетащить в окно</span>
+      </div>
+      <input type="file" id="fb-shot-in" accept="image/png,image/jpeg,image/webp" multiple hidden>
+      <input type="file" id="fb-file-in" accept=".pdf,.xlsx,.xls,.docx,.txt,.csv,.jpg,.jpeg,.png,.webp" multiple hidden>
+      <div class="fb-att" id="fb-att"></div>
+      <div class="tiny muted">До 5 скриншотов и до 3 файлов по 15 МБ: PDF, Excel, Word, TXT/CSV (выписка 1С), JPG, PNG, WebP.</div>
+    </div>
+    <label class="small" id="fb-tech-l" hidden><input type="checkbox" id="fb-tech" checked> Приложить технические сведения (страница, версия кабинета, браузер, последние ошибки кабинета — без паролей и личных данных)</label>
     <div class="row">
       <button class="btn small" type="submit" id="fb-send">Отправить</button>
       <button class="btn ghost small" type="button" id="fb-cancel">Отмена</button>
@@ -1917,8 +1972,14 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   // библиотека входа не загрузилась (нет сети или файл изменён и не прошёл проверку integrity) — понятный текст вместо белого экрана
   if (!window.supabase) { const m = document.createElement('div'); m.textContent = 'Кабинет загрузился не полностью — обновите страницу (Ctrl+F5). Если не поможет, напишите администратору ESEP.'; m.style.cssText = 'margin:24px;padding:14px 18px;border-radius:16px;background:#fdecec;color:#8a1f1f;font:600 15px/1.4 Montserrat,sans-serif'; document.body.prepend(m); return; }
   const sb = supabase.createClient(SB_URL, SB_KEY, { auth: { storage: authStorage, persistSession: true } });
+  // ошибки сервера, 1С и функций за последние секунды: под таким текстом в окне — ссылка «Сообщить в ESEP» (ошибки ввода её не получают)
+  const srvErrs = [];
+  function srvMark(t) { t = String(t || '').trim(); if (t.length < 4) return; srvErrs.push({ t, at: Date.now() }); if (srvErrs.length > 10) srvErrs.shift(); }
+  const srvErrIs = (text) => { const now = Date.now(); return srvErrs.some((x) => now - x.at < 5000 && String(text).includes(x.t)); };
+  try { const FP = Object.getPrototypeOf(sb.functions), inv0 = FP.invoke;
+    FP.invoke = async function (...a) { const r = await inv0.apply(this, a); try { if (r && r.data && typeof r.data.error === 'string') srvMark(r.data.error); } catch (e) { /* только пометка */ } return r; }; } catch (e) { /* без пометки */ }
   const $ = (id) => document.getElementById(id);
-  const views = ['auth','welcome','name','setpass','firms','firm','profile','admin','history','news','useful','billing','calc','pay'];
+  const views = ['auth','welcome','name','setpass','firms','firm','profile','admin','history','news','appeals','useful','billing','calc','pay'];
   const ROLE = {owner:'Владелец', manager:'Руководитель', chief_accountant:'Главный бухгалтер', operator_1c:'Оператор 1С', service:'Сопровождение'};
   // выключатели администратора ESEP («Управление → Роботы и функции»): выключенные функции кабинета (public.app_features)
   let featOff = new Set();
@@ -1997,7 +2058,13 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.n === n));
   }
   function sideSet(on) { document.body.classList.toggle('side-open', !!on); $('side-btn').setAttribute('aria-expanded', !!on); $('side-back').hidden = !on; }
-  function msg(el, text, kind) { el.textContent = text; el.className = 'msg ' + kind; el.hidden = !text; }
+  function msg(el, text, kind) {
+    el.textContent = text; el.className = 'msg ' + kind; el.hidden = !text;
+    if (kind === 'err' && text && el.id !== 'fb-msg' && srvErrIs(text)) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn small'; b.style.padding = '0 6px'; b.textContent = 'Сообщить в ESEP';
+      b.onclick = () => fbOpen('complaint', { err: text }); el.append(' ', b);
+    }
+  }
 // Почему у подсказки такой процент — правила те же, что в роботе (supabase/functions/robot-1c: payHints, shipHints, powers, diagnostics).
 function hintWhy(h) {
   const t = String(h.t || ''), p = Number(h.p) || 0, ship = /Реализация №/.test(t);
@@ -2270,8 +2337,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const m = (e && e.message) || '';
     if (/rate limit|too many/i.test(m)) return 'Слишком много запросов. Подождите минуту и попробуйте снова.';
     if (/invalid.*email/i.test(m)) return 'Проверьте адрес почты.';
-    if (/владел|БИН|архив|робот|доступ/i.test(m) && /[а-я]/i.test(m)) return m;
-    return 'Не получилось. Попробуйте ещё раз. ' + m;
+    if (/владел|БИН|архив|робот|доступ/i.test(m) && /[а-я]/i.test(m)) { if (e) srvMark(m); return m; }
+    const r = 'Не получилось. Попробуйте ещё раз. ' + m; if (e) srvMark(r); return r;
   }
 
   // ---------- доступ закрыт: в архиве или в чёрном списке ----------
@@ -3972,7 +4039,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const L = [...new Set(bins)]; if (!L.length) return null;
     const body = 'Запрос доступа к фирме: ' + (L.length === 1 ? 'фирма с БИН/ИИН ' + L[0] + ' уже есть в ESEP' : 'фирмы с БИН/ИИН ' + L.join(', ') + ' уже есть в ESEP')
       + '. Это мои клиенты — прошу добавить меня в ' + (L.length === 1 ? 'эту фирму' : 'эти фирмы') + '.';
-    const { error } = await sb.from('feedback').insert({ kind: 'request', body: body.slice(0, 4000), company_id: null });
+    const { error } = await sb.rpc('fb_submit', { p_kind: 'request', p_answers: [{ k: 'text', l: '', v: body.slice(0, 2000) }], p_page: fbPage(), p_app_ver: APP_VER });
     return error ? errText(error) : null;
   }
   // подтверждение согласия клиента (решение Жанны 09.12.2026): кто и когда — в таблице согласий, её видит администратор ESEP
@@ -4779,7 +4846,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const r = await bankRoute(file);
       if (r.firm) { msg(box, 'Выписка «' + r.firm.name + '» (' + r.how + ') — открываю разноску…', 'ok'); bankGo(r.firm.id, file); return; }
       msg(box, 'Не нашла фирму по счёту ' + (r.st.account || '—') + (r.st.ownerBin ? ' и БИН/ИИН ' + r.st.ownerBin : '') + '. Выберите, чья это выписка:', 'tip'); bankPickFirm(box, r);
-    } catch (e) { msg(box, (e && e.message) || 'Не удалось прочитать файл', 'err'); }
+    } catch (e) { msg(box, (e && e.message) || 'Не удалось прочитать файл', 'err'); fbFileBtn(box, e); }
   }
   $('bkh-file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) bankHome(f); };
   const dropOn = (node, onFile, cls) => {
@@ -4798,7 +4865,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (r.firm) { a.innerHTML = aiHtml('Это выписка **' + r.firm.name + '** (нашла ' + r.how + '). Открываю разноску — [Выписки банка](#f-' + r.firm.id + '/bank).'); bankGo(r.firm.id, file); setTimeout(() => $('ai-dialog').close(), 1200); return; }
       a.textContent = 'Не нашла фирму по счёту ' + (r.st.account || '—') + (r.st.ownerBin ? ' и БИН/ИИН ' + r.st.ownerBin : '') + '. Выберите, чья это выписка:';
       bankPickFirm(a, r).querySelector('button').addEventListener('click', () => setTimeout(() => $('ai-dialog').close(), 300));
-    } catch (e) { a.className = 'ai-m a e'; a.textContent = (e && e.message) || 'Не удалось прочитать файл'; }
+    } catch (e) { a.className = 'ai-m a e'; a.textContent = (e && e.message) || 'Не удалось прочитать файл'; fbFileBtn(a, e); }
   }
   $('ai-file').onchange = (e) => { const fl = [...e.target.files]; e.target.value = ''; if (fl[0]) aiFile(fl[0], fl); };
   dropOn($('ai-dialog'), (f, fl) => { if (aiFileOn()) aiFile(f, fl); }, 'drop');
@@ -4815,9 +4882,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     const r = await window.EsepBank.readFile(file.name, buf, libs);
     if (!r.ok) {
-      // файл не прочитан — сразу сообщаем администратору ESEP (обращение в «Управление → Обращения»), пользователю ничего пересылать не надо (решение Жанны 01.12.2026)
-      try { const fid = currentFirm ? currentFirm.id : null; await sb.from('feedback').insert({ kind: 'complaint', company_id: fid, body: 'Выписка банка не прочитана: файл «' + file.name + '», ' + Math.round(file.size / 1024) + ' КБ' + (currentFirm ? ', фирма ' + currentFirm.name : '') + '. Причина: ' + r.error }); } catch (e) { /* сообщение не обязательно */ }
-      throw new Error(r.error);
+      // файл не прочитан — сразу сообщаем администратору ESEP (обращение «Не распознан файл» без файла, повтор того же файла новой записи не создаёт) (решение Жанны 01.12.2026);
+      // сам файл пользователь отправляет кнопкой «Отправить файл в ESEP» под ошибкой (09.12.2026)
+      await fbAutoFile(file, 'bank', r.error);
+      throw fbFileErr(r.error, file, 'bank');
     }
     return r.st;
   }
@@ -4856,12 +4924,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // файл → данные счёта: стандартный счёт 1С кабинет разбирает сам, иначе — ИИ по тексту без реквизитов
   async function invParse(file) {
     const { buf, libs } = await invLibs(file), r = await window.EsepInv.readFile(file.name, buf, libs);
-    if (!r.ok) throw new Error(r.error);
+    if (!r.ok) throw r.scan ? new Error(r.error) : fbFileErr(r.error, file, 'inv');   // фото и сканы — не «нераспознанный файл»: счёт нужен из программы
     const std = window.EsepInv.parseStd(r.text, r);
     if (std) return std;
     const mk = window.EsepInv.mask(r.text);
     const { data, error } = await sb.functions.invoke('inv-1c', { body: { action: 'read', text: mk.text } });
-    if (error || !data || !data.ok) throw new Error((data && data.error) || errText(error) || 'Не удалось прочитать счёт');
+    if (error || !data || !data.ok) throw fbFileErr((data && data.error) || errText(error) || 'Не удалось прочитать счёт', file, 'inv');
     const inv = window.EsepInv.unmask(data.inv, mk.map), loc = window.EsepInv.reqs(r.text);
     ['supplier_bin', 'supplier_iik', 'supplier_bik', 'buyer_bin'].forEach((k) => { if (loc[k]) inv[k] = loc[k]; });
     window.EsepInv.fixItems(inv.items); inv.how = 'ai'; return inv;
@@ -4878,7 +4946,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const own = !hit.length && inv.supplier_bin ? all.find((f) => B(f.bin) === B(inv.supplier_bin)) : null;
         if (own) { out.push({ file, err: invOwnText(own.name, inv) }); continue; }
         out.push({ file, inv, firm: hit.length === 1 ? hit[0] : null }); }
-      catch (e) { out.push({ file, err: (e && e.message) || 'Не удалось прочитать файл' }); }
+      catch (e) { out.push({ file, err: (e && e.message) || 'Не удалось прочитать файл', fb: e && e.fb }); }
     }
     return { items: out, list };
   }
@@ -4889,8 +4957,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const ok = r.items.filter((x) => x.inv), bad = r.items.filter((x) => x.err), firms = [...new Set(ok.map((x) => x.firm && x.firm.id))];
     const lines = bad.map((x) => /собственный счёт/.test(x.err) ? x.err : '«' + x.file.name + '»: ' + x.err);
     if (ok.length && firms.length === 1 && firms[0]) { const f = ok[0].firm; done('Счета для «' + f.name + '»: ' + ok.length + (lines.length ? '. Не прочитаны: ' + lines.join('; ') : '') + ' — открываю…', 'ok'); invGo(f.id, ok); return true; }
-    if (!ok.length) { done(lines.join(' ') || 'Не удалось прочитать файл', bad.every((x) => /собственный счёт/.test(x.err)) ? 'tip' : 'err'); return false; }
-    done((firms.length > 1 ? 'Счета разных фирм — откройте по очереди.' : 'Не нашла фирму-покупателя по БИН из счёта — выберите.') + (lines.length ? ' Не прочитаны: ' + lines.join('; ') : ''), 'tip');
+    const fbBtns = () => { const fbs = bad.filter((x) => x.fb); fbs.forEach((x) => fbFileBtn(box, x, fbs.length > 1)); };
+    if (!ok.length) { done(lines.join(' ') || 'Не удалось прочитать файл', bad.every((x) => /собственный счёт/.test(x.err)) ? 'tip' : 'err'); fbBtns(); return false; }
+    done((firms.length > 1 ? 'Счета разных фирм — откройте по очереди.' : 'Не нашла фирму-покупателя по БИН из счёта — выберите.') + (lines.length ? ' Не прочитаны: ' + lines.join('; ') : ''), 'tip'); fbBtns();
     const groups = {}; ok.forEach((x) => { const k = x.firm ? x.firm.id : ''; (groups[k] = groups[k] || []).push(x); });
     Object.entries(groups).forEach(([fid, xs]) => {
       const row = el('div', 'row'); row.style.gap = '8px'; row.style.alignItems = 'center';
@@ -4904,7 +4973,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   async function invHome(file, files) {
     const box = $('ivh-msg'), fl = files && files.length ? [...files] : [file]; msg(box, 'Читаю ' + (fl.length > 1 ? 'счета (' + fl.length + ')' : 'счёт') + ' и ищу фирму…', 'tip');
-    try { const r = await invRouteAll(fl); invDispatch(box, r, (t, k) => msg(box, t, k)); } catch (e) { msg(box, (e && e.message) || 'Не удалось прочитать файл', 'err'); }
+    try { const r = await invRouteAll(fl); invDispatch(box, r, (t, k) => msg(box, t, k)); } catch (e) { msg(box, (e && e.message) || 'Не удалось прочитать файл', 'err'); fbFileBtn(box, e); }
   }
   $('ivh-file').onchange = (e) => { const fl = [...e.target.files]; e.target.value = ''; if (fl.length) invHome(fl[0], fl); };
   dropOn($('ivh-card'), invHome, 'on');
@@ -4915,7 +4984,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const fl = files && files.length ? [...files] : [file];
     aiAdd('u', '📎 ' + fl.map((f) => f.name).join(', ')); const a = aiAdd('a', 'Читаю ' + (fl.length > 1 ? 'счета' : 'счёт') + ' и ищу фирму…');
     try { const r = await invRouteAll(fl); const went = invDispatch(a, r, (t, k) => { a.textContent = t; if (k === 'err') a.className = 'ai-m a e'; }); if (went) setTimeout(() => $('ai-dialog').close(), 1200); else a.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => setTimeout(() => $('ai-dialog').close(), 300))); }
-    catch (e) { a.className = 'ai-m a e'; a.textContent = (e && e.message) || 'Не удалось прочитать файл'; }
+    catch (e) { a.className = 'ai-m a e'; a.textContent = (e && e.message) || 'Не удалось прочитать файл'; fbFileBtn(a, e); }
   }
   // помощник: выписка или счёт — по типу и тексту файла (несколько файлов — счета)
   async function aiFile(file, files) {
@@ -4938,11 +5007,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function invRead(files) {
     if (!$('v-firm').classList.contains('inv-page')) { invPending = { firm: currentFirm.id, files }; location.hash = '#f-' + currentFirm.id + '/inv'; return; }   // работа со счетами — на отдельной странице
     msg($('inv-msg'), 'Читаю ' + (files.length > 1 ? 'счета (' + files.length + ')' : 'счёт') + '…', 'tip');
-    const ok = [], bad = [];
+    const ok = [], bad = [], badFb = [];
     const fb = String(currentFirm.bin || '').replace(/\D/g, '');
-    for (const file of files) { try { const inv = await invParse(file); if (fb && String(inv.supplier_bin || '').replace(/\D/g, '') === fb) { bad.push(invOwnText(currentFirm.name, inv)); continue; } ok.push({ file, inv }); } catch (e) { bad.push('«' + file.name + '»: ' + ((e && e.message) || 'не прочитан')); } }
-    if (!ok.length) { msg($('inv-msg'), bad.join(' '), bad.every((x) => /собственный счёт/.test(x)) ? 'tip' : 'err'); return; }
-    if (bad.length) msg($('inv-msg'), 'Не прочитаны: ' + bad.join('; '), 'err'); else msg($('inv-msg'), '', 'ok');
+    for (const file of files) { try { const inv = await invParse(file); if (fb && String(inv.supplier_bin || '').replace(/\D/g, '') === fb) { bad.push(invOwnText(currentFirm.name, inv)); continue; } ok.push({ file, inv }); } catch (e) { bad.push('«' + file.name + '»: ' + ((e && e.message) || 'не прочитан')); if (e && e.fb) badFb.push(e); } }
+    const fbBtns = () => badFb.forEach((e) => fbFileBtn($('inv-msg'), e, badFb.length > 1));
+    if (!ok.length) { msg($('inv-msg'), bad.join(' '), bad.every((x) => /собственный счёт/.test(x)) ? 'tip' : 'err'); fbBtns(); return; }
+    if (bad.length) { msg($('inv-msg'), 'Не прочитаны: ' + bad.join('; '), 'err'); fbBtns(); } else msg($('inv-msg'), '', 'ok');
     invQueue(ok, !!bad.length);
   }
   // добавить счета в очередь (к уже начатым) и открыть первый незаписанный
@@ -5689,9 +5759,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // файл → распознанный акт
   async function aktParse(file, say) {
     const { buf, libs } = await aktLibs(file), r = await window.EsepAkt.readFile(file.name, buf, libs, say);
-    if (!r.ok) throw new Error(r.error);
+    if (!r.ok) throw fbFileErr(r.error, file, 'akt');
     const P = window.EsepAkt.parse(r.pages), text = r.pages.map((p) => p.words.map((w) => w.t).join(' ')).join(' ');
-    if (!window.EsepAkt.looksAkt(text) && !P.sides.some((s) => s.entries.length)) throw new Error('Не похоже на акт сверки' + (r.how === 'ocr' ? ' (или скан не распознался — пришлите фото ровнее и крупнее, либо PDF из программы)' : '') + '. Сканы и фото счетов не принимаются — счёт нужен PDF из программы, Excel или Word.');
+    if (!window.EsepAkt.looksAkt(text) && !P.sides.some((s) => s.entries.length)) throw fbFileErr('Не похоже на акт сверки' + (r.how === 'ocr' ? ' (или скан не распознался — пришлите фото ровнее и крупнее, либо PDF из программы)' : '') + '. Сканы и фото счетов не принимаются — счёт нужен PDF из программы, Excel или Word.');
     return { P, pages: r.pages.map((p) => ({ img: p.img || '' })), how: r.how, text };
   }
   // чья фирма: БИН из акта, который есть среди фирм кабинета
@@ -5708,7 +5778,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       msg(box, 'Не нашла фирму по БИН из акта — выберите, чей это акт: ', 'tip');
       const s2 = el('select'); s2.append(el('option', null, '— фирма —')); s2.firstChild.value = ''; r.list.forEach((f) => { const o = el('option', null, f.name); o.value = f.id; s2.append(o); });
       const b = el('button', 'btn small', 'Открыть'); b.type = 'button'; b.onclick = () => { if (s2.value) aktGo(s2.value, A, file.name); }; box.append(s2, ' ', b);
-    } catch (e) { msg(box, (e && e.message) || 'Не удалось прочитать акт', 'err'); }
+    } catch (e) { msg(box, (e && e.message) || 'Не удалось прочитать акт', 'err'); fbFileBtn(box, e); }
   }
   async function aiAkt(file) {
     if (aiOff(file, null, 'akt_upload')) return;
@@ -5717,7 +5787,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (r.firm) { a.textContent = 'Акт сверки для «' + r.firm.name + '» — открываю сверку…'; aktGo(r.firm.id, A, file.name); setTimeout(() => $('ai-dialog').close(), 1200); return; }
       a.textContent = 'Не нашла фирму по БИН из акта — выберите: '; const s2 = el('select'); s2.append(el('option', null, '— фирма —')); s2.firstChild.value = ''; r.list.forEach((f) => { const o = el('option', null, f.name); o.value = f.id; s2.append(o); });
       const b = el('button', 'btn small', 'Открыть'); b.type = 'button'; b.onclick = () => { if (s2.value) { aktGo(s2.value, A, file.name); setTimeout(() => $('ai-dialog').close(), 300); } }; a.append(s2, ' ', b);
-    } catch (e) { a.className = 'ai-m a e'; a.textContent = (e && e.message) || 'Не удалось прочитать акт'; }
+    } catch (e) { a.className = 'ai-m a e'; a.textContent = (e && e.message) || 'Не удалось прочитать акт'; fbFileBtn(a, e); }
   }
   $('akh-file').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) aktHome(f); };
   dropOn($('akh-card'), aktHome, 'on');
@@ -5733,7 +5803,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!$('v-firm').classList.contains('akt-page')) { aktPending = { firm: currentFirm.id, file }; location.hash = '#f-' + currentFirm.id + '/akt'; return; }
     const box = $('akt-msg'); msg(box, 'Читаю акт…', 'tip');
     try { const A = await aktParse(file, (t, p) => msg(box, t + (p ? ' ' + Math.round(p * 100) + '%' : ''), 'tip')); msg(box, '', 'ok'); aktStart(A, file.name); }
-    catch (e) { msg(box, (e && e.message) || 'Не удалось прочитать акт', 'err'); }
+    catch (e) { msg(box, (e && e.message) || 'Не удалось прочитать акт', 'err'); fbFileBtn(box, e); }
   }
   // начало работы с актом: БИН контрагента — тот, что не наш; сторона контрагента — по заголовкам «По данным …», уточняется по 1С
   function aktStart(A, fname) {
@@ -5915,7 +5985,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (!st.wrongFirm && fb.length === 12) (st.rows || []).forEach((r) => { if (r.bin === fb || !r.bin && (String(r.knp) === '342' || /(со|с|на)\s+сво(й|его|ей|ю|и|их)(?![а-яё])|собственн(ых|ые|ой)\s+(денежных\s+)?средств/i.test(String(r.purpose || '')))) { r.bin = fb; r.own = true; r.name0 = r.name; r.name = currentFirm.name; } });
       if (!st.wrongFirm) { bankAccMark(st, firmId, false); bankOfferAcc(st, firmId); }
       bankDraw(); bankCheck1c();
-    } catch (e) { msg($('bank-msg'), (e && e.message) || 'Не удалось прочитать файл', 'err'); }
+    } catch (e) { msg($('bank-msg'), (e && e.message) || 'Не удалось прочитать файл', 'err'); fbFileBtn($('bank-msg'), e); }
   }
   // выписка знает вид счёта и валюту: у счёта фирмы с этим ИИК в «Реквизитах» отметить «депозитный» (выписка Kaspi «По Депозиту…») и валюту (Halyk «KZ… (USD)»)
   // — только эти два поля, новых счетов не создаёт (решение Жанны 06.12.2026 14:27). fromStmt — счёт только что добавлен кнопкой из выписки: пометка «из выписки»
@@ -10559,7 +10629,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.5';
+  const APP_VER = '2026-12-09.21';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12437,42 +12507,84 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     document.querySelectorAll('#fb-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b));
     renderFb();
   });
-  const FB_ST = { new: 'Новое', in_work: 'В работе', done: 'Готово' };
+  const FB_ST = { new: 'Принято', in_work: 'В работе', need_info: 'Нужны уточнения', done: 'Сделано', rejected: 'Не будем делать' };
+  ['fb-f-kind', 'fb-f-st', 'fb-f-urg'].forEach((id) => { $(id).onchange = () => renderFb(); });
+  // «Управление → Обращения»: основные обращения (присоединённые — списком «+N»), анкета, авто-сведения, вложения (только «Скачать»), ответ и статус, «Объединить с №…»
   async function renderFb() {
-    let q = sb.from('feedback').select('id,kind,body,status,admin_note,created_at,user_id,company_id,companies(name)').order('created_at', { ascending: false }).limit(200);
-    q = fbFilter === 'done' ? q.eq('status', 'done') : q.neq('status', 'done');
+    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,done_ver,urgency,page,app_ver,meta,votes,sample_done_at,auto,created_at,user_id,company_id,companies(name),feedback_files(id,kind,name,path,mime,size)')
+      .is('parent_id', null).order('created_at', { ascending: false }).limit(200);
+    q = fbFilter === 'done' ? q.in('status', ['done', 'rejected']) : q.not('status', 'in', '(done,rejected)');
+    if ($('fb-f-kind').value) q = q.eq('kind', $('fb-f-kind').value);
+    if ($('fb-f-st').value) q = q.eq('status', $('fb-f-st').value);
+    if ($('fb-f-urg').value) q = $('fb-f-urg').value === 'low' ? q.eq('urgency', 'low') : q.eq('urgency', $('fb-f-urg').value);
     const tk = ($('fb-list')._q = ($('fb-list')._q || 0) + 1);
     const { data: rows, error } = await q;
-    const ids = [...new Set((rows || []).map((r) => r.user_id))]; const ppl = {};
-    if (!error && ids.length) { const { data: ps } = await sb.from('profiles').select('id,full_name,email,phone').in('id', ids); (ps || []).forEach((p) => { ppl[p.id] = p; }); }
+    const ids = (rows || []).map((r) => r.id), kids = {};
+    if (!error && ids.length) { const { data: ch } = await sb.from('feedback').select('id,no,user_id,parent_id,created_at,feedback_files(id,kind,name,path,mime,size)').in('parent_id', ids).order('created_at'); (ch || []).forEach((c) => { (kids[c.parent_id] = kids[c.parent_id] || []).push(c); }); }
+    const uids = [...new Set([...(rows || []).map((r) => r.user_id), ...Object.values(kids).flat().map((c) => c.user_id)])]; const ppl = {};
+    if (!error && uids.length) { const { data: ps } = await sb.from('profiles').select('id,full_name,email,phone').in('id', uids); (ps || []).forEach((p) => { ppl[p.id] = p; }); }
+    const vers = [APP_VER];
+    try { const v = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json(); if (v && v.v && !vers.includes(v.v)) vers.unshift(v.v); } catch (e) { /* только подсказка */ }
     if ($('fb-list')._q !== tk) return;
     // без прыжков: блок пересобирается, когда всё уже загружено (07.12.2026)
     const box = fresh('fb-list');
     if (error) { box.append(el('div', 'msg err', errText(error))); return; }
-    if (!rows.length) { box.append(el('div', 'card empty', fbFilter === 'done' ? 'Пока пусто.' : 'Новых обращений нет.')); return; }
-    rows.forEach((r) => {
-      const c = el('article', 'card ev' + (r.kind === 'complaint' ? ' critical' : ''));
-      const h = el('div', 'h');
-      const k = el('span', 'kind ' + r.kind, r.kind === 'idea' ? 'Идея' : r.kind === 'request' ? 'Запрос' : 'Жалоба');
-      h.append(k, el('span', 'muted small', fmt(r.created_at)));
-      c.append(h, el('div', 'b', r.body));
+    if (!rows.length) { box.append(el('div', 'card empty', fbFilter === 'done' ? 'Пока пусто.' : 'Открытых обращений нет.')); return; }
+    const who = (id) => { const p = ppl[id] || {}; return p.full_name || p.email || '—'; };
+    for (const r of rows) {
+      const c = el('article', 'card ev stack' + (r.kind === 'complaint' && r.urgency === 'cant' ? ' critical' : '')); c.style.gap = '8px';
+      const h = el('div', 'row'); h.style.cssText = 'gap:8px;align-items:center';
+      h.append(el('b', null, '№' + (r.no || '—')), el('span', 'kind ' + r.kind, FB_KIND[r.kind] || r.kind), el('span', 'fb-st ' + r.status, FB_ST[r.status] + (r.status === 'done' && r.done_ver ? ' в версии ' + r.done_ver : '')));
+      if (r.urgency) h.append(el('span', 'small', 'срочность: ' + (FB_URG[r.urgency] || r.urgency)));
+      if ((r.votes || 1) > 1) h.append(el('span', 'nbadge', '+' + r.votes));
+      if (r.auto) h.append(el('span', 'small muted', 'запись кабинета, без файла'));
+      h.append(el('span', 'muted small', fmt(r.created_at)));
+      c.append(h, fbQa(r.answers, r.body));
       const p = ppl[r.user_id] || {};
       c.append(el('div', 'small muted', [p.full_name, p.email, p.phone ? '+' + p.phone : null, r.companies ? 'фирма: ' + r.companies.name : null].filter(Boolean).join(' · ')));
-      const row = el('div', 'row');
+      // авто-сведения: страница ссылкой, версия, браузер, ошибки, файл
+      const m = r.meta || {}, inf = el('div', 'small muted');
+      if (r.page) { inf.append('страница: '); const a = el('a', null, '#' + r.page); a.href = '#' + r.page; inf.append(a, ' · '); }
+      inf.append([r.app_ver ? 'версия ' + r.app_ver : '', m.screen ? 'экран ' + m.screen : '', m.file ? 'файл: ' + (FB_WHAT[m.file.what] || m.file.what || '') + ', ' + (m.file.fmt || '') + ', ' + Math.max(1, Math.round((m.file.size || 0) / 1024)) + ' КБ' : ''].filter(Boolean).join(' · '));
+      c.append(inf);
+      if (m.file && m.file.reason) c.append(el('div', 'small', 'Причина: ' + m.file.reason));
+      if (m.shown) c.append(el('div', 'small', 'Ошибка в окне: ' + m.shown));
+      if (m.ua || (m.errors && m.errors.length)) { const d = el('details'); d.append(el('summary', 'small', 'Технические сведения')); if (m.ua) d.append(el('div', 'tiny muted', m.ua)); (m.errors || []).forEach((t) => d.append(el('div', 'tiny', t))); c.append(d); }
+      const mb = el('div', 'msg'); mb.hidden = true;
+      await fbAttDraw(r.feedback_files, c, mb);
+      const ks = kids[r.id] || [];
+      if (ks.length) { const d = el('div', 'small'); d.append('Присоединены: ' + ks.map((k) => '№' + k.no + ' (' + who(k.user_id) + ', ' + fmt(k.created_at) + ')').join(', ')); c.append(d);
+        for (const k of ks) if ((k.feedback_files || []).length) { c.append(el('div', 'tiny muted', 'Вложения №' + k.no + ':')); await fbAttDraw(k.feedback_files, c, mb); } }
+      // ответ и статус
+      const ctl = el('div', 'stack'); ctl.style.gap = '6px';
+      const ans = el('textarea'); ans.rows = 2; ans.maxLength = 2000; ans.placeholder = 'Ответ пользователю (виден в «Мои обращения»)'; ans.value = r.answer || '';
+      const row = el('div', 'row'); row.style.cssText = 'gap:8px;align-items:center';
       const sel = el('select'); sel.style.width = 'auto';
       Object.entries(FB_ST).forEach(([v, t]) => { const o = el('option', null, t); o.value = v; o.selected = v === r.status; sel.append(o); });
-      sel.onchange = async () => {
-        const { error } = await sb.from('feedback').update({ status: sel.value, updated_at: new Date().toISOString() }).eq('id', r.id);
-        if (error) { sel.value = r.status; alertMsg(error); } else { r.status = sel.value; loadFbCount(); }
-      };
-      row.append(sel);
-      c.append(row);
-      box.append(c);
-    });
+      const ver = el('input'); ver.type = 'text'; ver.placeholder = 'версия'; ver.style.width = '140px'; ver.value = r.done_ver || vers[0]; ver.title = 'Сделано в версии';
+      const dl = el('datalist'); dl.id = 'fb-vers-' + r.id; vers.forEach((v) => { const o = el('option'); o.value = v; dl.append(o); }); ver.setAttribute('list', dl.id);
+      const vl = el('label', 'small'); vl.append('в версии ', ver, dl); vl.hidden = sel.value !== 'done'; sel.onchange = () => { vl.hidden = sel.value !== 'done'; };
+      const save = el('button', 'btn small', 'Сохранить'); save.type = 'button';
+      save.onclick = async () => { save.disabled = true;
+        const { error: e2 } = await sb.rpc('fb_admin_set', { p_id: r.id, p_status: sel.value, p_answer: ans.value, p_done_ver: sel.value === 'done' ? ver.value : null }); save.disabled = false;
+        if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } msg(mb, 'Сохранено — автор' + (ks.length ? ' и присоединённые (' + ks.length + ')' : '') + ' увидит статус и ответ в «Мои обращения».', 'ok'); loadFbCount(); updateBadges(); };
+      row.append(sel, vl, save);
+      // объединить с другим обращением
+      const mn = el('input'); mn.type = 'number'; mn.min = '1'; mn.placeholder = '№'; mn.style.width = '90px';
+      const mg = el('button', 'btn ghost small', 'Объединить с №…'); mg.type = 'button';
+      mg.onclick = async () => { const n = Number(mn.value); if (!n) { mn.focus(); return; }
+        if (!confirm('Присоединить №' + r.no + (ks.length ? ' и присоединённые к нему' : '') + ' к обращению №' + n + '? Статус и ответ станут общими.')) return;
+        const { error: e2 } = await sb.rpc('fb_merge', { p_id: r.id, p_into: n }); if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderFb(); loadFbCount(); };
+      const row2 = el('div', 'row'); row2.style.cssText = 'gap:8px;align-items:center'; row2.append(mn, mg);
+      if (r.kind === 'file') { const sl = el('label', 'small'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !!r.sample_done_at;
+        cb.onchange = async () => { const { error: e2 } = await sb.rpc('fb_sample_done', { p_id: r.id, p_on: cb.checked }); if (e2) { cb.checked = !cb.checked; msg(mb, errText(e2), 'err'); } };
+        sl.append(cb, ' Образец разобран'); row2.append(sl); }
+      ctl.append(ans, row, row2); c.append(ctl, mb); box.append(c);
+    }
   }
   function alertMsg(e) { msg($('admin-msg'), errText(e), 'err'); }
   async function loadFbCount() {
-    const { count } = await sb.from('feedback').select('id', { count: 'exact', head: true }).eq('status', 'new');
+    const { count } = await sb.from('feedback').select('id', { count: 'exact', head: true }).eq('status', 'new').is('parent_id', null);
     $('fb-count').textContent = count ? '(' + count + ')' : '';
   }
   $('at-dash').onclick = () => { location.hash = '#admin'; };
@@ -12751,27 +12863,293 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
   }
 
-  // ---------- идеи и жалобы ----------
-  document.querySelectorAll('#fb-bar button').forEach((b) => b.onclick = () => {
-    const idea = b.dataset.kind === 'idea';
-    $('f-fb').dataset.kind = b.dataset.kind;
-    $('fb-title').textContent = idea ? 'Предложить идею' : 'Пожаловаться';
-    $('fb-hint').textContent = idea ? 'Чего не хватает? Какой робот или функция сэкономили бы вам время?' : 'Что пошло не так? Опишите, где и когда — мы разберёмся и ответим.';
-    $('fb-text').value = ''; msg($('fb-msg'), '', 'ok'); $('fb-send').disabled = false;
-    $('fb-dialog').showModal(); $('fb-text').focus();
-  });
+  // ---------- обращения в ESEP: анкета 4 видов, скриншоты и файлы, «Мои обращения» (#appeals) — карточка docs/tasks/2026-12-09-forma-obrashcheniy.md ----------
+  // Запись — только rpc fb_submit / fb_attach (лимиты на сервере); вложения — приватный бакет fb-files (путь <user>/<обращение>/<имя>).
+  const FB_KIND = { idea: 'Идея', complaint: 'Ошибка', file: 'Не распознан файл', question: 'Вопрос', request: 'Запрос' };
+  const FB_URG = { cant: 'не могу работать', blocks: 'мешает работать', month: 'в этом месяце', low: 'можно подождать' };
+  const FB_WHAT = { bank: 'выписка банка', inv: 'счёт поставщика', akt: 'акт сверки' };
+  const FB_FIELDS = {
+    idea: [{ k: 'want', l: 'Что хотите', req: 1, rows: 3 }, { k: 'why', l: 'Зачем, какая польза — сколько времени сэкономит', req: 1, rows: 2 },
+      { k: 'now', l: 'Как делаете сейчас', rows: 2 }, { k: 'look', l: 'Как хотите видеть (как должно выглядеть)', rows: 2 },
+      { k: 'urg', l: 'Срочность', sel: [['low', 'можно подождать'], ['month', 'в этом месяце'], ['blocks', 'мешает работать']] }],
+    complaint: [{ k: 'did', l: 'Что делали', req: 1, rows: 2 }, { k: 'expect', l: 'Что ожидали', rows: 2 }, { k: 'got', l: 'Что получилось', req: 1, rows: 3 },
+      { k: 'urg', l: 'Срочность', sel: [['blocks', 'мешает'], ['cant', 'не могу работать'], ['low', 'мелочь']] }],
+    file: [{ k: 'what', l: 'Что за файл', req: 1, sel: [['bank', 'выписка банка'], ['inv', 'счёт поставщика'], ['akt', 'акт сверки']] },
+      { k: 'bank', l: 'Банк (для выписки)', ph: 'например, Kaspi, Halyk, Freedom' }, { k: 'comment', l: 'Комментарий', rows: 2 }],
+    question: [{ k: 'q', l: 'Вопрос', req: 1, rows: 4 }],
+  };
+  const FB_HINT = {
+    idea: 'Чего не хватает? Какой робот или функция сэкономили бы вам время? Обязательные поля отмечены *.',
+    complaint: 'Что пошло не так? Опишите по шагам — мы разберёмся и ответим в «Мои обращения».',
+    file: 'Кабинет не прочитал файл — приложите его, мы научим кабинет читать такие файлы.',
+    question: 'Спросите, как сделать что-то в кабинете, — ответ придёт в «Мои обращения».',
+  };
+  let fbS = null;   // { kind, ctx, shots: [{blob, url, name}], files: [{file, sha, fmt, ext, mime}] }
+  // убрать из текста то, что не нужно ESEP: почта, телефоны, БИН/ИИН, счета, ключи и токены
+  const fbMask = (t) => String(t == null ? '' : t).replace(/eyJ[\w-]{10,}\.[\w-]+\.[\w-]+/g, '[токен]').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[почта]')
+    .replace(/KZ[0-9A-Z]{18}/gi, '[счёт]').replace(/(\+?7|8)[\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}/g, '[телефон]').replace(/\b\d{12}\b/g, '[БИН]')
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[ключ]').slice(0, 300);
+  // последние ошибки кабинета — только в памяти вкладки, уходят лишь в обращении «Ошибка» с галочкой «Приложить технические сведения»
+  const fbErrs = [];
+  const fbErrPush = (t) => { t = fbMask(t); if (!t) return; fbErrs.push(new Date().toTimeString().slice(0, 8) + ' ' + t); if (fbErrs.length > 20) fbErrs.shift(); };
+  window.addEventListener('error', (e) => fbErrPush((e.message || 'ошибка') + (e.filename ? ' @' + String(e.filename).split('/').pop().split('?')[0] + ':' + e.lineno : '')));
+  window.addEventListener('unhandledrejection', (e) => fbErrPush('promise: ' + ((e.reason && e.reason.message) || e.reason || '')));
+  const fbPage = () => location.hash.slice(1).slice(0, 200);
+  const fbPageSig = () => fbPage().replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '*');
+  async function fbSha(buf) { try { const h = await crypto.subtle.digest('SHA-256', buf); return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join(''); } catch (e) { return ''; } }
+  // вид файла по первым байтам и расширению; без HTML, SVG, ZIP, EXE
+  function fbFileType(name, b) {
+    const ext = ((/\.([a-z0-9]+)$/i.exec(name || '') || ['', ''])[1] || '').toLowerCase();
+    if (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) return { fmt: 'pdf', ext: 'pdf', mime: 'application/pdf' };
+    if (b[0] === 0x50 && b[1] === 0x4B) {
+      if (ext === 'xlsx') return { fmt: 'xlsx', ext, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+      if (ext === 'docx') return { fmt: 'docx', ext, mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+      return null;
+    }
+    if (b[0] === 0xD0 && b[1] === 0xCF && b[2] === 0x11 && b[3] === 0xE0) return ext === 'xls' ? { fmt: 'xls', ext, mime: 'application/vnd.ms-excel' } : null;
+    if ((b[0] === 0xFF && b[1] === 0xD8) || (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47) || (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57 && b[9] === 0x45)) return { fmt: 'img', img: true };
+    if (ext === 'txt' || ext === 'csv') {
+      const head = b.slice(0, 4096); if (head.includes(0)) return null;
+      const t = new TextDecoder('latin1').decode(head).replace(/^﻿/, '').trimStart();
+      if (/^</.test(t)) return null;   // HTML/XML/SVG под видом текста
+      return { fmt: ext === 'csv' ? 'csv' : '1c-txt', ext, mime: ext === 'csv' ? 'text/csv' : 'text/plain' };
+    }
+    return null;
+  }
+  // скриншот перерисовывается через canvas в JPEG (длинная сторона до 2000 px, до 1,5 МБ) — без метаданных и «картинок-ловушек»
+  async function fbShotBlob(file) {
+    const bmp = await createImageBitmap(file);
+    let k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), blob = null;
+    for (let i = 0; i < 6; i++) {
+      const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+      blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', i < 2 ? 0.85 - i * 0.15 : 0.7));
+      if (blob && blob.size <= 1.5e6) break;
+      if (i >= 1) k *= 0.75;
+    }
+    if (bmp.close) bmp.close();
+    if (!blob || blob.size > 1.5e6) throw new Error('Скриншот слишком большой');
+    return blob;
+  }
+  function fbNote(t) { msg($('fb-msg'), t, 'err'); }
+  async function fbAddShot(file) {
+    if (!fbS) return;
+    if (fbS.shots.length >= 5) { fbNote('Не больше 5 скриншотов в обращении — лишний не добавлен.'); return; }
+    if (file.size > 25e6) { fbNote('Картинка «' + (file.name || 'скриншот') + '» больше 25 МБ — не добавлена.'); return; }
+    try { const blob = await fbShotBlob(file); fbS.shots.push({ blob, url: URL.createObjectURL(blob), name: file.name || 'скриншот.jpg' }); msg($('fb-msg'), '', 'ok'); fbDrawAtt(); }
+    catch (e) { fbNote('Это не картинка или она не открылась — скриншот не добавлен.'); }
+  }
+  async function fbAddFile(file) {
+    if (!fbS) return;
+    if (file.size > 15e6) { fbNote('Файл «' + file.name + '» больше 15 МБ — не принимается.'); return; }
+    const buf = await file.arrayBuffer(), b = new Uint8Array(buf.slice(0, 16)), t = fbFileType(file.name, b);
+    if (!t) { fbNote('Файл «' + file.name + '» такого вида не принимается. Можно: PDF, Excel (.xlsx, .xls), Word (.docx), TXT/CSV, JPG, PNG, WebP.'); return; }
+    if (t.img) return fbAddShot(file);
+    if (fbS.files.length >= 3) { fbNote('Не больше 3 файлов в обращении — лишний не добавлен.'); return; }
+    const sha = await fbSha(buf), head = await fbSha(buf.slice(0, 1024));
+    if (fbS.files.some((x) => x.sha && x.sha === sha)) return;
+    fbS.files.push({ file, sha, head, ...t }); msg($('fb-msg'), '', 'ok'); fbDrawAtt();
+  }
+  function fbDrawAtt() {
+    const box = $('fb-att'); box.replaceChildren();
+    fbS.shots.forEach((s, i) => { const d = el('div', 'th'), im = el('img'); im.src = s.url; im.alt = 'скриншот'; const x = el('button', 'x', '✕'); x.type = 'button'; x.title = 'Убрать';
+      x.onclick = () => { URL.revokeObjectURL(s.url); fbS.shots.splice(i, 1); fbDrawAtt(); }; d.append(im, x); box.append(d); });
+    fbS.files.forEach((f, i) => { const d = el('div', 'th'); d.append(el('span', null, '📄 ' + f.file.name), el('span', 'muted', Math.max(1, Math.round(f.file.size / 1024)) + ' КБ'));
+      const x = el('button', 'x', '✕'); x.type = 'button'; x.title = 'Убрать'; x.onclick = () => { fbS.files.splice(i, 1); fbDrawAtt(); }; d.append(x); box.append(d); });
+  }
+  function fbDrawFields() {
+    const k = fbS.kind, box = $('fb-fields'), old = {};
+    box.querySelectorAll('[data-k]').forEach((x) => { old[x.dataset.k] = x.value; });
+    box.replaceChildren();
+    document.querySelectorAll('#fb-kinds button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === k));
+    $('fb-hint').textContent = FB_HINT[k];
+    FB_FIELDS[k].forEach((f) => {
+      const lb = el('label', 'f', f.l + (f.req ? ' *' : '')); let x;
+      if (f.sel) { x = el('select'); f.sel.forEach(([v, t]) => { const o = el('option', null, t); o.value = v; x.append(o); }); }
+      else if (f.rows) { x = el('textarea'); x.rows = f.rows; x.maxLength = 2000; }
+      else { x = el('input'); x.type = 'text'; x.maxLength = 200; }
+      if (f.ph) x.placeholder = f.ph;
+      x.dataset.k = f.k; x.dataset.l = f.l; if (f.req) x.dataset.req = '1';
+      if (old[f.k] != null && (!f.sel || f.sel.some(([v]) => v === old[f.k]))) x.value = old[f.k];
+      lb.append(x); box.append(lb);
+    });
+    const c = fbS.ctx || {};
+    if (k === 'file') { if (c.what) box.querySelector('[data-k=what]').value = c.what; if (c.bank && !box.querySelector('[data-k=bank]').value) box.querySelector('[data-k=bank]').value = c.bank; }
+    if (k === 'complaint' && c.err && !box.querySelector('[data-k=got]').value) box.querySelector('[data-k=got]').value = 'Ошибка: ' + c.err;
+    $('fb-tech-l').hidden = k !== 'complaint';
+  }
+  // открыть анкету: kind — вид; ctx — { file, what, reason, bank } (файл не прочитан) или { err } (ошибка в окне)
+  async function fbOpen(kind, ctx) {
+    if (!user) return;
+    fbS = { kind: FB_FIELDS[kind] ? kind : 'idea', ctx: ctx || {}, shots: [], files: [] };
+    $('fb-fields').replaceChildren(); fbDrawFields(); fbDrawAtt();
+    $('fb-test').hidden = !IS_TEST; $('fb-tech').checked = true;
+    msg($('fb-msg'), '', 'ok'); $('fb-send').disabled = false; $('fb-send').hidden = false; $('fb-cancel').textContent = 'Отмена';
+    const s = $('fb-firm'); s.replaceChildren(el('option', null, 'без фирмы')); s.firstChild.value = '';
+    const cur = /^#f-/.test(location.hash) && currentFirm ? currentFirm : null;
+    if (cur) { const o = el('option', null, cur.name); o.value = cur.id; s.append(o); s.value = cur.id; }
+    if (!$('fb-dialog').open) $('fb-dialog').showModal();
+    if (ctx && ctx.file) await fbAddFile(ctx.file);
+    const first = $('fb-fields').querySelector('textarea,input'); if (first && !(ctx && ctx.file)) first.focus();
+    // свои фирмы — для выбора «о какой фирме»
+    const { data: fs } = await sb.from('memberships').select('company_id,companies(name,archived_at)').eq('user_id', user.id);
+    (fs || []).filter((m) => m.companies && !m.companies.archived_at && (!cur || m.company_id !== cur.id)).sort((a, b) => a.companies.name.localeCompare(b.companies.name, 'ru'))
+      .forEach((m) => { const o = el('option', null, m.companies.name); o.value = m.company_id; s.append(o); });
+  }
+  document.querySelectorAll('#fb-kinds button').forEach((b) => b.onclick = () => { if (!fbS) return; fbS.kind = b.dataset.k; fbDrawFields(); });
+  document.querySelectorAll('#fb-bar button').forEach((b) => b.onclick = () => fbOpen(b.dataset.kind));
+  $('ap-new').onclick = () => fbOpen('idea');
   $('fb-cancel').onclick = () => $('fb-dialog').close();
+  $('fb-dialog').addEventListener('close', () => { if (fbS) fbS.shots.forEach((s) => URL.revokeObjectURL(s.url)); fbS = null; });
+  $('fb-shot-btn').onclick = () => $('fb-shot-in').click();
+  $('fb-file-btn').onclick = () => $('fb-file-in').click();
+  $('fb-shot-in').onchange = async (e) => { const fl = [...e.target.files]; e.target.value = ''; for (const f of fl) await fbAddShot(f); };
+  $('fb-file-in').onchange = async (e) => { const fl = [...e.target.files]; e.target.value = ''; for (const f of fl) await fbAddFile(f); };
+  $('fb-dialog').addEventListener('paste', async (e) => {
+    const fl = [...((e.clipboardData && e.clipboardData.items) || [])].filter((i) => i.kind === 'file').map((i) => i.getAsFile()).filter(Boolean);
+    if (!fl.length) return; e.preventDefault();
+    for (const f of fl) { if (/^image\//.test(f.type)) await fbAddShot(f); else await fbAddFile(f); }
+  });
+  dropOn($('fb-dialog'), async (f, fl) => { for (const x of (fl && fl.length ? fl : [f])) await fbAddFile(x); }, 'drop');
+  // загрузить вложения уже записанного обращения; ошибки — текстом
+  async function fbUpload(fbId, shots, files) {
+    const bad = []; let n = 0;
+    const put = async (blob, kind, name, ext, mime, sha) => {
+      const path = user.id + '/' + fbId + '/' + Date.now().toString(36) + '-' + (n++) + '.' + ext;
+      const { error: e1 } = await sb.storage.from('fb-files').upload(path, blob, { contentType: mime, upsert: false });
+      const { error: e2 } = e1 ? { error: e1 } : await sb.rpc('fb_attach', { p_feedback: fbId, p_path: path, p_kind: kind, p_name: name, p_sha: sha || null });
+      if (e2) bad.push('«' + name + '»: ' + ((e2 && e2.message) || 'не загрузился'));
+    };
+    for (const s of shots) await put(s.blob, 'shot', String(s.name).replace(/\.[a-z0-9]+$/i, '') + '.jpg', 'jpg', 'image/jpeg');
+    for (const f of files) await put(f.file, 'file', f.file.name, f.ext, f.mime, f.sha);
+    return bad;
+  }
   $('f-fb').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const body = $('fb-text').value.trim();
-    if (body.length < 3) return;
-    $('fb-send').disabled = true;
-    const firmId = /^#f-/.test(location.hash) && currentFirm ? currentFirm.id : null;
-    const { error } = await sb.from('feedback').insert({ kind: $('f-fb').dataset.kind, body, company_id: firmId });
-    if (error) { $('fb-send').disabled = false; msg($('fb-msg'), errText(error), 'err'); return; }
-    msg($('fb-msg'), $('f-fb').dataset.kind === 'idea' ? 'Спасибо за идею! Мы её прочитаем и обязательно рассмотрим.' : 'Спасибо, что сообщили. Мы разберёмся и свяжемся с вами.', 'ok');
-    setTimeout(() => $('fb-dialog').close(), 2200);
+    if (!fbS) return;
+    const k = fbS.kind, ans = [], ctx = fbS.ctx || {};
+    let miss = null, urg = null;
+    $('fb-fields').querySelectorAll('[data-k]').forEach((x) => {
+      const v = x.tagName === 'SELECT' ? x.options[x.selectedIndex].textContent : x.value.trim();
+      if (x.dataset.req && !v && !miss) miss = x;
+      if (x.dataset.k === 'urg') urg = x.value;
+      if (v) ans.push({ k: x.dataset.k, l: x.dataset.l, v });
+    });
+    if (miss) { msg($('fb-msg'), 'Заполните поле «' + miss.dataset.l + '».', 'err'); miss.focus(); return; }
+    if (k === 'file' && !fbS.files.length) { msg($('fb-msg'), 'Приложите файл, который кабинет не прочитал (кнопка «📎 Приложить файл»).', 'err'); return; }
+    const what = k === 'file' ? $('fb-fields').querySelector('[data-k=what]').value : '', f0 = fbS.files[0];
+    const meta = { ua: String(navigator.userAgent || '').slice(0, 200), screen: innerWidth + '×' + innerHeight };
+    if (k === 'complaint' && $('fb-tech').checked) { meta.errors = fbErrs.slice(-10); if (ctx.err) meta.shown = fbMask(ctx.err); }
+    if (k === 'file' && f0) meta.file = { what, fmt: f0.fmt, size: f0.file.size, reason: ctx.reason ? fbMask(ctx.reason) : '' };
+    // подпись для дублей: файл — вид, банк, формат, начало файла; ошибка — страница без id и текст без чисел
+    const sig = k === 'file' && f0 && f0.head ? 'file:' + what + ':' + String(ctx.bank || '').toLowerCase() + ':' + f0.fmt + ':' + f0.head
+      : k === 'complaint' && ctx.err ? 'err:' + fbPageSig() + ':' + fbMask(ctx.err).replace(/\d+/g, '#').slice(0, 200) : null;
+    $('fb-send').disabled = true; msg($('fb-msg'), 'Отправляю…', 'tip');
+    const { data: r, error } = await sb.rpc('fb_submit', { p_kind: k, p_answers: ans, p_page: fbPage(), p_company: $('fb-firm').value || null, p_meta: meta,
+      p_urgency: urg, p_sig: sig, p_file_sha: k === 'file' && f0 ? f0.sha || null : null, p_auto: false, p_app_ver: APP_VER });
+    if (error || !r) { $('fb-send').disabled = false; msg($('fb-msg'), (error && error.message) || 'Не получилось отправить. Попробуйте ещё раз.', 'err'); return; }
+    if (r.same_file) { $('fb-send').disabled = false; msg($('fb-msg'), 'Этот файл уже отправлен, обращение №' + r.no + '. Статус — в «Мои обращения».', 'tip'); return; }
+    const bad = await fbUpload(r.id, fbS.shots, fbS.files);
+    const box = $('fb-msg');
+    msg(box, r.joined_no ? 'Такое уже есть (№' + r.joined_no + '), ваше обращение №' + r.no + ' присоединено — статус придёт вместе с ним. ' : r.own ? 'Дописано в ваше обращение №' + r.no + '. ' : 'Обращение №' + r.no + ' принято. ', 'ok');
+    box.append('Ответ и статус — в ', Object.assign(el('a', null, '«Мои обращения»'), { href: '#appeals', onclick: () => $('fb-dialog').close() }), '.');
+    if (bad.length) box.append(el('div', 'small', 'Не загрузились вложения: ' + bad.join('; ')));
+    $('fb-send').hidden = true; $('fb-cancel').textContent = 'Закрыть';
+    fbS.shots = []; fbS.files = [];
+    if (!$('v-appeals').hidden) renderAppeals();
   });
+  // кнопка «Отправить файл в ESEP» под ошибкой чтения файла (x.fb = { file, what, reason })
+  function fbFileBtn(node, x, many) {
+    if (!x || !x.fb || !node) return;
+    const b = el('button', 'btn ghost small', many ? 'Отправить «' + x.fb.file.name + '» в ESEP' : 'Отправить файл в ESEP'); b.type = 'button'; b.style.marginTop = '6px';
+    b.onclick = () => fbOpen('file', x.fb); node.append(' ', b);
+  }
+  function fbFileErr(text, file, what) { const e = new Error(text); e.fb = { file, what, reason: text }; return e; }
+  // выписка не прочитана — запись администратору без файла (повтор того же файла новой записи не создаёт)
+  async function fbAutoFile(file, what, reason) {
+    try {
+      const buf = await file.arrayBuffer(), t = fbFileType(file.name, new Uint8Array(buf.slice(0, 16))) || { fmt: 'other' }, head = await fbSha(buf.slice(0, 1024));
+      await sb.rpc('fb_submit', { p_kind: 'file', p_answers: [{ k: 'what', l: 'Что за файл', v: FB_WHAT[what] }, { k: 'auto', l: 'Файл', v: '«' + file.name + '», ' + Math.max(1, Math.round(file.size / 1024)) + ' КБ — кабинет не прочитал. Причина: ' + reason }],
+        p_page: fbPage(), p_company: currentFirm ? currentFirm.id : null, p_meta: { file: { what, fmt: t.fmt, size: file.size, reason: fbMask(reason) } }, p_urgency: null,
+        p_sig: 'file:' + what + '::' + t.fmt + ':' + head, p_file_sha: null, p_auto: true, p_app_ver: APP_VER });
+    } catch (e) { /* сообщение не обязательно */ }
+  }
+
+  // ---------- «Мои обращения» (#appeals): свои обращения, статус, ответ ESEP, «Ответить» на «Нужны уточнения» ----------
+  const FB_ST_USER = { new: 'Принято', in_work: 'В работе', need_info: 'Нужны уточнения', done: 'Сделано', rejected: 'Не будем делать' };
+  let apFilter = 'open';
+  document.querySelectorAll('#ap-filter button').forEach((b) => { b.onclick = () => {
+    apFilter = b.dataset.f; document.querySelectorAll('#ap-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderAppeals(); }; });
+  // скачать вложение: подписанная ссылка с download — файл сохраняется, а не открывается во вкладке кабинета
+  async function fbDownload(f, box) {
+    const { data: u, error } = await sb.storage.from('fb-files').createSignedUrl(f.path, 120, { download: f.name || true });
+    if (error || !u) { msg(box, errText(error), 'err'); return; }
+    const a = el('a'); a.href = u.signedUrl; a.download = f.name || ''; a.rel = 'noopener'; document.body.append(a); a.click(); a.remove();
+  }
+  // вложения: скриншоты — картинкой (они уже перерисованы кабинетом), файлы — только «Скачать»
+  async function fbAttDraw(files, box, msgBox) {
+    if (!files || !files.length) return;
+    const row = el('div', 'fb-att'), shots = files.filter((f) => f.kind === 'shot' && /^image\//.test(f.mime || 'image/'));
+    let urls = {};
+    if (shots.length) { const { data } = await sb.storage.from('fb-files').createSignedUrls(shots.map((f) => f.path), 600); (data || []).forEach((x) => { if (x.signedUrl) urls[x.path] = x.signedUrl; }); }
+    files.forEach((f) => {
+      const d = el('div', 'th');
+      if (urls[f.path]) { const im = el('img'); im.src = urls[f.path]; im.alt = 'скриншот'; im.loading = 'lazy'; d.append(im); }
+      else d.append(el('span', null, '📄 ' + f.name));
+      const b = el('button', 'linkbtn small', 'Скачать'); b.type = 'button'; b.onclick = () => fbDownload(f, msgBox); d.append(b); row.append(d);
+    });
+    box.append(row);
+  }
+  function fbQa(answers, body) {
+    const dl = el('dl', 'fb-qa');
+    if (Array.isArray(answers) && answers.length) answers.forEach((a) => { if (a && a.v) dl.append(el('dt', null, a.l || ''), el('dd', null, a.v)); });
+    else dl.append(el('dd', null, body || ''));
+    return dl;
+  }
+  async function renderAppeals() {
+    if (!user) return;
+    const tk = ($('ap-list')._q = ($('ap-list')._q || 0) + 1);
+    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,answered_at,done_ver,created_at,changed_at,user_seen_at,parent_id,feedback_files(id,kind,name,path,mime,size)')
+      .eq('user_id', user.id).order('created_at', { ascending: false }).limit(200);
+    q = apFilter === 'closed' ? q.in('status', ['done', 'rejected']) : q.not('status', 'in', '(done,rejected)');
+    const { data: rows, error } = await q;
+    if ($('ap-list')._q !== tk) return;
+    const box = fresh('ap-list');
+    if (error) { box.append(el('div', 'msg err', errText(error))); return; }
+    if (!rows.length) box.append(el('div', 'card empty', apFilter === 'closed' ? 'Закрытых обращений пока нет.' : 'Открытых обращений нет. Нужна помощь или есть идея — нажмите «✉️ Написать в ESEP».'));
+    for (const r of rows) {
+      const fresh1 = r.changed_at && (!r.user_seen_at || r.user_seen_at < r.changed_at);
+      const c = el('article', 'card stack'); c.style.gap = '8px';
+      const h = el('div', 'row'); h.style.cssText = 'gap:8px;align-items:center';
+      h.append(el('b', null, '№' + r.no), el('span', 'kind ' + r.kind, FB_KIND[r.kind] || r.kind), el('span', 'fb-st ' + r.status, r.status === 'done' && r.done_ver ? 'Сделано в версии ' + r.done_ver : FB_ST_USER[r.status] || r.status),
+        el('span', 'muted small', fmt(r.created_at)));
+      if (fresh1) h.append(el('span', 'nbadge', 'новое'));
+      c.append(h, fbQa(r.answers, r.body));
+      if (r.parent_id) c.append(el('div', 'small muted', 'Такое обращение уже было у других пользователей — ваше присоединено к нему, статус и ответ общие.'));
+      if (r.answer) { const a = el('div', 'fb-ans'); a.append(el('b', null, 'Ответ ESEP: '), document.createTextNode(r.answer)); c.append(a); }
+      if (r.status === 'done') { const d = el('div', 'small'); d.innerHTML = aiHtml('Сделано' + (r.done_ver ? ' в версии ' + r.done_ver : '') + ' — подробнее в [«Что нового»](#news)'); c.append(d); }
+      const mb = el('div', 'msg'); mb.hidden = true;
+      await fbAttDraw(r.feedback_files, c, mb);
+      if (r.status === 'need_info') {
+        const t = el('textarea'); t.rows = 3; t.maxLength = 2000; t.placeholder = 'Ваш ответ на вопрос ESEP';
+        const b = el('button', 'btn small', 'Ответить'); b.type = 'button';
+        b.onclick = async () => { b.disabled = true; const { error: e2 } = await sb.rpc('fb_reply', { p_id: r.id, p_text: t.value }); b.disabled = false;
+          if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderAppeals(); };
+        c.append(t, b);
+      }
+      if (!['done', 'rejected'].includes(r.status) && (r.feedback_files || []).length < 8) {
+        const inp = el('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp'; inp.hidden = true;
+        const b = el('button', 'linkbtn small', '🖼 Добавить скриншот'); b.type = 'button'; b.onclick = () => inp.click();
+        inp.onchange = async () => { const f = inp.files[0]; inp.value = ''; if (!f) return; msg(mb, 'Загружаю…', 'tip');
+          try { const blob = await fbShotBlob(f); const bad = await fbUpload(r.id, [{ blob, name: f.name || 'скриншот' }], []); if (bad.length) { msg(mb, bad.join('; '), 'err'); return; } renderAppeals(); }
+          catch (e) { msg(mb, 'Это не картинка или она не открылась.', 'err'); } };
+        const w = el('div'); w.append(b, inp); c.append(w);
+      }
+      c.append(mb); box.append(c);
+    }
+    // открыл «Мои обращения» — новые ответы прочитаны
+    if (rows.some((r) => r.changed_at && (!r.user_seen_at || r.user_seen_at < r.changed_at))) { await sb.rpc('fb_seen'); updateBadges(); }
+  }
 
   // ---------- история действий ----------
   const H_KIND = { run: ['run'], done: ['done', 'undone', 'mark', 'unmark', 'seen'], invite: ['invite', 'invite_cancel', 'role', 'member_out'], robot: ['robot_on', 'robot_off', 'robot_ready', 'setting'], firm: ['firm_add', 'firm_edit'], admin: ['block', 'unblock', 'archive', 'restore', 'delete', 'reinvite', 'cancel_invite'] };
@@ -12935,6 +13313,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (h === 'history') { show('history'); renderHistory(); return; }
     if (h === 'admin/switch' && isAdmin) { show('admin'); adminTab('switch'); return; }
     if (h === 'news') { show('news'); renderNews(); return; }
+    if (h === 'appeals') { show('appeals'); renderAppeals(); return; }
     if (h === 'billing' && isAdmin) { show('billing'); renderBilling(); return; }
     if (h === 'pay') { show('pay'); renderPayPage(); return; }
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }
@@ -13070,6 +13449,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const setB = (id, n, title) => { const b = $(id); b.hidden = !n; b.textContent = n > 99 ? '99+' : String(n || ''); b.title = title || ''; };
     const { count } = await sb.from('events').select('id, companies!inner(memberships!inner(user_id))', { count: 'exact', head: true }).eq('status', 'new').is('superseded_at', null).is('seen_at', null).eq('companies.memberships.user_id', user.id);
     setB('nb-firms', count || 0, 'Новых сообщений роботов');
+    // «Мои обращения»: ответ или статус от ESEP, который автор ещё не видел
+    { const { data: fr } = await sb.from('feedback').select('changed_at,user_seen_at').eq('user_id', user.id).not('changed_at', 'is', null).limit(500);
+      const n = (fr || []).filter((r) => !r.user_seen_at || r.user_seen_at < r.changed_at).length; setB('nb-appeals', n, n ? 'Новые ответы ESEP на ваши обращения: ' + n : ''); }
     if (isAdmin) {
       const { data: a } = await sb.rpc('admin_badge');
       if (a) {
@@ -14230,6 +14612,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     } else if (!$('v-admin').hidden) {
       if (!$('admin-users').hidden) { if (!usersBusy()) renderUsers(); } else if (!$('admin-err').hidden) renderErrors(); else if (!$('admin-run').hidden) renderRunList(); else if (!$('admin-tasks').hidden) renderAdmin(); else if (!$('admin-fb').hidden) renderFb(); else if (!$('admin-dash').hidden && !document.querySelector('#admin-dash details[open] input:focus')) renderDash();
     } else if (!$('v-history').hidden) renderHistory({ live: true });
+    else if (!$('v-appeals').hidden && only.includes('feedback')) renderAppeals();
   }
   // вернулись на вкладку: страницу не перерисовываем (иначе она на глазах прыгает) — только цифры и связь; если отсутствовали дольше 10 минут — обновляем целиком (решение Жанны 26.11.2026)
   let hidAt = 0;

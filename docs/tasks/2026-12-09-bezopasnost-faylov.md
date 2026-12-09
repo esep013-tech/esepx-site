@@ -156,9 +156,17 @@ add_header X-Content-Type-Options "nosniff" always;
 add_header Referrer-Policy "same-origin" always;
 add_header Content-Security-Policy "frame-ancestors 'self'" always;
 ```
+   Там же (для этапа 3; тестировщик 09.12: `.mjs` на test отдаётся как `text/plain`) — ещё 4 строки, чтобы файлы модулей `.mjs` шли с типом JavaScript:
+```
+location ~* \.mjs$ {
+    types { }
+    default_type text/javascript;
+}
+```
 3. «Применить» (Apply / OK).
-4. Проверка (программист или тестировщик): `curl -sI https://test.esepx.kz/cabinet/` и `curl -sI https://test.esepx.kz/cabinet/lib/forge-1.4.4.min.js` — в обоих ответах должны быть все 4 заголовка. Если у файлов `.js` заголовков нет — в Plesk для статических файлов свой блок `location` со своими `add_header` (nginx тогда не наследует наши) — сказать программисту, поправим.
-5. После этого открыть test.esepx.kz/cabinet/: вход, Главная, печать (🖨) и «Сохранить PDF» должны работать как раньше (печать и PDF — рамки того же сайта, `SAMEORIGIN` их пускает).
+4. Проверка (программист или тестировщик): `curl -sI https://test.esepx.kz/cabinet/lib/pdfjs-4.10.38/pdf.min.mjs` → `Content-Type: text/javascript`. Если тип не сменился (файлы отдаёт Apache, а не nginx) — вместо блока `location` программист добавит в `.htaccess` сайта строку `AddType text/javascript .mjs`.
+5. Проверка заголовков (программист или тестировщик): `curl -sI https://test.esepx.kz/cabinet/` и `curl -sI https://test.esepx.kz/cabinet/lib/forge-1.4.4.min.js` — в обоих ответах должны быть все 4 заголовка. Если у файлов `.js` заголовков нет — в Plesk для статических файлов свой блок `location` со своими `add_header` (nginx тогда не наследует наши) — сказать программисту, поправим.
+6. После этого открыть test.esepx.kz/cabinet/: вход, Главная, печать (🖨) и «Сохранить PDF» должны работать как раньше (печать и PDF — рамки того же сайта, `SAMEORIGIN` их пускает).
 Если что-то сломалось — удалить строки из поля и «Применить», всё вернётся.
 Важно: `nosniff` не мешает новым библиотекам — модуль pdf.js (`.mjs`) и ядро распознавания кабинет скачивает сам и проверяет хешем, тип файла от сервера ему не важен.
 
@@ -256,6 +264,14 @@ add_header Content-Security-Policy "frame-ancestors 'self'" always;
 - Тестовый след в esep-test: при подаче синтетической выписки (bank.xlsx, bank.pdf) кабинет сам создал 2 обращения в `feedback` (id `bcbefeaf-e1cb-49f7-9ac4-f8d8ff68397f`, `e59906f3-9975-468a-a37e-c667da0daced`, фирма Демо Маркет). Удаление не подтвердилось (запрос отменён) — удалить вручную: `delete from feedback where id in (…)`.
 
 **Итог: «Вернуть программисту: `useCORS: true` в `docPdf` (логотип пропадает в PDF печатных форм при html2pdf 0.14.0); после правки перепроверить «Сохранить PDF» счёта ESEP и, если возможно, форм `invPrint*`; также прогнать настоящие Kaspi/Народный PDF-выписки и счёт 1С. Остальное этапа 1 годно.»**
+
+
+### Доработка после теста (программист, 09.12.2026)
+- `cabinet/index.html`, `docPdf`: `html2canvas: { …, useCORS: true }`. Причина: html2canvas внутри html2pdf 0.14.0 в рамке `srcdoc` (адрес `about:srcdoc`) считает картинки своего сайта «чужими» и без `useCORS` их пропускает. Для своих картинок `useCORS` ничего не требует от сервера (тот же адрес).
+- Проверил локально (Playwright, Chrome 153, тот же `PDF_LIB` и настройки из `index.html`): форма с логотипом по полному адресу (как счёт ESEP, `location.origin + '/img/esep-logo-ring@3x.png'`) и `LOGO_HTML` (`/img/esep-logo-ring.png`, как печать акта сверки и отчёты): без `useCORS` — PDF 28 678 Б, логотипов нет; с `useCORS` — 37 521 Б, оба логотипа на месте (страница PDF отрисована и сверена глазами с HTML).
+- Какие формы `docPdf` с картинками: счёт ESEP (логотип, Kaspi QR), акт сверки (`aktPrint` — `LOGO_HTML`). В `invPrintInv`, `invPrintPP`, `invPrintPOA`, `invPrintDoc` картинок нет — их правка не касается. «Реквизиты моих фирм» — pdfmake, не `docPdf`.
+- Инструкция для Plesk: добавлен блок с типом `text/javascript` для `.mjs` (этап 3) и проверка через `curl`.
+- Версия на тесте остаётся `2026-12-09.10` (решение координатора).
 
 ## Жанна
 

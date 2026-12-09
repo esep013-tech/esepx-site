@@ -8702,7 +8702,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('f-invite').hidden = !isOwner();
     $('leave-firm').hidden = isOwner();
     renderReq(currentFirm);
-    renderEcp(currentFirm);
+    ecpDrawP = renderEcp(currentFirm);
     renderRobots();
     // роль не подставляется сама — выбирают явно, чтобы не пригласить человека не с той ролью (решение Жанны 01.12.2026)
     if (!$('inv-role').options.length) { const o0 = el('option', null, '— выберите роль —'); o0.value = ''; o0.disabled = true; o0.selected = true; $('inv-role').append(o0); $('inv-role').required = true; Object.entries(ROLE).filter(([k]) => k !== 'owner').forEach(([k, v]) => { const o = el('option', null, v); o.value = k; $('inv-role').append(o); }); }
@@ -8746,10 +8746,25 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   const secWho = (r) => r && r.uploaded_at ? 'Загружен ' + fullTime(r.uploaded_at) + (r.uploaded_by ? ', ' + r.uploaded_by : '') : '';
   // блок «ЭЦП» в «Настройках фирмы»: файл, срок «с … по …», владелец, маска пароля, кто и когда загрузил, статус; кнопка — у тех, кто меняет реквизиты
-  // #f-<id>/team/ecp: экран — на блок «ЭЦП», короткая подсветка (08.12.2026)
-  function ecpReveal() {
-    const t = $('firm-ecp'); if (!t) return;
-    t.scrollIntoView({ behavior: 'smooth', block: 'start' }); t.classList.add('ecp-flash'); setTimeout(() => t.classList.remove('ecp-flash'), 1800);
+  // #f-<id>/team/ecp: экран — на блок «ЭЦП», короткая подсветка и сразу окно загрузки ключа (08.12.2026; 09.12.2026 — «Загрузить» вело на поле 1С / реквизиты).
+  // Ждём, пока блок отрисуется; прокрутка мгновенная и считается действием человека — перерисовка других блоков (calm) её не откатывает.
+  // Пока человек сам не листал, ещё 1,5 с держим блок под шапкой (выше могут догрузиться реквизиты). Адрес меняется на #f-<id>/team —
+  // «Назад» и обновление страницы окно снова не открывают, а повторное «Загрузить» снова срабатывает
+  let ecpDrawP = Promise.resolve();
+  async function ecpReveal(fid) {
+    await ecpDrawP.catch(() => null);
+    const t = $('firm-ecp'), here = () => currentFirm && currentFirm.id === fid && !$('v-firm').hidden && !$('firm-team').hidden;
+    if (!t || !here()) return;
+    const put = () => {
+      const nav = $('firm-nav'), top = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top-h')) || 64) + (nav ? nav.offsetHeight : 0) + 12;
+      const d = t.getBoundingClientRect().top - top; if (Math.abs(d) > 4) window.scrollTo(0, Math.max(0, window.scrollY + d));
+      calmUserAt = Date.now(); return calmUserAt;
+    };
+    let mine = put();
+    [250, 700, 1500].forEach((ms) => setTimeout(() => { if (calmUserAt === mine && here()) mine = put(); }, ms));
+    t.classList.add('ecp-flash'); setTimeout(() => t.classList.remove('ecp-flash'), 1800);
+    if (location.hash === '#f-' + fid + '/team/ecp') history.replaceState(null, '', location.pathname + location.search + '#f-' + fid + '/team');
+    if (can(currentFirm.role, 'req_edit') && !$('sec-dlg').open) secOpen(currentFirm, 'ecp');
   }
   // роботы фирмы, которым нужен ключ ЭЦП, и есть ли ключ у ESEP (firm_ecp_state: без секретов — да/нет, дата отчёта хранилища, названия роботов)
   async function ecpState(fid) { const { data } = await sb.rpc('firm_ecp_state', { p_company: fid }); return data || null; }
@@ -12708,7 +12723,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       return;
     }
     // #f-<id>/team/ecp — «Настройки фирмы» сразу на блоке «ЭЦП» (ссылки из «Требует решения», страницы робота, задач; 08.12.2026)
-    if (m && m[2] === 'team' && m[3] === 'ecp') { setTeamPart('prof'); openFirm(m[1], 'team').then(() => setTimeout(ecpReveal, 300)); return; }
+    if (m && m[2] === 'team' && m[3] === 'ecp') { setTeamPart('prof'); openFirm(m[1], 'team').then(() => ecpReveal(m[1])); return; }
     if (m) { setTeamPart(m[2] === 'team' ? (m[3] || 'prof') : 'prof'); openFirm(m[1], m[2] || 'robots'); return; }
     homeKey = h.indexOf('home/') === 0 ? decodeURIComponent(h.slice(5)) : '';
     setFmPart(h === 'people' ? 'people' : h === 'runall' ? 'run' : h === 'req' ? 'req' : h === 'firms' ? 'firms' : 'home');

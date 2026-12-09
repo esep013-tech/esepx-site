@@ -93,3 +93,11 @@ Deno.test('шифрование пароля привязано к адресу 
   eq(failed, 2);
   try { await m.onecOpen(A, 'Робот', { ...e, kid: 'deadbeef' }); throw new Error('чужой ключ должен отклоняться'); } catch (x) { eq((x as Error).name, 'OnecError'); }
 });
+
+Deno.test('адрес 1С во внутреннюю сеть — отказ (DNS)', async () => {
+  const { _onecTest } = await import('./onec_auth.ts');
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.1', '192.168.1.1', '169.254.1.1', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fc00::1', 'fd12::1', 'fe80::1', '::ffff:10.0.0.1', '::ffff:8.8.8.8', 'мусор'])
+    eq(_onecTest.ipPrivate(ip), true);
+  for (const ip of ['8.8.8.8', '185.22.64.10', '172.32.0.1', '100.128.0.1', '2a00:1450:4001::1'])
+    eq(_onecTest.ipPrivate(ip), false);
+});

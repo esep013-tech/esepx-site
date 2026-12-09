@@ -1454,6 +1454,12 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <div id="u-list" class="stack" style="gap:0"></div>
         <div id="u-msg" class="msg" hidden></div>
       </div>
+      <!-- кто и когда подтвердил согласие клиента (загрузка списком, ключ ЭЦП, пароли), 09.12.2026 -->
+      <div class="card stack" style="gap:6px">
+        <h3 style="margin:0">Подтверждения согласия клиентов</h3>
+        <p class="small muted" style="margin:0">Пользователь отмечает при загрузке фирм списком и при первой загрузке ключа ЭЦП или пароля по фирме: «моя фирма» или «фирма клиента — клиент согласен передать ESEP данные, ключ ЭЦП и доступ к 1С (по договору с ESEP)».</p>
+        <div id="u-cons" class="stack" style="gap:6px"></div>
+      </div>
     </div>
 
     <div id="admin-promo" class="stack" hidden>
@@ -1784,6 +1790,12 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <label class="f" id="sec-file-l">Файл ключа ЭЦП (.p12) — один файл, например AUTH_RSA256_… или GOSTKNCA_…<input type="file" id="sec-file" accept=".p12,.pfx"></label>
     <label class="f" id="sec-pass-l"><span id="sec-pass-t">Пароль</span><input type="password" id="sec-pass" autocomplete="off" maxlength="128" spellcheck="false"></label>
     <div id="sec-check" class="stack" style="gap:4px" hidden></div>
+    <!-- чья фирма: один раз на фирму, запись — в таблице согласий (решение Жанны 09.12.2026) -->
+    <fieldset id="sec-consent" class="stack" style="gap:6px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:0" hidden>
+      <legend class="small" style="padding:0 4px">Чья это фирма?</legend>
+      <label class="row small" style="gap:8px;align-items:flex-start"><input type="radio" name="sec-cn" value="own" style="margin-top:3px"><span>Моя собственная фирма (я её руководитель или ИП)</span></label>
+      <label class="row small" style="gap:8px;align-items:flex-start"><input type="radio" name="sec-cn" value="client" style="margin-top:3px"><span>Фирма моего клиента. Подтверждаю, что клиент согласен передать ESEP свои данные, ключ ЭЦП и доступ к 1С (по договору с ESEP)</span></label>
+    </fieldset>
     <div id="sec-msg" class="msg" hidden></div>
     <div class="row"><button class="btn small" type="submit" id="sec-go">Сохранить</button><button class="btn ghost small" type="button" id="sec-back" hidden>Нет, выбрать другой</button></div>
     <p class="tiny muted" style="margin:0" id="sec-note">🔒 Пароль и файл ключа шифруются у вас в браузере и уходят в зашифрованное хранилище ESEP в Казахстане. Кабинет их не видит и не хранит — только маску пароля (первый и последний знак) и срок ключа.</p>
@@ -3938,8 +3950,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       }
       // кто уже есть в кабинете ESEP (проверяем пачками)
       const bins = rows.filter((r) => r.rec && r.rec.bin && !r.errs.length);
+      const mine = await myFirmBins();
       for (let i = 0; i < bins.length; i += 10) await Promise.all(bins.slice(i, i + 10).map(async (r) => {
-        const { data: taken } = await sb.rpc('firm_bin_taken', { p_bin: r.rec.bin }); if (taken) r.errs.push('фирма с БИН/ИИН ' + r.rec.bin + ' уже есть в кабинете ESEP (у вас или у другого владельца)'); }));
+        const { data: taken } = await sb.rpc('firm_bin_taken', { p_bin: r.rec.bin }); if (!taken) return;
+        // своя фирма — просто уже добавлена; чужая — «запросите доступ у ESEP» (кнопка под таблицей, 09.12.2026)
+        if (mine.has(r.rec.bin)) r.errs.push('фирма с БИН/ИИН ' + r.rec.bin + ' уже есть у вас в кабинете');
+        else { r.taken = true; r.errs.push('фирма с БИН/ИИН ' + r.rec.bin + ' уже есть в ESEP — запросите доступ у ESEP (кнопка под таблицей)'); } }));
     } catch (e) { msg($('bulk-msg'), e.message || String(e), 'err'); return; }
     msg($('bulk-msg'), '', 'ok'); bulkShow(rows, file.name);
   };
@@ -3954,6 +3970,22 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const { error } = await sb.from('companies').update({ name: n }).eq('id', id); return error ? null : n;
     } catch (e) { return null; }
   }
+  // БИН/ИИН фирм, где я уже состою (и в архиве) — чтобы «уже есть в ESEP» не путать со своей фирмой
+  async function myFirmBins() {
+    const { data } = await sb.from('memberships').select('companies(bin)').eq('user_id', user.id);
+    return new Set((data || []).map((m) => m.companies && m.companies.bin).filter(Boolean));
+  }
+  // фирма уже есть в ESEP у другого владельца — запрос администратору ESEP («Обращения» → «Запрос»), 09.12.2026
+  async function firmAccessAsk(bins) {
+    const L = [...new Set(bins)]; if (!L.length) return null;
+    const body = 'Запрос доступа к фирме: ' + (L.length === 1 ? 'фирма с БИН/ИИН ' + L[0] + ' уже есть в ESEP' : 'фирмы с БИН/ИИН ' + L.join(', ') + ' уже есть в ESEP')
+      + '. Это мои клиенты — прошу добавить меня в ' + (L.length === 1 ? 'эту фирму' : 'эти фирмы') + '.';
+    const { error } = await sb.from('feedback').insert({ kind: 'request', body: body.slice(0, 4000), company_id: null });
+    return error ? errText(error) : null;
+  }
+  // подтверждение согласия клиента (решение Жанны 09.12.2026): кто и когда — в таблице согласий, её видит администратор ESEP
+  const CONSENT_TEXT = 'Подтверждаю, что клиент согласен передать ESEP свои данные, ключ ЭЦП и доступ к 1С (по договору с ESEP)';
+  async function consentGive(ids, kind, source) { try { await sb.rpc('firm_consent_give', { p_companies: ids, p_kind: kind, p_source: source }); } catch (e) { /* запись подтверждения не должна ломать загрузку */ } }
   function bulkShow(rows, fname) {
     const res = $('bulk-res'); res.innerHTML = ''; res.hidden = false;
     const ok = rows.filter((r) => !r.errs.length), bad = rows.filter((r) => r.errs.length);
@@ -3974,8 +4006,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const todo = ok.filter((r) => !r.done && !r.fail);
     if (todo.length) {
       const go = el('button', 'btn small', 'Добавить ' + todo.length + ' ' + (todo.length % 10 === 1 && todo.length % 100 !== 11 ? 'фирму' : [2, 3, 4].includes(todo.length % 10) && ![12, 13, 14].includes(todo.length % 100) ? 'фирмы' : 'фирм')); go.type = 'button';
+      // обязательная галочка: без неё фирмы не добавляются (решение Жанны 09.12.2026)
+      const agL = el('label', 'row small'); agL.style.cssText = 'gap:8px;align-items:flex-start;width:100%';
+      const ag = el('input'); ag.type = 'checkbox'; ag.style.marginTop = '3px';
+      agL.append(ag, el('span', null, CONSENT_TEXT + '. Если фирма ваша собственная — тоже отметьте.'));
+      go.disabled = true; ag.onchange = () => { go.disabled = !ag.checked; };
+      act.append(agL);
       go.onclick = async () => {
-        go.disabled = true; let k = 0;
+        if (!ag.checked) { msg($('bulk-msg'), 'Отметьте подтверждение согласия клиентов — без него фирмы не добавляются.', 'err'); return; }
+        go.disabled = true; ag.disabled = true; let k = 0;
         for (const r of todo) {
           go.textContent = 'Добавляю… ' + (++k) + ' из ' + todo.length;
           const { data, error } = await sb.from('companies').insert(r.rec).select('id').single();
@@ -3984,6 +4023,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           if (r.autoName) { go.textContent = 'Беру название из КГД… ' + k + ' из ' + todo.length; const nm = await firmNameKgd(data.id); if (nm) r.autoNameDone = nm; }
           if (r.robots.length) { const { error: e2 } = await sb.rpc('set_firm_robots', { p_company: data.id, p_robots: r.robots.map((rb) => rb.id) }); if (e2) r.rbFail = errText(e2); }
         }
+        { const ids = todo.filter((r) => r.done && r.id).map((r) => r.id); if (ids.length) await consentGive(ids, 'client', 'bulk'); }
         renderFirms(); bulkShow(rows, fname);
         const added = rows.filter((r) => r.done).length, failed = rows.filter((r) => r.fail).length;
         msg($('bulk-msg'), 'Добавлено фирм: ' + added + (failed ? '. Не удалось: ' + failed + ' — причина в таблице.' : '.') + ' Роботов можно добавить или убрать в карточке фирмы; запуск сразу по многим фирмам — во вкладке «Запуск и отчёты».', failed ? 'err' : 'ok');
@@ -3992,6 +4032,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (ids.length) bulkAskRegistry(ids);
       };
       act.append(go);
+    }
+    const takenBins = rows.filter((r) => r.taken && !r.asked).map((r) => r.rec.bin);
+    if (takenBins.length) {
+      const ask = el('button', 'btn ghost small', 'Запросить доступ у ESEP (' + takenBins.length + ')'); ask.type = 'button';
+      ask.title = 'Эти фирмы уже есть в ESEP у другого владельца. Администратор ESEP получит запрос и добавит вас в них.';
+      ask.onclick = async () => { ask.disabled = true; const er = await firmAccessAsk(takenBins); if (er) { ask.disabled = false; msg($('bulk-msg'), er, 'err'); return; }
+        rows.forEach((r) => { if (r.taken) r.asked = true; }); ask.remove(); msg($('bulk-msg'), 'Запрос отправлен в ESEP: фирм — ' + takenBins.length + '. Администратор добавит вас в них и ответит в «Обращениях».', 'ok'); };
+      act.append(ask);
     }
     const errRows = rows.filter((r) => r.errs.length || r.fail).map((r) => ({ v: r.v, rv: r.rv, errs: r.errs.length ? r.errs : [r.fail] }));
     if (errRows.length) {
@@ -4019,7 +4067,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     e.preventDefault();
     const name = $('firm-name').value.trim(); const full_name = $('firm-full').value.trim() || null; const bin = $('firm-bin').value.replace(/\D/g, '');
     if (bin.length !== 12) { msg($('firm-msg'), bin ? 'Проверьте БИН/ИИН: в нём должно быть 12 цифр.' : 'Укажите БИН/ИИН — он обязателен. Название можно не писать: возьмём из КГД.', 'err'); return; }
-    if (bin) { const { data: taken } = await sb.rpc('firm_bin_taken', { p_bin: bin }); if (taken) { msg($('firm-msg'), 'Фирма с БИН/ИИН ' + bin + ' уже есть в кабинете ESEP — вторую такую добавить нельзя. Если это ваша фирма, попросите её владельца пригласить вас (Профиль и люди → Пригласить). Если она уже в вашем архиве — восстановите её там. Если это ошибка — напишите нам через «Обращения».', 'err'); return; } }
+    if (bin) { const { data: taken } = await sb.rpc('firm_bin_taken', { p_bin: bin }); if (taken) {
+      if ((await myFirmBins()).has(bin)) { msg($('firm-msg'), 'Фирма с БИН/ИИН ' + bin + ' уже есть у вас в кабинете. Если она в архиве — восстановите её там.', 'err'); return; }
+      // чужая фирма: «запросите доступ у ESEP» — запрос администратору одной кнопкой (09.12.2026)
+      const m = $('firm-msg'); msg(m, 'Фирма с БИН/ИИН ' + bin + ' уже есть в ESEP — вторую такую добавить нельзя. Если это ваш клиент — запросите доступ у ESEP: администратор добавит вас в эту фирму. ', 'err');
+      const ask = el('button', 'btn small', 'Запросить доступ у ESEP'); ask.type = 'button';
+      ask.onclick = async () => { ask.disabled = true; const er = await firmAccessAsk([bin]); if (er) { ask.disabled = false; msg(m, er, 'err'); return; } msg(m, 'Запрос отправлен в ESEP. Администратор добавит вас в фирму и ответит в «Обращениях».', 'ok'); };
+      m.append(ask); return; } }
     const { data, error } = await sb.from('companies').insert({ name: name || 'Фирма ' + bin, full_name, bin: bin || null, owner_id: user.id }).select('id').single();
     if (error) { msg($('firm-msg'), errText(error), 'err'); return; }
     if (!name) { msg($('firm-msg'), 'Фирма добавлена, беру название из КГД…', 'tip'); await firmNameKgd(data.id); }
@@ -8862,6 +8916,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       : '🔒 Пароль шифруется у вас в браузере и уходит в зашифрованное хранилище ESEP в Казахстане. Кабинет его не видит и не хранит — только маску (первый и последний знак).';
     $('sec-go').textContent = isEcp ? 'Проверить ключ' : 'Сохранить'; $('sec-go').disabled = false;
     msg($('sec-msg'), '', 'ok');
+    // «Чья это фирма?» — только если этот пользователь ещё не подтверждал по этой фирме
+    $('sec-consent').hidden = true; secCtx.consent = null; document.querySelectorAll('input[name="sec-cn"]').forEach((x) => { x.checked = false; });
+    { const ctx = secCtx; ctx.consentP = sb.from('firm_data_consents').select('id').eq('company_id', f.id).eq('user_id', user.id).limit(1)
+      .then(({ data, error }) => { ctx.consent = !error && data && data.length ? 'had' : 'need'; if (secCtx === ctx) $('sec-consent').hidden = ctx.consent !== 'need'; }, () => { ctx.consent = 'need'; if (secCtx === ctx) $('sec-consent').hidden = false; }); }
     $('sec-dlg').showModal(); (isEcp ? $('sec-file') : $('sec-pass')).focus();
     if (isEcp) ecpLoad().catch(() => {});   // модуль чтения ключа — заранее, пока выбирают файл
   }
@@ -8874,6 +8932,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('sec-form').onsubmit = async (e) => {
     e.preventDefault(); if (!secCtx) return;
     const C = secCtx, f = C.f, go = $('sec-go'), say = (t, k) => msg($('sec-msg'), t, k || 'err');
+    // без ответа «Чья это фирма?» ключ и пароли не отправляются (решение Жанны 09.12.2026)
+    if (!C.consent && C.consentP) await C.consentP;
+    const cn = (document.querySelector('input[name="sec-cn"]:checked') || {}).value || '';
+    if (C.consent === 'need' && !cn) { say('Отметьте, чья это фирма: ваша собственная или клиента (с подтверждением его согласия).'); return; }
     go.disabled = true;
     try {
       const E = await ecpLoad();
@@ -8920,6 +8982,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const mk = E.mask(pwd), n = Array.from(pwd).length;
       const { error } = await sb.rpc('secret_put', { p_company: f.id, p_kind: C.kind, p_kid: key.kid, p_env: env, p_mask: mk, p_len: n, p_meta: meta });
       if (error) { say(errText(error)); return; }
+      if (C.consent === 'need' && cn) await consentGive([f.id], cn, C.kind === 'ecp' ? 'ecp' : 'secret');
       { const m = rqSec.get(f.id) || {}; m[C.kind] = { kind: C.kind, status: 'wait', mask: mk, len: n }; rqSec.set(f.id, m); }   // таблица «Реквизиты моих фирм» — без перезагрузки
       secWipe(); secCtx = null; $('sec-dlg').close();
       // «Главная» → «Требует решения»: строки «загрузите ключ ЭЦП» / «нет ключа» / «не принят» по фирме — убрать сразу, не дожидаясь перезагрузки (09.12.2026)
@@ -10516,7 +10579,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.14';
+  const APP_VER = '2026-12-09.15';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11006,12 +11069,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   };
   $('at-pay').onclick = () => { location.hash = '#admin/pay'; };
   // ---------- Управление → «Оплаты» (04.12.2026, этап 1): «Оплачено до» по подключениям, фирма-продавец, выключение после конца подписки, журнал ----------
-  let payTab = 'wait', payQ = '', payF = 'all';
+  let payTab = 'wait', payQ = '', payF = 'all', payU = '';
   const payD = (d) => d ? String(d).slice(0, 10).split('-').reverse().join('.') : '';
   const payToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' });
   const payAddDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   const PAY_ACT = { tier_set: 'Ступень объёма изменена', balance_topup: 'Лицевой счёт: пополнение', balance_manual: 'Лицевой счёт: исправление', settings_edit: 'Настройки изменены', paid_until_edit: '«Оплачено до» изменена', remind7: 'Напоминание фирме за 7 дней', remind1: 'Напоминание фирме за 1 рабочий день', robot_off: 'Роботы на паузе — подписка закончилась',
-    invoice_create: 'Счёт выставлен', renew_error: 'Автосчёт: ошибка', invoice_renew: 'Автосчёт на продление', invoice_cancel: 'Счёт отменён', proof_upload: 'Прикреплена платёжка', confirm: 'Оплата подтверждена', reject: 'Платёжка отклонена', robot_on: 'Роботы оплачены', autorenew: '«Продлевать автоматически» изменено', invoice_upgrade: 'Счёт на доплату объёма', refund_diff: 'Возврат разницы по объёму' };
+    invoice_create: 'Счёт выставлен', renew_error: 'Автосчёт: ошибка', invoice_renew: 'Автосчёт на продление', invoice_cancel: 'Счёт отменён', proof_upload: 'Прикреплена платёжка', confirm: 'Оплата подтверждена', reject: 'Платёжка отклонена', robot_on: 'Роботы оплачены', autorenew: '«Продлевать автоматически» изменено', invoice_upgrade: 'Счёт на доплату объёма', refund_diff: 'Возврат разницы по объёму', user_gift: 'Подарок пользователю: «Оплачено до» всем его фирмам' };
   const PAY_FN = { vyp: 'Разноска выписок', inv: 'Счета от поставщиков', akt: 'Акты сверки' };
   document.querySelectorAll('#pay-filter button').forEach((b) => b.onclick = () => {
     payTab = b.dataset.f; document.querySelectorAll('#pay-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); msg($('pay-msg'), '', 'ok'); renderPay();
@@ -11019,11 +11082,47 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function renderPay() { if (payTab === 'set') payDrawSettings(); else if (payTab === 'log') payDrawLog(); else if (payTab === 'wait') payDrawInv('wait'); else if (payTab === 'inv') payDrawInv('all'); else if (payTab === 'bal') payDrawBal(); else payDrawSubs(); }
   async function payDrawSubs() {
     const box = fresh('pay-box');
-    const { data, error } = await sb.rpc('admin_pay_subs');
+    const [{ data, error }, { data: users }] = await Promise.all([sb.rpc('admin_pay_subs'), sb.rpc('admin_pay_users')]);
     if (error) { msg($('pay-msg'), errText(error), 'err'); return; }
     const today = payToday(), soon = payAddDays(today, 7);
     const flt = el('div', 'row'); flt.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
     const q = el('input'); q.type = 'search'; q.placeholder = 'Фирма или БИН'; q.value = payQ; q.style.maxWidth = '260px';
+    // отбор по пользователю (владелец фирм) и подарок «Оплачено до — всем фирмам пользователя» (решение Жанны 09.12.2026)
+    const U = users || [], uSel = el('select'); uSel.style.width = 'auto';
+    { const o = el('option', null, 'Все пользователи'); o.value = ''; uSel.append(o); }
+    U.forEach((u) => { const n = (u.firms || []).length, o = el('option', null, (u.name || u.email || 'Без имени') + (u.name && u.email ? ' · ' + u.email : '') + ' — ' + n + ' ' + plural(n, 'фирма', 'фирмы', 'фирм') + (u.gift ? ' · 🎁 до ' + payD(u.gift.paid_until) : '')); o.value = u.id; uSel.append(o); });
+    if (payU && !U.some((u) => u.id === payU)) payU = '';
+    uSel.value = payU;
+    const giftBox = el('div');
+    const drawGift = () => {
+      giftBox.replaceChildren();
+      const u = U.find((x) => x.id === payU); if (!u) return;
+      const c = el('div', 'card stack'); c.style.gap = '8px';
+      const n = (u.firms || []).length, who = u.name || u.email || 'пользователь';
+      c.append(el('b', null, 'Подарок пользователю: «Оплачено до» всем его фирмам'),
+        el('div', 'small muted', who + ' — владелец ' + n + ' ' + plural(n, 'фирмы', 'фирм', 'фирм') + '. Дата ставится всем роботам этих фирм, фирмы получают сообщение «Роботы оплачены до …». Роботы, которых пользователь подключит позже (к этим или к новым своим фирмам), получат ту же дату, а не бесплатно бессрочно. Пробный период не меняется.'));
+      if (u.gift) c.append(el('div', 'small', 'Сейчас действует: до ' + payD(u.gift.paid_until) + (u.gift.note ? ' («' + u.gift.note + '»)' : '') + ' · поставил' + (u.gift.set_by ? ' ' + u.gift.set_by : '') + ' ' + fmt(u.gift.set_at)));
+      const row = el('div', 'row'); row.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
+      const d = el('input'); d.type = 'date'; d.min = today; d.value = u.gift ? u.gift.paid_until : payAddDays(today, 365); d.style.cssText = 'width:auto;padding:5px 8px';
+      const note = el('input'); note.value = (u.gift && u.gift.note) || 'подарок'; note.placeholder = 'Комментарий'; note.maxLength = 120; note.style.maxWidth = '200px';
+      const go = el('button', 'btn small', 'Оплачено до — всем фирмам пользователя'); go.type = 'button';
+      go.onclick = async () => {
+        if (!d.value) { msg($('pay-msg'), 'Выберите дату «Оплачено до».', 'err'); return; }
+        if (!confirm('Поставить «Оплачено до» ' + payD(d.value) + ' всем роботам всех фирм пользователя ' + who + ' (' + n + ' ' + plural(n, 'фирма', 'фирмы', 'фирм') + ')? Роботы, подключённые позже, получат ту же дату.')) return;
+        go.disabled = true;
+        const { data: r, error: e } = await sb.rpc('admin_user_gift_set', { p_user: u.id, p_date: d.value, p_note: note.value.trim() || null });
+        go.disabled = false;
+        if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; }
+        msg($('pay-msg'), who + ': «Оплачено до» ' + payD(d.value) + ' — фирм ' + r.firms + ', изменено подключений роботов ' + r.robots + '. Новые роботы его фирм получат ту же дату.', 'ok');
+        payDrawSubs();
+      };
+      row.append(el('span', 'small', 'Оплачено до'), d, note, go);
+      if (u.gift) { const rm = el('button', 'btn ghost small', 'Снять правило'); rm.type = 'button'; rm.title = 'Новые роботы перестанут получать дату. Даты, уже поставленные роботам, останутся.';
+        rm.onclick = async () => { if (!confirm('Снять правило подарка у ' + who + '? Даты, уже поставленные роботам, останутся; новые роботы его фирм будут приходить без даты.')) return;
+          const { error: e } = await sb.rpc('admin_user_gift_set', { p_user: u.id, p_date: null, p_note: null }); if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; } msg($('pay-msg'), who + ': правило подарка снято.', 'ok'); payDrawSubs(); };
+        row.append(rm); }
+      c.append(row); giftBox.append(c);
+    };
     const sel = el('select'); sel.style.width = 'auto';
     [['all', 'Все подключения'], ['dated', 'С датой «Оплачено до»'], ['nodate', 'Без даты'], ['soon', 'Кончается за 7 дней'], ['over', 'Подписка закончилась']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; sel.append(o); });
     sel.value = payF;
@@ -11049,8 +11148,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const state = (r) => r.gift ? 'в подарок к роботам 1С' : r.paid_off_at ? 'На паузе: подписка закончилась ' + payD(r.paid_until) : r.status !== 'active' ? 'Ждёт настройки' : !r.enabled ? 'Выключен' : r.is_trial ? 'Пробный' + (r.trial_until ? ' до ' + dDate(r.trial_until) : '') : 'Работает';
     const draw = () => {
       tb.replaceChildren();
-      const s = q.value.trim().toLowerCase();
-      const rows = (data || []).filter((r) => (!s || String(r.firm || '').toLowerCase().includes(s) || String(r.bin || '').includes(s))
+      const s = q.value.trim().toLowerCase(), uf = payU ? new Set(((U.find((x) => x.id === payU) || {}).firms) || []) : null;
+      const rows = (data || []).filter((r) => (!uf || uf.has(r.company_id)) && (!s || String(r.firm || '').toLowerCase().includes(s) || String(r.bin || '').includes(s))
         && (payF === 'all' || (payF === 'dated' && r.paid_until) || (payF === 'nodate' && !r.paid_until && !r.gift)
           || (payF === 'soon' && r.paid_until && r.paid_until >= today && r.paid_until <= soon) || (payF === 'over' && r.paid_until && r.paid_until < today)));
       if (!rows.length) { const tr = el('tr'), td = el('td', 'muted', 'Нет подключений по этому отбору.'); td.colSpan = 4; tr.append(td); tb.append(tr); return; }
@@ -11085,8 +11184,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       });
     };
     q.oninput = () => { payQ = q.value; draw(); }; sel.onchange = () => { payF = sel.value; draw(); };
-    flt.append(q, sel);
-    box.append(flt, el('div', 'tiny muted', 'Новая дата не раньше сегодня сразу включает роботов, которые стояли на паузе из-за конца подписки; фирма получает сообщение «Роботы оплачены до …». Очистить дату — стереть её в поле и нажать «Сохранить».'), wrap);
+    uSel.onchange = () => { payU = uSel.value; drawGift(); draw(); };
+    flt.append(q, uSel, sel); drawGift();
+    box.append(flt, giftBox, el('div', 'tiny muted', 'Новая дата не раньше сегодня сразу включает роботов, которые стояли на паузе из-за конца подписки; фирма получает сообщение «Роботы оплачены до …». Очистить дату — стереть её в поле и нажать «Сохранить».'), wrap);
     draw();
   }
   let payFirms = null;
@@ -11185,7 +11285,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const A = l.after || {}, B = l.before || {};
       let d = '';
       if (l.action === 'settings_edit' && !('calc_key' in A)) d = Object.keys(A).map((k) => (KN[k] || k) + ': ' + val(k, B[k], l.seller_before) + ' → ' + val(k, A[k], l.seller_after)).join('; ');
-      else if (l.action === 'paid_until_edit' && 'paid_until' in A) d = (payD(B.paid_until) || 'нет даты') + ' → ' + (payD(A.paid_until) || 'нет даты') + (A.resumed ? ', робот снова работает' : '');
+      else if (l.action === 'user_gift') d = (A.user || '') + ': ' + (A.paid_until ? 'до ' + payD(A.paid_until) + (A.note ? ' («' + A.note + '»)' : '') + (A.firms != null ? ', фирм ' + A.firms + ', подключений ' + A.robots : '') + (B.paid_until ? ' (было до ' + payD(B.paid_until) + ')' : '') : 'правило снято (было до ' + payD(B.paid_until) + ')');
+      else if (l.action === 'paid_until_edit' && 'paid_until' in A) d = (payD(B.paid_until) || 'нет даты') + ' → ' + (payD(A.paid_until) || 'нет даты') + (A.resumed ? ', робот снова работает' : '') + (A.user_gift ? ' — подарок пользователю (робот подключён позже)' : '');
       else if (l.action === 'remind7' || l.action === 'remind1') d = 'оплачено до ' + payD(A.paid_until) + ', оплатить до ' + payD(A.pay_by);
       else if (l.action === 'robot_off') d = 'оплачено до ' + payD(A.paid_until) + (A.robots ? ': ' + A.robots : '');
       else if (A.invoice && l.action !== 'autorenew') d = 'счёт ' + A.invoice + (A.total ? ' на ' + payMoney(A.total) : '') + (A.amount ? ', оплата ' + payMoney(A.amount) + (A.left > 0 ? ', доплатить ' + payMoney(A.left) : '') : '') + (A.paid_until ? ', оплачено до ' + payD(A.paid_until) : '') + (A.auto ? ', закрыт лицевым счётом — подтверждён автоматически' : A.note ? ': ' + A.note : '');
@@ -11866,6 +11967,23 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   let usersData = [];
   async function renderUsers() {
     const { data } = await sb.rpc('admin_users_list'); usersData = data || []; drawUsers();
+    drawConsents().catch(() => {});
+  }
+  // журнал подтверждений согласия клиентов: свежие сверху, по 50, без внутренней прокрутки
+  async function drawConsents(all) {
+    const box = fresh('u-cons');
+    const { data, error } = await sb.rpc('admin_firm_consents', { p_limit: 2000 });
+    if (error) { box.append(el('div', 'small err-text', errText(error))); return; }
+    const L = data || []; if (!L.length) { box.append(el('div', 'small muted', 'Подтверждений пока нет.')); return; }
+    const SRC = { bulk: 'загрузка списком', ecp: 'ключ ЭЦП', secret: 'пароль портала' };
+    const wrap = el('div', 'bulk-wrap'), t = el('table', 'bulk-tbl');
+    t.innerHTML = '<thead><tr><th>Когда</th><th>Кто</th><th>Фирма</th><th>Что подтвердил</th><th>Где</th></tr></thead>';
+    const tb = el('tbody');
+    (all ? L : L.slice(0, 50)).forEach((x) => { const tr = el('tr');
+      tr.append(el('td', 'small', fmt(x.at)), el('td', 'small', [x.who, x.email].filter(Boolean).join(' · ') || '—'), el('td', 'small', (x.firm || 'фирма удалена') + (x.bin ? ' · ' + x.bin : '')),
+        el('td', 'small', x.kind === 'own' ? 'своя фирма' : 'фирма клиента, согласие клиента'), el('td', 'small', SRC[x.source] || x.source || '')); tb.append(tr); });
+    t.append(tb); wrap.append(t); box.append(wrap);
+    if (!all && L.length > 50) { const b = el('button', 'btn ghost small', 'Показать все (' + L.length + ')'); b.type = 'button'; b.onclick = () => drawConsents(true); box.append(b); }
   }
   function drawUsers() {
     const box = fresh('u-list');
@@ -12578,9 +12696,43 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const ids = [...new Set(rows.flatMap((r) => [r.requested_by, r.companies && r.companies.owner_id]).filter(Boolean))];
     const ppl = {};
     if (ids.length) { const { data: ps } = await sb.from('profiles').select('id,full_name,email,phone').in('id', ids); (ps || []).forEach((p) => { ppl[p.id] = p; }); }
+    // массовое «Готов к работе» (09.12.2026): отметить строки → одна кнопка; доступ к 1С проверяется по каждой строке, как у одиночной кнопки
+    const pick = new Set(), cbs = [];
+    let bulkBtn = null;
+    const robotCode = async (rid) => { let code = ((robotsCatalog || []).find((x) => x.id === rid) || {}).code; if (!code) { const { data: rb } = await sb.from('robots').select('code').eq('id', rid).maybeSingle(); code = rb && rb.code; } return code; };
+    if (adminFilter === 'setup' && rows.length > 1) {
+      const bar = el('div', 'card row'); bar.style.cssText = 'gap:10px;align-items:center;flex-wrap:wrap';
+      const allL = el('label', 'row small'); allL.style.cssText = 'gap:6px;align-items:center';
+      const all = el('input'); all.type = 'checkbox'; allL.append(all, el('span', null, 'Отметить все'));
+      bulkBtn = el('button', 'btn small', 'Готов к работе — отмеченным'); bulkBtn.type = 'button'; bulkBtn.disabled = true;
+      all.onchange = () => { cbs.forEach((x) => { x.checked = all.checked; x.onchange(); }); };
+      bulkBtn.onclick = async () => {
+        const L = rows.filter((r) => pick.has(r.company_id + '|' + r.robot_id)); if (!L.length) return;
+        bulkBtn.disabled = true; const closed = [], go = [];
+        for (const [i, r] of L.entries()) {
+          bulkBtn.textContent = 'Проверяю доступ к 1С… ' + (i + 1) + ' из ' + L.length;
+          const code = await robotCode(r.robot_id);
+          const { data: nd } = code ? await sb.functions.invoke('onec-need', { body: { action: 'robots', company_id: r.company_id, codes: [code] } }).catch(() => ({})) : {};
+          if (nd && nd.robots && nd.robots.length) closed.push([r, nd.robots[0].missing.map((x) => x.label).join('; ')]); else go.push(r);
+        }
+        if (closed.length && confirm('В 1С закрыто у ' + closed.length + ':\n' + closed.slice(0, 15).map(([r, t]) => '«' + ((r.companies || {}).name || '') + '», ' + (r.robots ? r.robots.name : '') + ': ' + t).join('\n') + (closed.length > 15 ? '\n…' : '') + '\n\nЗаявки и задачи созданы («Доступ к 1С»). Всё равно включить и их? «Отмена» — включить только остальные (' + go.length + ').')) go.push(...closed.map((x) => x[0]));
+        let ok = 0; const bad = [];
+        for (const [i, r] of go.entries()) {
+          bulkBtn.textContent = 'Включаю… ' + (i + 1) + ' из ' + go.length;
+          const { error } = await sb.rpc('admin_set_robot_status', { p_company: r.company_id, p_robot: r.robot_id, p_status: 'active' });
+          if (error) bad.push('«' + ((r.companies || {}).name || '') + '»: ' + errText(error)); else ok++;
+        }
+        await renderAdmin();
+        msg($('admin-msg'), 'Готов к работе: ' + ok + ' из ' + L.length + '.' + (L.length - go.length ? ' Оставлены в настройке (закрыт доступ к 1С): ' + (L.length - go.length) + '.' : '') + (bad.length ? ' Не получилось: ' + bad.join('; ') : ''), bad.length ? 'err' : 'ok');
+      };
+      bar.append(allL, bulkBtn); box.append(bar);
+    }
     rows.forEach((r) => {
       const c = el('article', 'card ev' + (r.status === 'setup' ? ' warning' : ' done'));
       const h = el('div', 'h');
+      if (bulkBtn) { const k = r.company_id + '|' + r.robot_id, cb = el('input'); cb.type = 'checkbox'; cbs.push(cb); cb.title = 'Отметить для «Готов к работе — отмеченным»'; cb.style.marginRight = '8px';
+        cb.onchange = () => { if (cb.checked) pick.add(k); else pick.delete(k); bulkBtn.disabled = !pick.size; bulkBtn.textContent = 'Готов к работе — отмеченным' + (pick.size ? ' (' + pick.size + ')' : ''); };
+        h.append(cb); }
       h.append(el('span', 't', (r.robots ? r.robots.name : 'Робот') + (r.robots && r.robots.needs_cloud_1c ? ' · облачная 1С' : '') + (r.is_trial ? ' · 🎁 пробный ' + (r.trial_until ? 'до ' + new Date(r.trial_until).toLocaleDateString('ru-RU') : trialDays() + ' дней') : '')));
       h.append(el('span', 'muted small', r.status === 'setup' ? 'выбран ' + fmt(r.created_at) : 'готов ' + fmt(r.activated_at)));
       c.append(h);

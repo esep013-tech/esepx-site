@@ -186,7 +186,7 @@ begin
   -- тот же файл от того же человека — уже отправлен
   if p_file_sha is not null then
     select f.no into v_no from public.feedback_files ff join public.feedback f on f.id = ff.feedback_id
-     where ff.user_id = me and ff.sha256 = p_file_sha order by f.created_at desc limit 1;
+     where ff.user_id = me and ff.sha256 = p_file_sha and f.status <> 'withdrawn' order by f.created_at desc limit 1;   -- отозванное не мешает отправить файл снова
     if v_no is not null then return jsonb_build_object('same_file', true, 'no', v_no); end if;
   end if;
 
@@ -299,9 +299,11 @@ create or replace function public.fb_withdraw(p_id uuid, p_reason text default n
 declare me uuid := (select auth.uid()); f record; v_new uuid; v_r text := nullif(btrim(coalesce(p_reason, '')), ''); v_t text := nullif(btrim(coalesce(p_text, '')), '');
 begin
   if me is null then raise exception 'Войдите в кабинет' using errcode = '42501'; end if;
-  select id, user_id, status, parent_id into f from public.feedback where id = p_id;
+  select id, user_id, status, parent_id into f from public.feedback where id = p_id for update;
   if f.id is null or f.user_id <> me then raise exception 'Обращение не найдено' using errcode = '42501'; end if;
   if f.status in ('done', 'rejected', 'withdrawn') then raise exception 'Обращение уже закрыто'; end if;
+  -- основное и его присоединённые — под блокировкой, чтобы одновременный отзыв не сбил «+N»
+  perform 1 from public.feedback where id = coalesce(f.parent_id, f.id) or parent_id = coalesce(f.parent_id, f.id) for update;
   if v_r is not null and v_r not in ('self', 'mistake', 'other') then raise exception 'Причина'; end if;
   if length(coalesce(v_t, '')) > 500 then raise exception 'Причина — не больше 500 знаков'; end if;
   if f.parent_id is null then
@@ -330,7 +332,7 @@ declare f record; v_ans text := nullif(btrim(coalesce(p_answer, '')), '');
 begin
   if not private.is_admin() then raise exception 'Нет доступа' using errcode = '42501'; end if;
   if p_status not in ('new', 'in_work', 'need_info', 'done', 'rejected') then raise exception 'Статус'; end if;
-  select id, parent_id, answer into f from public.feedback where id = p_id;
+  select id, parent_id, answer, status, withdrawn_at, withdraw_reason into f from public.feedback where id = p_id for update;
   if f.id is null then raise exception 'Обращение не найдено'; end if;
   if f.parent_id is not null then raise exception 'Это обращение присоединено к другому — меняйте статус у основного'; end if;
   if p_status in ('need_info', 'rejected') and coalesce(v_ans, f.answer) is null then raise exception 'Напишите пользователю, что уточнить или почему не будем делать'; end if;
@@ -339,6 +341,13 @@ begin
          answer = coalesce(v_ans, answer), answered_at = case when v_ans is not null and v_ans is distinct from answer then now() else answered_at end,
          done_ver = case when p_status = 'done' then coalesce(nullif(btrim(coalesce(p_done_ver, '')), ''), done_ver) else done_ver end
    where id = p_id;
+  -- администратор вернул отозванное: отметка отзыва снимается, в служебной заметке — запись, когда и какая была причина
+  if f.status = 'withdrawn' then
+    update public.feedback set withdrawn_at = null, withdraw_reason = null,
+           admin_note = left(coalesce(admin_note || E'\n', '') || to_char(now() at time zone 'Asia/Almaty', 'DD.MM.YYYY HH24:MI') || ' — администратор вернул из «Отозвано» в «'
+             || p_status || '»; отзыв был ' || coalesce(to_char(f.withdrawn_at at time zone 'Asia/Almaty', 'DD.MM.YYYY HH24:MI'), '—') || coalesce(', причина: ' || f.withdraw_reason, ''), 4000)
+     where id = p_id;
+  end if;
   return jsonb_build_object('ok', true);
 end $function$;
 revoke all on function public.fb_admin_set(uuid, text, text, text) from public, anon;
@@ -350,16 +359,17 @@ create or replace function public.fb_merge(p_id uuid, p_into bigint)
 declare f record; t record;
 begin
   if not private.is_admin() then raise exception 'Нет доступа' using errcode = '42501'; end if;
-  select id, no, parent_id, votes into f from public.feedback where id = p_id;
+  select id, no, parent_id, votes, status into f from public.feedback where id = p_id;
   if f.id is null then raise exception 'Обращение не найдено'; end if;
   select id, no, parent_id, status, answer, answered_at, done_ver into t from public.feedback where no = p_into;
   if t.id is null then raise exception 'Обращения №% нет', p_into; end if;
   if t.parent_id is not null then select id, no, parent_id, status, answer, answered_at, done_ver into t from public.feedback where id = t.parent_id; end if;
   if t.id = f.id then raise exception 'Нельзя объединить обращение с самим собой'; end if;
+  if f.status = 'withdrawn' or t.status = 'withdrawn' then raise exception 'Отозванное обращение объединять нельзя'; end if;
   if f.parent_id is not null then update public.feedback set votes = greatest(1, votes - 1) where id = f.parent_id; end if;
   update public.feedback set parent_id = t.id, votes = 1 where parent_id = f.id or id = f.id;
   update public.feedback set status = case when t.status = 'need_info' then 'in_work' else t.status end, done_ver = t.done_ver where parent_id = t.id and status <> 'withdrawn';
-  update public.feedback set votes = 1 + (select count(*) from public.feedback where parent_id = t.id) where id = t.id;
+  update public.feedback set votes = 1 + (select count(*) from public.feedback where parent_id = t.id and status <> 'withdrawn') where id = t.id;
   return jsonb_build_object('ok', true, 'into', t.no);
 end $function$;
 revoke all on function public.fb_merge(uuid, bigint) from public, anon;

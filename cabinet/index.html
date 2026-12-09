@@ -12855,9 +12855,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const mn = el('input'); mn.type = 'number'; mn.min = '1'; mn.placeholder = '№'; mn.style.width = '90px';
       const mg = el('button', 'btn ghost small', 'Объединить с №…'); mg.type = 'button';
       mg.onclick = async () => { const n = Number(mn.value); if (!n) { mn.focus(); return; }
-        if (!confirm('Присоединить №' + r.no + (ks.length ? ' и присоединённые к нему' : '') + ' к обращению №' + n + '? Статус и ответ станут общими.')) return;
+        if (!confirm('Присоединить №' + r.no + (ks.length ? ' и присоединённые к нему' : '') + ' к обращению №' + n + '? Статус станет общим, текст ответа — только автору основного.')) return;
         const { error: e2 } = await sb.rpc('fb_merge', { p_id: r.id, p_into: n }); if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderFb(); loadFbCount(); };
-      const row2 = el('div', 'row'); row2.style.cssText = 'gap:8px;align-items:center'; row2.append(mn, mg);
+      const row2 = el('div', 'row'); row2.style.cssText = 'gap:8px;align-items:center'; if (r.status !== 'withdrawn') row2.append(mn, mg);   // отозванное объединять нельзя
       if (r.kind === 'file') { const sl = el('label', 'small'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !!r.sample_done_at;
         cb.onchange = async () => { const { error: e2 } = await sb.rpc('fb_sample_done', { p_id: r.id, p_on: cb.checked }); if (e2) { cb.checked = !cb.checked; msg(mb, errText(e2), 'err'); } };
         sl.append(cb, ' Образец разобран'); row2.append(sl); }
@@ -13418,7 +13418,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         el('span', 'muted small', fmt(r.created_at)));
       if (fresh1) h.append(el('span', 'nbadge', 'новое'));
       c.append(h, fbQa(r.answers, r.body));
-      if (r.parent_id) c.append(el('div', 'small muted', 'Такое обращение уже было у других пользователей — ваше присоединено к нему: статус общий, ответ ESEP — в вашем обращении, если он будет.'));
+      if (r.parent_id) c.append(el('div', 'small muted', 'Такое обращение уже было у других пользователей — ваше присоединено к нему: статус общий, ответ ESEP получает автор первого обращения.'));
       if (r.answer) { const a = el('div', 'fb-ans'); a.append(el('b', null, 'Ответ ESEP: '), document.createTextNode(r.answer)); c.append(a); }
       if (r.status === 'done') { const d = el('div', 'small'); d.innerHTML = aiHtml('Сделано' + (r.done_ver ? ' в версии ' + r.done_ver : '') + ' — подробнее в [«Что нового»](#news)'); c.append(d); }
       const mb = el('div', 'msg'); mb.hidden = true;

@@ -118,7 +118,11 @@ function digestText(d: any): string {
   const L: string[] = [], open: any[] = d.open || [], total = open.reduce((t, x) => t + (x.n || 0), 0), crit = open.reduce((t, x) => t + (x.crit || 0), 0);
   const day = dmy(String(d.date || ''));
   if (d.kind === 'morning') {
-    const due: any[] = d.due || [], tasks: any[] = d.tasks || [], eds: any[] = d.eds || [];
+    const eds: any[] = d.eds || [], edsId = new Set(eds.map((x) => String(x.company_id || ''))), edsN = new Set(eds.map((x) => String(x.name || '')));
+    // ЭЦП — по фирме одна запись (решение Жанны 09.12.2026): фирма есть в блоке «ЭЦП» — задача «Продление ключей ЭЦП» (вид eds) по ней в «к сроку» не повторяется.
+    // Сверка по виду задачи и id фирмы (notify_digest_data, 20261209_ecp_svodka_eds.sql); в старых данных без kind / company_id — по названию и имени фирмы
+    const edsDup = (x: any) => (x.kind ? x.kind === 'eds' : x.title === 'Продление ключей ЭЦП') && (x.company_id ? edsId.has(String(x.company_id)) : edsN.has(String(x.name || '')));
+    const due: any[] = (d.due || []).filter((x: any) => !edsDup(x)), tasks: any[] = d.tasks || [];
     if (!total && !due.length && !tasks.length && !eds.length) return '';
     L.push('☀️ <b>Утренняя сводка ESEP · ' + day + '</b>');
     // отчётность: одинаковая форма с одним сроком — одной строкой со списком фирм; сначала просроченное
@@ -133,10 +137,15 @@ function digestText(d: any): string {
     }
     if (tasks.length) {
       L.push('', '✅ <b>Мои задачи на сегодня и просроченные: ' + tasks.length + '</b>');
-      tasks.slice(0, 10).forEach((x) => L.push('• ' + esc(x.title || '') + (x.start ? ' · с ' + dmy(String(x.start)) + ', крайний срок ' + dmy(String(x.due)) : String(x.due) < String(d.date) ? ' · срок был ' + dmy(String(x.due)) : '')));
+      // due — крайний срок задачи (позднее из «Срока» и «Крайнего срока», notify_digest_data); просрочка — по нему (09.12.2026)
+      tasks.slice(0, 10).forEach((x) => L.push('• ' + esc(x.title || '') + (x.due ? ' · до ' + dmy(String(x.due)) + (x.time ? ' ' + esc(String(x.time)) : '') + (String(x.due) < String(d.date) ? ' ❗ просрочено' : '') : ' · без срока')));
       if (tasks.length > 10) L.push('… и ещё ' + (tasks.length - 10));
     }
-    if (eds.length) { L.push('', '🔑 <b>ЭЦП заканчивается</b>'); eds.slice(0, 10).forEach((x) => L.push('• ' + esc(x.name || '') + ' — до ' + dmy(String(x.until || '')) + (String(x.until) < String(d.date) ? ' ❗ истекла' : ''))); }
+    // err — новый ключ не принят компьютером ESEP: «не принят — загрузите заново» с причиной (срок — прежнего ключа, если есть); загруженный и ждущий приёма ключ
+    // сюда не попадает (notify_digest_data → private.digest_eds, срок по private.ecp_eds_due)
+    if (eds.length) { L.push('', '🔑 <b>ЭЦП</b>'); eds.slice(0, 10).forEach((x) => L.push('• ' + esc(x.name || '') + ' — '
+      + (x.err ? 'ключ ЭЦП не принят — загрузите заново (' + esc(String(x.err)) + ')' + (x.until ? ', прежний ' + (String(x.until) < String(d.date) ? 'истёк ' : 'до ') + dmy(String(x.until)) : '')
+        : 'до ' + dmy(String(x.until || '')) + (String(x.until) < String(d.date) ? ' ❗ истекла' : '')))); }
     if (total) {
       L.push('', '🤖 <b>Не отработано в отчётах роботов: ' + total + (crit ? ' (важных ' + crit + ')' : '') + '</b>');
       const br: any[] = d.by_robot || [];

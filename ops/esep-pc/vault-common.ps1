@@ -303,27 +303,62 @@ function Get-EsepCabinetFirms {
   return @($r.firms)
 }
 
-# БИН фирм, у которых в хранилище есть ключ ЭЦП: запись не в корзине, есть пароль записи (пароль ЭЦП) и «Путь к ЭЦП»
-# или вложение .p12/.pfx. Только БИН — пароли и пути наружу не уходят (решение Жанны 08.12.2026, карточка ecp-napominanie).
+# Путь к ключу — в папке этой фирмы на компьютере ESEP (<EcpDir>\<БИН>\ и её подпапки: «прежний», «не проверен»)? (09.12.2026)
+# Ключи вне неё (Яндекс.Диск и любая другая папка) роботам не отдаются (vault-read.ps1) — ответ Жанны 09.12.2026, п. 1.
+# Сравнение без учёта регистра, путь приводится к полному (.. и лишние \ не обходят проверку). Пустой или кривой путь — $false.
+# Папка <БИН>\, подпапки и сам файл не должны быть символической ссылкой / junction (ReparsePoint): иначе ключ на деле лежит вне папки ключей
+# (замечание контролёра 09.12.2026). Несуществующие части пути не проверяются — их отсеет Test-Path у вызывающего.
+function Test-EsepEcpPathOk([string]$Path, [string]$Bin) {
+  if (-not $Path -or -not $Path.Trim() -or $Bin.Length -ne 12) { return $false }
+  try {
+    $full = [IO.Path]::GetFullPath($Path.Trim())
+    $top = [IO.Path]::GetFullPath((Join-Path $script:EsepVault.EcpDir $Bin)).TrimEnd('\', '/')
+  } catch { return $false }
+  if (-not $full.StartsWith($top + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+  $cur = $full
+  while ($cur -and $cur.Length -ge $top.Length) {
+    if (Test-Path -LiteralPath $cur) {
+      try { $fi = Get-Item -LiteralPath $cur -Force } catch { return $false }
+      if ($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+    }
+    $cur = [IO.Path]::GetDirectoryName($cur)
+  }
+  return $true
+}
+function Test-EsepItemActive($Item) { return -not ($Item.PSObject.Properties['deletedDate'] -and $Item.deletedDate) }
+
+# БИН фирм, у которых ключ ЭЦП лежит в папке ключей компьютера ESEP: запись не в корзине, есть пароль записи (пароль ЭЦП),
+# «Путь к ЭЦП» — в <EcpDir>\<БИН>\ и файл на месте. Только БИН — пароли и пути наружу не уходят (решения Жанны 08.12 и 09.12.2026).
+# Ключ вне папки (Яндекс.Диск) и одно вложение без файла не считаются: роботам их vault-read.ps1 не отдаёт.
 function Get-EsepVaultEcpBins($Items) {
   $bins = @{}
   foreach ($it in @($Items)) {
-    if ($null -eq $it) { continue }
-    if ($it.PSObject.Properties['deletedDate'] -and $it.deletedDate) { continue }
+    if ($null -eq $it -or -not (Test-EsepItemActive $it)) { continue }
     $b = Get-EsepItemBin $it
     if (-not $b -or -not (Get-EsepItemPassword $it)) { continue }
-    $file = [bool](Get-EsepItemField $it 'Путь к ЭЦП')
-    if (-not $file -and $it.PSObject.Properties['attachments'] -and $it.attachments) {
-      $file = [bool](@($it.attachments) | Where-Object { $_.PSObject.Properties['fileName'] -and [string]$_.fileName -match '\.(p12|pfx)$' } | Select-Object -First 1)
-    }
-    if ($file) { $bins[$b] = $true }
+    $p = Get-EsepItemField $it 'Путь к ЭЦП'
+    if ((Test-EsepEcpPathOk $p $b) -and (Test-Path -LiteralPath $p -PathType Leaf)) { $bins[$b] = $true }
   }
   return @($bins.Keys | Sort-Object)
 }
+# Сколько записей ещё ссылаются на ключ вне папки ключей (Яндекс.Диск и пр.): запись не в корзине, есть пароль и «Путь к ЭЦП» не в <EcpDir>\<БИН>\.
+# Только число — в кабинет («Управление → Ошибки»), пока не станет 0 (перенос — vault-legacy-move.ps1)
+function Get-EsepVaultOutsideCount($Items) {
+  $n = 0
+  foreach ($it in @($Items)) {
+    if ($null -eq $it -or -not (Test-EsepItemActive $it)) { continue }
+    $b = Get-EsepItemBin $it; $p = Get-EsepItemField $it 'Путь к ЭЦП'
+    if ($b -and $p -and (Get-EsepItemPassword $it) -and -not (Test-EsepEcpPathOk $p $b)) { $n++ }
+  }
+  return $n
+}
 
-# robot-api vault_report: кабинет отмечает у этих фирм «ключ ЭЦП есть в хранилище ESEP» → {count, marked}
-function Send-EsepVaultReport([string[]]$Bins) {
-  return (Invoke-EsepRobotApi @{ action = 'vault_report'; bins = @($Bins) } 60)
+# robot-api vault_report: у этих фирм прежний ключ ЭЦП лежит в папке ключей (кабинет: «роботы пока работают на прежнем ключе ESEP») → {count, marked};
+# -Left — сколько ключей ещё вне папки ключей (только число; меньше 0 — не отправлять)
+function Send-EsepVaultReport([string[]]$Bins, [int]$Left = -1) {
+  $body = @{ action = 'vault_report'; bins = @($Bins) }
+  if ($Left -ge 0) { $body['yandex'] = $Left }
+  return (Invoke-EsepRobotApi $body 60)
 }
 
 # Ошибка во «Управление» → «Ошибки» (robot-api error). Одинаковый текст — не чаще раза в 6 часов.
@@ -396,22 +431,70 @@ function Add-EsepVaultAttachment($Vault, $Item, [string]$Path) {
   $out = Invoke-EsepBw @('create', 'attachment', '--file', $Path, '--itemid', ([string]$Item.id)) -Session $Vault.Session
   try { Update-EsepItemFromBw $Vault $Item $out } catch { }
 }
-# Старые файлы ключа фирмы → <папка БИН>\архив\<ГГГГ-ММ-ДД>\ ; возвращает имена перенесённых файлов
-function Move-EsepEcpToArchive([string]$Dir) {
+# Старые файлы ключа фирмы → <папка БИН>\архив\<ГГГГ-ММ-ДД>\ ; возвращает имена перенесённых файлов.
+# Вместе с ними — прежний ключ из подпапки «прежний» (перенесён с Яндекс.Диска, vault-legacy-move.ps1; 09.12.2026), пустая «прежний» удаляется.
+# -LegacyOnly — только «прежний» (ключ из кабинета уже на месте: повтор после сбоя)
+function Move-EsepEcpToArchive([string]$Dir, [switch]$LegacyOnly) {
   $moved = @()
   if (-not (Test-Path -LiteralPath $Dir)) { return $moved }
-  $old = @(Get-ChildItem -LiteralPath $Dir -File | Where-Object { $_.Extension -match '^\.(p12|pfx)$' })
-  if (-not $old.Count) { return $moved }
+  $old = @()
+  if (-not $LegacyOnly) { $old = @(Get-ChildItem -LiteralPath $Dir -File | Where-Object { $_.Extension -match '^\.(p12|pfx)$' }) }
+  $ldir = Join-Path $Dir $script:EsepLegacyDir
+  if (Test-Path -LiteralPath $ldir -PathType Container) { $old += @(Get-ChildItem -LiteralPath $ldir -File | Where-Object { $_.Extension -match '^\.(p12|pfx)$' }) }
+  if (-not $old.Count) { Remove-EsepEmptyDir $ldir; return $moved }
   $arc = Join-Path (Join-Path $Dir 'архив') (Get-Date -Format 'yyyy-MM-dd')
   if (-not (Test-Path -LiteralPath $arc)) { New-Item -ItemType Directory -Path $arc -Force | Out-Null }
   foreach ($f in $old) {
     $to = Join-Path $arc $f.Name
     if (Test-Path -LiteralPath $to) { $to = Join-Path $arc ($f.BaseName + '-' + (Get-Date -Format 'HHmmss') + $f.Extension) }
+    if (Test-Path -LiteralPath $to) { $to = Join-Path $arc ($f.BaseName + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6) + $f.Extension) }
     Move-Item -LiteralPath $f.FullName -Destination $to
     $moved += $f.Name
   }
+  Remove-EsepEmptyDir $ldir
   return $moved
 }
+# В папке фирмы есть прежний ключ (подпапка «прежний» с .p12/.pfx)?
+function Test-EsepLegacyEcp([string]$Dir) {
+  $ldir = Join-Path $Dir $script:EsepLegacyDir
+  if (-not (Test-Path -LiteralPath $ldir -PathType Container)) { return $false }
+  return [bool](@(Get-ChildItem -LiteralPath $ldir -File | Where-Object { $_.Extension -match '^\.(p12|pfx)$' }).Count)
+}
+
+# ---------- уход с Яндекс.Диска (vault-legacy-move.ps1, ответ Жанны 09.12.2026): прежний ключ — в <EcpDir>\<БИН>\прежний\ ----------
+$script:EsepLegacyDir = 'прежний'
+# Откуда ключ записи (для экрана и журнала — без пути): 'Яндекс.Диск' | 'другая папка'
+function Get-EsepEcpSourceName([string]$Path) { if ($Path -match '(?i)yandex|яндекс') { return 'Яндекс.Диск' } else { return 'другая папка' } }
+# Один прежний ключ записи: скопировать файл «Путь к ЭЦП» (вне папки ключей) в <EcpDir>\<БИН>\прежний\, сверить SHA-256,
+# переписать «Путь к ЭЦП» (старый путь — в истории записи), строка в заметке. Исходник не трогаем — удаляет Жанна после проверки.
+# Повтор безопасен: тот же файл (по SHA-256) уже в «прежний» — берём его. -DryRun — ничего не копирует и не сохраняет.
+# → @{ Code = 'moved' | 'dry' | 'inside' (уже в папке ключей) | 'nopath' | 'nofile' | 'hash' (копия не совпала); From = 'Яндекс.Диск' | 'другая папка' | '' }
+function Copy-EsepLegacyEcp($Vault, $Item, [string]$Bin, [switch]$DryRun) {
+  $src = Get-EsepItemField $Item 'Путь к ЭЦП'
+  if (-not $src) { return @{ Code = 'nopath'; From = '' } }
+  if (Test-EsepEcpPathOk $src $Bin) { return @{ Code = 'inside'; From = '' } }
+  $from = Get-EsepEcpSourceName $src
+  if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { return @{ Code = 'nofile'; From = $from } }
+  if ($DryRun) { return @{ Code = 'dry'; From = $from } }
+  $ldir = Join-Path (Join-Path $script:EsepVault.EcpDir $Bin) $script:EsepLegacyDir
+  if (-not (Test-Path -LiteralPath $ldir)) { New-Item -ItemType Directory -Path $ldir -Force | Out-Null }   # права — по наследованию от папки ключей
+  $hash = Get-EsepSha256 $src
+  $same = @(Get-ChildItem -LiteralPath $ldir -File | Where-Object { (Get-EsepSha256 $_.FullName) -eq $hash }) | Select-Object -First 1
+  if ($same) { $to = $same.FullName }
+  else {
+    $fname = Split-Path $src -Leaf
+    $to = Join-Path $ldir $fname
+    if (Test-Path -LiteralPath $to) { $to = Join-Path $ldir ([IO.Path]::GetFileNameWithoutExtension($fname) + '-' + (Get-Date -Format 'HHmmss') + [IO.Path]::GetExtension($fname)) }
+    Copy-Item -LiteralPath $src -Destination $to
+    if ((Get-EsepSha256 $to) -ne $hash) { Remove-Item -LiteralPath $to -Force -ErrorAction SilentlyContinue; return @{ Code = 'hash'; From = $from } }
+  }
+  Add-EsepItemHistory $Item ('Путь к ЭЦП: ' + $src)
+  [void](Set-EsepItemField $Item 'Путь к ЭЦП' $to 0)
+  Add-EsepItemNote $Item ('Прежний ключ перенесён с ' + $(if ($from -eq 'Яндекс.Диск') { 'Яндекс.Диска' } else { 'другой папки' }) + ' ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + (Split-Path $to -Leaf) + ' — в папке «' + $script:EsepLegacyDir + '»')
+  Save-EsepVaultItem $Vault $Item
+  return @{ Code = 'moved'; From = $from }
+}
+
 # Вызов robot-api: {action, …} → ответ (ошибка — исключение). -Cred — запись Диспетчера учётных данных (по умолчанию ключ робота)
 function Invoke-EsepRobotApi([hashtable]$Body, [int]$TimeoutSec = 60, [string]$Cred = '') {
   if (-not $Cred) { $Cred = $script:EsepVault.CredRobotKey }
@@ -519,13 +602,15 @@ function Switch-EsepEcpPending($Vault, $Item, [string]$Bin, [string]$FileName = 
   [void](Set-EsepItemField $Item $script:EsepGostPath '' 0)
   Add-EsepItemNote $Item ($line + ': ' + $fname)
   Save-EsepVaultItem $Vault $Item
+  $hadOld = Test-EsepLegacyEcp $dir   # прежний ключ ESEP (до кабинета) — в архив вместе со старыми, как в vault-inbox.ps1 (09.12.2026)
   if (-not $same) {
     $moved = @(Move-EsepEcpToArchive $dir)
     Move-Item -LiteralPath $stage -Destination $target -Force
-    if ($moved.Count) {
-      Add-EsepItemNote $Item ('ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + ($moved -join ', ') + ' — в архиве (' + (Join-Path $dir 'архив') + ')')
-      Save-EsepVaultItem $Vault $Item
-    }
+  } else { $moved = @(); if ($hadOld) { $moved = @(Move-EsepEcpToArchive $dir -LegacyOnly) } }
+  if ($moved.Count) {
+    Add-EsepItemNote $Item ('ЭЦП заменена ' + (Get-Date -Format 'dd.MM.yyyy') + ': ' + ($moved -join ', ') + ' — в архиве (' + (Join-Path $dir 'архив') + ')')
+    if ($hadOld) { Add-EsepItemNote $Item ('Прежний ключ заменён ключом из кабинета ' + (Get-Date -Format 'dd.MM.yyyy')) }
+    Save-EsepVaultItem $Vault $Item
   }
   if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
   Remove-Item -LiteralPath $gp -Force -ErrorAction SilentlyContinue   # копия уже в папке фирмы и во вложении записи

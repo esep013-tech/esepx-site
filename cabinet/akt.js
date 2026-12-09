@@ -25,7 +25,8 @@
     const low = name.toLowerCase(), b = new Uint8Array(buf.slice(0, 4));
     const say = (t, p) => { if (prog) prog(t, p); };
     if (b[0] === 0x25 && b[1] === 0x50) {
-      const pdf = await libs.pdfjs.getDocument({ data: new Uint8Array(buf) }).promise, pages = [];
+      // isEvalSupported:false — шрифт из файла не выполняет свой код (CVE-2024-4367); disableFontFace — шрифты файла в браузер не ставим, для распознавания скана нужна только картинка
+      const pdf = await libs.pdfjs.getDocument({ data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true }).promise, pages = [];
       let chars = 0;
       for (let i = 1; i <= Math.min(pdf.numPages, 8); i++) {
         const pg = await pdf.getPage(i), vp = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent(), words = [];
@@ -67,7 +68,9 @@
   async function ocr(canvases, libs, say) {
     const T = libs.Tesseract; if (!T) return { ok: false, error: 'Распознавание не загрузилось' };
     say('Загружаю распознавание (первый раз — около 10 МБ)…', 0);
-    const w = await T.createWorker(['rus', 'eng'], 1, { logger: (m) => { if (m.status === 'recognizing text') say('Распознаю страницу…', m.progress); } });
+    // свои копии обработчика, ядра и словарей (cabinet/lib/tesseract-5.1.1) — пути даёт кабинет
+    const opts = libs.tessOpts ? await libs.tessOpts() : {};
+    const w = await T.createWorker(['rus', 'eng'], 1, Object.assign(opts, { logger: (m) => { if (m.status === 'recognizing text') say('Распознаю страницу…', m.progress); } }));
     await w.setParameters({ preserve_interword_spaces: '1' });
     const pages = [];
     try {

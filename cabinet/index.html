@@ -13080,7 +13080,22 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // по фирме одна запись. Собирается в браузере, SQL не меняется; id задачи — 'eds' (поручения auto_task_order — только по пунктам срока).
   // Загрузили в этой вкладке — фирма остаётся в задаче строкой «✓ загружен, ждёт приёма» (счёт «загружено N из M»), после обновления страницы уходит.
   let autoRaw = [], ecpSrc = { miss: [], err: [], at: 0 }, ecpFocusNext = false;
-  const ecpUpNow = new Map(), ecpRenSeen = new Map();   // ecpRenSeen: фирма → [задача, пункт] продления, какой её видели последней   // company_id → { name, at } — загружено в этой вкладке
+  const ecpUpNow = new Map(), ecpRenSeen = new Map();
+  // «Исполнители» задачи продления — только те, кто вправе загружать ключ (req_edit) по этой фирме (замечание тестировщика 09.12.2026):
+  // серверный список also — общий на всю «Продление ключей ЭЦП» и со всеми ролями, поэтому люди фирмы и их роли — из memberships (видны участникам фирмы)
+  const ecpWho = new Map();   // company_id → имена других людей фирмы с req_edit
+  let ecpWhoReq = null;
+  function ecpWhoLoad(ids) {
+    const need = ids.filter((id) => !ecpWho.has(id)); if (!need.length || ecpWhoReq) return;
+    ecpWhoReq = (async () => {
+      const { data: ms, error } = await sb.from('memberships').select('company_id,user_id,role').in('company_id', need); if (error) return;
+      const uids = [...new Set((ms || []).filter((m) => m.user_id !== user.id).map((m) => m.user_id))], nm = {};
+      if (uids.length) { let r = await sb.from('profiles').select('id,full_name,blocked_at,archived_at').in('id', uids); if (r.error) r = await sb.from('profiles').select('id,full_name').in('id', uids);
+        (r.data || []).filter((x) => !x.blocked_at && !x.archived_at).forEach((x) => { nm[x.id] = String(x.full_name || '').trim() || 'Без имени'; }); }
+      need.forEach((cid) => ecpWho.set(cid, [...new Set((ms || []).filter((m) => m.company_id === cid && m.user_id !== user.id && nm[m.user_id] && can(m.role, 'req_edit')).map((m) => nm[m.user_id]))].sort((a, b) => a.localeCompare(b, 'ru'))));
+      autoTasks = ecpMerge(autoRaw); try { tasksDraw(); } catch (e) { /* панель ещё не готова */ }
+    })().finally(() => { ecpWhoReq = null; });
+  }   // ecpRenSeen: фирма → [задача, пункт] продления, какой её видели последней   // company_id → { name, at } — загружено в этой вкладке
   // at — когда ушёл запрос (не когда пришёл ответ): ошибка «не принят» снимает «✓ загружен», только если данные запрошены после загрузки
   const ecpSrcSet = (miss, err, t0) => { ecpSrc = { miss: Array.isArray(miss) ? miss : [], err: Array.isArray(err) ? err : [], at: t0 || Date.now() }; };
   // один запрос my_ecp_missing + my_secret_errors на «Главную» и панель задач: идущий запрос переиспользуется (если ушёл после последней загрузки ключа),
@@ -13111,7 +13126,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     ecpSrc.miss.forEach((x) => { const it = add({ company_id: x.company_id, name: x.name, due: null, key: 'ecp:miss', label: null, done: false, ...srvOf(x.company_id) }); if (!it.err) it.miss = x; });
     // продление: по ключу — своя задача (кто вправе загружать ключ); фирма уже в «загрузить» — здесь не повторяется
     const ren = [], renOne = (base, it, cid) => { const u = ecpUpNow.get(cid), one = { ...it, srv: true, ...(u ? { done: true, up: u } : {}) };
-      ren.push({ ...base, id: 'eds:' + cid, srvId: base.id, title: 'Продлить ключ ЭЦП ' + it.name + ' до ' + dRu(it.due), items: [one], ecp: true, renew: true }); };
+      ren.push({ ...base, also: ecpWho.get(cid) || [], id: 'eds:' + cid, srvId: base.id, title: 'Продлить ключ ЭЦП ' + it.name + ' до ' + dRu(it.due), items: [one], ecp: true, renew: true }); };
     sv.forEach((it, cid) => { if (by.has(cid) || !can(myRoles[cid], 'req_edit')) return; ecpRenSeen.set(cid, [srv, it]); renOne(srv, it, cid); });
     // загруженные в этой вкладке — остаются «✓ загружен, ждёт приёма» там, где были: продление (сервер уже не отдаёт — по сроку нового ключа) или «загрузить»
     ecpUpNow.forEach((v, cid) => { if (sv.has(cid) && !by.has(cid)) return; if (by.has(cid)) return;
@@ -13164,7 +13179,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     { const td = tkToday(), nx = (data || []).map((t) => { t.due0 = t.due; t.aid = t.assignee_id; { const co = t.co_ids || []; if (co.length) { t.team = [t.assignee, ...(t.co || [])].join(', '); if (co.includes(user.id)) t.assignee_id = user.id; } } if (t.deadline) { if (!t.due) Object.assign(t, { due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); else if (t.due <= td && t.deadline > t.due) Object.assign(t, { start: t.due, due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); } return t; });
       const sig = raw + '|' + td + '|' + nx.filter((t) => tkLate(t, td)).map((t) => t.id).join();
       if (opt && opt.live && sig === tkSig) { calmLog('skip tasks'); return; }
-      tkSig = sig; tasks = nx; } calmLog('draw tasks'); autoRaw = au || []; autoTasks = ecpMerge(autoRaw); tasksReady = true; tasksDraw(); if (tkTab === 'rep') tkRepLoad(); if (!$('v-firms').hidden) homeDraw();
+      tkSig = sig; tasks = nx; } calmLog('draw tasks'); autoRaw = au || []; autoTasks = ecpMerge(autoRaw); ecpWhoLoad(autoTasks.filter((a) => a.renew).map((a) => a.items[0].company_id)); tasksReady = true; tasksDraw(); if (tkTab === 'rep') tkRepLoad(); if (!$('v-firms').hidden) homeDraw();
   }
   // перерисовка списка задач не должна прокручивать его наверх (отметка пункта чек-листа, фирмы и т.п.)
   function tasksDraw() {

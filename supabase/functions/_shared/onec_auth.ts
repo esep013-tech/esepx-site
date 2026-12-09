@@ -21,21 +21,27 @@ export class OnecError extends Error {
 
 // Адрес базы: https, хост в нижнем регистре без :443, путь как есть, без «#…» и «/» на конце. Повторяет private.onec_base в SQL.
 // Однозначный вид (проверка кода 09.12.2026): хост — только латиница, цифры, «.» и «-», с точкой, последняя часть начинается с буквы
-// (никаких IP, [::1], «kong», «\», «%», юникода, точки на конце); порт 1–65535 без ведущих нулей; в пути нет «\», %2e, %2f, %5c, «/./», «/../».
+// (никаких IP, [::1], «kong», «\», «%», юникода и xn--, точки на конце); порт 1–65535 без ведущих нулей; в пути нет «\», «//», «/./», «/../»,
+// кривых %-последовательностей и %00 %23 %25 %2e %2f %3f %5c. Пробелы и невидимые символы в любом месте — отказ (круг 2 проверки).
 const BAD_URL = 'Адрес 1С записан неверно — проверьте адрес 1С';
 const asciiLower = (x: string) => x.replace(/[A-Z]/g, (c) => c.toLowerCase());
+// пробельные, управляющие и невидимые символы — отказ (не обрезаем: SQL и TS должны видеть одно и то же); тот же класс в SQL
+const BAD_CH = /[\x00-\x20\x7f\u0085\u00a0\u1680\u2000-\u200f\u2028\u2029\u202f\u205f\u3000\ufeff]/;
 export function onecBase(url: string): string {
-  const s = String(url || '').trim().replace(/#.*$/, '').replace(/\/+$/, '');
+  const raw = String(url || '');
+  if (BAD_CH.test(raw)) throw new OnecError('bad_url', BAD_URL);
+  const s = raw.replace(/#.*$/, '').replace(/\/+$/, '');
   if (!/^https:\/\//i.test(s)) throw new OnecError('not_https', 'Адрес 1С должен начинаться с https://');
   const m = s.match(/^https:\/\/([^/?#]+)(\/[^?#]*)?$/i);
   if (!m) throw new OnecError('bad_url', BAD_URL);
   const hp = asciiLower(m[1]).match(/^([a-z0-9.-]+)(?::([0-9]{1,5}))?$/);
   if (!hp) throw new OnecError('bad_url', BAD_URL);
   const name = hp[1], port = hp[2];
-  if (!/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$/.test(name)) throw new OnecError('bad_url', BAD_URL);
+  if (!/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$/.test(name) || /(^|\.)xn--/.test(name)) throw new OnecError('bad_url', BAD_URL);
   if (port !== undefined && (!/^[1-9][0-9]*$/.test(port) || Number(port) > 65535)) throw new OnecError('bad_url', BAD_URL);
   const path = (m[2] || '').replace(/\/+$/, '');
-  if (/[\\\s]|%2e|%2f|%5c/i.test(path) || /(^|\/)\.\.?(\/|$)/.test(path)) throw new OnecError('bad_url', BAD_URL);
+  // путь: без «\», «//», сегментов «.» и «..»; «%» — только как %XX, и не %00 %23 %25 %2e %2f %3f %5c
+  if (/\\|\/\//.test(path) || /(^|\/)\.\.?(\/|$)/.test(path) || /%/.test(path.replace(/%[0-9a-f]{2}/gi, '')) || /%(00|23|25|2e|2f|3f|5c)/i.test(path)) throw new OnecError('bad_url', BAD_URL);
   const host = port && port !== '443' ? name + ':' + port : name, base = 'https://' + host + path;
   // контроль: так же адрес поймёт и fetch (кириллица в пути у URL закодирована — сравниваем раскодированное)
   let u: URL;

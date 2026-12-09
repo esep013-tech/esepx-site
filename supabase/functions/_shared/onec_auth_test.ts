@@ -1,5 +1,5 @@
-// Самопроверка адреса базы 1С и генератора пароля: deno test supabase/functions/_shared/onec_auth_test.ts
-// onecBase должен совпадать с private.onec_base в SQL (20261209_onec_cred.sql).
+// Самопроверка адреса базы 1С и генератора пароля: deno test --allow-env --allow-read supabase/functions/_shared/onec_auth_test.ts
+// onecBase должен совпадать с private.onec_base в SQL (последняя версия — 20261209_onec_cred_3.sql); CASES прогоняются и там.
 import { onecBase, onecGenPassword, onecLoginOk } from './onec_auth.ts';
 
 const eq = (a: unknown, b: unknown) => { if (a !== b) throw new Error('ожидалось ' + JSON.stringify(b) + ', получено ' + JSON.stringify(a)); };
@@ -8,7 +8,9 @@ const eq = (a: unknown, b: unknown) => { if (a !== b) throw new Error('ожид�
 export const CASES: [string, string | null][] = [
   ['https://www.trever.freeddns.org:444/JNEsepx/', 'https://www.trever.freeddns.org:444/JNEsepx'],
   ['HTTPS://VC04.vci.kz:443/База_1#/x', 'https://vc04.vci.kz/База_1'],
-  [' https://h.kz/b// ', 'https://h.kz/b'],
+  ['https://h.kz/b//', 'https://h.kz/b'],
+  [' https://h.kz/b', null],
+  ['https://h.kz/b ', null],
   ['https://vc04.vci.kz', 'https://vc04.vci.kz'],
   ['https://vc04.vci.kz/Base Name', null],
   ['https://vc04.vci.kz/ТОО%20Мечта', 'https://vc04.vci.kz/ТОО%20Мечта'],
@@ -34,6 +36,28 @@ export const CASES: [string, string | null][] = [
   ['https://kong:8000/b', null],
   ['https://localhost/b', null],
   ['https://-a.kz/b', null],
+  ['https://h.kz/b\t', null],
+  ['https://h.kz/b\n', null],
+  ['https://h.kz/b\r\n', null],
+  [' https://h.kz/b', null],
+  ['﻿https://h.kz/b', null],
+  ['https://h.kz/b ', null],
+  ['https://h.kz/b​c', null],
+  ['https://h.kz/b\u0001c', null],
+  ['https://h.kz/b\u007fc', null],
+  ['https://h.kz/b%00c', null],
+  ['https://h.kz/b%3fc', null],
+  ['https://h.kz/b%23c', null],
+  ['https://h.kz/b%252e', null],
+  ['https://h.kz/b%zz', null],
+  ['https://h.kz/b%', null],
+  ['https://h.kz/b%4', null],
+  ['https://h.kz//b', null],
+  ['https://h.kz/b//c', null],
+  ['https://xn--a.kz/b', null],
+  ['https://a.xn--p1ai/b', null],
+  ['https://h.kz/b#x\ny', null],
+  ['https://h.kz/b%D0%91', 'https://h.kz/b%D0%91'],
 ];
 Deno.test('адрес базы 1С', () => {
   for (const [u, want] of CASES) {

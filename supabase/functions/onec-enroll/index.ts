@@ -10,9 +10,12 @@
 //   claim  { code, conn }                 — обработка: conn = СтрокаСоединенияИнформационнойБазы(); база должна совпасть с базой кода.
 //                                           Один раз. Ответ: логин и новый пароль.
 //   finish { code, ok?, text?, info? }    — обработка: пароль поставлен (ok) или нет (text). Сервер сам идёт в OData новым паролем.
+//   recheck { company_id }                — кабинет (вход, req_edit): «Проверить ещё раз» — повторная проверка последнего выданного пароля (до 24 часов).
 //   claim_manual { code }                 — запасной путь «вручную»: кабинет (вход, req_edit) показывает пароль один раз, пользователь вводит его в 1С;
 //                                           потом кабинет вызывает finish тем же кодом.
 // Ошибки по коду одинаковые («код не подходит или устарел») — не раскрывают, есть ли такой код.
+// Сверка ws= в claim защищает только от запуска «не в той базе» по ошибке: строку соединения присылает сам держатель кода.
+// Защита держится на секретности одноразового кода (192 бита, 30 минут, в базе только хеш) и на правиле onec_enroll_start (база других фирм — только администратор).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { onecBase, onecGenPassword, onecSeal, onecOpen, onecTryGet, onecHostPublic } from '../_shared/onec_auth.ts';
 
@@ -71,7 +74,7 @@ Deno.serve(async (req) => {
       const [{ data: adm }, { data: can }] = await Promise.all([sbUser.rpc('am_i_admin'), sbUser.rpc('firm_can', { p_company: id, p_action: 'req_edit' })]);
       if (!adm && !can) return j({ ok: false, error: 'Подключать роботов к 1С могут владелец, главный бухгалтер и сопровождение фирмы' }, 403);
       const { data: f } = await srv.from('companies').select('onec_url').eq('id', id).maybeSingle();
-      if (!f || !f.onec_url) return j({ ok: false, error: 'Сначала укажите адрес облачной 1С и сохраните карточку фирмы' });
+      if (!f || !f.onec_url) return j({ ok: false, error: 'Сначала укажите адрес облачной 1С в «Настройках фирмы» и сохраните' });
       let base: string;
       try { base = onecBase(f.onec_url); await onecHostPublic(base); } catch (e) { return j({ ok: false, error: (e as Error).message }); }
       const code = newCode();
@@ -80,6 +83,20 @@ Deno.serve(async (req) => {
       if (!r?.ok) return j({ ok: false, error: r?.error || 'Не удалось начать подключение' });
       const addr = base.slice('https://'.length);
       return j({ ok: true, code, expires_at: r.expires_at, base, link: HELPER_RE.test(addr) ? 'esep1c://connect/' + addr + '?c=' + code : null });
+    }
+
+    // «Проверить ещё раз» из кабинета: пароль в 1С уже сменён, а проверка сервером не прошла (сеть, тайм-аут) — без кода, по фирме
+    if (action === 'recheck') {
+      const sbUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
+      const { data: u } = await sbUser.auth.getUser();
+      if (!u?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
+      const id = String(p.company_id || '');
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
+      const [{ data: adm }, { data: can }] = await Promise.all([sbUser.rpc('am_i_admin'), sbUser.rpc('firm_can', { p_company: id, p_action: 'req_edit' })]);
+      if (!adm && !can) return j({ ok: false, error: 'Нет доступа' }, 403);
+      const { data: h } = await srv.rpc('onec_enroll_last', { p_company: id });
+      if (!h) return j({ ok: false, error: 'Проверять нечего — нажмите «Подключить роботов ESEP» ещё раз' });
+      return j(await verify(String(h), null));
     }
 
     // дальше — по коду (обработка из 1С — без входа в кабинет)
@@ -135,34 +152,7 @@ Deno.serve(async (req) => {
         const { data } = await srv.rpc('onec_enroll_finish', { p_hash: hash, p_ok: false, p_error: clip(p.text, 500) || 'Обработка не смогла поставить пароль' });
         return j({ ok: !!data?.ok, ...(data?.ok ? {} : { error: BAD_CODE }) });
       }
-      const { data: t } = await srv.rpc('onec_enroll_tmp', { p_hash: hash });
-      if (!t || !t.ct) return j({ ok: false, error: BAD_CODE });
-      const fail = async (text: string) => { await srv.rpc('onec_enroll_finish', { p_hash: hash, p_ok: false, p_error: text }); return j({ ok: false, error: text }); };
-      let pass: string;
-      try { pass = await onecOpen(t.base, t.login, { ct: t.ct, iv: t.iv, kid: t.kid }); } catch (x) { return fail((x as Error).message); }
-      let r;
-      try { r = await onecTryGet(t.base, t.login, pass, '?$format=json'); }
-      catch (x) { const e = x as Error; return fail(e.name === 'OnecError' ? e.message : e.name === 'AbortError' ? '1С не ответила серверу ESEP за 20 секунд — нажмите «Проверить ещё раз»' : '1С недоступна с сервера ESEP: ' + clip(e.message, 200)); }
-      if (r.status === 401) return fail('1С не приняла новый пароль «Робота» — нажмите «Проверить ещё раз»; если повторится, напишите в ESEP');
-      if (r.status === 403) return fail('У «Робота» нет права «Удаленный доступ (OData)» — проверьте профиль «Робот ESEP»');
-      if (r.status >= 300 && r.status < 400) return fail('Сервер 1С перенаправляет запрос — проверьте адрес 1С в карточке фирмы');
-      if (r.status !== 200) return fail('OData 1С ответила ошибкой ' + r.status + ' — проверьте, что в публикации базы включена OData');
-      // пароль принят — сохраняем его, даже если состав OData ещё не выбран (иначе новый пароль потеряется)
-      const warn: string[] = [];
-      let n = -1;
-      try { const b = JSON.parse(r.text); n = Array.isArray(b.value) ? b.value.length : -1; } catch { /* не JSON */ }
-      if (n < 0) return fail('По адресу OData отвечает не 1С — проверьте адрес 1С');
-      if (n === 0) warn.push('В 1С не выбран состав OData: Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» (в старых версиях — «Настройка стандартного интерфейса OData») → «Состав».');
-      else {
-        try {
-          const o = await onecTryGet(t.base, t.login, pass, 'Catalog_%D0%9E%D1%80%D0%B3%D0%B0%D0%BD%D0%B8%D0%B7%D0%B0%D1%86%D0%B8%D0%B8?$top=1&$select=Ref_Key&$format=json', false);
-          if (o.status !== 200) warn.push('Справочник «Организации» не открыт в OData (ответ ' + o.status + ') — откройте его в «Составе» OData.');
-        } catch { /* необязательная проверка */ }
-      }
-      if (warn.length) await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: 'opened', p_error: null, p_info: { ...(info || {}), notes: warn } });
-      const { data: d } = await srv.rpc('onec_enroll_finish', { p_hash: hash, p_ok: true, p_error: null });
-      if (!d?.ok) return j({ ok: false, error: BAD_CODE });
-      return j({ ok: true, warn });
+      return j(await verify(hash, info));
     }
 
     return j({ ok: false, error: 'Неизвестное действие' }, 400);
@@ -170,3 +160,43 @@ Deno.serve(async (req) => {
     return j({ ok: false, error: 'Ошибка сервера ESEP: ' + clip((e as Error).message, 200) });
   }
 });
+
+// Проверка нового пароля сервером: OData «Роботом» с временным паролем. 1С приняла логин и пароль (200 или 403) — пароль становится рабочим:
+// он в 1С уже стоит, терять его нельзя (замечание 2 контролёра). Не приняла / сеть / тайм-аут — код в шаге error, временный пароль
+// живёт до 24 часов: «Проверить ещё раз» в кабинете (recheck) или повторный finish обработки.
+const AGAIN = ' Пароль «Робота» в 1С уже новый — нажмите в кабинете ESEP «Проверить ещё раз», иначе роботы не смогут войти в 1С.';
+async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
+  const { data: t } = await srv.rpc('onec_enroll_tmp', { p_hash: hash });
+  if (!t || !t.ct) return { ok: false, error: BAD_CODE };
+  const fail = async (text: string) => { await srv.rpc('onec_enroll_finish', { p_hash: hash, p_ok: false, p_error: text }); return { ok: false, error: text, again: true }; };
+  let pass: string;
+  try { pass = await onecOpen(t.base, t.login, { ct: t.ct, iv: t.iv, kid: t.kid }); } catch (x) { return fail((x as Error).message); }
+  let r;
+  try { r = await onecTryGet(t.base, t.login, pass, '?$format=json'); }
+  catch (x) { const e = x as Error; return fail((e.name === 'OnecError' ? e.message : e.name === 'AbortError' ? '1С не ответила серверу ESEP за 20 секунд.' : '1С недоступна с сервера ESEP: ' + clip(e.message, 200) + '.') + AGAIN); }
+  if (r.status === 401) return fail('1С не приняла новый пароль «Робота».' + AGAIN + ' Если повторится — напишите в ESEP.');
+  if (r.status >= 300 && r.status < 400) return fail('Сервер 1С перенаправляет запрос — проверьте адрес 1С в «Настройках фирмы».' + AGAIN);
+  if (r.status !== 200 && r.status !== 403) return fail('OData 1С ответила ошибкой ' + r.status + ' — проверьте, что в публикации базы включена OData.' + AGAIN);
+  const warn: string[] = [];
+  let cred = '';
+  if (r.status === 403) {
+    cred = 'Нет прав OData — добавьте «Роботу» профиль «Робот ESEP» (роль «Удаленный доступ (OData)»)';
+    warn.push('У «Робота» нет права «Удаленный доступ (OData)» — добавьте ему профиль «Робот ESEP». Пароль принят и сохранён.');
+  } else {
+    let n = -1;
+    try { const b = JSON.parse(r.text); n = Array.isArray(b.value) ? b.value.length : -1; } catch { /* не JSON */ }
+    if (n < 0) return fail('По адресу OData отвечает не 1С — проверьте адрес 1С.' + AGAIN);
+    if (n === 0) warn.push('В 1С не выбран состав OData: Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» (в старых версиях — «Настройка стандартного интерфейса OData») → «Состав».');
+    else {
+      try {
+        const o = await onecTryGet(t.base, t.login, pass, 'Catalog_%D0%9E%D1%80%D0%B3%D0%B0%D0%BD%D0%B8%D0%B7%D0%B0%D1%86%D0%B8%D0%B8?$top=1&$select=Ref_Key&$format=json', false);
+        if (o.status !== 200) warn.push('Справочник «Организации» не открыт в OData (ответ ' + o.status + ') — откройте его в «Составе» OData.');
+      } catch { /* необязательная проверка */ }
+    }
+  }
+  if (warn.length) await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: 'opened', p_error: null, p_info: { ...(info || {}), notes: [...((info && info.notes) || []), ...warn] } });
+  const { data: d } = await srv.rpc('onec_enroll_finish', { p_hash: hash, p_ok: true, p_error: null });
+  if (!d?.ok) return { ok: false, error: BAD_CODE };
+  if (cred) await srv.rpc('onec_cred_warn', { p_base: t.base, p_text: cred });
+  return { ok: true, warn };
+}

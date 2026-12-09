@@ -181,7 +181,8 @@ export async function onecTryGet(url: string, login: string, password: string, p
 
 // Имя сервера 1С не должно вести во внутреннюю сеть (127.0.0.1.nip.io, *.localhost, своя A-запись 10.x — замечание 4 контролёра):
 // на db.esepx.kz это был бы запрос с паролем к соседним службам. DNS не ответил или адрес частный — отказ.
-// Остаётся окно «DNS сменился между проверкой и запросом» (rebinding) — закрывается выключением общего пароля (этап 4).
+// Проверяется при каждом вызове, без кэша (замечание 4 контролёра). Остаётся окно «DNS сменился между проверкой и запросом» (rebinding):
+// fetch резолвит имя заново; полностью закрывается только подключением по проверенному IP — в «Рисках» карточки.
 function ipPrivate(ip: string): boolean {
   const s = ip.toLowerCase();
   const m4 = s.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
@@ -193,10 +194,8 @@ function ipPrivate(ip: string): boolean {
   if (!s.includes(':')) return true;   // не похоже на адрес — считаем опасным
   return s === '::' || s === '::1' || /^f[cd]/.test(s) || /^fe[89ab]/.test(s) || /^ff/.test(s) || /^::ffff:/.test(s) || /^64:ff9b:/.test(s) || /^2001:db8:/.test(s);
 }
-const hostOk = new Map<string, number>();   // проверенные имена — на 10 минут
 export async function onecHostPublic(base: string): Promise<void> {
   const host = new URL(base).hostname;
-  const at = hostOk.get(host); if (at && Date.now() - at < 600000) return;
   const ips: string[] = [];
   for (const t of ['A', 'AAAA'] as const) {
     try { ips.push(...((await Deno.resolveDns(host, t)) as string[])); }
@@ -207,6 +206,5 @@ export async function onecHostPublic(base: string): Promise<void> {
   }
   if (!ips.length) throw new OnecError('dns', 'Адрес сервера 1С не найден — проверьте адрес 1С');
   if (ips.some(ipPrivate)) throw new OnecError('private_host', 'Адрес 1С ведёт во внутреннюю сеть — такой адрес не подходит');
-  hostOk.set(host, Date.now());
 }
 export const _onecTest = { ipPrivate };

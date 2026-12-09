@@ -3,16 +3,12 @@
 //   count { company_id, month: 'ГГГГ-ММ' } — все опубликованные в OData виды документов (Document_…), по каждому $count за месяц
 //        без помеченных на удаление; результат сохраняется в billing_counts (by_type), считает документы и цену уже кабинет.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { onecFetch, onecAuthErr } from '../_shared/onec_auth.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-const USER = Deno.env.get('ONEC_USER') || '', PASS = Deno.env.get('ONEC_PASSWORD') || '';
-function basic() { const b = new TextEncoder().encode(USER + ':' + PASS); let s = ''; b.forEach((x) => (s += String.fromCharCode(x))); return 'Basic ' + btoa(s); }
-async function get(base: string, path: string, ms = 50000) {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
-  try { const r = await fetch(base.replace(/\/+$/, '') + '/odata/standard.odata/' + path, { headers: { Authorization: basic() }, signal: ctl.signal }); return { status: r.status, text: await r.text() }; }
-  finally { clearTimeout(t); }
-}
+// логин и пароль 1С, https, без переадресаций — общий модуль _shared/onec_auth.ts
+const get = (base: string, path: string, ms = 50000) => onecFetch(base, path, { accept: false, ms });
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -27,8 +23,7 @@ Deno.serve(async (req) => {
     if (!/^[0-9a-f-]{36}$/i.test(id) || !m) return j({ ok: false, error: 'Не указаны фирма или месяц' }, 400);
     const { data: f } = await sbSrv.from('companies').select('id,name,onec_url').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
-    if (!USER)   // пароль может быть пустым (тестовая 1С)
-    return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
+    { const ne = await onecAuthErr(f.onec_url); if (ne) return j({ ok: false, error: ne }); }
     const base = f.onec_url as string, y = Number(m[1]), mo = Number(m[2]);
     const from = m[1] + '-' + m[2] + '-01T00:00:00', to = (mo === 12 ? y + 1 : y) + '-' + String(mo === 12 ? 1 : mo + 1).padStart(2, '0') + '-01T00:00:00';
     const md = await get(base, '$metadata', 60000); if (md.status !== 200) return j({ ok: false, error: '1С не отдала список документов (ошибка ' + md.status + ')' });

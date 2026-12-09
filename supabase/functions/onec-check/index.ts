@@ -1,28 +1,25 @@
 // Проверка связи с облачной 1С фирмы через OData.
-// Секреты (задаёт Жанна в Supabase → Edge Functions → Secrets): ONEC_USER, ONEC_PASSWORD — один пользователь для всех баз.
+// Логин и пароль 1С — общий модуль _shared/onec_auth.ts: пароль «Робота» этой базы (private.onec_cred), пока его нет — общий ONEC_USER / ONEC_PASSWORD.
+// Только https, переадресация — ошибка, пароль базы уходит только на её адрес.
 // Вызов из кабинета: { company_id } — одна фирма (любой участник фирмы); { all: true } — все фирмы с адресом 1С (только администратор).
+// { action: 'cred_set', company_id, login?, password } — только администратор ESEP: проверить пароль «Робота» на базе фирмы (ответ OData 200)
+//   и сохранить его зашифрованным для этой базы (этап 1 — без кнопки в кабинете; пароль в ответ и в журнал не попадает).
 // Результат пишется в companies.onec_check = { ok, code, message, detail?, objects?, at }.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { onecBase, onecFetch, onecOwn, onecCredPut, onecTry } from '../_shared/onec_auth.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-const USER = Deno.env.get('ONEC_USER') || '';
-const PASS = Deno.env.get('ONEC_PASSWORD') || '';
 const TIMEOUT = 20000;
 
 type Check = { ok: boolean; code: string; message: string; detail?: string; objects?: number; at: string };
 
-function basic(u: string, p: string) {
-  const bytes = new TextEncoder().encode(u + ':' + p); // 1С понимает логин кириллицей в UTF-8
-  let s = ''; bytes.forEach((b) => (s += String.fromCharCode(b)));
-  return 'Basic ' + btoa(s);
-}
-
-async function get(url: string, auth: boolean) {
+// без логина и пароля: есть ли база по адресу
+async function get(url: string) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), TIMEOUT);
   try {
-    const r = await fetch(url, { headers: { Accept: 'application/json', ...(auth ? { Authorization: basic(USER, PASS) } : {}) }, signal: ctl.signal, redirect: 'manual' });
+    const r = await fetch(url, { headers: { Accept: 'application/json' }, signal: ctl.signal, redirect: 'manual' });
     const text = await r.text().catch(() => '');
     return { status: r.status, text };
   } finally { clearTimeout(t); }
@@ -41,12 +38,17 @@ function netError(e: unknown): Check {
   return { ok: false, code: 'unreachable', message: '1С недоступна на сервере: сервер не отвечает', detail: m, at };
 }
 
-async function check(base: string): Promise<Check> {
+async function check(url: string): Promise<Check> {
   const at = new Date().toISOString();
-  if (!USER || !PASS) return { ok: false, code: 'no_secret', message: 'Логин и пароль 1С не заданы в секретах кабинета', at };   // пустой пароль = не задан (решение Жанны 09.12.2026)
-  const root = base.replace(/\/+$/, '');
-  let r;
-  try { r = await get(root + '/odata/standard.odata/?$format=json', true); } catch (e) { return netError(e); }
+  let root: string, r;
+  try { root = onecBase(url); r = await onecFetch(root, '?$format=json', { ms: TIMEOUT }); }
+  catch (e) {
+    const x = e as Error & { code?: string };
+    if (x.name !== 'OnecError') return netError(e);
+    // адрес не https, переадресация, пароль не задан или не расшифровывается — в 1С с паролем не ходили
+    if (x.code === 'redirect') return { ok: false, code: 'redirect', message: 'Сервер перенаправляет запрос — проверьте адрес 1С (https, порт)', at };
+    return { ok: false, code: x.code === 'not_https' || x.code === 'bad_url' ? x.code : x.code === 'no_secret' ? 'no_secret' : 'cred', message: x.message, at };
+  }
   const s = r.status;
   if (s === 200) {
     let n = -1;
@@ -55,7 +57,7 @@ async function check(base: string): Promise<Check> {
     if (n < 0) return { ok: false, code: 'bad_answer', message: 'По адресу OData отвечает не 1С — проверьте адрес 1С', detail: snippet(r.text), at };
     return { ok: true, code: 'ok', message: 'Связь с 1С есть', objects: n, at };
   }
-  if (s === 401) return { ok: false, code: 'auth', message: 'Нет такого пользователя в 1С или неверный пароль', at };
+  if (s === 401) return { ok: false, code: 'auth', message: (await onecOwn(root)) ? '1С не пускает «Робота» с паролем этой базы' : 'Нет такого пользователя в 1С или неверный пароль', at };
   if (s === 403) return { ok: false, code: 'forbidden', message: 'У пользователя 1С нет прав на OData', detail: snippet(r.text), at };
   if (s >= 300 && s < 400) return { ok: false, code: 'redirect', message: 'Сервер перенаправляет запрос — проверьте адрес 1С (http/https, порт)', at };
   if (s === 502 || s === 503 || s === 504) return { ok: false, code: 'down', message: '1С недоступна на сервере: база выключена или на обслуживании', detail: 'HTTP ' + s, at };
@@ -65,7 +67,7 @@ async function check(base: string): Promise<Check> {
   if (s === 404 || s === 400 || s === 500) {
     // OData не отвечает — смотрим, есть ли сама база по этому адресу
     let b;
-    try { b = await get(root + '/ru_RU/', false); } catch (e) { return netError(e); }
+    try { b = await get(root + '/ru_RU/'); } catch (e) { return netError(e); }
     if (b.status === 404) return { ok: false, code: 'no_base', message: 'На сервере нет базы с таким адресом — проверьте адрес 1С', detail: 'OData: HTTP ' + s, at };
     return { ok: false, code: 'odata_off', message: 'База есть, но OData не включена в публикации 1С', detail: 'OData: HTTP ' + s + (txt ? ' · ' + txt : ''), at };
   }
@@ -78,6 +80,24 @@ Deno.serve(async (req) => {
     const sbUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
     const sbSrv = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
     const p = await req.json().catch(() => ({} as any));
+    if (p.action === 'cred_set') {
+      const { data: adm } = await sbUser.rpc('am_i_admin');
+      if (!adm) return j({ ok: false, error: 'Только для администратора ESEP' }, 403);
+      const { data: u } = await sbUser.auth.getUser();
+      const id = String(p.company_id || ''), login = String(p.login || 'Робот').trim(), pass = String(p.password || '');
+      if (!/^[0-9a-f-]{36}$/i.test(id) || !pass) return j({ ok: false, error: 'Не указаны фирма или пароль' }, 400);
+      const { data: f } = await sbSrv.from('companies').select('onec_url').eq('id', id).maybeSingle();
+      if (!f || !f.onec_url) return j({ ok: false, error: 'В профиле фирмы не указан адрес 1С' });
+      try {
+        const st = await onecTry(f.onec_url, login, pass);   // сначала убедиться, что 1С пускает с этим паролем
+        if (st !== 200) return j({ ok: false, error: st === 401 ? '1С не пускает «' + login + '» с этим паролем' : st >= 300 && st < 400 ? 'Сервер перенаправляет запрос — проверьте адрес 1С' : '1С ответила ошибкой ' + st });
+        await onecCredPut(f.onec_url, login, pass, u?.user?.id || null);
+        return j({ ok: true, base: onecBase(f.onec_url) });
+      } catch (e) {
+        const x = e as Error;
+        return j({ ok: false, error: x.name === 'OnecError' ? x.message : x.name === 'AbortError' ? '1С не ответила за 20 секунд' : '1С недоступна: ' + x.message });
+      }
+    }
     let firms: { id: string; name: string; onec_url: string | null }[] = [];
     if (p.all) {
       const { data: adm } = await sbUser.rpc('am_i_admin');

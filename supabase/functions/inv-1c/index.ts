@@ -15,27 +15,24 @@
 //           Каждый POST один раз; не получилось — остановка с причиной и списком того, что уже создано. Документы не проводятся.
 // Ничего из счёта в базе кабинета не хранится — после работы кабинет очищает экран.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { onecFetch, onecAuthErr } from '../_shared/onec_auth.ts';
 import { llmChat, serverSetting } from '../_shared/llm.ts';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 import { withVolume } from '../_shared/pay_volume.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-const USER = Deno.env.get('ONEC_USER') || '', PASS = Deno.env.get('ONEC_PASSWORD') || '';
 const MADE = 'Создано роботом ESEP из счёта поставщика';
 // заглушки (решение Жанны 21.11.2026): товары — «ТМЦ на сумму», работы и услуги — «Услуга на сумму»
 const STUB = 'ТМЦ на сумму', STUB_S = 'Услуга на сумму';
 const ZERO = '00000000-0000-0000-0000-000000000000';
 const SUB_CP = '25d9067b-0d96-4f0d-a5fd-12d29fba60b8', SUB_CT = '9cb2d824-2779-426d-9e06-76c73f8cff50';
-function basic() { const b = new TextEncoder().encode(USER + ':' + PASS); let s = ''; b.forEach((x) => (s += String.fromCharCode(x))); return 'Basic ' + btoa(s); }
+// логин и пароль 1С, https, без переадресаций — общий модуль _shared/onec_auth.ts
 async function call(base: string, path: string, method = 'GET', body?: unknown) {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 50000);
-  try {
-    const r = await fetch(base.replace(/\/+$/, '') + '/odata/standard.odata/' + path, { method, headers: { Accept: 'application/json', Authorization: basic(), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
-    const txt = await r.text(); let js: any = null; try { js = JSON.parse(txt); } catch { /* не JSON */ }
-    const err = js && js['odata.error'] ? String(js['odata.error'].message?.value || '') : '';
-    return { status: r.status, js, err: err || (r.ok ? '' : txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)) };
-  } finally { clearTimeout(t); }
+  const r = await onecFetch(base, path, { method, body, ms: 50000 });
+  const txt = r.text; let js: any = null; try { js = JSON.parse(txt); } catch { /* не JSON */ }
+  const err = js && js['odata.error'] ? String(js['odata.error'].message?.value || '') : '';
+  return { status: r.status, js, err: err || (r.status >= 200 && r.status < 300 ? '' : txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)) };
 }
 const q = (s: string) => encodeURIComponent(s);
 // ---------- новый контрагент (решение Жанны 30.11.2026): краткое наименование «Название ФОРМА» («Мечта Маркет ТОО», «Усманов Абдуали ИП»),
@@ -176,8 +173,7 @@ Deno.serve(withVolume('inv', (p) => p.action === 'write' ? { company: String(p.c
     if (!can) return j({ ok: false, error: ro ? 'У вашей роли в этой фирме нет доступа к «Счетам от поставщиков»' : 'Записывать в 1С могут владелец, главный бухгалтер и оператор 1С' }, 403);
     const { data: f } = await sbSrv.from('companies').select('id,name,full_name,bin,onec_url,vat_payer').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
-    if (!USER)   // пароль может быть пустым (тестовая 1С)
-    return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
+    { const ne = await onecAuthErr(f.onec_url); if (ne) return j({ ok: false, error: ne }); }
     const base = f.onec_url as string, bin = String(p.bin || '').replace(/\D/g, '');
     const get = async (path: string) => { const r = await call(base, path); if (r.status !== 200) throw new Error('1С: ' + (r.err || 'ошибка ' + r.status)); return r.js; };
     const list = async (path: string) => ((await get(path)).value || []) as any[];
@@ -321,7 +317,7 @@ Deno.serve(withVolume('inv', (p) => p.action === 'write' ? { company: String(p.c
         print: await printOf(d['Организация_Key'], d['СчетОрганизации_Key'], d['Контрагент_Key'], d['СчетКонтрагента_Key']) });
     }
     if (act === 'meta') {
-      const r = await fetch(base.replace(/\/+$/, '') + '/odata/standard.odata/$metadata', { headers: { Authorization: basic() } }); const t = await r.text(), re = new RegExp(String(p.q || 'Физ'), 'i');
+      const r = await onecFetch(base, '$metadata', { accept: false }); const t = r.text, re = new RegExp(String(p.q || 'Физ'), 'i');
       const names = [...new Set([...t.matchAll(/EntitySet Name="([^"]+)"/g)].map((m) => m[1]).filter((n) => re.test(n)))];
       const props: Record<string, string[]> = {}; for (const n of names.slice(0, 6)) { const m = t.match(new RegExp('<EntityType Name="' + n + '">([\\s\\S]*?)</EntityType>')); if (m) props[n] = [...m[1].matchAll(/Property Name="([^"]+)"/g)].map((x) => x[1]); }
       return j({ ok: true, names, props });

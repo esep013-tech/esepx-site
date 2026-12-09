@@ -3008,13 +3008,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // реквизиты из кабинета статистики: мои фирмы со снимком робота «Статистика» — строка «проверить и принять» в «Требует решения»
     const { data: srq } = await sb.from('companies').select('id,name,full_name,bin,vat_payer,reports_suspended,reports_suspended_until,requisites,registry,stat_card,stat_card_at,kgd_card,kgd_card_at,memberships!inner(role,user_id)').eq('memberships.user_id', user.id).or('stat_card.not.is.null,kgd_card.not.is.null').is('archived_at', null);
     // ключ ЭЦП или пароль портала не принят компьютером ESEP — у тех, кто меняет реквизиты (почтовый ящик, 08.12.2026)
-    const { data: sce } = await sb.rpc('my_secret_errors');
+    const src = await ecpFetch(0), sce = src ? src.err : null;   // общий запрос с панелью задач (ecpFetch)
     // нет ключа ЭЦП, а подключённым роботам он нужен (в том числе ждут настройки и пробные) — у тех, кто меняет реквизиты (08.12.2026)
-    const { data: ecm } = await sb.rpc('my_ecp_missing');
+    const ecm = src ? src.miss : null;
     const { data: ecpP } = await sb.rpc('my_ecp_pending');
     if (nq !== homeLoadN) return;
     ecpPendSet(ecpP);
-    if (Array.isArray(ecm) && Array.isArray(sce)) { ecpSrcSet(ecm, sce); autoTasks = ecpMerge(autoRaw); }   // те же данные — в задачу «Ключи ЭЦП»
+    // те же данные — в задачу «Ключи ЭЦП»; изменилась — перерисовать и панель задач (иначе она догонит «Главную» только при следующей загрузке задач)
+    { const nx = ecpMerge(autoRaw); if (JSON.stringify(nx) !== JSON.stringify(autoTasks)) { autoTasks = nx; try { tasksDraw(); } catch (e) { /* панель ещё не готова */ } } }
     homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [], secErr: Array.isArray(sce) ? sce : [], ecpMiss: Array.isArray(ecm) ? ecm : [] }; homeDraw(); homeView();
   }
   function homeDraw() {
@@ -12912,8 +12913,23 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // Загрузили в этой вкладке — фирма остаётся в задаче строкой «✓ загружен, ждёт приёма» (счёт «загружено N из M»), после обновления страницы уходит.
   let autoRaw = [], ecpSrc = { miss: [], err: [], at: 0 }, ecpFocusNext = false;
   const ecpUpNow = new Map();   // company_id → { name, at } — загружено в этой вкладке
-  const ecpSrcSet = (miss, err) => { ecpSrc = { miss: Array.isArray(miss) ? miss : [], err: Array.isArray(err) ? err : [], at: Date.now() }; };
+  // at — когда ушёл запрос (не когда пришёл ответ): ошибка «не принят» снимает «✓ загружен», только если данные запрошены после загрузки
+  const ecpSrcSet = (miss, err, t0) => { ecpSrc = { miss: Array.isArray(miss) ? miss : [], err: Array.isArray(err) ? err : [], at: t0 || Date.now() }; };
+  // один запрос my_ecp_missing + my_secret_errors на «Главную» и панель задач: идущий запрос переиспользуется (если ушёл после последней загрузки ключа),
+  // свежие данные (моложе maxAge мс) — не перезапрашиваются. null — ошибка, прежние данные не затираются
+  let ecpReq = null, ecpReqT0 = 0;
+  function ecpFetch(maxAge) {
+    const lastUp = Math.max(0, ...[...ecpUpNow.values()].map((u) => Date.parse(u.at) || 0));
+    if (ecpReq && ecpReqT0 >= lastUp) return ecpReq;
+    if (ecpSrc.at >= lastUp && Date.now() - ecpSrc.at < maxAge) return Promise.resolve(ecpSrc);
+    const t0 = Date.now(), q = Promise.all([sb.rpc('my_ecp_missing'), sb.rpc('my_secret_errors')])
+      .then(([m, e]) => { if (m.error || e.error || !Array.isArray(m.data) || !Array.isArray(e.data)) return null; if (t0 >= ecpSrc.at) ecpSrcSet(m.data, e.data, t0); return ecpSrc; })
+      .catch(() => null).finally(() => { if (ecpReq === q) ecpReq = null; });
+    ecpReq = q; ecpReqT0 = t0; return q;
+  }
   function ecpMerge(au) {
+    // компьютер ESEP не принял ключ, загруженный в этой вкладке (ошибка в данных, запрошенных после загрузки) — снова «не принят — загрузить заново»
+    ecpSrc.err.forEach((x) => { const u = x.kind === 'ecp' && ecpUpNow.get(x.company_id); if (u && ecpSrc.at > Date.parse(u.at)) ecpUpNow.delete(x.company_id); });
     const all = au || [], srv = all.find((a) => a.kind === 'eds'), rest = all.filter((a) => a.kind !== 'eds');
     const items = [], by = new Map(), add = (it) => { if (by.has(it.company_id)) return by.get(it.company_id); by.set(it.company_id, it); items.push(it); return it; };
     ((srv && srv.items) || []).forEach((it) => add({ ...it, srv: true }));
@@ -12941,7 +12957,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const b = document.querySelector('#tk-full[open] [data-ecp-next]') || document.querySelector('#tasks [data-ecp-next]');
     if (b && document.activeElement !== b) b.focus();
   }
+  // человек сам ушёл (мышью, пальцем, Tab или стрелками на другой элемент) — фокус больше не возвращаем
   document.addEventListener('pointerdown', (e) => { if (ecpFocusNext && !(e.target && e.target.closest && e.target.closest('#sec-dlg'))) ecpFocusNext = false; }, true);
+  document.addEventListener('focusin', (e) => { const t = e.target; if (ecpFocusNext && t && t.closest && !t.closest('#sec-dlg') && !(t.dataset && t.dataset.ecpNext)) ecpFocusNext = false; }, true);
   let tasks = [], tkTab = 'mine', tkShowDone = false, tkFirmOnly = true, tkPeople = [], tkMyFirms = [], tkEdit = null, tkT = null;
   const tkOpen = new Set();
   const TK_ST = { work: 'в работе', review: 'ждёт проверки' };
@@ -12958,9 +12976,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function tasksLoad(opt) {
     if (!user) return;
     // источники «Ключей ЭЦП» (не принят / нет ключа) — при обычной загрузке и не чаще раза в минуту при живом обновлении
-    const ecpQ = !(opt && opt.live) || Date.now() - ecpSrc.at > 60e3;
-    const [{ data, error }, { data: au }, em, ee] = await Promise.all([sb.rpc('my_tasks'), sb.rpc('my_auto_tasks'), ecpQ ? sb.rpc('my_ecp_missing') : null, ecpQ ? sb.rpc('my_secret_errors') : null]); if (error) return;
-    if (ecpQ && em && ee && !em.error && !ee.error) ecpSrcSet(em.data, ee.data);
+    const [{ data, error }, { data: au }] = await Promise.all([sb.rpc('my_tasks'), sb.rpc('my_auto_tasks'), ecpFetch(opt && opt.live ? 60e3 : 10e3)]); if (error) return;
     const raw = JSON.stringify([data, au, ecpSrc.miss, ecpSrc.err]);
     // есть крайний срок: без срока или когда начало уже наступило — задача живёт до крайнего срока («с 01.11 · крайний срок 25.11»)
     { const td = tkToday(), nx = (data || []).map((t) => { t.due0 = t.due; t.aid = t.assignee_id; { const co = t.co_ids || []; if (co.length) { t.team = [t.assignee, ...(t.co || [])].join(', '); if (co.includes(user.id)) t.assignee_id = user.id; } } if (t.deadline) { if (!t.due) Object.assign(t, { due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); else if (t.due <= td && t.deadline > t.due) Object.assign(t, { start: t.due, due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); } return t; });
@@ -13136,7 +13152,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (a.due) m.append(el('span', 'due' + (late ? ' bad' : a.due === today ? ' today' : ''), a.due === today ? 'сегодня' : 'до ' + dRu(a.due)));
     // с кем задача (замечание Жанны 08.12.2026): «Вы» и остальные люди общих фирм, у кого та же задача кабинета (also из my_auto_tasks)
     const who = tkWho({ ak: true, aid: user.id, also: a.also || [], src: '' }), open = tkInFull || (tkOpen.has(id) && !tkPhone());
-    if (a.ecp) m.append(el('span', null, 'загружено: ' + a.items.filter((i) => i.up).length + ' из ' + a.items.length));   // «Ключи ЭЦП»: загружено в этой вкладке
+    // «Ключи ЭЦП»: загружено в этой вкладке; кто не загружает ключи (нет права менять реквизиты ни по одной фирме задачи) — прежний счёт по галочкам
+    if (a.ecp && a.items.some((i) => can(myRoles[i.company_id], 'req_edit'))) m.append(el('span', null, 'загружено: ' + a.items.filter((i) => i.up).length + ' из ' + a.items.length));
     else m.append(el('span', null, (a.kind === 'stat' ? 'отчёты: ' : 'фирмы: ') + (a.items.length - a.left) + ' из ' + a.items.length));
     if (!open) { const sp = el('span', null, who.ppl); sp.title = 'С кем задача: ' + who.all; m.append(sp, el('span', null, 'поставил кабинет')); }   // раскрыта — то же строкой «Исполнители»
     main.append(m); if (!tkInFull) main.onclick = () => { if (tkPhone()) { tkFullId = id; tasksDraw(); return; } if (tkOpen.has(id)) tkOpen.delete(id); else tkOpen.add(id); tasksDraw(); }; else main.style.cursor = 'default';

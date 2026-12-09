@@ -5,21 +5,16 @@
 // Ответ: { ok, account_found, opening, closing, moves:[…], docs:[…], cps:{ бин: {key,name} }, acc_cur, own_accs:[{key,iik,cur,name}], curs:[{key,iso}] }
 //   moves — движения по этому банковскому счёту из бухгалтерских проводок (любые документы: платёжки, ордера, касса, операции),
 //           свёрнутые до «документ + приход/расход»; docs — банковские документы периода, в том числе непроведённые.
-// Сами строки выписки на сервер не передаются и нигде не сохраняются. Секреты: ONEC_USER, ONEC_PASSWORD (как у onec-check).
+// Сами строки выписки на сервер не передаются и нигде не сохраняются. Логин и пароль 1С — общий модуль _shared/onec_auth.ts.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
+import { onecFetch, onecAuthErr } from '../_shared/onec_auth.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-const USER = Deno.env.get('ONEC_USER') || '';
-const PASS = Deno.env.get('ONEC_PASSWORD') || '';
 const ZERO = '00000000-0000-0000-0000-000000000000';
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-function basic() {
-  const b = new TextEncoder().encode(USER + ':' + PASS); let s = ''; b.forEach((x) => (s += String.fromCharCode(x)));
-  return 'Basic ' + btoa(s);
-}
 // не больше 8 запросов к 1С одновременно — частей запроса стало больше (см. ниже), сервер 1С не должен захлебнуться
 let busy = 0; const waitq: (() => void)[] = [];
 async function odata(base: string, path: string): Promise<any[]> {
@@ -39,19 +34,18 @@ function byLen(keys: string[], term: (k: string) => string, room = QMAX): string
   return out;
 }
 async function odata0(base: string, path: string): Promise<any[]> {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 50000);
   try {
-    const r = await fetch(base.replace(/\/+$/, '') + '/odata/standard.odata/' + path, { headers: { Accept: 'application/json', Authorization: basic() }, signal: ctl.signal });
-    const txt = await r.text();
+    const r = await onecFetch(base, path, { ms: 50000 });
+    const txt = r.text;
     if (r.status === 401) throw new Error('1С: нет такого пользователя или неверный пароль');
     if (r.status === 404 || r.status === 400) throw new Error('1С: объект не опубликован в OData или неверный запрос (HTTP ' + r.status + ')');
-    if (!r.ok) throw new Error('1С ответила ошибкой ' + r.status + ': ' + txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 200));
+    if (r.status < 200 || r.status >= 300) throw new Error('1С ответила ошибкой ' + r.status + ': ' + txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 200));
     try { return JSON.parse(txt).value || []; } catch { throw new Error('1С вернула не JSON'); }
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw new Error('1С не ответила за 50 секунд');
-    if (/1С/.test((e as Error).message)) throw e;
+    if ((e as Error).name === 'OnecError' || /1С/.test((e as Error).message)) throw e;
     throw new Error('1С недоступна: ' + (e as Error).message);
-  } finally { clearTimeout(t); }
+  }
 }
 const soft = async (p: Promise<any[]>) => { try { return await p; } catch { return null; } };
 const nextDay = (d: string) => new Date(Date.parse(d + 'T00:00:00Z') + 86400e3).toISOString().slice(0, 10);
@@ -118,8 +112,7 @@ Deno.serve(async (req) => {
     const { data: f } = await reader.from('companies').select('id,name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403);
     if (!f.onec_url) return j({ ok: false, code: 'no_1c', error: 'В профиле фирмы не указан адрес 1С — сверить выписку с 1С нельзя' });
-    if (!USER)   // пароль может быть пустым (тестовая 1С)
-    return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
+    { const ne = await onecAuthErr(f.onec_url); if (ne) return j({ ok: false, error: ne }); }
     const base = f.onec_url as string;
     if (accsOnly) {
       // организация фирмы в базе — по БИН/ИИН; в базе одна организация — её счета

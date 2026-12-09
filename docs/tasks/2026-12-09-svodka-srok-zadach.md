@@ -52,6 +52,15 @@
 - ccb485a — `supabase/functions/tg-send/index.ts` (digestText)
 - bbefe70 — `supabase/functions/assistant/index.ts` (my_tasks)
 - 4106031 — `cabinet/index.html` (dgItems), версия 2026-12-09.14 (`APP_VER`, `cabinet/version.json`), строка в `cabinet/changelog.json`
+- 7fb1d13 — свой ключ следа `schema_warn:notify_digest_data_tasks`: блок «ЭЦП» той же функции правит ветка ecp-status-trebuet
+  (`20261209_ecp_svodka_eds.sql`, след `schema_warn:notify_digest_data`); с общим ключом удачная правка одной стёрла бы след неудачи другой.
+  Правки разных частей функции, порядок применения не важен; на esep-test стоят обе (проверено по телу функции).
+
+### Выкладка на тест
+- `test`: слияние 811acaf (вместе с уже лежавшей там dev/ecp-status-trebuet; конфликты только в версии и «Что нового» — версия 2026-12-09.14, обе строки сохранены).
+- Функции esep-test загрузчиком с 811acaf: `tg-send` (v10, verify_jwt false — как было), `assistant` (v104, verify_jwt true — как было).
+  Прямой вызов функций из этой среды закрыт прокси; ошибок запуска в логах функций нет.
+- Сигнал версии (`app_version`) в тест не отправлял.
 
 ### SQL (esep-test)
 Миграция применена в esep-test: правка `notify_digest_data` вставкой (регулярные выражения по двум опорам, без DROP), проверка итога по факту,

@@ -1,12 +1,15 @@
 -- Роботов без даты оплаты быть не должно (решения Жанны 09.12.2026, карточка 2026-12-09-podarok-peredacha.md):
--- 1) «Готов к работе» ставит дату «Оплачено до» сам: подарок владельца → оплаченный период фирмы → пробный период фирмы.
+-- 1) «Готов к работе» ставит дату «Оплачено до» сам: подарок владельца → пробный период фирмы.
 --    Оплаты нет — робот не включается: «ждёт оплаты» (enabled = false, paid_off_at, даты нет), фирме — «оплатите в «Оплате»»; включится после оплаты.
+--    Решения Жанны 09.12 вечер: основания «оплаченный период фирмы» нет — новый робот у платящего клиента ждёт оплаты своего счёта;
+--    при «ждёт оплаты» прежнее «Робот готов к работе» не отправляется (п. 4); «Сделать платным» в «Пробных» ставит дату = конец пробного (п. 5).
 -- 2) В «Подписках» дату нельзя убрать (пустая дата не сохраняется).
 -- 3) Старые подключения без даты — список для администратора admin_paid_until_missing() с предлагаемой датой и
 --    admin_paid_until_fill() «Проставить даты отмеченным». Сама миграция данные НЕ меняет.
--- Существующие функции не меняются: новые функции и триггеры, без DROP.
+-- Без DROP. Существующие функции меняются только в п. 4 (admin_set_robot_status — вставкой по опоре) и п. 5 (admin_trial_make_paid — тело из 20261204_oplata_2e.sql + дата).
 
--- какую дату «Оплачено до» дать подключению: подарок владельца, оплаченный период фирмы, пробный период фирмы (null — оплаты нет)
+-- какую дату «Оплачено до» дать подключению: подарок владельца, пробный период фирмы (null — оплаты нет).
+-- p_robot не используется (основание «оплаченный период фирмы» убрано решением Жанны 09.12); подпись прежняя, без DROP.
 create or replace function private.paid_until_suggest(p_company uuid, p_robot uuid, out d date, out basis text)
 language plpgsql stable security definer set search_path = '' as $$
 declare v_today date := (now() at time zone 'Asia/Almaty')::date;
@@ -14,10 +17,6 @@ begin
   select g.paid_until into d from public.companies c join public.user_gifts g on g.user_id = c.owner_id
    where c.id = p_company and g.paid_until >= v_today;
   if d is not null then basis := 'gift'; return; end if;
-  select max(cr.paid_until) into d from public.company_robots cr
-   where cr.company_id = p_company and cr.robot_id <> p_robot and not cr.gift and not cr.is_trial
-     and cr.paid_until >= v_today and cr.paid_off_at is null;
-  if d is not null then basis := 'firm'; return; end if;
   select max((cr.trial_until at time zone 'Asia/Almaty')::date) into d from public.company_robots cr
    where cr.company_id = p_company and cr.is_trial and cr.trial_until is not null
      and (cr.trial_until at time zone 'Asia/Almaty')::date >= v_today;
@@ -26,7 +25,7 @@ begin
 end $$;
 revoke all on function private.paid_until_suggest(uuid, uuid) from public, anon, authenticated;
 
--- 1) «Готов к работе» (status setup → active, любым путём): дата по подарку / оплате / пробному, иначе «ждёт оплаты»
+-- 1) «Готов к работе» (status setup → active, любым путём): дата по подарку / пробному, иначе «ждёт оплаты»
 create or replace function private.ready_paid_until()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare v_today date := (now() at time zone 'Asia/Almaty')::date; s record; v_name text; v_firm text;
@@ -137,3 +136,70 @@ begin
 end $$;
 revoke all on function public.admin_paid_until_fill(jsonb) from public, anon;
 grant execute on function public.admin_paid_until_fill(jsonb) to authenticated;
+
+-- 4) одно сообщение: робот встал «ждёт оплаты» (в этой же транзакции записан wait_pay) — «Робот готов к работе» не отправляется.
+-- Тело admin_set_robot_status в репозитории есть (20261203_trial_stage1.sql / _trial_promo.sql), но порядок их применения
+-- в базах мог быть разным, поэтому правка — вставкой по опоре, без DROP и без raise (sync.sh — одна транзакция на файл).
+-- Итог проверяется ПОСЛЕ правки: нет метки ready_wait_pay в теле — след private.settings 'schema_warn:admin_set_robot_status'
+-- («Управление» → «Ошибки», admin_schema_warn); правка на месте — след снимается. Повторяемо: исправленное не трогает.
+do $$
+declare d text; d2 text; err text; v_end constant text := $q$'info', 'new');$q$;
+begin
+  select pg_get_functiondef(p.oid) into d from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname = 'admin_set_robot_status' limit 1;
+  if d is null then err := 'функция admin_set_robot_status не найдена';
+  elsif position('ready_wait_pay' in d) = 0 then
+    if (length(d) - length(replace(d, v_end, ''))) / length(v_end) <> 1 then
+      err := $q$опора «'info', 'new');» встречается не один раз$q$;
+    else
+      d2 := regexp_replace(d, $q$values\s*\((\s*p_company,\s*p_robot,\s*'Робот «')$q$, 'select \1');
+      if d2 = d then err := $q$не найдена опора «values (p_company, p_robot, 'Робот «…» готов к работе'»$q$;
+      else
+        d2 := replace(d2, v_end, $q$'info', 'new'$q$ || chr(10)
+          || $q$     where not exists (select 1 from public.pay_log l where l.action = 'wait_pay' and l.company_id = p_company$q$
+          || $q$ and l.robot_id = p_robot and l.at = now());  -- ready_wait_pay: робот ждёт оплаты — сообщение «ждёт оплаты» уже ушло$q$);
+        begin execute d2;
+        exception when others then err := 'create or replace не прошёл: ' || sqlerrm; end;
+      end if;
+    end if;
+  end if;
+  select pg_get_functiondef(p.oid) into d from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname = 'admin_set_robot_status' limit 1;
+  if d is null or position('ready_wait_pay' in d) = 0 then
+    insert into private.settings (k, v) values ('schema_warn:admin_set_robot_status',
+      to_char(now() at time zone 'Asia/Almaty', 'DD.MM.YYYY HH24:MI') || ' · 20261209_bez_daty_oplaty.sql: ' || coalesce(err, 'правки нет в теле функции')
+        || ' — при «ждёт оплаты» фирме уходит и «Робот готов к работе»')
+    on conflict (k) do update set v = excluded.v;
+    raise notice 'admin_set_robot_status: правки нет — %', coalesce(err, 'правки нет');
+  else
+    delete from private.settings where k = 'schema_warn:admin_set_robot_status';
+  end if;
+end $$;
+
+-- 5) «Сделать платным» в «Пробных» (кнопка администратора; pay_confirm сюда не ходит — он зовёт private.trial_make_paid с роботами
+--    счёта и ставит дату по строкам счёта): «Оплачено до» = конец пробного периода фирмы, дальше — по оплате (напоминание, пауза pay_tick).
+--    Тело — как в 20261204_oplata_2e.sql + дата. Подарочные контролёры (gift) — по своим правилам.
+create or replace function public.admin_trial_make_paid(p_company uuid)
+ returns void language plpgsql security definer set search_path = '' as $function$
+declare v_end date; v_ids uuid[]; r record;
+begin
+  if not private.is_admin() then raise exception 'Только для администратора ESEP'; end if;
+  -- конец пробного фирмы — до того, как trial_make_paid снимет отметку и trial_until
+  select max((cr.trial_until at time zone 'Asia/Almaty')::date), array_agg(cr.robot_id) into v_end, v_ids
+    from public.company_robots cr where cr.company_id = p_company and cr.is_trial and not cr.gift;
+  if v_end is null then
+    select max((t.ends_at at time zone 'Asia/Almaty')::date) into v_end from public.robot_trials t where t.company_id = p_company and t.paid_at is null;
+  end if;
+  perform private.trial_make_paid(p_company, null);
+  if v_end is null or v_ids is null then return; end if;   -- пробный не начинался: дату поставит «Готов к работе» (иначе — «ждёт оплаты»)
+  for r in select cr.robot_id, cr.paid_until from public.company_robots cr
+            where cr.company_id = p_company and cr.robot_id = any(v_ids) and not cr.gift and not cr.is_trial
+              and (cr.paid_until is null or cr.paid_until < v_end) loop
+    update public.company_robots set paid_until = v_end, paid_warned7_at = null, paid_warned1_at = null
+     where company_id = p_company and robot_id = r.robot_id;
+    perform private.pay_log('paid_until_edit', p_company, r.robot_id, jsonb_build_object('paid_until', r.paid_until),
+                            jsonb_build_object('paid_until', v_end, 'trial_paid', true));
+  end loop;
+end $function$;
+revoke all on function public.admin_trial_make_paid(uuid) from public, anon;
+grant execute on function public.admin_trial_make_paid(uuid) to authenticated, service_role;

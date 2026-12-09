@@ -161,11 +161,52 @@ export async function onecCredPut(url: string, login: string, password: string, 
 }
 // Проверить логин и пароль на базе, ничего не сохраняя (только GET корня OData, без переадресаций)
 export async function onecTry(url: string, login: string, password: string): Promise<number> {
+  return (await onecTryGet(url, login, password, '?$format=json', false)).status;
+}
+// То же, но любой путь OData и с текстом ответа (подключение обработкой: проверка нового пароля до сохранения).
+// Переадресация — статус 3xx, по ней не идём. Перед отправкой пароля — имя хоста не должно вести во внутреннюю сеть (onecHostPublic).
+export async function onecTryGet(url: string, login: string, password: string, path: string, withText = true): Promise<{ status: number; text: string }> {
   if (!onecLoginOk(login)) throw new OnecError('no_secret', 'Логин «Робота» пустой или содержит «:»');
-  const base = onecBase(url), ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
+  const base = onecBase(url);
+  await onecHostPublic(base);
+  const b = new URL(base + '/'), u = new URL(base + '/odata/standard.odata/' + path);
+  if (u.origin !== b.origin || !u.pathname.startsWith(b.pathname)) throw new OnecError('bad_url', 'Запрос не к адресу этой 1С');
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
   try {
-    const r = await fetch(base + '/odata/standard.odata/?$format=json', { headers: { Accept: 'application/json', Authorization: basic(login, password) }, redirect: 'manual', signal: ctl.signal });
-    await r.body?.cancel().catch(() => {});
-    return r.status;
+    const r = await fetch(u.href, { headers: { Accept: 'application/json', Authorization: basic(login, password) }, redirect: 'manual', signal: ctl.signal });
+    if (!withText || (r.status >= 300 && r.status < 400)) { await r.body?.cancel().catch(() => {}); return { status: r.status, text: '' }; }
+    return { status: r.status, text: await r.text().catch(() => '') };
   } finally { clearTimeout(t); }
 }
+
+// Имя сервера 1С не должно вести во внутреннюю сеть (127.0.0.1.nip.io, *.localhost, своя A-запись 10.x — замечание 4 контролёра):
+// на db.esepx.kz это был бы запрос с паролем к соседним службам. DNS не ответил или адрес частный — отказ.
+// Остаётся окно «DNS сменился между проверкой и запросом» (rebinding) — закрывается выключением общего пароля (этап 4).
+function ipPrivate(ip: string): boolean {
+  const s = ip.toLowerCase();
+  const m4 = s.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (m4) {
+    const a = Number(m4[1]), b = Number(m4[2]);
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0 && Number(m4[3]) === 0) || (a === 198 && (b === 18 || b === 19));
+  }
+  if (!s.includes(':')) return true;   // не похоже на адрес — считаем опасным
+  return s === '::' || s === '::1' || /^f[cd]/.test(s) || /^fe[89ab]/.test(s) || /^ff/.test(s) || /^::ffff:/.test(s) || /^64:ff9b:/.test(s) || /^2001:db8:/.test(s);
+}
+const hostOk = new Map<string, number>();   // проверенные имена — на 10 минут
+export async function onecHostPublic(base: string): Promise<void> {
+  const host = new URL(base).hostname;
+  const at = hostOk.get(host); if (at && Date.now() - at < 600000) return;
+  const ips: string[] = [];
+  for (const t of ['A', 'AAAA'] as const) {
+    try { ips.push(...((await Deno.resolveDns(host, t)) as string[])); }
+    catch (e) {
+      // «нет записей такого типа» — нормально (у многих нет AAAA); остальное — не знаем, куда ведёт имя
+      if (!(e instanceof Deno.errors.NotFound) && !/no ?data|not ?found|nxdomain|no records/i.test(String((e as Error)?.message))) throw new OnecError('dns', 'Не удалось проверить адрес сервера 1С (DNS) — попробуйте ещё раз');
+    }
+  }
+  if (!ips.length) throw new OnecError('dns', 'Адрес сервера 1С не найден — проверьте адрес 1С');
+  if (ips.some(ipPrivate)) throw new OnecError('private_host', 'Адрес 1С ведёт во внутреннюю сеть — такой адрес не подходит');
+  hostOk.set(host, Date.now());
+}
+export const _onecTest = { ipPrivate };

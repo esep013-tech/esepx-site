@@ -7,7 +7,7 @@
 |---|---|---|
 | `supabase-js-2.45.4/supabase.js` (+ `591.supabase.js` — заглушка ws, браузеру не нужна) | `@supabase/supabase-js@2.45.4` | `dist/umd/` |
 | `pdfjs-4.10.38/pdf.min.mjs`, `pdf.worker.min.mjs` | `pdfjs-dist@4.10.38` | `legacy/build/` (сборка для не самых новых браузеров: Chrome 109 на Windows 7, старый Safari) |
-| `xlsx-0.18.5.full.min.js` | `xlsx@0.18.5` | `dist/` — временно; нужна 0.20.3 с cdn.sheetjs.com (см. ниже) |
+| `xlsx-0.20.3.full.min.js` | `xlsx@0.20.3` с cdn.sheetjs.com (в npm её нет, см. ниже) | `dist/xlsx.full.min.js` |
 | `mammoth-1.13.1.browser.min.js` | `mammoth@1.13.1` | корень пакета |
 | `html2pdf-0.14.0.bundle.min.js` | `html2pdf.js@0.14.0` | `dist/` |
 | `exceljs-4.4.0.min.js` | `exceljs@4.4.0` | `dist/` |
@@ -27,9 +27,11 @@
 4. Новая версия кабинета (`APP_VER`, `version.json`) — иначе у открытых кабинетов останутся старые ссылки.
 5. Проверить на test.esepx.kz: выписка (txt, Excel, PDF), счёт (PDF, Excel, Word), акт сверки (PDF, скан, фото), Excel и PDF отчётов, календарь.
 
-## xlsx (SheetJS) — ждёт 0.20.3
-Исправленные версии SheetJS (≥ 0.20.2: CVE-2023-30533, CVE-2024-22363) есть только на cdn.sheetjs.com, в реестре npm последняя — 0.18.5.
-09.12.2026 сеть программиста cdn.sheetjs.com не пустила, поэтому пока своя копия той же 0.18.5, что была с CDN.
-Заменить: скачать `https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`, взять `package/dist/xlsx.full.min.js` → `xlsx-0.20.3.full.min.js`, хеш — в `LIBS.xlsx`.
+## xlsx (SheetJS) — 0.20.3 (09.12.2026)
+Исправленные версии SheetJS (≥ 0.20.2: CVE-2023-30533, CVE-2024-22363) есть только на cdn.sheetjs.com, в реестре npm пакета `xlsx` последняя — 0.18.5.
+Файл `xlsx-0.20.3.full.min.js` скачала Жанна с `https://cdn.sheetjs.com/xlsx-0.20.3/` (у программиста cdn.sheetjs.com закрыт).
+sha256 `cc015130aa8521e7f088f88898eba949ccdcbfb38df0bd129b44b7273c3a6f41` — побайтово совпадает с `dist/xlsx.full.min.js` из зеркала `@e965/xlsx@0.20.3` в npm (перепубликация официального архива, sha512 пакета сверен реестром, provenance — GitHub Actions `e965/sheetjs-npm-publisher`). Опубликованного хеша самого файла у SheetJS нет.
+`xlsx-0.18.5.full.min.js` оставлен только для кабинетов, открытых до выкладки (у них в `LIBS` старая ссылка); удалить в следующей выкладке с новой версией кабинета.
+Обновить: `https://cdn.sheetjs.com/xlsx-<версия>/xlsx-<версия>.tgz` → `package/dist/xlsx.full.min.js`, сверить с `@e965/xlsx@<версия>`.
 
 Аудитору — раз в месяц сверять версии этих файлов с известными уязвимостями.

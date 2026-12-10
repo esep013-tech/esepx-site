@@ -822,6 +822,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       </div>
       <label class="f">Как к вам обращаться<input type="text" id="reg-name" required autocomplete="nickname"></label>
       <label class="f">Электронная почта<input type="email" id="reg-email" required autocomplete="username" placeholder="name@company.kz"></label>
+      <label class="f">Телефон для связи<input type="tel" id="reg-phone" required autocomplete="tel" inputmode="tel" placeholder="+7 7__ ___ __ __"></label>
       <label class="f">Пароль
         <span class="pw"><input type="password" id="reg-pass1" autocomplete="new-password" minlength="8" required placeholder="не меньше 8 символов"><button type="button" class="eye" data-for="reg-pass1" data-repeat="reg-pass2" aria-label="Показать пароль">👁</button></span>
       </label>
@@ -890,6 +891,18 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     </form>
   </section>
 
+  <!-- ТЕЛЕФОН ДЛЯ СВЯЗИ — обязателен для всех (решение Жанны 10.12.2026) -->
+  <section id="v-phone" class="auth stack" hidden>
+    <h1>Укажите телефон</h1>
+    <form id="f-myphone" class="card stack">
+      <label class="f">Телефон для связи<input type="tel" id="mp-phone" required autocomplete="tel" inputmode="tel" placeholder="+7 7__ ___ __ __"></label>
+      <p class="small muted" style="margin:0">ESEP позвонит по этому номеру, если вы попросите копию ключа ЭЦП или пароля. Номер видите только вы и ESEP.</p>
+      <button class="btn" type="submit" id="mp-send">Сохранить</button>
+      <div id="mp-msg" class="msg" hidden></div>
+      <button class="linkbtn small" type="button" id="mp-out" style="justify-self:start;padding-left:0">Выйти</button>
+    </form>
+  </section>
+
   <!-- ПАРОЛЬ ПРИ ПЕРВОМ ВХОДЕ -->
   <section id="v-setpass" class="auth stack" hidden>
     <div class="stack" style="gap:6px">
@@ -902,6 +915,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <label class="f">Как к вам обращаться<input type="text" id="sp-name" autocomplete="nickname"></label>
         <label class="f">Электронная почта<input type="email" id="sp-email" autocomplete="email"></label>
         <p class="small muted" style="margin:0">Можно указать другую почту — тогда пришлём письмо для её подтверждения.</p>
+        <label class="f">Телефон для связи<input type="tel" id="sp-phone" autocomplete="tel" inputmode="tel" placeholder="+7 7__ ___ __ __"></label>
       </div>
       <label class="f">Пароль
         <span class="pw"><input type="password" id="sp1" autocomplete="new-password" minlength="8" required><button type="button" class="eye" data-for="sp1" data-repeat="sp2" aria-label="Показать пароль">👁</button></span>
@@ -1498,7 +1512,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div id="onec-list" class="stack"></div>
     </div>
     <div id="admin-sout" class="stack" hidden>
-      <p class="muted" style="margin:0">Владелец фирмы потерял ключ ЭЦП или пароль и просит копию из хранилища ESEP. Перед подтверждением позвоните ему по телефону из договора. После подтверждения компьютер ESEP сам зашифрует копию под браузер владельца — ни вы, ни сервер её не видите; владелец скачивает один раз в течение 24 часов.</p>
+      <p class="muted" style="margin:0">Владелец фирмы потерял ключ ЭЦП или пароль и просит копию из хранилища ESEP. Перед подтверждением позвоните ему (номер для связи — у заявки; номер новый — звоните по телефону из договора). После подтверждения компьютер ESEP сам зашифрует копию под браузер владельца — ни вы, ни сервер её не видите; владелец скачивает один раз в течение 24 часов.</p>
       <div id="sout-list" class="stack"></div>
     </div>
     <div id="admin-err" class="stack" hidden>
@@ -1625,7 +1639,13 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       </form>
     </details>
     <details class="card pset"><summary><span class="ps-t">Телефон</span><span class="ps-v" id="p-phone">—</span></summary>
-      <p class="small muted" style="margin:0">Смена номера появится позже: номер будет подтверждаться кодом по SMS (а по вашему выбору и с вашего согласия — в WhatsApp или Telegram). Чем больше подтверждённых контактов, тем проще вернуть доступ, если один из них потеряется.</p>
+      <form id="f-cphone" class="stack">
+        <label class="f">Телефон для связи<input type="tel" id="p-cphone" required autocomplete="tel" inputmode="tel" placeholder="+7 7__ ___ __ __"></label>
+        <p class="small muted" style="margin:0">ESEP позвонит по этому номеру, если вы попросите копию ключа ЭЦП или пароля. Номер видите только вы и ESEP — участникам ваших фирм он не показывается.</p>
+        <div class="row"><button class="btn small" type="submit">Сохранить телефон</button></div>
+        <div id="p-cphone-msg" class="msg" hidden></div>
+      </form>
+      <p class="small muted" id="p-login-phone" style="margin:0" hidden></p>
     </details>
 
     <h2 class="pgroup">Вход и безопасность</h2>
@@ -1819,7 +1839,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div class="small muted" id="so-firm"></div>
     <label class="f">Что нужно<select id="so-kind"></select></label>
     <label class="f">Зачем (необязательно)<input type="text" id="so-reason" maxlength="300" placeholder="например: потеряли флешку с ключом"></label>
-    <div class="msg tip">Копию ESEP выдаёт только владельцу фирмы: ESEP позвонит вам по телефону из договора и подтвердит заявку. Скачать можно один раз, только в этом браузере на этом устройстве, в течение 24 часов после подтверждения. Остальные участники фирмы, кто меняет реквизиты, получат задачу-уведомление о заявке. Пароль «Робота» ESEP в 1С не выдаётся.</div>
+    <div class="msg tip">Копию ESEP выдаёт только владельцу фирмы: ESEP позвонит вам по номеру <b id="so-phone"></b> (изменить — в <a href="#profile" id="so-prof">«Профиле»</a>) и подтвердит заявку. Скачать можно один раз, только в этом браузере на этом устройстве, в течение 24 часов после подтверждения. Остальные участники фирмы, кто меняет реквизиты, получат задачу-уведомление о заявке. Пароль «Робота» ESEP в 1С не выдаётся.</div>
     <label class="f">Пароль от кабинета ESEP — подтвердите, что это вы<input type="password" id="so-pass" autocomplete="current-password" maxlength="128" spellcheck="false"></label>
     <div id="so-msg" class="msg" hidden></div>
     <div class="row"><button class="btn small" type="submit" id="so-go">Запросить</button></div>
@@ -1957,7 +1977,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   if (!window.supabase) { const m = document.createElement('div'); m.textContent = 'Кабинет загрузился не полностью — обновите страницу (Ctrl+F5). Если не поможет, напишите администратору ESEP.'; m.style.cssText = 'margin:24px;padding:14px 18px;border-radius:16px;background:#fdecec;color:#8a1f1f;font:600 15px/1.4 Montserrat,sans-serif'; document.body.prepend(m); return; }
   const sb = supabase.createClient(SB_URL, SB_KEY, { auth: { storage: authStorage, persistSession: true } });
   const $ = (id) => document.getElementById(id);
-  const views = ['auth','welcome','name','setpass','firms','firm','profile','admin','history','news','useful','billing','calc','pay','task'];
+  const views = ['auth','welcome','name','phone','setpass','firms','firm','profile','admin','history','news','useful','billing','calc','pay','task'];
   const ROLE = {owner:'Владелец', manager:'Руководитель', chief_accountant:'Главный бухгалтер', operator_1c:'Оператор 1С', service:'Сопровождение'};
   // выключатели администратора ESEP («Управление → Роботы и функции»): выключенные функции кабинета (public.app_features)
   let featOff = new Set();
@@ -2022,7 +2042,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     const same = showKeep && !$('v-' + v).hidden;
     $('loading').hidden = true;
     views.forEach((x) => { $('v-' + x).hidden = x !== v; });
-    $('nav').hidden = !user || v === 'auth' || v === 'name' || v === 'welcome' || v === 'setpass';
+    $('nav').hidden = !user || v === 'auth' || v === 'name' || v === 'phone' || v === 'welcome' || v === 'setpass';
     // «Главная» внутри кабинета ведёт на главную кабинета (сводка и фирмы), а не на сайт; до входа — на сайт
     { const inCab = !$('nav').hidden; document.querySelector('.top .home').hidden = inCab; $('side-btn').hidden = !inCab; if (!same) sideSet(false); }
     $('fb-bar').hidden = $('nav').hidden || v === 'admin';
@@ -2350,11 +2370,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   if (/[#&]register/.test(location.hash)) authMode('reg');
   $('f-reg').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = $('reg-name').value.trim(), email = $('reg-email').value.trim(), p1 = $('reg-pass1').value;
+    const name = $('reg-name').value.trim(), email = $('reg-email').value.trim(), p1 = $('reg-pass1').value, ph = phoneNorm($('reg-phone').value);
+    if (!ph) { msg($('reg-msg'), PHONE_ERR, 'err'); $('reg-phone').focus(); return; }
     if (p1.length < 8) { msg($('reg-msg'), 'Пароль — не меньше 8 символов.', 'err'); return; }
     if (!$('reg-pass2').disabled && p1 !== $('reg-pass2').value) { msg($('reg-msg'), 'Пароли не совпадают.', 'err'); return; }
     $('reg-send').disabled = true;
-    const { data, error } = await sb.auth.signUp({ email, password: p1, options: { data: { full_name: name, has_password: true, consent_version: '2026-11-06' }, emailRedirectTo: location.origin + '/cabinet/' } });
+    const { data, error } = await sb.auth.signUp({ email, password: p1, options: { data: { full_name: name, has_password: true, consent_version: '2026-11-06', contact_phone: ph }, emailRedirectTo: location.origin + '/cabinet/' } });
     $('reg-send').disabled = false;
     if (error) { msg($('reg-msg'), /already registered|exists/i.test(error.message) ? 'Эта почта уже зарегистрирована. Перейдите во «Вход».' : errText(error), 'err'); return; }
     if (data.user && data.user.identities && data.user.identities.length === 0) { msg($('reg-msg'), 'Эта почта уже зарегистрирована. Перейдите во «Вход».', 'err'); return; }
@@ -2410,8 +2431,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (invReg) {
       if (!$('sp-name').value.trim()) { msg($('sp-msg'), 'Напишите, как к вам обращаться.', 'err'); return; }
       if (!$('sp-agree').checked) { msg($('sp-msg'), 'Отметьте согласие на обработку персональных данных.', 'err'); return; }
+      if (!phoneNorm($('sp-phone').value)) { msg($('sp-msg'), PHONE_ERR, 'err'); $('sp-phone').focus(); return; }
     }
     $('sp-send').disabled = true;
+    if (invReg) { const er = await myPhoneSave($('sp-phone').value); if (er) { $('sp-send').disabled = false; msg($('sp-msg'), er, 'err'); return; } }
     if (invReg) await sb.from('profiles').update({ full_name: $('sp-name').value.trim(), consent_at: new Date().toISOString(), consent_version: '2026-11-06' }).eq('id', user.id);
     // приглашённый указал другую почту — меняем её (придёт письмо для подтверждения новой почты)
     const newMail = invReg ? $('sp-email').value.trim().toLowerCase() : '';
@@ -2498,6 +2521,41 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     await loadProfile();
     route();
   });
+  // ---------- телефон для связи (решение Жанны 10.12.2026): обязателен всем; видят только сам человек и ESEP ----------
+  let myPhone, myPhoneFor = null;   // undefined — ещё не узнали; null — номера нет
+  const PHONE_ERR = 'Телефон — в формате +7 7xx xxx xx xx';
+  function phoneNorm(v) {   // как private.phone_norm в базе: «8 777 …», «+7 (777) …», «777 …» → +77xxxxxxxxx; не подходит — ''
+    const t = String(v || ''); if (/[^0-9+()\s.-]/.test(t)) return '';
+    let d = t.replace(/\D/g, ''); if (/^\s*\+/.test(t) && !/^7/.test(d)) return '';
+    if (d.length === 11 && /^[78]/.test(d)) d = d.slice(1); else if (d.length !== 10) return '';
+    return /^7\d{9}$/.test(d) ? '+7' + d : '';
+  }
+  const phoneFmt = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.length === 11 ? '+' + d[0] + ' ' + d.slice(1, 4) + ' ' + d.slice(4, 7) + ' ' + d.slice(7, 9) + ' ' + d.slice(9) : String(p || ''); };
+  async function myPhoneLoad() {
+    if (myPhoneFor === user.id && myPhone !== undefined) return;
+    const { data, error } = await sb.rpc('my_phone');
+    if (error) { myPhone = undefined; return; }   // база не ответила — не запираем кабинет
+    myPhone = (data && data.phone) || null; myPhoneFor = user.id;
+  }
+  async function myPhoneSave(v) {
+    const n = phoneNorm(v); if (!n) return PHONE_ERR;
+    const { data, error } = await sb.rpc('set_my_phone', { p: n });
+    if (error) return errText(error);
+    myPhone = (data && data.phone) || n; myPhoneFor = user.id; return '';
+  }
+  $('f-myphone').addEventListener('submit', async (e) => {
+    e.preventDefault(); $('mp-send').disabled = true;
+    const er = await myPhoneSave($('mp-phone').value); $('mp-send').disabled = false;
+    if (er) { msg($('mp-msg'), er, 'err'); return; }
+    $('f-myphone').reset(); route();
+  });
+  $('mp-out').onclick = () => $('logout').click();
+  $('f-cphone').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const er = await myPhoneSave($('p-cphone').value);
+    if (er) { msg($('p-cphone-msg'), er, 'err'); return; }
+    $('p-phone').textContent = phoneFmt(myPhone); $('p-cphone').value = phoneFmt(myPhone); msg($('p-cphone-msg'), 'Телефон сохранён.', 'ok');
+  });
   let welcomeHasFirms = false;
   $('w-go').onclick = async () => {
     await sb.from('profiles').update({ welcomed_at: new Date().toISOString() }).eq('id', user.id);
@@ -2512,7 +2570,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('tg-chat').value = profile?.telegram_chat_id || ''; ntLoad();
     $('pass-user').value = user.email || user.phone || '';
     $('p-email').textContent = user.email || 'не указана';
-    $('p-phone').textContent = user.phone ? '+' + user.phone : 'не указан';
+    $('p-phone').textContent = myPhone ? phoneFmt(myPhone) : 'не указан'; $('p-cphone').value = myPhone ? phoneFmt(myPhone) : ''; $('p-cphone-msg').hidden = true;
+    $('p-login-phone').hidden = !user.phone; $('p-login-phone').textContent = user.phone ? 'Телефон для входа: ' + phoneFmt('+' + user.phone) : '';
     $('email-change-title').textContent = user.email ? 'Сменить почту' : 'Добавить почту'; profSum();
     $('email-change-note').textContent = user.email
       ? 'Мы отправим письма для подтверждения на старую и новую почту. Почта сменится после подтверждения.'
@@ -9108,8 +9167,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('so-kind').replaceChildren(...(G || []).map(([gt, items]) => { const og = document.createElement('optgroup'); og.label = gt;
       items.forEach(([k, t]) => { const o = el('option', null, t); o.value = k; og.append(o); }); return og; }));
     $('so-reason').value = ''; $('so-pass').value = ''; msg($('so-msg'), '', 'ok'); $('so-go').disabled = false;
+    $('so-phone').textContent = myPhone ? phoneFmt(myPhone) : 'из «Профиля»';
     $('so-dlg').showModal(); $('so-kind').focus();
   }
+  $('so-prof').onclick = () => { soCtx = null; $('so-dlg').close(); };
   $('so-x').onclick = () => { $('so-pass').value = ''; soCtx = null; $('so-dlg').close(); };
   $('so-dlg').addEventListener('close', () => { $('so-pass').value = ''; });
   $('so-form').onsubmit = async (e) => {
@@ -9132,7 +9193,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       try { await soKey('put', data.id, kp.privateKey); }
       catch (er) { await sb.rpc('secret_out_cancel', { p_id: data.id }); say('Браузер не сохранил ключ для скачивания (режим инкогнито?) — заявка отозвана. Откройте кабинет в обычном окне и запросите снова.'); return; }
       soCtx = null; $('so-dlg').close();
-      if (currentFirm && currentFirm.id === f.id) { await renderEcp(f); msg($('ecp-msg'), 'Заявка отправлена в ESEP. ESEP позвонит вам по телефону из договора и подтвердит; потом здесь появится «⬇ Скачать» (в этом браузере).', 'ok'); }
+      if (currentFirm && currentFirm.id === f.id) { await renderEcp(f); msg($('ecp-msg'), 'Заявка отправлена в ESEP. ESEP позвонит вам по номеру ' + phoneFmt(myPhone) + ' и подтвердит; потом здесь появится «⬇ Скачать» (в этом браузере).', 'ok'); }
     } catch (err) { say((err && err.message) || String(err)); }
     finally { go.disabled = false; }
   };
@@ -12140,7 +12201,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // ---------- пользователи: пригласить, чёрный список, архив ----------
   let usersData = [];
   async function renderUsers() {
-    const { data } = await sb.rpc('admin_users_list'); usersData = data || []; drawUsers();
+    const [{ data }, { data: ph }] = await Promise.all([sb.rpc('admin_users_list'), sb.rpc('admin_user_phones')]); usersData = data || [];
+    usersData.forEach((u) => { u.cphone = ph && ph[u.id] ? ph[u.id].phone : null; });   // телефон для связи — только администратору ESEP
+    drawUsers();
     drawConsents().catch(() => {});
   }
   // журнал подтверждений согласия клиентов: свежие сверху, по 50, без внутренней прокрутки
@@ -12165,7 +12228,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const stOf = (u) => u.archived_at ? 'archived' : u.blocked_at ? 'blocked' : u.pending ? 'invited' : 'active';
     const cnt = { active: 0, invited: 0, blocked: 0, archived: 0 }; usersData.forEach((u) => cnt[stOf(u)]++);
     $('u-sum').textContent = 'Активных: ' + cnt.active + ' · приглашены, но ещё не зарегистрировались: ' + cnt.invited + ' · в чёрном списке: ' + cnt.blocked + ' · в архиве: ' + cnt.archived;
-    const vis = usersData.filter((u) => (!st || stOf(u) === st) && (!q || [u.name, u.email, u.phone, ...(u.firms || []).map((f) => f.name)].filter(Boolean).join(' ').toLowerCase().includes(q)));
+    const vis = usersData.filter((u) => (!st || stOf(u) === st) && (!q || [u.name, u.email, u.phone, u.cphone, ...(u.firms || []).map((f) => f.name)].filter(Boolean).join(' ').toLowerCase().includes(q)));
     if (!vis.length) { box.append(el('span', 'small muted', 'Никого не найдено.')); return; }
     vis.forEach((u) => {
       const r = el('div', 'urow');
@@ -12208,7 +12271,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       }
       r.append(nm, act);
       const firms = (u.firms || []).map((f) => f.name + ' (' + (ROLE[f.role] || f.role) + ')').join(', ');
-      r.append(el('span', 'small muted', [u.email, u.phone ? '+' + u.phone : null, u.pending ? null : 'с ' + fmt(u.created_at), u.pending ? 'приглашение отправлено ' + fmt(u.invited_at) : u.last_sign_in ? 'входил ' + fmt(u.last_sign_in) : 'ещё не входил', u.blocked_reason ? 'причина: ' + u.blocked_reason : null].filter(Boolean).join(' · ')), el('span'));
+      r.append(el('span', 'small muted', [u.email, u.phone ? '+' + u.phone : null, u.cphone ? '☎ ' + phoneFmt(u.cphone) : u.pending ? null : 'телефон для связи не указан', u.pending ? null : 'с ' + fmt(u.created_at), u.pending ? 'приглашение отправлено ' + fmt(u.invited_at) : u.last_sign_in ? 'входил ' + fmt(u.last_sign_in) : 'ещё не входил', u.blocked_reason ? 'причина: ' + u.blocked_reason : null].filter(Boolean).join(' · ')), el('span'));
       r.append(el('span', 'small muted', firms ? 'Фирмы: ' + firms : 'Фирм нет'), el('span'));
       box.append(r);
     });
@@ -12357,16 +12420,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       row.append(h);
       row.append(el('div', 'small', 'Запросил: ' + (o.who || '—') + (o.email ? ', ' + o.email : '') + ' · роль в фирме сейчас: ' + (ROLE_RU[o.role] || 'нет роли') + ' · ' + fullTime(o.requested_at)
         + (o.reason ? ' · зачем: «' + o.reason + '»' : '')));
+      { const ph = el('div', 'small'); if (o.phone) { const t = el('a', null, phoneFmt(o.phone)); t.href = 'tel:' + o.phone; ph.append('☎ Телефон для связи: ', t); } else ph.append('☎ Телефон для связи не указан — звоните по договору');
+        if (o.phone && o.phone_new) ph.append(' ', el('span', 'warn-text', '⚠ номер ' + (o.phone_changed ? 'изменён' : 'указан') + ' ' + fmt(o.phone_set_at) + ' — сверить с договором'));
+        row.append(ph); }
       if (o.decided_at) row.append(el('div', 'small muted', (o.status === 'rejected' ? 'Отклонил' : 'Подтвердил') + ': ' + (o.decided_by || '—') + ' ' + fullTime(o.decided_at) + (o.status !== 'rejected' && o.decide_note ? ' · ' + o.decide_note : '')));
       if (['approved', 'taken'].includes(o.status) && o.error_text) row.append(el('div', 'small err-text', 'Компьютер ESEP: ' + o.error_text + (o.tries ? ' (попыток ' + o.tries + ')' : '')));
       if (o.meta && Array.isArray(o.meta.names) && o.meta.names.length) row.append(el('div', 'small muted', 'Файлы: ' + o.meta.names.join(', ') + (o.meta.legacy ? ' · прежний ключ, кабинетом не проверен' : '')));
       if (o.status === 'wait') {
-        row.append(el('div', 'small warn-text', '☎ Перед подтверждением позвоните владельцу по телефону из договора (не из кабинета) и спросите, он ли запросил. «Владелец» в кабинете не руководитель по документам или не дозвонились — отклоните.'));
+        row.append(el('div', 'small warn-text', '☎ Перед подтверждением позвоните владельцу и спросите, он ли запросил; номер указан или изменён недавно — звоните по телефону из договора. «Владелец» в кабинете не руководитель по документам или не дозвонились — отклоните.'));
         const w = el('div', 'row small'); w.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
         const note = el('input'); note.type = 'text'; note.maxLength = 300; note.placeholder = 'Причина отказа (увидит владелец)'; note.style.cssText = 'flex:1;min-width:220px';
         const ok = el('button', 'btn small', 'Подтвердить'), no = el('button', 'btn ghost small', 'Отклонить'); ok.type = no.type = 'button';
         const go = async (yes) => {
-          if (yes && !confirm('Вы позвонили владельцу по телефону из договора, и он подтвердил заявку?')) return;
+          if (yes && !confirm('Вы позвонили владельцу, и он подтвердил заявку?')) return;
           if (!yes && note.value.trim().length < 3) { note.focus(); note.placeholder = 'Напишите причину отказа — её увидит владелец'; return; }
           ok.disabled = no.disabled = true;
           const { error: e2 } = await sb.rpc('admin_secret_out_decide', { p_id: o.id, p_ok: yes, p_note: yes ? null : note.value.trim() });
@@ -13168,9 +13234,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // пришёл по приглашению — экран регистрации: обращение и почта уже вписаны, остаётся пароль и согласие
       const inv = !!user.invited_at;
       $('sp-reg').hidden = !inv; $('sp-agree-wrap').hidden = !inv; $('sp-agree').required = inv;
-      if (inv) { $('sp-title').textContent = 'Завершите регистрацию'; $('sp-name').value = (profile && profile.full_name) || (user.user_metadata && user.user_metadata.full_name) || ''; $('sp-email').value = user.email || ''; }
+      if (inv) { $('sp-title').textContent = 'Завершите регистрацию'; $('sp-name').value = (profile && profile.full_name) || (user.user_metadata && user.user_metadata.full_name) || ''; $('sp-email').value = user.email || ''; await myPhoneLoad(); $('sp-phone').value = myPhone ? phoneFmt(myPhone) : ''; }
       $('sp-user').value = user.email || ''; show('setpass'); (inv && !$('sp-name').value ? $('sp-name') : $('sp1')).focus(); return;
     }
+    // телефон для связи обязателен всем (решение Жанны 10.12.2026): номер из регистрации переносим, нет номера — экран «Укажите телефон»
+    await myPhoneLoad();
+    if (myPhone === null && user.user_metadata && user.user_metadata.contact_phone && !(await myPhoneSave(user.user_metadata.contact_phone))) sb.auth.updateUser({ data: { contact_phone: null } }).catch(() => {});
+    if (myPhone === null) { msg($('mp-msg'), '', 'ok'); show('phone'); $('mp-phone').focus(); return; }
     if (!profile.welcomed_at) {
       // пришёл по приглашению в чужую фирму — фирмы уже есть: ведём в «Мои фирмы», а не к добавлению новой
       const { count: nf } = await sb.from('memberships').select('company_id', { count: 'exact', head: true }).eq('user_id', user.id);

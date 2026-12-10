@@ -79,7 +79,7 @@ curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz
   компьютер ESEP забирает его в 04:30 (`ops/esep-pc/vault-backup.ps1`, README шаг 11). Свежесть — «Управление» → «Ошибки», строка «Копия хранилища».
   Ключа ещё нет — копия только на сервере, в «Ошибках» «⚠ … нет открытого ключа». Ключ сервиса базы скрипт берёт из `/opt/esep-db/.env`
   и передаёт curl через stdin; ключи шифрования копии — только в файлах временной папки (700), в командной строке их нет.
-  Предел файла хранилища базы — `FILE_SIZE_LIMIT` в `/opt/esep-db/.env` (по умолчанию 50 МБ): копия больше — «HTTP 413» в журнале, поднять предел.
+  Предел файла хранилища базы — `FILE_SIZE_LIMIT` службы storage (`/opt/esep-db/docker-compose.yml`, по умолчанию 50 МБ): копия больше — «HTTP 413» в журнале, поднять предел.
 - fail2ban: `fail2ban-client status vaultwarden`; снять бан — `fail2ban-client set vaultwarden unbanip <IP>`.
 - Версия образа — `IMAGE` в `ops/kz/vault.sh`; обновлять вместе с bw CLI на компьютере ESEP, повторным запуском скрипта.
 - Восстановление — раздел ниже (`vault.sh --restore`).

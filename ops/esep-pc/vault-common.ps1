@@ -11,7 +11,7 @@ Set-StrictMode -Version 2
 
 # Настройки по умолчанию — боевые. Для проверки на тесте их меняют переменные окружения (README.md, «Проверка на тесте»):
 # ESEP_VAULT_API, ESEP_VAULT_SERVER, ESEP_VAULT_ORG, ESEP_VAULT_COLLECTION, ESEP_VAULT_BWDATA, ESEP_VAULT_LOGS, ESEP_VAULT_ROBOTKEY,
-# ESEP_VAULT_ECPDIR (папка ключей ЭЦП: бой — C:\ESEP\ЭЦП, тест — C:\ESEP\ЭЦП-тест).
+# ESEP_VAULT_ECPDIR (папка ключей ЭЦП: бой — C:\ESEP\ЭЦП, тест — C:\ESEP\ЭЦП-тест), ESEP_VAULT_ONEC_COLLECTION (пароли «Робота» 1С: бой — «1С Робот», тест — «1С Робот (тест)»).
 function Get-EsepVaultSetting([string]$Name, [string]$Default) {
   $v = [Environment]::GetEnvironmentVariable($Name)
   if ($v) { return $v } else { return $Default }
@@ -30,6 +30,7 @@ $script:EsepVault = [ordered]@{
   Api          = Get-EsepVaultSetting 'ESEP_VAULT_API' 'https://db.esepx.kz/functions/v1/robot-api'
   Mutex        = 'Global\ESEP-Vault-bw' # bw не любит, когда его запускают двое сразу (задание и робот)
   EcpDir       = Get-EsepVaultSetting 'ESEP_VAULT_ECPDIR' 'C:\ESEP\ЭЦП'   # файлы ключей: <папка>\<БИН>\, старые — <БИН>\архив\<дата>\
+  OnecCollection = Get-EsepVaultSetting 'ESEP_VAULT_ONEC_COLLECTION' '1С Робот'   # пароли «Робота» 1С (vault-inbox.ps1); тест — «1С Робот (тест)»
 }
 
 # Поля записи «фирма» (кроме пароля ЭЦП — это поле «Пароль» самой записи). Тип: 0 — текст, 1 — скрытое.
@@ -801,4 +802,52 @@ function Protect-EsepForBrowser([string]$PubB64, [string]$Aad, [byte[]]$Plain) {
     if ($key) { [Array]::Clear($key, 0, $key.Length) }
     $rsa.Dispose()
   }
+}
+
+# ---------- пароль «Робота» 1С — копия в хранилище ESEP (vault-inbox.ps1, решение Жанны 10.12.2026) ----------
+# Записи «1С Робот — <база>» лежат в отдельной коллекции (ESEP_VAULT_ONEC_COLLECTION, по умолчанию «1С Робот»): vault-sync.ps1 и
+# vault-outbox.ps1 работают только с коллекцией «ЭЦП фирм» и этих записей не видят — клиентам пароль «Робота» не выдаётся.
+# Запись вида «Логин»: логин, пароль, адрес базы (URI), скрытое поле «База» (нормализованный адрес — по нему ищем, не по имени), заметка.
+$script:EsepOnecBaseField = 'База'
+# id коллекции по имени в организации открытого хранилища; не видна служебной учётке — исключение
+function Get-EsepVaultCollectionId($Vault, [string]$Name) {
+  $col = @(ConvertFrom-EsepJson (Invoke-EsepBw @('list', 'collections', '--organizationid', $Vault.OrgId) -Session $Vault.Session)) |
+    Where-Object { $_.name -eq $Name } | Select-Object -First 1
+  if (-not $col) { throw "Служебной учётке не видна коллекция «$Name» (README, шаг 7.4)" }
+  return [string]$col.id
+}
+# запись коллекции с полем $Field = $Value (без корзины) → объект или $null
+function Find-EsepVaultLogin($Vault, [string]$CollectionId, [string]$Field, [string]$Value) {
+  $all = @(ConvertFrom-EsepJson (Invoke-EsepBw @('list', 'items', '--collectionid', $CollectionId) -Session $Vault.Session))
+  return ($all | Where-Object { (Get-EsepItemField $_ $Field) -eq $Value } | Select-Object -First 1)
+}
+# новая запись «Логин» в коллекции; $Fields — @{ имя = @{ value; type } }
+function New-EsepVaultLogin($Vault, [string]$CollectionId, [string]$Name, [string]$User, [string]$Password, [string]$Uri, [hashtable]$Fields = @{}, [string]$Notes = '') {
+  $fl = @()
+  foreach ($k in $Fields.Keys) { $fl += @{ name = $k; value = [string]$Fields[$k].value; type = [int]$Fields[$k].type; linkedId = $null } }
+  $item = [ordered]@{
+    organizationId = $Vault.OrgId
+    collectionIds  = @($CollectionId)
+    folderId       = $null
+    type           = 1
+    name           = $Name
+    notes          = $Notes
+    favorite       = $false
+    reprompt       = 1
+    fields         = $fl
+    login          = [ordered]@{ username = $User; password = $Password; totp = $null; uris = @(@{ match = $null; uri = $Uri }) }
+  }
+  $r = Invoke-EsepBw @('create', 'item') -StdIn (ConvertTo-EsepBwArg $item) -Session $Vault.Session
+  return (ConvertFrom-Json -InputObject $r)
+}
+# сменить логин и пароль записи «Логин» (прежний пароль — в «Историю пароля»), строку — в заметку; сохраняет. → $true, если что-то поменялось
+function Set-EsepVaultLogin($Vault, $Item, [string]$User, [string]$Password, [string]$NoteLine = '') {
+  if (-not $Item.PSObject.Properties['login'] -or -not $Item.login) { $Item | Add-Member -NotePropertyName login -NotePropertyValue ([pscustomobject]@{ username = ''; password = $null; totp = $null; uris = @() }) -Force }
+  $changed = $false
+  if ([string]$Item.login.username -ne $User) { $Item.login.username = $User; $changed = $true }
+  $old = [string]$Item.login.password
+  if ($old -ne $Password) { if ($old) { Add-EsepItemHistory $Item $old }; $Item.login.password = $Password; $changed = $true }
+  if ($changed -and $NoteLine) { Add-EsepItemNote $Item $NoteLine }
+  if ($changed) { Save-EsepVaultItem $Vault $Item }
+  return $changed
 }

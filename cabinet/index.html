@@ -2452,7 +2452,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('f-reg').addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = $('reg-name').value.trim(), email = $('reg-email').value.trim(), p1 = $('reg-pass1').value, ph = phoneNorm($('reg-phone').value);
-    if (!ph) { msg($('reg-msg'), PHONE_ERR, 'err'); $('reg-phone').focus(); return; }
+    if (!ph) { msg($('reg-msg'), phoneErr($('reg-phone').value), 'err'); $('reg-phone').focus(); return; }
     if (p1.length < 8) { msg($('reg-msg'), 'Пароль — не меньше 8 символов.', 'err'); return; }
     if (!$('reg-pass2').disabled && p1 !== $('reg-pass2').value) { msg($('reg-msg'), 'Пароли не совпадают.', 'err'); return; }
     $('reg-send').disabled = true;
@@ -2512,7 +2512,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (invReg) {
       if (!$('sp-name').value.trim()) { msg($('sp-msg'), 'Напишите, как к вам обращаться.', 'err'); return; }
       if (!$('sp-agree').checked) { msg($('sp-msg'), 'Отметьте согласие на обработку персональных данных.', 'err'); return; }
-      if (!phoneNorm($('sp-phone').value)) { msg($('sp-msg'), PHONE_ERR, 'err'); $('sp-phone').focus(); return; }
+      if (!phoneNorm($('sp-phone').value)) { msg($('sp-msg'), phoneErr($('sp-phone').value), 'err'); $('sp-phone').focus(); return; }
     }
     $('sp-send').disabled = true;
     if (invReg) { const er = await myPhoneSave($('sp-phone').value); if (er) { $('sp-send').disabled = false; msg($('sp-msg'), er, 'err'); return; } }
@@ -2612,6 +2612,37 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return /^7\d{9}$/.test(d) ? '+7' + d : '';
   }
   const phoneFmt = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.length === 11 ? '+' + d[0] + ' ' + d.slice(1, 4) + ' ' + d.slice(4, 7) + ' ' + d.slice(7, 9) + ' ' + d.slice(9) : String(p || ''); };
+  // поле телефона (Жанна 10.12.2026): в пустом поле сразу «+7 7», человек набирает продолжение; при вводе — группы «+7 7xx xxx xx xx»; вставка полного номера заменяет префикс
+  const PHONE_PFX = '+7 7';
+  const phoneEmpty = (v) => { const d = String(v || '').replace(/\D/g, ''); return !d || d === '7' || d === '77'; };
+  const phoneErr = (v) => phoneEmpty(v) ? 'Укажите телефон для связи' : (phoneNorm(v) ? '' : PHONE_ERR);
+  function phoneLive(raw) {   // набранное/вставленное → «+7 7xx xxx xx xx»; непонятное — как есть
+    const t = String(raw || '').trim(); let d = t.replace(/\D/g, '');
+    if (/^\+/.test(t)) { if (!/^7/.test(d)) return t; d = d.slice(1); }
+    else if (d.length >= 11 && /^[78]/.test(d)) d = d.slice(1);
+    if (!d) return t; d = d.slice(0, 10);
+    return '+7 ' + [d.slice(0, 3), d.slice(3, 6), d.slice(6, 8), d.slice(8, 10)].filter(Boolean).join(' ');
+  }
+  function phoneSetVal(inp, v) { inp.value = v ? phoneFmt(v) : PHONE_PFX; }
+  ['reg-phone', 'mp-phone', 'sp-phone', 'p-cphone'].forEach((id) => {
+    const inp = $(id); if (!inp) return;
+    inp.inputMode = 'tel'; if (!inp.value) inp.value = PHONE_PFX;
+    const toEnd = () => { const n = inp.value.length; try { inp.setSelectionRange(n, n); } catch (_) {} };
+    inp.addEventListener('focus', () => { if (!inp.value) inp.value = PHONE_PFX; if (phoneEmpty(inp.value)) setTimeout(toEnd, 0); });
+    inp.addEventListener('paste', (e) => {   // вставка в пустое поле (только «+7 7») или поверх всего — заменяем, а не дописываем «+7 7+7…»
+      const txt = (e.clipboardData || window.clipboardData)?.getData('text'); if (!txt) return;
+      const all = inp.selectionStart === 0 && inp.selectionEnd === inp.value.length;
+      if (!phoneEmpty(inp.value) && !all) return;
+      e.preventDefault(); inp.value = phoneLive(txt); toEnd();
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    inp.addEventListener('input', (e) => {   // маска только при наборе в конце поля; стирание и правка в середине — не трогаем
+      if (!e.inputType || !/^insert/.test(e.inputType) || e.inputType === 'insertFromPaste') return;
+      if (inp.selectionStart !== inp.value.length) return;
+      const v = phoneLive(inp.value); if (v !== inp.value) { inp.value = v; toEnd(); }
+    });
+    inp.form && inp.form.addEventListener('reset', () => setTimeout(() => { inp.value = PHONE_PFX; }, 0));
+  });
   async function myPhoneLoad() {
     if (myPhoneFor === user.id && myPhone !== undefined) return;
     const { data, error } = await sb.rpc('my_phone');
@@ -2619,7 +2650,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     myPhone = (data && data.phone) || null; myPhoneFor = user.id;
   }
   async function myPhoneSave(v) {
-    const n = phoneNorm(v); if (!n) return PHONE_ERR;
+    const n = phoneNorm(v); if (!n) return phoneErr(v);
     const { data, error } = await sb.rpc('set_my_phone', { p: n });
     if (error) return errText(error);
     myPhone = (data && data.phone) || n; myPhoneFor = user.id; return '';
@@ -2651,7 +2682,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('tg-chat').value = profile?.telegram_chat_id || ''; ntLoad();
     $('pass-user').value = user.email || user.phone || '';
     $('p-email').textContent = user.email || 'не указана';
-    $('p-phone').textContent = myPhone ? phoneFmt(myPhone) : 'не указан'; $('p-cphone').value = myPhone ? phoneFmt(myPhone) : ''; $('p-cphone-msg').hidden = true;
+    $('p-phone').textContent = myPhone ? phoneFmt(myPhone) : 'не указан'; phoneSetVal($('p-cphone'), myPhone); $('p-cphone-msg').hidden = true;
     $('p-login-phone').hidden = !user.phone; $('p-login-phone').textContent = user.phone ? 'Телефон для входа: ' + phoneFmt('+' + user.phone) : '';
     $('email-change-title').textContent = user.email ? 'Сменить почту' : 'Добавить почту'; profSum();
     $('email-change-note').textContent = user.email
@@ -10953,7 +10984,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-10.22';
+  const APP_VER = '2026-12-10.23';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -14181,7 +14212,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // пришёл по приглашению — экран регистрации: обращение и почта уже вписаны, остаётся пароль и согласие
       const inv = !!user.invited_at;
       $('sp-reg').hidden = !inv; $('sp-agree-wrap').hidden = !inv; $('sp-agree').required = inv;
-      if (inv) { $('sp-title').textContent = 'Завершите регистрацию'; $('sp-name').value = (profile && profile.full_name) || (user.user_metadata && user.user_metadata.full_name) || ''; $('sp-email').value = user.email || ''; await myPhoneLoad(); $('sp-phone').value = myPhone ? phoneFmt(myPhone) : ''; }
+      if (inv) { $('sp-title').textContent = 'Завершите регистрацию'; $('sp-name').value = (profile && profile.full_name) || (user.user_metadata && user.user_metadata.full_name) || ''; $('sp-email').value = user.email || ''; await myPhoneLoad(); phoneSetVal($('sp-phone'), myPhone); }
       $('sp-user').value = user.email || ''; show('setpass'); (inv && !$('sp-name').value ? $('sp-name') : $('sp1')).focus(); return;
     }
     // телефон для связи обязателен всем (решение Жанны 10.12.2026): номер из регистрации переносим, нет номера — экран «Укажите телефон»

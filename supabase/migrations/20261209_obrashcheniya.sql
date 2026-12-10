@@ -291,7 +291,8 @@ $function$;
 revoke all on function public.fb_seen(uuid[]) from public, anon;
 grant execute on function public.fb_seen(uuid[]) to authenticated, service_role;
 
--- автор отзывает своё обращение (нашёл причину сам / отправил по ошибке / другое) — пока оно не «Сделано» и не «Не будем делать» (решение Жанны 09.12.2026).
+-- автор отзывает своё обращение — пока оно не «Сделано» и не «Не будем делать» (решение Жанны 09.12.2026); причину кабинет не спрашивает (10.12.2026),
+-- p_reason/p_text необязательны и оставлены для совместимости.
 -- Основное с присоединёнными: основным становится следующее по времени присоединённое (ответ ESEP не переносится — он был только автору);
 -- присоединённое: отсоединяется, у основного «+N» меньше. Своё действие счётчик «Мои обращения» не зажигает.
 create or replace function public.fb_withdraw(p_id uuid, p_reason text default null, p_text text default null)
@@ -317,7 +318,7 @@ begin
     update public.feedback set votes = greatest(1, votes - 1) where id = f.parent_id;
   end if;
   update public.feedback set status = 'withdrawn', parent_id = null, votes = 1, withdrawn_at = now(),
-         withdraw_reason = left(coalesce(v_r, 'other') || case when v_t is not null then ': ' || v_t else '' end, 520)
+         withdraw_reason = case when v_r is null and v_t is null then null else left(coalesce(v_r, 'other') || case when v_t is not null then ': ' || v_t else '' end, 520) end
    where id = f.id;
   update public.feedback set user_seen_at = now() where id = f.id;
   return jsonb_build_object('ok', true, 'new_main', v_new);

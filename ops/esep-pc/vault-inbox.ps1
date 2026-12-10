@@ -12,7 +12,10 @@
 # Ключи прежней схемы («не проверен», need_check), у которых браузер уже прочитал сертификат, доводятся здесь же (robot-api inbox_gost_list).
 # Прежний ключ ESEP (передан до кабинета, <БИН>\прежний\ — vault-legacy-move.ps1) при приёме ключа из кабинета уходит в <БИН>\архив\<дата>\,
 # в заметке записи — «Прежний ключ заменён ключом из кабинета дд.мм.гггг» (09.12.2026).
-# Открытый текст — только в памяти; временных файлов вне папки ключей нет. В журнал — только БИН, вид и код результата.
+# Пароль «Робота» 1С (10.12.2026, решение Жанны): сервер кладёт копию рабочего пароля базы тем же конвертом (AAD = onec|<база>|<kid>,
+# robot-api onec_vault_take) → запись «1С Робот — <база>» в отдельной коллекции «1С Робот» (ESEP_VAULT_ONEC_COLLECTION), при смене — новый
+# пароль в той же записи (прежний — в «Истории пароля») → onec_vault_done / onec_vault_error. Клиентам этот пароль не выдаётся.
+# Открытый текст — только в памяти; временных файлов вне папки ключей нет. В журнал — только БИН (или хост базы 1С), вид и код результата.
 # Только PowerShell 7.4+ (AesGcm с размером тега; в Windows PowerShell 5.1 AES-GCM нет).
 #   -DryRun   забрать и проверить, но в хранилище не писать и кабинету не отвечать (конверты вернутся через 15 минут)
 #   -Limit    сколько конвертов за раз (по умолчанию 20)
@@ -29,8 +32,8 @@ $Final = @('bad_password', 'wrong_owner', 'expired', 'bad_file', 'not_found_vaul
 class InboxFail : System.Exception { [string]$Code; InboxFail([string]$c, [string]$m) : base($m) { $this.Code = $c } }
 function Fail([string]$Code, [string]$Text) { throw [InboxFail]::new($Code, $Text) }
 
-# конверт → объект с содержимым (только в памяти)
-function Open-Envelope($It) {
+# конверт → объект с содержимым (только в памяти). AAD = $AadHead|kid: фирма — company_id|kind, пароль «Робота» 1С — onec|<база>
+function Open-Envelope($It, [string]$AadHead) {
   $kid = [string]$It.kid
   if ($kid -notmatch '^[A-Za-z0-9-]{4,40}$') { Fail 'bad_env' 'неверный kid' }
   $name = 'ESEP-Inbox-' + $kid
@@ -48,7 +51,7 @@ function Open-Envelope($It) {
     $n = $ct.Length - 16
     $body = [byte[]]::new($n); $tag = [byte[]]::new(16); $pt = [byte[]]::new($n)
     [Array]::Copy($ct, 0, $body, 0, $n); [Array]::Copy($ct, $n, $tag, 0, 16)
-    $aad = [Text.Encoding]::UTF8.GetBytes([string]$It.company_id + '|' + [string]$It.kind + '|' + $kid)
+    $aad = [Text.Encoding]::UTF8.GetBytes($AadHead + '|' + $kid)
     $g = [System.Security.Cryptography.AesGcm]::new($aes, 16)
     try { $g.Decrypt($iv, $body, $tag, $pt, $aad) } catch { Fail 'bad_env' 'конверт не расшифровался (подменён или не для этой фирмы)' } finally { $g.Dispose() }
     $o = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($pt))
@@ -131,7 +134,7 @@ function Get-SafeFileName([string]$Name) {
   return $n
 }
 
-$lock = $null; $vault = $null; $code = 0; $done = 0; $bad = 0; $later = 0; $switched = 0
+$lock = $null; $vault = $null; $code = 0; $done = 0; $bad = 0; $later = 0; $switched = 0; $onecDone = 0; $onecBad = 0; $onecLater = 0
 try {
   $r = Invoke-EsepRobotApi @{ action = 'inbox_take'; limit = $Limit } -Cred $script:EsepVault.CredInboxKey
   $items = @($r.items)
@@ -154,7 +157,11 @@ try {
       catch { Write-EsepVaultLog $log ("прежняя схема: $gb — отметка в кабинете не записана: " + $_.Exception.Message) }
     }
   })
-  if (-not $items.Count -and -not $legacy.Count) { exit 0 }
+  # копии паролей «Робота» 1С; список не получен (сервер без onec_vault_*) — не мешает остальному
+  $onec = @()
+  try { $or = Invoke-EsepRobotApi @{ action = 'onec_vault_take'; limit = $Limit } -Cred $script:EsepVault.CredInboxKey; if ($or.PSObject.Properties['items'] -and $or.items) { $onec = @($or.items) } }
+  catch { Write-EsepVaultLog $log ('пароли «Робота» 1С: список не получен — ' + $_.Exception.Message) }
+  if (-not $items.Count -and -not $legacy.Count -and -not $onec.Count) { exit 0 }
   $lock = Enter-EsepVaultLock
   $vault = Open-EsepVault
   $byBin = @{}
@@ -163,7 +170,7 @@ try {
     $bin = ([string]$it.bin) -replace '\D', ''; $kind = [string]$it.kind; $o = $null; $bytes = $null; $secret = $null; $vals = $null
     try {
       if ($bin.Length -ne 12) { Fail 'bad_env' 'у фирмы в кабинете нет БИН/ИИН' }
-      $o = Open-Envelope $it
+      $o = Open-Envelope $it ([string]$it.company_id + '|' + $kind)
       if ([string]$o.company_id -ne [string]$it.company_id -or [string]$o.kind -ne $kind -or (([string]$o.bin) -replace '\D', '') -ne $bin) { Fail 'bad_env' 'конверт не для этой фирмы' }
       $secret = [string]$o.password
       if (-not $secret) { Fail 'bad_env' 'в конверте нет пароля' }
@@ -306,7 +313,46 @@ try {
       if (-not $DryRun) { Send-EsepVaultError ('почтовый ящик: ключ прежней схемы ' + $gb + ' — ' + $t) $ErrorRobot }
     }
   }
-  Write-EsepVaultLog $log ("конвертов {0}: принято {1}, отказ {2}, повтор позже {3}; прежняя схема — переключено {4} из {5}" -f $items.Count, $done, $bad, $later, $switched, $legacy.Count)
+  # пароли «Робота» 1С — копия в хранилище ESEP (решение Жанны 10.12.2026): запись «1С Робот — <база>» в коллекции «1С Робот»,
+  # ищем по скрытому полю «База»; есть — новый пароль (прежний — в «Историю пароля»), нет — создаём. В журнал — только хост базы и итог.
+  $onecCol = $null
+  foreach ($it in $onec) {
+    $o = $null; $pass = $null; $base = [string]$it.base; $h = '?'
+    try { $h = ([Uri]$base).Authority } catch { }
+    try {
+      if ($base -notmatch '^https://[^/\s]+') { Fail 'bad_env' 'адрес базы не https' }
+      $o = Open-Envelope $it ('onec|' + $base)
+      if ([string]$o.base -ne $base) { Fail 'bad_env' 'конверт не для этой базы' }
+      $login = [string]$o.login; $pass = [string]$o.password
+      if (-not $login -or $login -match '[:\r\n]' -or -not $pass) { Fail 'bad_env' 'в конверте нет логина или пароля' }
+      if ($DryRun) { Write-EsepVaultLog $log ("проверка: 1С $h — расшифрован"); continue }
+      if (-not $onecCol) { $onecCol = Get-EsepVaultCollectionId $vault $script:EsepVault.OnecCollection }
+      $firms = [string]$o.firms; $day = Get-Date -Format 'dd.MM.yyyy'
+      $vi = Find-EsepVaultLogin $vault $onecCol $script:EsepOnecBaseField $base
+      if ($vi) {
+        $res = if (Set-EsepVaultLogin $vault $vi $login $pass ('Пароль сменён ' + $day + $(if ($firms) { '; фирмы: ' + $firms } else { '' }))) { 'обновлён' } else { 'без изменений' }
+      } else {
+        New-EsepVaultLogin $vault $onecCol ('1С Робот — ' + $base.Substring(8)) $login $pass $base @{ $script:EsepOnecBaseField = @{ value = $base; type = 1 } } ('Фирмы: ' + $firms + '; задан ' + $day) | Out-Null
+        $res = 'создан'
+      }
+      Invoke-EsepRobotApi @{ action = 'onec_vault_done'; id = [string]$it.id } -Cred $script:EsepVault.CredInboxKey | Out-Null
+      Write-EsepVaultLog $log ("1С $h — пароль «Робота» в хранилище: $res")
+      $onecDone++
+    } catch {
+      $ex = $_.Exception; $c = if ($ex -is [InboxFail]) { $ex.Code } else { 'vault_down' }
+      $t = $ex.Message; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }
+      $fin = $c -eq 'bad_env'
+      if ($fin) { $onecBad++ } else { $onecLater++ }
+      Write-EsepVaultLog $log ("1С $h — не принято: $c" + $(if ($fin) { '' } else { ': ' + $t }))
+      if (-not $DryRun) {
+        try { Invoke-EsepRobotApi @{ action = 'onec_vault_error'; id = [string]$it.id; code = $c; text = $(if ($fin) { '' } else { $t }) } -Cred $script:EsepVault.CredInboxKey | Out-Null } catch { }
+        if (-not $fin) { Send-EsepVaultError ('пароль «Робота» 1С: ' + $h + ' — ' + $t) $ErrorRobot }
+      }
+    } finally {
+      $o = $null; $pass = $null; $login = $null
+    }
+  }
+  Write-EsepVaultLog $log ("конвертов {0}: принято {1}, отказ {2}, повтор позже {3}; прежняя схема — переключено {4} из {5}; пароли «Робота» 1С — {6}: принято {7}, отказ {8}, повтор позже {9}" -f $items.Count, $done, $bad, $later, $switched, $legacy.Count, $onec.Count, $onecDone, $onecBad, $onecLater)
 } catch {
   $msg = $_.Exception.Message
   Write-EsepVaultLog $log ('ОШИБКА: ' + $msg)

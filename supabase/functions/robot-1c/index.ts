@@ -3,38 +3,32 @@
 // Сейчас умеет: unpaid_invoices — счета на оплату, powers_of_attorney — доверенности, counterparty_debts — расчёты с контрагентами (Дт/Кт),
 // esf_diagnostics — диагностика поступлений и реализаций (СНТ, ЭАВР, ЭСФ, непроведённые реализации, сроки выписки ЭСФ),
 // missing_docs — журнал отсутствующих оригиналов (принцип ЕСЕП: доп. сведения; принцип 1С: учёт оригиналов первичных документов).
-// Логин/пароль 1С — секреты ONEC_USER, ONEC_PASSWORD (как у onec-check).
+// Логин и пароль 1С — общий модуль _shared/onec_auth.ts (пароль «Робота» базы, пока его нет — общий ONEC_USER / ONEC_PASSWORD).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { robotOn } from '../_shared/robot_on.ts';
 import { origProps, origMark, onecReady, bindPoaToReceipt, bindEavrToSale } from '../_shared/onec_write.ts';
+import { onecFetch } from '../_shared/onec_auth.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
-const USER = Deno.env.get('ONEC_USER') || '';
-const PASS = Deno.env.get('ONEC_PASSWORD') || '';
 // CORS — для действий из кабинета (orig_mark); роботов запускает база по ключу сервера
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
 const kzToday = () => new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
 const dmy = (iso: string) => iso ? iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4) : '';
 
-function basic() {
-  const b = new TextEncoder().encode(USER + ':' + PASS); let s = ''; b.forEach((x) => (s += String.fromCharCode(x)));
-  return 'Basic ' + btoa(s);
-}
 async function odata(base: string, path: string) {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 60000);
   try {
-    const r = await fetch(base.replace(/\/+$/, '') + '/odata/standard.odata/' + path, { headers: { Accept: 'application/json', Authorization: basic() }, signal: ctl.signal });
-    const txt = await r.text();
+    const r = await onecFetch(base, path, { ms: 60000 });
+    const txt = r.text, ok = r.status >= 200 && r.status < 300;
     if (r.status === 401) throw new Error('1С: нет такого пользователя или неверный пароль');
     if (r.status === 404 || r.status === 400) throw new Error('1С: объект не опубликован в OData или неверный запрос (HTTP ' + r.status + ')');
-    if (!r.ok) throw new Error('1С ответила ошибкой ' + r.status + ': ' + txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 200));
+    if (!ok) throw new Error('1С ответила ошибкой ' + r.status + ': ' + txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 200));
     try { return JSON.parse(txt).value || []; } catch { throw new Error('1С вернула не JSON'); }
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw new Error('1С не ответила за 60 секунд');
-    if (/1С/.test((e as Error).message)) throw e;
+    if ((e as Error).name === 'OnecError' || /1С/.test((e as Error).message)) throw e;
     throw new Error('1С недоступна: ' + (e as Error).message);
-  } finally { clearTimeout(t); }
+  }
 }
 
 // ---------- Счета на оплату ----------
@@ -1290,7 +1284,7 @@ async function handleRun(runId: string, key = '', resume = false, tok = '') {
   const { data: took } = await db.from('robot_runs').update({ status: 'running', started_at: new Date().toISOString() }).eq('id', run.id).eq('status', 'queued').select('id');
   if (!took || !took.length) return;
   if (!h) { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), note: 'Серверный робот для «' + (robot?.name || '?') + '» не найден' }).eq('id', run.id); return; }
-  if (!USER || !PASS) { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), note: 'Логин и пароль 1С не заданы в секретах кабинета' }).eq('id', run.id); return; }
+  // логин и пароль 1С проверяются у каждой фирмы (у базы может быть свой пароль «Робота») — ошибка попадёт в строку фирмы
   try { await h(robot, run, { key, t0 }); }
   catch (e) { await db.from('robot_runs').update({ status: 'error', finished_at: new Date().toISOString(), note: String((e as Error).message).slice(0, 2000) }).eq('id', run.id); }
 }
@@ -1320,7 +1314,7 @@ async function eventFor(sbUser: any, id: string, kind: string) {
   if (!can) throw new Error('Записывать в 1С из отчёта могут владелец, главный бухгалтер, оператор 1С и сопровождение');
   const { data: f } = await db.from('companies').select('id,onec_url').eq('id', ev.company_id).maybeSingle();
   if (!f || !f.onec_url) throw new Error('У фирмы не указан адрес 1С');
-  if (!onecReady()) throw new Error('Логин и пароль 1С не заданы в секретах кабинета');
+  const ne = await onecReady(String(f.onec_url)); if (ne) throw new Error(ne);
   return { ev, base: String(f.onec_url) };
 }
 async function origMarkAction(req: Request, p: any) {
@@ -1395,8 +1389,8 @@ Deno.serve(async (req) => {
     if (p.probe && p.company_id && typeof p.path === 'string') {
       const { data: f } = await db.from('companies').select('onec_url').eq('id', String(p.company_id)).maybeSingle();
       if (!f || !f.onec_url) return json({ ok: false, error: 'нет адреса 1С' }, 404);
-      const r = await fetch(f.onec_url.replace(/\/+$/, '') + '/odata/standard.odata/' + p.path, { headers: { Accept: 'application/json', Authorization: basic() } });
-      const txt = await r.text();
+      let r; try { r = await onecFetch(f.onec_url, p.path); } catch (e) { return json({ ok: false, error: (e as Error).message }); }
+      const txt = r.text;
       await db.rpc('probe_save', { p_company: String(p.company_id), p_path: p.path, p_status: r.status, p_body: txt });
       return json({ ok: true, status: r.status, len: txt.length });
     }
@@ -1423,7 +1417,6 @@ Deno.serve(async (req) => {
     }
     // порог НДС и порог СНР: оборот / доход (все подходящие фирмы или одна)
     if (p.vat_check) {
-      if (!USER || !PASS) return json({ ok: false, error: 'Логин и пароль 1С не заданы' }, 500);
       // @ts-ignore EdgeRuntime есть в Supabase
       EdgeRuntime.waitUntil(vatCheck(p.company_id ? String(p.company_id) : undefined));
       return json({ ok: true, accepted: 'vat_check' });

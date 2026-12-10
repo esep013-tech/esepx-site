@@ -188,7 +188,12 @@ rm -rf "$T"
 # секреты функций (только prod): из временной таблицы private.kz_env, однострочные значения
 if [ "$WHICH" = prod ] && [ "$(pgq "select to_regclass('private.kz_env') is not null")" = t ]; then
   # знак $ в значениях docker compose читает как переменную — удваиваем (05.12.2026: ломал секрет UiPath)
-  pgq "select k||'='||replace(v,'\$','\$\$') from private.kz_env where position(chr(10) in v)=0 order by k" > .env.functions; chmod 600 .env.functions
+  # ONEC_KEY (ключ паролей «Робота» 1С, ops/kz/onec-key.sh) в kz_env нет — сохраняем его, иначе пароли баз станут нечитаемыми
+  OK=$(grep '^ONEC_KEY=' .env.functions 2>/dev/null || true)
+  # сначала во временный файл: если pgq упадёт, старый .env.functions (и ONEC_KEY в нём) останется целым
+  ( umask 077; pgq "select k||'='||replace(v,'\$','\$\$') from private.kz_env where position(chr(10) in v)=0 order by k" > .env.functions.new )
+  if [ -n "$OK" ] && ! grep -q '^ONEC_KEY=' .env.functions.new; then printf '%s\n' "$OK" >> .env.functions.new; echo "ONEC_KEY сохранён" | tee -a "$LOG"; fi; unset OK
+  chmod 600 .env.functions.new && mv -f .env.functions.new .env.functions
   ML=$(pgq "select string_agg(k, ', ') from private.kz_env where position(chr(10) in v)>0")
   pgq "drop table private.kz_env" >/dev/null
   echo "секретов функций перенесено: $(wc -l < .env.functions)${ML:+; многострочные пропущены: $ML}" | tee -a "$LOG"

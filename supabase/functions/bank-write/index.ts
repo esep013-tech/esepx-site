@@ -13,13 +13,14 @@
 // (последний проведённый документ того же вида с этим контрагентом и видом операции) → POST → GET-проверка → по настройке Post.
 // Чего нет в 1С (контрагента, образца) — не выдумываем: возвращаем причину, строку решает пользователь.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { onecFetch, onecAuthErr } from '../_shared/onec_auth.ts';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 import { withVolume, vypKey } from '../_shared/pay_volume.ts';
 import { bikByIik } from '../_shared/bank_kz.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-const USER = Deno.env.get('ONEC_USER') || '', PASS = Deno.env.get('ONEC_PASSWORD') || '', KGD_TOKEN = Deno.env.get('KGD_TOKEN') || '';
+const KGD_TOKEN = Deno.env.get('KGD_TOKEN') || '';
 const MADE = 'Создано роботом ESEP из выписки банка';
 const SETS: Record<string, { set: string; dir: string; name: string }> = {
   ppi: { set: 'Document_ПлатежноеПоручениеВходящее', dir: 'in', name: 'Платёжное поручение входящее' }, ppo: { set: 'Document_ПлатежноеПоручениеИсходящее', dir: 'out', name: 'Платёжное поручение исходящее' },
@@ -44,15 +45,12 @@ const SUB_CP = '25d9067b-0d96-4f0d-a5fd-12d29fba60b8', SUB_CT = '9cb2d824-2779-4
 // кредит: что гасим — основной долг или проценты (по назначению платежа); пишется первым словом комментария, по нему же подбирается образец
 const loanKind = (t: string) => /основн\S*\s+долг/i.test(t) ? 'ОД' : /(процент|вознагражд|%)/i.test(t) ? '%' : '';
 const LATER = ['ПеречислениеЗаработнойПлаты', 'ПеречислениеПенсионныхВзносов', 'ПеречислениеСоциальныхОтчислений', 'ПеречислениеНалога', 'ПеречислениеПоИсполнительнымЛистам', 'ВозвратЗаработнойПлаты', 'ВозвратПенсионныхВзносов', 'ВозвратСоциальныхОтчислений'];
-function basic() { const b = new TextEncoder().encode(USER + ':' + PASS); let s = ''; b.forEach((x) => (s += String.fromCharCode(x))); return 'Basic ' + btoa(s); }
+// логин и пароль 1С, https, без переадресаций — общий модуль _shared/onec_auth.ts
 async function call(base: string, path: string, method = 'GET', body?: unknown) {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 50000);
-  try {
-    const r = await fetch(base.replace(/\/+$/, '') + '/odata/standard.odata/' + path, { method, headers: { Accept: 'application/json', Authorization: basic(), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: ctl.signal });
-    const txt = await r.text(); let js: any = null; try { js = JSON.parse(txt); } catch { /* не JSON */ }
-    const err = js && js['odata.error'] ? String(js['odata.error'].message?.value || '') : '';
-    return { status: r.status, js, err: err || (r.ok ? '' : txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)) };
-  } finally { clearTimeout(t); }
+  const r = await onecFetch(base, path, { method, body, ms: 50000 });
+  const txt = r.text; let js: any = null; try { js = JSON.parse(txt); } catch { /* не JSON */ }
+  const err = js && js['odata.error'] ? String(js['odata.error'].message?.value || '') : '';
+  return { status: r.status, js, err: err || (r.status >= 200 && r.status < 300 ? '' : txt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 300)) };
 }
 const q = (s: string) => encodeURIComponent(s);
 // ---------- новый контрагент (решение Жанны 30.11.2026): краткое наименование «Название ФОРМА» («Мечта Маркет ТОО», «Усманов Абдуали ИП»),
@@ -145,7 +143,7 @@ Deno.serve(withVolume('vyp', async (p) => p.action === 'fix_money' ? null : { co
     }
     const { data: f } = await sbSrv.from('companies').select('id,name,full_name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
-    if (!USER || !PASS) return j({ ok: false, error: 'Логин и пароль 1С не заданы в секретах кабинета' });
+    { const ne = await onecAuthErr(f.onec_url); if (ne) return j({ ok: false, error: ne }); }
     // счёт денег в документе — по правилу, а не из прошлого документа (решение Жанны 30.11.2026):
     // «депозит» в назначении платежа — 1050, валютный счёт фирмы — 1040, иначе 1030
     const chC: Record<string, string> = {};

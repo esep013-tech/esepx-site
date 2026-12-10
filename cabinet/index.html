@@ -166,6 +166,10 @@ a.btn{display:inline-block;text-decoration:none}
 #firm-nav.stuck{border-bottom:1px solid var(--line);box-shadow:0 8px 14px -12px rgba(0,0,0,.45)}#firm-nav.stuck .fn-name{display:inline-block}
 @media(max-width:560px){#firm-nav .fn-name{max-width:100%;flex-basis:100%}}
 #firm-jump{margin-top:-4px}
+/* кнопки-переходы «Данных и доступов» закреплены сразу под строкой вкладок фирмы (Жанна 10.12.2026 21:44); --fn-h — высота #firm-nav (ставит скрипт); перенос строк, без бегунка */
+#prof-go{position:sticky;top:calc(var(--top-h,64px) + var(--fn-h,52px));z-index:8;background:var(--bg);padding:6px 0;margin:0;border-bottom:1px solid transparent}
+#prof-go.stuck{border-bottom-color:var(--line);box-shadow:0 8px 14px -12px rgba(0,0,0,.45)}
+#prof-go .btn[aria-pressed="true"]{border-color:var(--violet);color:var(--violet);font-weight:700}
 .empty-firm{gap:8px;padding:22px;text-align:left}.trial-bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;border-left:4px solid var(--violet)}.trial-bar.over{border-left-color:#e08a00}#trial-dialog ol{margin:0;padding-left:20px;display:grid;gap:8px}.empty-firm .t{font-weight:700;font-size:17px}.tax-more summary{cursor:pointer;color:var(--fg);width:max-content}
 .save-bar{position:sticky;bottom:0;z-index:5;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;padding:10px 12px;border-radius:14px;background:var(--bg-2);border:1px solid var(--line)}.save-bar.dirty{border-color:var(--green);box-shadow:0 -6px 18px rgba(0,0,0,.18)}
 .card.robot.pick:hover{border-color:var(--green)}
@@ -4143,6 +4147,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('ft-team').onclick = () => { location.hash = '#f-' + currentFirm.id + '/team'; };
   // кнопки-переходы к блокам «Данных и доступов»: прокрутка сразу (blockReveal), без смены адреса — «Назад» ведёт на прошлую страницу, а не по кнопкам
   document.querySelectorAll('#prof-go button').forEach((b) => b.onclick = () => { if (currentFirm) blockReveal(currentFirm.id, b.dataset.go); });
+  // строка кнопок закреплена под #firm-nav: его высота (меняется при переносе вкладок) — в --fn-h; подсветка кнопки блока, в котором сейчас человек
+  if (window.ResizeObserver) new ResizeObserver(() => { const h = $('firm-nav').offsetHeight; if (h) document.documentElement.style.setProperty('--fn-h', h + 'px'); }).observe($('firm-nav'));
+  let profGoRaf = 0;
+  window.addEventListener('scroll', () => { if (profGoRaf) return; profGoRaf = requestAnimationFrame(() => { profGoRaf = 0;
+    const pg = $('prof-go'); if (!pg.offsetParent) return;
+    const r = pg.getBoundingClientRect(), lim = r.bottom + 24; pg.classList.toggle('stuck', window.scrollY > 0 && r.top <= (parseFloat(getComputedStyle(pg).top) || 0) + 1);
+    let cur = null; pg.querySelectorAll('button:not([hidden])').forEach((b) => { const w = TEAM_ANCHOR[b.dataset.go], t = typeof w === 'function' ? w() : $(w);
+      if (t && t.offsetParent && t.getBoundingClientRect().top <= lim && (!cur || t.getBoundingClientRect().top >= cur[1])) cur = [b, t.getBoundingClientRect().top]; });
+    pg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', !!cur && cur[0] === b)); }); }, { passive: true });
   // кнопка видна, только если блок есть у этой роли; блоки дорисовываются после запросов — сверяем ещё несколько раз
   function profGoSync() { const f = currentFirm && currentFirm.id;
     const one = () => { if (!currentFirm || currentFirm.id !== f || $('firm-team').hidden) return;
@@ -8907,7 +8920,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     for (let n = 0; n < 32 && !(t = find()); n++) { await new Promise((ok) => setTimeout(ok, 250)); if (!here()) return false; }
     if (!t || !here()) return false;
     const put = () => {
-      const x = find() || t, nav = $('firm-nav'), top = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top-h')) || 64) + (nav ? nav.offsetHeight : 0) + 12;
+      const x = find() || t, nav = $('firm-nav'), pg = $('prof-go'), top = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top-h')) || 64) + (nav ? nav.offsetHeight : 0) + (pg && pg.offsetParent ? pg.offsetHeight : 0) + 12;
       const d = x.getBoundingClientRect().top - top; if (Math.abs(d) > 4) window.scrollTo(0, Math.max(0, window.scrollY + d));
       calmUserAt = Date.now(); return calmUserAt;
     };

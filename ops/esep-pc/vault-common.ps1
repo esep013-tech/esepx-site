@@ -358,10 +358,11 @@ function Get-EsepVaultOutsideCount($Items) {
 }
 
 # robot-api vault_report: у этих фирм прежний ключ ЭЦП лежит в папке ключей (кабинет: «роботы пока работают на прежнем ключе ESEP») → {count, marked};
-# -Left — сколько ключей ещё вне папки ключей (только число; меньше 0 — не отправлять)
-function Send-EsepVaultReport([string[]]$Bins, [int]$Left = -1) {
+# -Left — сколько ключей ещё вне папки ключей (только число; меньше 0 — не отправлять); -NoCopy — сколько ключей без вложения в записи
+function Send-EsepVaultReport([string[]]$Bins, [int]$Left = -1, [int]$NoCopy = -1) {
   $body = @{ action = 'vault_report'; bins = @($Bins) }
   if ($Left -ge 0) { $body['yandex'] = $Left }
+  if ($NoCopy -ge 0) { $body['nocopy'] = $NoCopy }   # 10.12.2026: сколько ключей не удалось положить вложением в запись (ночная копия хранилища)
   return (Invoke-EsepRobotApi $body 60)
 }
 
@@ -804,6 +805,63 @@ function Protect-EsepForBrowser([string]$PubB64, [string]$Aad, [byte[]]$Plain) {
     if ($key) { [Array]::Clear($key, 0, $key.Length) }
     $rsa.Dispose()
   }
+}
+
+# ---------- папка ЭЦП в ночной копии хранилища (vault-sync.ps1, карточка 2026-12-10-robot-v-vault-i-kopii, часть Б; Windows PowerShell 5.1 и 7) ----------
+# Ночная копия хранилища (сервер → компьютер ESEP) содержит вложения записей, но не папку C:\ESEP\ЭЦП. Поэтому каждый действующий ключ
+# («Путь к ЭЦП» в папке фирмы, файл на месте, есть пароль) должен лежать и вложением в записи фирмы: сверка по SHA-256 файла с вложением.
+# Нет такого вложения — файл дозагружается вложением (прежние вложения остаются). Вложение для сверки скачивается один раз:
+# SHA-256 запоминается по id вложения в <Logs>\ecp-attach-sha.json (только id и хэш, без имён и путей).
+# Временный файл вложения — в C:\ESEP\vault\tmp (права папки C:\ESEP), удаляется сразу после подсчёта хэша.
+# → @{ Checked; Uploaded = @(БИН); Failed = @(БИН); Would = @(БИН) (только -DryRun) }
+function Sync-EsepEcpAttachments($Vault, $Items, [switch]$DryRun) {
+  $res = @{ Checked = 0; Uploaded = @(); Failed = @(); Would = @() }
+  $cacheFile = Join-Path $script:EsepVault.Logs 'ecp-attach-sha.json'
+  $cache = @{}
+  if (Test-Path -LiteralPath $cacheFile) {
+    try { $o = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($cacheFile)); foreach ($p in $o.PSObject.Properties) { $cache[$p.Name] = [string]$p.Value } } catch { $cache = @{} }
+  }
+  $seen = @{}
+  $tmp = Join-Path (Split-Path $script:EsepVault.BwData -Parent) 'tmp'
+  foreach ($it in @($Items)) {
+    if ($null -eq $it -or -not (Test-EsepItemActive $it)) { continue }
+    $b = Get-EsepItemBin $it
+    if (-not $b -or -not (Get-EsepItemPassword $it)) { continue }
+    $p = Get-EsepItemField $it 'Путь к ЭЦП'
+    if (-not (Test-EsepEcpPathOk $p $b) -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+    $res.Checked++
+    try {
+      $fh = (Get-EsepSha256 $p).ToLowerInvariant(); $flen = (Get-Item -LiteralPath $p).Length
+      $atts = @(); if ($it.PSObject.Properties['attachments'] -and $it.attachments) { $atts = @($it.attachments) }
+      $same = $false
+      foreach ($a in $atts) {
+        $aid = [string]$a.id; if (-not $aid) { continue }
+        $seen[$aid] = $true
+        $asz = -1L; [void][long]::TryParse([string]$a.size, [ref]$asz)
+        if ($asz -ne $flen) { continue }
+        if (-not $cache.ContainsKey($aid)) {
+          if (-not (Test-Path -LiteralPath $tmp)) { New-Item -ItemType Directory -Path $tmp -Force | Out-Null }
+          $tf = Join-Path $tmp ([guid]::NewGuid().ToString('N') + '.bin')
+          try {
+            Invoke-EsepBw @('get', 'attachment', $aid, '--itemid', ([string]$it.id), '--output', $tf) -Session $Vault.Session | Out-Null
+            $cache[$aid] = (Get-EsepSha256 $tf).ToLowerInvariant()
+          } finally { if (Test-Path -LiteralPath $tf) { Remove-Item -LiteralPath $tf -Force -ErrorAction SilentlyContinue } }
+        }
+        if ($cache[$aid] -eq $fh) { $same = $true; break }
+      }
+      if ($same) { continue }
+      if ($DryRun) { $res.Would += $b; continue }
+      $before = @{}; foreach ($a in $atts) { $before[[string]$a.id] = $true }
+      Add-EsepVaultAttachment $Vault $it $p
+      $new = @(); if ($it.PSObject.Properties['attachments'] -and $it.attachments) { $new = @($it.attachments | Where-Object { -not $before.ContainsKey([string]$_.id) }) }
+      foreach ($a in $new) { $cache[[string]$a.id] = $fh; $seen[[string]$a.id] = $true }
+      $res.Uploaded += $b
+    } catch { $res.Failed += $b }
+  }
+  # в кэше — только вложения, которые ещё есть в записях
+  $keep = [ordered]@{}; foreach ($k in $cache.Keys) { if ($seen.ContainsKey($k)) { $keep[$k] = $cache[$k] } }
+  if (-not $DryRun) { try { [IO.File]::WriteAllText($cacheFile, (ConvertTo-Json -InputObject $keep -Compress), [Text.Encoding]::UTF8) } catch { } }
+  return $res
 }
 
 # ---------- копия хранилища: ночная копия сервера на компьютер ESEP (vault-backup.ps1, vault-restore.ps1; только PowerShell 7.4+) ----------

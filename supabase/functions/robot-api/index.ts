@@ -1,5 +1,6 @@
 // API для роботов ESEP (UiPath и др.). Заголовок: x-robot-key — ключ робота (robot_keys.scope = 'robot');
 //   ключ компьютера ESEP для почтового ящика ЭЦП (scope = 'inbox') — только inbox_* (08.12.2026) и out_* — выдача ключей владельцу (10.12.2026)
+//   ключ компьютера ESEP для копий хранилища (scope = 'backup') — только backup_latest / backup_report (10.12.2026)
 // jobs        {robot}                       -> фирмы, где робот готов к работе
 // run_take    {robot, run_id?}              -> задание: дата проверки + фирмы (из очереди или плановое на все фирмы)
 // run_finish  {robot, run_id, status, note} -> закрыть задание (done | error)
@@ -92,6 +93,11 @@
 //      у владельца «Готово — скачать до …» (24 ч, один раз);
 //      out_error {id, code, text} — not_found_vault | no_file | bad_pubkey | refused | too_big — окончательно (владельцу причина),
 //      иначе (vault_down и пр.) — заявка снова ждёт, видно в «Управление» → «Выдача ключей».
+// 10.12.2026: ночная копия хранилища Vaultwarden на компьютер ESEP (ops/esep-pc/vault-backup.ps1, логика — backup.ts), только ключ вида 'backup':
+//      backup_latest {} -> {name, size, sha256, kid, at, path, expires_in} — последняя копия сервера (ops/kz/vault-backup.sh) в бакете esep-backup;
+//      path — подписанная ссылка на чтение от корня базы (/storage/v1/object/sign/…), 10 минут; копий нет -> {ok:true, none:true}.
+//      backup_report {name, sha256, size, ok, skip?, kept, error?} — отчёт компьютера ESEP -> private.backup_log («Управление» → «Ошибки»).
+//      vault_report {…, nocopy?} — сколько действующих ключей ЭЦП не удалось положить вложением в запись фирмы (только число).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -100,6 +106,7 @@ import { kgdCard } from './knp.ts';
 import { vaultBins, vaultFirms, vaultLeft } from './vault.ts';
 import { inboxAdminText, inboxCode, inboxFile, inboxGostSkipText, inboxGostText } from './inbox.ts';
 import { outCode, outEnv, outMeta } from './outbox.ts';
+import { BACKUP_BUCKET, BACKUP_LINK_SEC, backupName, backupReport, keyNeed, keyRefuse, signPath } from './backup.ts';
 import { gostAdminText, gostCert, gostCode, gostVerdict } from './gost.ts';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
@@ -329,10 +336,30 @@ Deno.serve(async (req) => {
 
     let p: Record<string, unknown>;
     try { p = await req.json(); } catch { return json({ ok: false, error: 'Тело запроса должно быть JSON' }, 400); }
-    const inboxAct = p.action === 'inbox_take' || p.action === 'inbox_done' || p.action === 'inbox_error' || p.action === 'inbox_gost_list' || p.action === 'inbox_gost_done' || p.action === 'inbox_gost_skip'
-      || p.action === 'out_take' || p.action === 'out_done' || p.action === 'out_error';
-    if (inboxAct && scope !== 'inbox') return json({ ok: false, error: 'Почтовый ящик ЭЦП — только ключом компьютера ESEP («Управление» → «Ключи для роботов»)' }, 403);
-    if (!inboxAct && scope !== 'robot') return json({ ok: false, error: 'Ключ почтового ящика ЭЦП подходит только для inbox_take / inbox_done / inbox_error / inbox_gost_list / inbox_gost_done / inbox_gost_skip / out_take / out_done / out_error' }, 403);
+    // вид ключа = вид действия: inbox_* / out_* — ключ ящика, backup_* — ключ копий хранилища (10.12.2026), остальное — ключ робота
+    const need = keyNeed(p.action);
+    if (scope !== need) return json({ ok: false, error: keyRefuse(need, String(scope)) }, 403);
+
+    // 10.12.2026: копия хранилища — только компьютер ESEP (ops/esep-pc/vault-backup.ps1), ключ вида 'backup'.
+    // Имя выбирает сервер: последняя удачная копия; ссылка — только на чтение, 10 минут; в журнал — имя и размер, без ссылки.
+    if (p.action === 'backup_latest') {
+      const { data, error } = await db.rpc('backup_latest');
+      if (error) return json({ ok: false, error: error.message }, 500);
+      const name = backupName(data?.name);
+      if (!name) { console.log('robot-api backup_latest none'); return json({ ok: true, none: true }); }
+      const { data: su, error: se } = await db.storage.from(BACKUP_BUCKET).createSignedUrl('vault/' + name, BACKUP_LINK_SEC);
+      const path = signPath(su?.signedUrl);
+      if (se || !path) { console.log('robot-api backup_latest no file', name, (se?.message ?? '').slice(0, 200)); return json({ ok: false, error: 'Копии ' + name + ' нет в хранилище файлов' }, 500); }
+      console.log('robot-api backup_latest', name, data.size);
+      return json({ ok: true, name, size: data.size, sha256: data.sha256, kid: data.kid, at: data.at, path, expires_in: BACKUP_LINK_SEC });
+    }
+    if (p.action === 'backup_report') {
+      const r = backupReport(p);
+      const { error } = await db.rpc('backup_pc_report', { p_name: r.name, p_sha256: r.sha256, p_size: r.size, p_ok: r.ok, p_kept: r.kept, p_error: r.error, p_skip: r.skip });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api backup_report', r.name ?? '', r.ok ? (r.skip ? 'skip' : 'ok') : 'error', r.kept ?? '');
+      return json({ ok: true });
+    }
 
     // 06.12.2026: хранилище паролей ЭЦП — список действующих фирм (только БИН и название); не робот, поле robot не нужно
     if (p.action === 'vault_firms') {
@@ -351,6 +378,9 @@ Deno.serve(async (req) => {
       // 09.12.2026: сколько ключей ещё вне папки ключей компьютера ESEP — только число; кривое — не сохраняем, отчёт не роняем
       const left = vaultLeft(p.yandex);
       if (left !== null) { const { error: le } = await db.rpc('vault_report_left', { p_left: left }); if (le) console.log('robot-api vault_report_left error', le.message.slice(0, 200)); }
+      // 10.12.2026: сколько действующих ключей ЭЦП не удалось положить вложением в запись фирмы — только число («Управление» → «Ошибки»)
+      const nocopy = vaultLeft(p.nocopy);
+      if (nocopy !== null) { const { error: ne } = await db.rpc('vault_report_nocopy', { p_n: nocopy }); if (ne) console.log('robot-api vault_report_nocopy error', ne.message.slice(0, 200)); }
       console.log('robot-api vault_report', bins.length, data?.marked ?? '', left ?? '');
       return json({ ok: true, count: bins.length, marked: data?.marked ?? 0 });
     }

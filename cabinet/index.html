@@ -1507,10 +1507,10 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
         <div id="u-list" class="stack" style="gap:0"></div>
         <div id="u-msg" class="msg" hidden></div>
       </div>
-      <!-- кто и когда подтвердил согласие клиента (загрузка списком; ключ ЭЦП и пароли — только записи 09.12.2026), 09.12.2026 -->
+      <!-- прошлые подтверждения согласия клиентов (до 11.12.2026; теперь согласие — пунктом в договоре-оферте) -->
       <div class="card stack" style="gap:6px">
         <h3 style="margin:0">Подтверждения согласия клиентов</h3>
-        <p class="small muted" style="margin:0">Пользователь подтверждает при загрузке фирм списком: свои фирмы или фирмы клиентов — клиент согласен передать ESEP данные, ключ ЭЦП и доступ к 1С (по договору с ESEP). Записи «ключ ЭЦП» и «пароль портала» — от первых загрузок ключа и пароля 09.12.2026; при загрузке ключа и пароля кабинет больше не спрашивает.</p>
+        <p class="small muted" style="margin:0">Прошлые записи: подтверждения при загрузке фирм списком (09–11.12.2026) и от первых загрузок ключа и пароля 09.12.2026. С 11.12.2026 кабинет согласия не спрашивает — оно пунктом в договоре-оферте.</p>
         <div id="u-cons" class="stack" style="gap:6px"></div>
       </div>
     </div>
@@ -4188,13 +4188,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { error } = await sb.rpc('fb_submit', { p_kind: 'request', p_answers: [{ k: 'text', l: '', v: body.slice(0, 2000) }], p_page: fbPage(), p_app_ver: APP_VER });
     return error ? errText(error) : null;
   }
-  // подтверждение согласия клиента (решение Жанны 09.12.2026): кто и когда — в таблице согласий, её видит администратор ESEP
-  const CONSENT_TEXT = 'Подтверждаю, что клиент согласен передать ESEP свои данные, ключ ЭЦП и доступ к 1С (по договору с ESEP)';
-  // ошибка записи — текст ошибки (вызывающий показывает его и не продолжает), иначе null
-  async function consentGive(ids, kind, source) {
-    try { const { error } = await sb.rpc('firm_consent_give', { p_companies: ids, p_kind: kind, p_source: source }); return error ? 'Подтверждение согласия не записалось: ' + errText(error) : null; }
-    catch (e) { return 'Подтверждение согласия не записалось: ' + (e.message || String(e)); }
-  }
+  // согласие клиента на передачу данных, ключа ЭЦП и доступа к 1С — пунктом в договоре-оферте, галочки в кабинете нет (решение Жанны 11.12.2026);
+  // прошлые подтверждения остаются в журнале «Управления»
   function bulkShow(rows, fname) {
     const res = $('bulk-res'); res.innerHTML = ''; res.hidden = false;
     const ok = rows.filter((r) => !r.errs.length), bad = rows.filter((r) => r.errs.length);
@@ -4215,15 +4210,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const todo = ok.filter((r) => !r.done && !r.fail);
     if (todo.length) {
       const go = el('button', 'btn small', 'Добавить ' + todo.length + ' ' + (todo.length % 10 === 1 && todo.length % 100 !== 11 ? 'фирму' : [2, 3, 4].includes(todo.length % 10) && ![12, 13, 14].includes(todo.length % 100) ? 'фирмы' : 'фирм')); go.type = 'button';
-      // обязательная галочка: без неё фирмы не добавляются (решение Жанны 09.12.2026)
-      const agL = el('label', 'row small'); agL.style.cssText = 'gap:8px;align-items:flex-start;width:100%';
-      const ag = el('input'); ag.type = 'checkbox'; ag.style.marginTop = '3px';
-      agL.append(ag, el('span', null, CONSENT_TEXT + '. Если фирма ваша собственная — тоже отметьте.'));
-      go.disabled = true; ag.onchange = () => { go.disabled = !ag.checked; };
-      act.append(agL);
       go.onclick = async () => {
-        if (!ag.checked) { msg($('bulk-msg'), 'Отметьте подтверждение согласия клиентов — без него фирмы не добавляются.', 'err'); return; }
-        go.disabled = true; ag.disabled = true; let k = 0, consentErr = null;
+        go.disabled = true; let k = 0;
         for (const r of todo) {
           go.textContent = 'Добавляю… ' + (++k) + ' из ' + todo.length;
           const { data, error } = await sb.from('companies').insert(r.rec).select('id').single();
@@ -4231,11 +4219,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           r.done = true; r.id = data.id;
           if (r.autoName) { go.textContent = 'Беру название из КГД… ' + k + ' из ' + todo.length; const nm = await firmNameKgd(data.id); if (nm) r.autoNameDone = nm; }
           if (r.robots.length) { const { error: e2 } = await sb.rpc('set_firm_robots', { p_company: data.id, p_robots: r.robots.map((rb) => rb.id) }); if (e2) r.rbFail = errText(e2); }
-          // подтверждение — сразу по этой фирме; не записалось — останавливаемся (эта фирма добавлена, следующие — нет)
-          { const ce = await consentGive([data.id], 'client', 'bulk'); if (ce) { consentErr = ce; break; } }
         }
         renderFirms(); bulkShow(rows, fname);
-        if (consentErr) { msg($('bulk-msg'), consentErr + '. Добавление остановлено — добавлено фирм: ' + rows.filter((r) => r.done).length + '. Попробуйте ещё раз или напишите в «Обращения».', 'err'); return; }
         const added = rows.filter((r) => r.done).length, failed = rows.filter((r) => r.fail).length;
         msg($('bulk-msg'), 'Добавлено фирм: ' + added + (failed ? '. Не удалось: ' + failed + ' — причина в таблице.' : '.') + ' Роботов можно добавить или убрать в карточке фирмы; запуск сразу по многим фирмам — во вкладке «Запуск и отчёты».', failed ? 'err' : 'ok');
         // сразу предложить сверку с госреестрами: полное наименование, НДС, дата регистрации, у ТОО — адрес, руководитель, ОКЭД
@@ -9182,7 +9167,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('sec-form').onsubmit = async (e) => {
     e.preventDefault(); if (!secCtx) return;
     const C = secCtx, f = C.f, go = $('sec-go'), say = (t, k) => msg($('sec-msg'), t, k || 'err');
-    // вопрос «Чья это фирма?» при загрузке ключа ЭЦП и пароля убран (решение Жанны 09.12.2026 16:15) — согласие только при добавлении фирм списком
+    // вопрос «Чья это фирма?» при загрузке ключа ЭЦП и пароля убран (решение Жанны 09.12.2026 16:15) — согласие клиента теперь пунктом в договоре-оферте (11.12.2026)
     go.disabled = true;
     try {
       const E = await ecpLoad();
@@ -10992,7 +10977,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-10.25';
+  const APP_VER = '2026-12-11.1';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)

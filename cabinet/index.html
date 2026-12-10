@@ -117,6 +117,14 @@ input[type=date]{width:100%;min-width:0;background:var(--bg-3);color:var(--fg);b
 .fb-bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:40px;padding-top:20px;border-top:1px solid var(--line)}
 dialog{background:var(--bg-2);color:var(--fg);border:1px solid var(--line);border-radius:18px;padding:22px;width:min(520px,calc(100vw - 32px))}
 dialog::backdrop{background:rgba(10,6,20,.6)}
+/* свои окна подтверждения вместо confirm/alert/prompt браузера (решение Жанны 11.12.2026) */
+dialog.ask-dlg{width:min(460px,calc(100vw - 32px));padding:22px 22px 18px;border-radius:20px;box-shadow:0 18px 44px rgba(20,10,45,.35);text-align:left}
+.ask-dlg form{display:grid;gap:12px}
+.ask-dlg h2{font-size:19px}
+.ask-dlg .ask-t{margin:0;white-space:pre-line;overflow-wrap:anywhere;font-size:15px;line-height:1.5}
+.ask-dlg .ask-b{gap:8px;margin-top:6px}
+.ask-dlg textarea{min-height:96px}
+.btn.ask-bad{background:#d93d4a!important;color:#fff!important;border-color:transparent!important}
 textarea{width:100%;background:var(--bg-3);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font:inherit;resize:vertical}
 .kind{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px}
 .kind.idea{background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green)}
@@ -2186,6 +2194,34 @@ function hintEl(h) {
   return w;
 }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+// свои окна вместо confirm/alert/prompt браузера (решение Жанны 11.12.2026): вид кабинета, Esc и клик мимо окна — «Отмена»,
+// фокус на безопасной кнопке; опасное действие — красная кнопка со словом действия («Удалить», «Отозвать»), не «ОК»
+function askDlg(o) {
+  return new Promise((res) => {
+    const d = el('dialog', 'ask-dlg'), f = el('form'); let inp = null, out = o.input ? null : false, fin = false;
+    if (o.title) f.append(el('h2', null, o.title));
+    if (o.text) f.append(el('p', 'ask-t', o.text));
+    if (o.input) { inp = el(o.multi ? 'textarea' : 'input'); if (!o.multi) inp.type = 'text'; inp.value = o.value == null ? '' : String(o.value); if (o.placeholder) inp.placeholder = o.placeholder; inp.setAttribute('aria-label', o.title || o.text || 'Ответ'); f.append(inp); }
+    const row = el('div', 'row ask-b'), ok = el('button', 'btn' + (o.danger ? ' ask-bad' : ''), o.ok || 'Да'); ok.type = 'submit'; row.append(ok);
+    let no = null; if (!o.alert) { no = el('button', 'btn ghost', o.cancel || 'Отмена'); no.type = 'button'; row.append(no); }
+    f.append(row); d.append(f); document.body.append(d);
+    const done = (v) => { if (fin) return; fin = true; out = v; try { d.close(); } catch (e) { /* уже закрыто */ } d.remove(); res(out); };
+    const cancel = () => done(o.input ? null : (o.alert ? undefined : false));
+    f.onsubmit = (e) => { e.preventDefault(); done(o.input ? inp.value : (o.alert ? undefined : true)); };
+    if (no) no.onclick = cancel;
+    d.addEventListener('cancel', (e) => { e.preventDefault(); cancel(); });
+    d.addEventListener('close', cancel);
+    let downIn = false; d.addEventListener('pointerdown', (e) => { downIn = e.target !== d || ((r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)(d.getBoundingClientRect()); });
+    d.addEventListener('click', (e) => { if (e.target !== d || downIn) return; const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) cancel(); });
+    d.showModal(); (inp || no || ok).focus(); if (inp && !o.multi) inp.select();
+  });
+}
+// подтверждение: true — «да», false — отмена. askConfirm({ title, text, ok: 'Удалить', danger: true }) или askConfirm('Текст?')
+function askConfirm(o) { return askDlg(typeof o === 'string' ? { text: o } : o); }
+// сообщение с одной кнопкой «Понятно»
+function showAlert(text, title) { return askDlg({ text: String(text == null ? '' : text), title, ok: 'Понятно', alert: true }); }
+// ввод строки: текст или null (отмена). askText({ title, text, value, placeholder, ok, multi })
+function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o === 'string' ? { text: o } : o), input: true }); }
   // очищает блок и отдаёт «append», который игнорирует устаревшие (параллельные) отрисовки
   function fresh(id) {
     const t = $(id); const tok = (t._tok = (t._tok || 0) + 1); t.replaceChildren();
@@ -2532,7 +2568,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!error && mailChange) {
       const r2 = await sb.auth.updateUser({ email: newMail }, { emailRedirectTo: location.origin + '/cabinet/#profile' });
       if (r2.error) msg($('sp-msg'), 'Пароль сохранён, но почту сменить не получилось: ' + errText(r2.error) + ' Это можно сделать позже в профиле.', 'err');
-      else alert('Мы отправили письмо на ' + newMail + '. Почта сменится, когда вы подтвердите её по ссылке. А пока входите по ' + user.email + '.');
+      else showAlert('Мы отправили письмо на ' + newMail + '. Почта сменится, когда вы подтвердите её по ссылке. А пока входите по ' + user.email + '.');
     }
     if (error && /different from the old/i.test(error.message)) ({ error } = await sb.auth.updateUser({ data: { has_password: true } }));
     $('sp-send').disabled = false;
@@ -2591,7 +2627,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const ck = $('tg-consent-ck');
     if (ck.checked) { const { error } = await sb.rpc('tg_consent_give', { p_companies: null }); if (error) { ck.checked = false; msg($('tg-msg'), errText(error), 'err'); return; } }
     else {
-      if (!confirm('Отозвать согласие? Отправка в Telegram прекратится по всем фирмам, сообщения останутся в кабинете.')) { ck.checked = true; return; }
+      if (!(await askConfirm({ text: 'Отозвать согласие? Отправка в Telegram прекратится по всем фирмам, сообщения останутся в кабинете.', ok: 'Отозвать', danger: true }))) { ck.checked = true; return; }
       const { error } = await sb.rpc('tg_consent_revoke'); if (error) { ck.checked = true; msg($('tg-msg'), errText(error), 'err'); return; }
     }
     tgConsentLoad(false);
@@ -2724,10 +2760,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const nm = el('span', null, u.ic + ' ' + (d.name || u.txt)); if (d.current) nm.append(' ', el('span', 'tag ok', 'это устройство'));
       const act = el('span', 'row'); act.style.gap = '6px';
       const rn = el('button', 'btn ghost small', d.name ? 'Переименовать' : 'Назвать'); rn.type = 'button';
-      rn.onclick = async () => { const v = prompt('Название устройства (например: Рабочий ноутбук). Пусто — убрать название.', d.name || ''); if (v === null) return; const { error: e2 } = await sb.rpc('name_device', { p_session: d.id, p_name: v }); if (e2) msg($('dev-msg'), errText(e2), 'err'); renderDevices(); };
+      rn.onclick = async () => { const v = await askText({ title: 'Название устройства', text: 'Например: Рабочий ноутбук. Пусто — убрать название.', value: d.name || '' }); if (v === null) return; const { error: e2 } = await sb.rpc('name_device', { p_session: d.id, p_name: v }); if (e2) msg($('dev-msg'), errText(e2), 'err'); renderDevices(); };
       act.append(rn);
       if (!d.current) { const out = el('button', 'btn ghost small danger', 'Выйти на нём'); out.type = 'button';
-        out.onclick = async () => { if (!confirm('Выйти из кабинета на устройстве «' + (d.name || u.txt) + '»?')) return; await sb.rpc('end_device', { p_session: d.id }); msg($('dev-msg'), 'Готово: на устройстве «' + (d.name || u.txt) + '» выполнен выход (открытая там страница закроется в течение минуты).', 'ok'); renderDevices(); };
+        out.onclick = async () => { if (!(await askConfirm({ text: 'Выйти из кабинета на устройстве «' + (d.name || u.txt) + '»?', ok: 'Выйти', danger: true }))) return; await sb.rpc('end_device', { p_session: d.id }); msg($('dev-msg'), 'Готово: на устройстве «' + (d.name || u.txt) + '» выполнен выход (открытая там страница закроется в течение минуты).', 'ok'); renderDevices(); };
         act.append(out); }
       r.append(nm, act);
       r.append(el('span', 'small muted', [d.name ? u.txt : null, d.ip ? 'IP ' + d.ip : null, 'вход ' + fmt(d.created_at), d.last_at ? 'последняя активность ' + fmt(d.last_at) : null].filter(Boolean).join(' · ')), el('span'));
@@ -2735,7 +2771,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     });
   }
   $('dev-others').onclick = async () => {
-    if (!confirm('Выйти из кабинета на всех других устройствах? Здесь вы останетесь.')) return;
+    if (!(await askConfirm({ text: 'Выйти из кабинета на всех других устройствах? Здесь вы останетесь.', ok: 'Выйти на других', danger: true }))) return;
     const { data } = await sb.rpc('end_other_devices');
     msg($('dev-msg'), 'Готово: выход выполнен на других устройствах — ' + (data || 0) + '.', 'ok'); renderDevices();
   };
@@ -3480,7 +3516,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!force && (!prefGet('dg', true) || !dgDue())) return;
     if (!homeEv) return;   // «Главная» ещё не загрузилась — покажем после неё
     const items = dgItems();
-    if (!items.length) { if (force) alert('Сегодня делать нечего: просроченного и срочного нет, новых сообщений роботов нет.'); return; }
+    if (!items.length) { if (force) showAlert('Сегодня делать нечего: просроченного и срочного нет, новых сообщений роботов нет.'); return; }
     try { localStorage.setItem(dgKey(), JSON.stringify({ d: dgDay(), at: Date.now() })); } catch (e) { /* без памяти браузера — покажется при следующем входе */ }
     if (!dgDlg) { dgDlg = el('dialog'); dgDlg.id = 'dg-dialog'; dgDlg.style.width = 'min(620px,calc(100vw - 24px))'; document.body.append(dgDlg); }
     dgDlg.replaceChildren();
@@ -3589,7 +3625,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const formRow = (e, i, note) => { const lb = el('label', 'hd-i hd-ck'), cb = el('input', 'mk'); cb.type = 'checkbox'; const key = statKey(i); cb.checked = !!(e._mk && e._mk.has(key));
         cb.title = i.cond ? 'Отметить: посмотрела, сдавать не нужно (или сдано)' : 'Отметить: отчёт сдан';
         cb.onchange = async () => { const v = cb.checked; cb.disabled = true; const { error } = await sb.rpc('set_event_mark', { p_event: e.id, p_key: key, p_done: v }); cb.disabled = false;
-          if (error) { cb.checked = !v; alert(errText(error)); return; }
+          if (error) { cb.checked = !v; showAlert(errText(error)); return; }
           if (!e._mk) e._mk = new Set(); if (v) e._mk.add(key); else e._mk.delete(key); if (evMarks[e.id]) { if (v) evMarks[e.id].add(key); else evMarks[e.id].delete(key); }
           lb.classList.toggle('mkd', v); note(); homeDraw(); };
         lb.classList.toggle('mkd', cb.checked); lb.append(cb, el('span', null, txt(i))); return lb; };
@@ -3838,7 +3874,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const a = el('a', null, g.name); a.href = '#f-' + g.company_id + '/tax';
           r.append(a, el('span', 'small muted', 'ФНО ' + g.form + (g.last_period ? ' · за ' + g.last_period : '') + (g.in_directory ? '' : ' · нет в справочнике')));
           const b = el('span', 'row'); b.style.gap = '6px';
-          const ans = async (add) => { const { error } = await sb.rpc('tax_suggestion_answer', { p_company: g.company_id, p_form: g.form, p_add: add }); if (error) { alert(errText(error)); return; } renderTodo(); };
+          const ans = async (add) => { const { error } = await sb.rpc('tax_suggestion_answer', { p_company: g.company_id, p_form: g.form, p_add: add }); if (error) { showAlert(errText(error)); return; } renderTodo(); };
           if (g.in_directory) { const y = el('button', 'btn small', 'Добавить'); y.type = 'button'; y.onclick = () => ans(true); b.append(y); }
           const n = el('button', 'btn ghost small', g.in_directory ? 'Нет' : 'Скрыть'); n.type = 'button'; n.onclick = () => ans(false); b.append(n);
           r.append(b); fl.append(r);
@@ -3976,8 +4012,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       };
       const del = el('button', 'btn ghost small danger', 'Удалить навсегда'); del.type = 'button';
       del.onclick = async () => {
-        if (!confirm('Удалить фирму «' + f.name + '» навсегда?\n\nУдалятся отчёты роботов, настройки, люди фирмы и история. Вернуть будет нельзя.')) return;
-        const v = prompt('Для подтверждения впишите слово УДАЛИТЬ');
+        if (!(await askConfirm({ text: 'Удалить фирму «' + f.name + '» навсегда?\n\nУдалятся отчёты роботов, настройки, люди фирмы и история. Вернуть будет нельзя.', ok: 'Удалить навсегда', danger: true }))) return;
+        const v = await askText({ text: 'Для подтверждения впишите слово УДАЛИТЬ', placeholder: 'УДАЛИТЬ', ok: 'Удалить навсегда', danger: true });
         if (v === null) return;
         if (v.trim().toUpperCase() !== 'УДАЛИТЬ') { msg($('arch-msg'), 'Слово не совпало — фирма не удалена.', 'err'); return; }
         const { error } = await sb.rpc('firm_delete', { p_company: f.id });
@@ -3992,7 +4028,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('fp-cancel').onclick = async () => { await renderTeam(); msg($('fp-msg'), 'Несохранённые изменения отменены.', 'tip'); };
   $('fp-archive').onclick = async () => {
     if (!currentFirm) return;
-    if (!confirm('Убрать фирму «' + currentFirm.name + '» в архив?\n\nОна пропадёт из списка у всех людей фирмы, роботы по ней остановятся. Всё сохранится — восстановить можно в «Мои фирмы → Архив фирм».')) return;
+    if (!(await askConfirm({ text: 'Убрать фирму «' + currentFirm.name + '» в архив?\n\nОна пропадёт из списка у всех людей фирмы, роботы по ней остановятся. Всё сохранится — восстановить можно в «Мои фирмы → Архив фирм».', ok: 'Убрать в архив' }))) return;
     const { error } = await sb.rpc('firm_archive', { p_company: currentFirm.id });
     if (error) { msg($('fp-msg'), errText(error), 'err'); return; }
     const nm = currentFirm.name; currentFirm = null; location.hash = '#firms';
@@ -4370,7 +4406,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // отметка «Сдача отчётности приостановлена» одним нажатием (firm_susp_set: req_edit или администратор ESEP; срок «до» сбрасывается) —
   // из подсказки в шапке и из блока «Налоги»; после — перерисовать шапку, подсказку и блок
   async function firmSuspSet(f, on) {
-    const { error } = await sb.rpc('firm_susp_set', { p_company: f.id, p_on: on }); if (error) { alert(errText(error)); return false; }
+    const { error } = await sb.rpc('firm_susp_set', { p_company: f.id, p_on: on }); if (error) { showAlert(errText(error)); return false; }
     firmSuspLocal(f, { reports_suspended: on, reports_suspended_until: null }); return true;
   }
   function firmSuspLocal(f, upd) {
@@ -4498,7 +4534,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const q = mode === 'kill'
       ? 'Прервать робота сейчас?\n\nЗадание оборвётся немедленно: 1С может остаться открытой, фирма, на которой стоит робот, останется без отчёта — её нужно будет запустить заново.'
       : 'Остановить после текущей фирмы?\n\nРобот закончит фирму, на которой стоит, и дальше не пойдёт. Остальные отмеченные фирмы останутся без синхронизации.';
-    if (!confirm(q)) return;
+    if (!(await askConfirm({ text: q, ok: mode === 'kill' ? 'Прервать' : 'Остановить', danger: true }))) return;
     $('mr-stop-soft').disabled = $('mr-stop-kill').disabled = true; $('mr-stop-msg').textContent = 'Отправляю команду…';
     const { data, error } = await sb.functions.invoke('orchestrator', { body: { action: 'diag_stop', mode, request_id: $('mr-stop')._id } });
     $('mr-stop-soft').disabled = $('mr-stop-kill').disabled = false;
@@ -4514,7 +4550,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const code = $('mr-robot').value; const rb = (mrRobots || []).find((r) => r.code === code);
     const ids = (($('mr-firms')._pk || {}).boxes || []).filter((b) => b.checked).map((b) => b.value);
     if (!ids.length) { msg($('mr-msg'), 'Отметьте хотя бы одну фирму.', 'err'); return; }
-    if (!confirm('Запустить «' + rb.name + '» по ' + ids.length + ' фирм(ам)?\n\nПо каждой фирме появится новый отчёт, отметки «отработано» в прошлом отчёте сбросятся.')) return;
+    if (!(await askConfirm({ text: 'Запустить «' + rb.name + '» по ' + ids.length + ' фирм(ам)?\n\nПо каждой фирме появится новый отчёт, отметки «отработано» в прошлом отчёте сбросятся.', ok: 'Запустить' }))) return;
     $('mr-go').disabled = true;
     const from = $('mr-from-l').hidden ? '' : $('mr-from').value;
     if (from) { // новая дата «проверять с» — в настройки робота у каждой отмеченной фирмы
@@ -4566,7 +4602,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (live && p.can) {
       const row = el('div', 'row'); row.style.gap = '8px'; const st = el('span', 'small muted');
       const go = (label, rpc, q) => { const btn = el('button', 'linkbtn small', label); btn.type = 'button';
-        btn.onclick = async () => { if (q && !confirm(q)) return; btn.disabled = true; const { data, error } = await sb.rpc(rpc, { p_id: p.id }); btn.disabled = false;
+        btn.onclick = async () => { if (q && !(await askConfirm({ text: q, ok: 'Остановить', danger: true }))) return; btn.disabled = true; const { data, error } = await sb.rpc(rpc, { p_id: p.id }); btn.disabled = false;
           st.textContent = error ? errText(error) : data && data.ok === false ? data.error : rpc === 'run_cancel' ? 'Остановлено.' : 'Робот продолжает.'; if (opt && opt.after) opt.after(); };
         row.append(btn); };
       if (p.stale && p.executor === 'server') go('↻ Продолжить', 'run_resume');
@@ -4748,7 +4784,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const ids = [...document.querySelectorAll('#rbm-list input:checked')].filter((c) => on ? !c.closest('label').dataset.on : c.closest('label').dataset.on).map((c) => c.value);
     const rb = (robotsCatalog || []).find((r) => r.id === $('rbm-robot').value) || {};
     if (!ids.length) { msg($('rbm-msg'), on ? 'Отметьте фирмы, где робот ещё не подключён.' : 'Отметьте фирмы, где робот подключён.', 'err'); return; }
-    if (!confirm((on ? 'Подключить' : 'Отключить') + ' «' + rb.name + '» ' + (on ? 'к ' : 'у ') + ids.length + ' фирм(ам)?')) return;
+    if (!(await askConfirm({ text: (on ? 'Подключить' : 'Отключить') + ' «' + rb.name + '» ' + (on ? 'к ' : 'у ') + ids.length + ' фирм(ам)?', ok: on ? 'Подключить' : 'Отключить', danger: !on }))) return;
     $('rbm-on').disabled = $('rbm-off').disabled = true;
     const { data, error } = await sb.rpc('robot_connect_many', { p_robot: rb.id, p_companies: ids, p_on: on });
     $('rbm-on').disabled = $('rbm-off').disabled = false;
@@ -4806,7 +4842,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         tgo.onclick = async () => {
           const ids = tpk.boxes.filter((b) => b.checked).map((b) => b.value);
           if (!ids.length) { msg(m, 'Отметьте фирмы, права на которые передаёте.', 'err'); return; }
-          if (!confirm('Передать ' + who + ' права владельца по ' + ids.length + ' фирм(ам)?\n\nВы: ' + me.options[me.selectedIndex].textContent.replace('Вы после передачи: ', '') + '.\nВернуть права сможет только новый владелец.')) return;
+          if (!(await askConfirm({ text: 'Передать ' + who + ' права владельца по ' + ids.length + ' фирм(ам)?\n\nВы: ' + me.options[me.selectedIndex].textContent.replace('Вы после передачи: ', '') + '.\nВернуть права сможет только новый владелец.', ok: 'Передать права', danger: true }))) return;
           tgo.disabled = true;
           const { data, error } = await sb.rpc('transfer_ownership_many', { p_companies: ids, p_new_owner: x.id, p_me_role: me.value || null });
           tgo.disabled = false;
@@ -4828,7 +4864,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         sv.onclick = async () => {
           const add = pk.boxes.filter((b) => b.checked && !cur[b.value]).map((b) => b.value), rm = pk.boxes.filter((b) => !b.checked && cur[b.value]).map((b) => b.value);
           if (!add.length && !rm.length) { msg(m, 'Ничего не изменилось.', 'tip'); return; }
-          if (rm.length && !confirm('Убрать ' + who + ' из ' + rm.length + ' фирм(ы)? Доступ к ним пропадёт.')) return;
+          if (rm.length && !(await askConfirm({ text: 'Убрать ' + who + ' из ' + rm.length + ' фирм(ы)? Доступ к ним пропадёт.', ok: 'Убрать', danger: true }))) return;
           sv.disabled = true;
           let err = null;
           if (add.length) ({ error: err } = await sb.from('memberships').insert(add.map((c) => ({ company_id: c, user_id: x.id, role: role.value }))));
@@ -4854,7 +4890,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const cp = el('button', 'btn ghost small', 'Текст приглашения'); cp.type = 'button';
       cp.onclick = () => invCopy(cp, r, txt);
       const del = el('button', 'btn ghost small', 'Отменить'); del.type = 'button';
-      del.onclick = async () => { if (!confirm('Отменить приглашение ' + mail + '?')) return; await sb.from('company_invites').delete().in('id', list.map((i) => i.id)); renderFirms(); };
+      del.onclick = async () => { if (!(await askConfirm({ text: 'Отменить приглашение ' + mail + '?', ok: 'Отменить приглашение', danger: true, cancel: 'Не отменять' }))) return; await sb.from('company_invites').delete().in('id', list.map((i) => i.id)); renderFirms(); };
       act.append(cp, del); r.append(act);
       r.append(el('span', 'small muted', list.map((i) => (byId[i.company_id] || {}).name + ' (' + (ROLE[i.role] || i.role) + ')').join(', ')), el('span'));
       ib.append(r);
@@ -5424,7 +5460,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const st = invSt, inv = st.inv, m = st.m;
     const link = [m.pp_ex && !m.pp_ex.linked ? 'привязать платёжку №' + m.pp_ex.number : '', m.poa_ex && !m.poa_ex.linked ? 'привязать доверенность №' + m.poa_ex.number : ''].filter(Boolean);
     const what = [m.dup ? '' : 'счёт на оплату поставщика', st.pp ? 'платёжное поручение' : '', st.poa ? 'доверенность' : '', ...link].filter(Boolean).join(', ') + (m.dup ? ' (счёт №' + m.dup.number + ' уже есть в 1С)' : '');
-    if (!noAsk && !confirm('Записать в 1С: ' + what + '?\nФирма: ' + currentFirm.name + '\nПоставщик: ' + (inv.supplier || inv.supplier_bin) + ', сумма ' + ivM(inv.total))) return;
+    if (!noAsk && !(await askConfirm({ text: 'Записать в 1С: ' + what + '?\nФирма: ' + currentFirm.name + '\nПоставщик: ' + (inv.supplier || inv.supplier_bin) + ', сумма ' + ivM(inv.total), ok: 'Записать в 1С' }))) return;
     st.busy = true; btn.disabled = true; msg($('inv-msg'), 'Записываю в 1С…', 'tip');
     const body = { action: 'write', company_id: st.firmId, inv: { number: inv.number, date: inv.date, total: inv.total, vat_rate: inv.vat_rate, vat_sum: inv.vat_sum, vat_included: inv.vat_included, knp: inv.knp },
       bin: inv.supplier_bin, name: inv.supplier, kbe: inv.supplier_kbe || '', addr: inv.supplier_addr || '', phone: inv.supplier_phone || '', iik: inv.supplier_iik, bik: inv.supplier_bik, cp_key: m.cp ? m.cp.key : 'new', contract_key: st.contract, contract_no: inv.contract_no, contract_date: inv.contract_date,
@@ -5452,7 +5488,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const nx = invQ ? invQ.list.findIndex((x) => !(x.st && x.st.res)) : -1;
     if (nx >= 0) { const b = el('button', 'btn small', 'Следующий счёт →'); b.type = 'button'; b.onclick = () => invOpen(nx); dr.append(b); }
     invBankBtns(dr);
-    const done = el('button', 'btn ghost small', 'Готово — очистить всё'); done.type = 'button'; done.onclick = () => { if (nx < 0 || confirm('Остались незаписанные счета. Очистить всё?')) invClear(); }; dr.append(done);
+    const done = el('button', 'btn ghost small', 'Готово — очистить всё'); done.type = 'button'; done.onclick = async () => { if (nx < 0 || (await askConfirm({ text: 'Остались незаписанные счета. Очистить всё?', ok: 'Очистить всё', danger: true }))) invClear(); }; dr.append(done);
     c.append(el('div', 'tiny muted', 'Распечатайте нужное и скачайте файл платёжек для банк-клиента, затем «Готово» — данные счетов сотрутся с экрана. В кабинете они не сохраняются.'), dr);
   }
   // ----- удостоверение личности для доверенности: что есть, формат номера, срок -----
@@ -5582,7 +5618,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     pps.forEach((r) => { (by[r.print.firm.iik] = by[r.print.firm.iik] || []).push(r); });
     Object.entries(by).forEach(([iik, rs]) => { const b = el('button', 'btn small', '⬇ Файл для банк-клиента' + (Object.keys(by).length > 1 ? ' · ' + iik.slice(-6) : '') + ' (' + rs.length + ')'); b.type = 'button'; b.title = 'Платёжки для загрузки в банк-клиент: ' + rs.map((r) => '№' + r.pp.number).join(', '); b.onclick = () => invBankFile(iik, rs); box.append(b); });
   }
-  function invBankFile(iik, rs) {
+  async function invBankFile(iik, rs) {
     const D = (d) => d.split('-').reverse().join('.'), F = rs[0].print.firm, now = new Date(Date.now() + 5 * 3600e3).toISOString(), today = now.slice(0, 10);
     const L = ['1CClientBankExchange', 'ВерсияФормата=2.00', 'Кодировка=UTF8', 'Отправитель=Бухгалтерия для Казахстана, редакция 3.0', 'Получатель=' + (F.bank || 'Банк') + ' Интернет-Клиент',
       'ДатаСоздания=' + D(today), 'ВремяСоздания=' + now.slice(11, 19), 'ДатаНачала=' + D(rs.map((r) => r.pp.date).sort()[0]), 'ДатаКонца=' + D(rs.map((r) => r.pp.date).sort().slice(-1)[0]), 'РасчСчет=' + iik, 'Документ=ПлатежноеПоручение'];
@@ -5594,7 +5630,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       kv('НазначениеПлатежа', p.purpose); kv('КодНазначенияПлатежа', p.knp); kv('ДатаВалютирования', D(p.date)); kv('Валюта', 'KZT'); kv('Руководитель', f.boss); L.push('КонецДокумента'); });
     L.push('КонецФайла', '');
     const miss = rs.filter((r) => !r.print.cp.iik).map((r) => '№' + r.pp.number);
-    if (miss.length && !confirm('В платёжках ' + miss.join(', ') + ' нет ИИК получателя — банк их не примет. Всё равно скачать?')) return;
+    if (miss.length && !(await askConfirm({ text: 'В платёжках ' + miss.join(', ') + ' нет ИИК получателя — банк их не примет. Всё равно скачать?', ok: 'Скачать' }))) return;
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([L.join('\r\n')], { type: 'text/plain;charset=utf-8' })); a.download = '1c_to_kl_' + (String((currentFirm && currentFirm.name) || '').replace(/[\\/:*?"<>|«»]+/g, '').replace(/\s+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'firma') + '_' + D(today).replace(/\./g, '') + '.txt'; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
 
@@ -5712,7 +5748,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const sv = el('button', 'btn ghost small', '⬇ Сохранить PDF'); sv.type = 'button';
     sv.onclick = async () => { sv.disabled = true; const t0 = sv.textContent; sv.textContent = 'Готовлю PDF…';
       // у документа может быть свой PDF (pdfmake, «Реквизиты моих фирм»)
-      try { await (docs[cur].pdf ? docs[cur].pdf() : docPdf(docs[cur])); } catch (e) { alert('Не удалось сохранить PDF: ' + ((e && e.message) || e) + '. Нажмите «Печать» и выберите «Сохранить как PDF».'); }
+      try { await (docs[cur].pdf ? docs[cur].pdf() : docPdf(docs[cur])); } catch (e) { showAlert('Не удалось сохранить PDF: ' + ((e && e.message) || e) + '. Нажмите «Печать» и выберите «Сохранить как PDF».'); }
       sv.disabled = false; sv.textContent = t0; };
     const cl = el('button', 'btn ghost small', '✕ Закрыть'); cl.type = 'button'; cl.onclick = () => ov.remove();
     bar.append(tabs, ...(opt.extra || []), pr, sv, cl);
@@ -6070,7 +6106,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (st.made) { const w = el('div', 'bk-w info'); w.append('✅ Акт сверки создан в 1С: ', onecLink('Документ.АктСверкиВзаиморасчетов', st.made.key, '№' + st.made.number) || ('№' + st.made.number), st.made.posted ? ', проведён.' : ' — не проведён: ' + (st.made.post_error || '')); c3.insertBefore(w, bt); }
     const mk = el('button', 'btn small', 'Создать акт сверки в 1С'); mk.type = 'button'; mk.disabled = !R.ok || !d.act_doc || !!ex || !!st.made; if (canId(st.firmId, 'akt_write')) bt.append(mk); else c3.append(noWriteNote());
     mk.onclick = async () => {
-      if (!confirm('Создать в 1С акт сверки с «' + d.cp.name + '» за ' + bkD(d.from) + ' – ' + bkD(d.to) + ' (сверка согласована) и провести его?')) return;
+      if (!(await askConfirm({ text: 'Создать в 1С акт сверки с «' + d.cp.name + '» за ' + bkD(d.from) + ' – ' + bkD(d.to) + ' (сверка согласована) и провести его?', ok: 'Создать и провести' }))) return;
       mk.disabled = true; mk.textContent = 'Создаю…';
       let data = null, err = ''; try { const x = await sb.functions.invoke('akt-1c', { body: { action: 'make', company_id: st.firmId, cp_key: d.cp.key, bin: d.cp.bin, from: d.from, to: d.to, fname: st.fname } }); data = x.data; if (x.error) err = errText(x.error); } catch (e) { err = (e && e.message) || 'нет связи'; }
       if (aktSt !== st) return;
@@ -6328,7 +6364,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // правила фирмы; общие правила видит и меняет только администратор ESEP
     const own = bankRules.filter((u) => u.company_id), off = new Set(bankCfg.off);
     const row = (u, isOwn) => { const r = el('div', 'bk-rule'), c = el('input'); c.type = 'checkbox'; c.style.cssText = 'width:17px;height:17px;margin-top:2px';
-      if (isOwn) { c.checked = u.enabled; c.title = 'Правило включено'; c.onchange = async () => { const { error } = await sb.rpc('bank_rule_save', { p_id: u.id, p_company: u.company_id, p_rule: { ...u, enabled: c.checked } }); if (error) alert(errText(error)); bankLoadCfg(); }; }
+      if (isOwn) { c.checked = u.enabled; c.title = 'Правило включено'; c.onchange = async () => { const { error } = await sb.rpc('bank_rule_save', { p_id: u.id, p_company: u.company_id, p_rule: { ...u, enabled: c.checked } }); if (error) showAlert(errText(error)); bankLoadCfg(); }; }
       else { c.checked = !off.has(u.id) && u.enabled; c.disabled = u.is_default || !u.enabled; c.title = 'Применять в этой фирме'; c.onchange = () => { if (c.checked) off.delete(u.id); else off.add(u.id); bankCfg.off = [...off]; bankCfgSave(); }; }
       const t = el('div'); t.append(el('div', null, u.name + (u.enabled ? '' : ' (выключено)')), el('div', 'muted', bankRuleText(u)));
       const act = el('span'); if (isOwn || isAdmin) { const e = el('button', 'linkbtn', 'изменить'); e.type = 'button'; e.onclick = () => { bankEdit = { ...u }; bankCfgDraw(); }; act.append(e); }
@@ -6357,10 +6393,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (adm) inp('Тогда: статья движения денег (как в 1С)', 'cash_flow', 'Расчеты с поставщиками и подрядчиками');
     box.append(f, el('div', 'tiny muted', 'Пустое условие значит «любое». Договор, счета учёта и статью робот берёт из последнего такого же документа с этим контрагентом в 1С.'));
     const r = el('div', 'row'); r.style.gap = '8px';
-    const ok = el('button', 'btn small', 'Сохранить правило'); ok.type = 'button'; ok.onclick = async () => { ok.disabled = true; const { error } = await sb.rpc('bank_rule_save', { p_id: u.id || null, p_company: u.company_id, p_rule: u }); ok.disabled = false; if (error) { alert(errText(error)); return; } bankEdit = null; bankLoadCfg(); };
+    const ok = el('button', 'btn small', 'Сохранить правило'); ok.type = 'button'; ok.onclick = async () => { ok.disabled = true; const { error } = await sb.rpc('bank_rule_save', { p_id: u.id || null, p_company: u.company_id, p_rule: u }); ok.disabled = false; if (error) { showAlert(errText(error)); return; } bankEdit = null; bankLoadCfg(); };
     const no = el('button', 'btn ghost small', 'Отмена'); no.type = 'button'; no.onclick = () => { bankEdit = null; bankCfgDraw(); };
     r.append(ok, no);
-    if (u.id && !u.is_default) { const del = el('button', 'btn ghost small', 'Удалить'); del.type = 'button'; del.onclick = async () => { if (!confirm('Удалить правило «' + u.name + '»?')) return; const { error } = await sb.rpc('bank_rule_delete', { p_id: u.id }); if (error) { alert(errText(error)); return; } bankEdit = null; bankLoadCfg(); }; r.append(del); }
+    if (u.id && !u.is_default) { const del = el('button', 'btn ghost small', 'Удалить'); del.type = 'button'; del.onclick = async () => { if (!(await askConfirm({ text: 'Удалить правило «' + u.name + '»?', ok: 'Удалить', danger: true }))) return; const { error } = await sb.rpc('bank_rule_delete', { p_id: u.id }); if (error) { showAlert(errText(error)); return; } bankEdit = null; bankLoadCfg(); }; r.append(del); }
     box.append(r);
   }
   // что создать по строке: самое точное правило (своё важнее общего); иначе — по умолчанию:
@@ -6644,8 +6680,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // запись отмеченных строк в 1С: по одной строке, каждая со своей проверкой на сервере (функция bank-write); потом сверка заново
   async function bankWrite(btn) {
-    const st = bankSt, firmId = currentFirm.id, rows = st.rows.filter((r) => r.sel && r.ms !== 'ok' && !bankRed(r).length); if (!rows.length) { alert('Нет отмеченных строк, которые можно записать: у отмеченных не выбран контрагент или договор.'); return; }
-    if (!confirm('Записать в 1С документов: ' + rows.length + (bankCfg.post ? ' и провести их' : ', без проведения') + '?\nФирма: ' + currentFirm.name)) return;
+    const st = bankSt, firmId = currentFirm.id, rows = st.rows.filter((r) => r.sel && r.ms !== 'ok' && !bankRed(r).length); if (!rows.length) { showAlert('Нет отмеченных строк, которые можно записать: у отмеченных не выбран контрагент или договор.'); return; }
+    if (!(await askConfirm({ text: 'Записать в 1С документов: ' + rows.length + (bankCfg.post ? ' и провести их' : ', без проведения') + '?\nФирма: ' + currentFirm.name, ok: 'Записать в 1С' }))) return;
     // объём по предоплате: вся выписка сразу — до записи; строки, посчитанные при сверке (или раньше), бесплатны (решение Жанны 23)
     { let keys = null; try { keys = await Promise.all(rows.map((r) => bankRowKey(st.account, r))); } catch (e) { keys = null; }
       if (!(await volCheck(firmId, 'vyp', rows.length, keys))) return; }
@@ -7239,7 +7275,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const save = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
     const making = async (btn, fn) => {
       btn.disabled = true; const was = btn.textContent; btn.textContent = 'Готовлю файл…';
-      try { await fn(); } catch (e) { alert(e.message || 'Не получилось сформировать файл'); }
+      try { await fn(); } catch (e) { showAlert(e.message || 'Не получилось сформировать файл'); }
       btn.disabled = false; btn.textContent = was;
     };
     dx.onclick = () => making(dx, async () => save(new Blob([await detailsXlsx(cur(), ev.title)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), fname0() + '.xlsx'));
@@ -7320,7 +7356,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const v = b.checked; b.disabled = true;
       const { error } = await sb.rpc('set_event_mark', { p_event: ev.id, p_key: key, p_done: v });
       b.disabled = false;
-      if (error) { b.checked = !v; alert(errText(error)); return; }
+      if (error) { b.checked = !v; showAlert(errText(error)); return; }
       if (v) set.add(key); else set.delete(key);
       onChange && onChange(v);
       try { rbResRefresh && rbResRefresh(ev.id, key, v); } catch (e) { /* итог обновится при следующем открытии */ }
@@ -7355,13 +7391,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     b.onchange = async () => {
       const v = b.checked, todo = shown().filter((k) => set.has(k) !== v);
       if (!todo.length) { sync(); return; }
-      if (v && todo.length > 20 && !confirm('Отметить ' + todo.length + ' ' + plural(todo.length, 'строку', 'строки', 'строк') + ' как отработанные?')) { sync(); return; }
+      if (v && todo.length > 20 && !(await askConfirm({ text: 'Отметить ' + todo.length + ' ' + plural(todo.length, 'строку', 'строки', 'строк') + ' как отработанные?', ok: 'Отметить' }))) { sync(); return; }
       b.disabled = true;
       const { done, error } = await saveMarks(ev.id, todo, v);
       done.forEach((k) => { if (v) set.add(k); else set.delete(k); });
       if (done.length) { onChange && onChange(done, v); try { rbResRefresh && rbResRefresh(ev.id, done, v); } catch (e) { /* итог обновится при следующем открытии */ } }
       sync();
-      if (error) alert(errText(error));
+      if (error) showAlert(errText(error));
     };
     b._sync = sync; sync(); return b;
   }
@@ -7633,7 +7669,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const er = el('span', 'og-err'); er.hidden = true; w.append(b, er);
     b.onclick = async (e) => {
       e.preventDefault(); e.stopPropagation();
-      if (!confirm('Привязать ' + what + ' к ' + h.bind.t + '?\nКабинет запишет в 1С документ-основание. Проведённые документы не перепроводятся.')) return;
+      if (!(await askConfirm({ text: 'Привязать ' + what + ' к ' + h.bind.t + '?\nКабинет запишет в 1С документ-основание. Проведённые документы не перепроводятся.', ok: 'Привязать' }))) return;
       b.disabled = true; b.textContent = 'Записываю…'; er.hidden = true;
       let r;
       try { const { data, error } = await sb.functions.invoke('robot-1c', { body: { action: 'bind', event_id: ev.id, key } });
@@ -7847,7 +7883,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
     const fname = () => (((currentFirm && currentFirm.name) || '') + ' — ' + S.fileWord + ' ' + invD(d.date) + (repNote(F, S) ? ' (отбор)' : '')).replace(/[\\/:*?"<>|«»]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
     const save = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
-    const making = async (btn, fn) => { btn.disabled = true; const was = btn.textContent; btn.textContent = 'Готовлю…'; try { await fn(); } catch (e) { alert(e.message || 'Не получилось сформировать файл'); } btn.disabled = false; btn.textContent = was; };
+    const making = async (btn, fn) => { btn.disabled = true; const was = btn.textContent; btn.textContent = 'Готовлю…'; try { await fn(); } catch (e) { showAlert(e.message || 'Не получилось сформировать файл'); } btn.disabled = false; btn.textContent = was; };
     dp.onclick = () => making(dp, async () => save(await repPdf(vis, ev, F, done(), S, 'portrait'), fname() + '.pdf'));
     dx.onclick = () => making(dx, async () => save(new Blob([await repXlsx(vis, ev, F, done(), S)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), fname() + '.xlsx'));
     pr.onclick = () => {
@@ -8726,7 +8762,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           }
           go.onclick = async () => {
             // администратор в чужой фирме: спрашиваем, чтобы не запустить случайно (новая проверка сбрасывает галочки прошлого отчёта)
-            if (isAdmin && !currentFirm.role && !confirm('Запустить «' + rb.name + '» для фирмы «' + currentFirm.name + '»?\n\nВы не участник этой фирмы. Её люди получат новый отчёт, а отметки «отработано» в прошлом отчёте сбросятся.')) return;
+            if (isAdmin && !currentFirm.role && !(await askConfirm({ text: 'Запустить «' + rb.name + '» для фирмы «' + currentFirm.name + '»?\n\nВы не участник этой фирмы. Её люди получат новый отчёт, а отметки «отработано» в прошлом отчёте сбросятся.', ok: 'Запустить' }))) return;
             go.disabled = true;
             const { error } = await sb.rpc('queue_firm_run', { p_company: firmId, p_robot: rb.id, p_check_date: gas ? null : (dt.value || null) });
             if (error) { go.disabled = false; runNotes[rb.id] = { at: Date.now(), err: true, text: error.message || errText(error) }; renderRobots(); return; }
@@ -9289,7 +9325,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (o.mine && o.status === 'ready') { const b = el('button', 'btn small', '⬇ Скачать'); b.type = 'button'; b.onclick = async () => { b.disabled = true; try { await soGet(o, f); } finally { b.disabled = false; } }; r.append(b); }
       if (o.mine && ['wait', 'approved', 'taken', 'ready'].includes(o.status)) {
         const b = el('button', 'linkbtn small', 'Отозвать'); b.type = 'button';
-        b.onclick = async () => { if (!confirm('Отозвать заявку? Копия не будет выдана.')) return; b.disabled = true; const { error } = await sb.rpc('secret_out_cancel', { p_id: o.id }); if (error) { msg($('ecp-msg'), errText(error), 'err'); b.disabled = false; return; } soKey('del', o.id).catch(() => {}); renderEcp(f); };
+        b.onclick = async () => { if (!(await askConfirm({ text: 'Отозвать заявку? Копия не будет выдана.', ok: 'Отозвать', danger: true }))) return; b.disabled = true; const { error } = await sb.rpc('secret_out_cancel', { p_id: o.id }); if (error) { msg($('ecp-msg'), errText(error), 'err'); b.disabled = false; return; } soKey('del', o.id).catch(() => {}); renderEcp(f); };
         r.append(b);
       }
       w.append(r);
@@ -9495,7 +9531,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const ugdDiff = (f, u, vals) => !u || !u.src ? [] : ['kgd', 'kgd2'].filter((k) => u[k] && (k === 'kgd' || binLbl(f) === 'ИИН') && ((String(vals[k] || '').match(/\d{4}/) || [])[0] || '') !== u[k]);
   async function ugdWrite(f, k, u) {
     const { data, error } = await sb.rpc('kn_ugd_apply', { p_company: f.id, p_field: k, p_label: ugdLabel(u[k]) });
-    if (error) { alert(errText(error)); return null; }
+    if (error) { showAlert(errText(error)); return null; }
     f.requisites = data; if (currentFirm && currentFirm.id === f.id && currentFirm !== f) currentFirm.requisites = data;
     return data;
   }
@@ -9917,7 +9953,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const lb = el('label', 'small'), di = el('input'); lb.style.cssText = 'display:inline-flex;gap:6px;align-items:center'; di.type = 'date'; di.value = f.reports_suspended_until || ''; di.style.width = 'auto';
           di.onchange = async () => { di.disabled = true; const u = di.value || null;
             const { error } = await sb.from('companies').update({ reports_suspended_until: u }).eq('id', f.id);
-            if (error) { di.disabled = false; alert(errText(error)); return; } firmSuspLocal(f, { reports_suspended_until: u }); };
+            if (error) { di.disabled = false; showAlert(errText(error)); return; } firmSuspLocal(f, { reports_suspended_until: u }); };
           lb.append(document.createTextNode('до'), di); row.append(lb);
         }
       }
@@ -10022,7 +10058,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // «Сверено»: отметить снимки КНП и статистики просмотренными (как было в строке отличий; данные не меняются)
   async function rqGovSeen(f, btn) { btn.disabled = true;
     for (const [card, fn] of [[f.kgd_card, 'kgd_seen'], [f.stat_card, 'stat_seen']]) { if (!card) continue;
-      const { error } = await sb.rpc(fn, { p_company: f.id }); if (error) { btn.disabled = false; alert(errText(error)); return; }
+      const { error } = await sb.rpc(fn, { p_company: f.id }); if (error) { btn.disabled = false; showAlert(errText(error)); return; }
       card.filled = []; card.seen_at = new Date().toISOString(); }
     rqGov(f); if (typeof tasksLoad === 'function') tasksLoad(); }
   // квартира / офис к юр. адресу в блоке (задача Жанны 06.12.2026 15:35): после госадреса — своё с меткой «введено вручную»;
@@ -10321,7 +10357,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       ws.getRow(1).height = 44; { const t = ws.getCell(1, 2); t.font = { bold: true, size: 14 }; t.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false }; }
       { const lg = await rqLogo(); if (lg) { const id = wb.addImage({ base64: lg, extension: 'png' }); ws.addImage(id, { tl: { col: 0.15, row: 0.1 }, ext: { width: 54, height: 54 } }); } }
       const buf = await wb.xlsx.writeBuffer(); bulkSave(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'Реквизиты моих фирм ' + rqToday() + '.xlsx');
-    } catch (e) { alert('Не удалось сохранить Excel: ' + ((e && e.message) || e)); } b.disabled = false; };
+    } catch (e) { showAlert('Не удалось сохранить Excel: ' + ((e && e.message) || e)); } b.disabled = false; };
   // PDF «Реквизитов» (решения Жанны 01.12 и 08.12.2026): столбцы по листам (по 5), «Фирма» в каждом; на каждой странице — логотип,
   // заголовок, шапка таблицы (группы и названия); внизу слева «стр. N из M». PDF — настоящий текст через pdfmake (не картинка)
   const RQ_PER = 5;
@@ -10785,7 +10821,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       row.filled.forEach((k) => { const d0 = el('div'); d0.append(el('b', null, rgFillName(k) + ': '), el('span', null, rgFillVal(f, k) || '—')); w.append(d0); });
       if (opt.seenBtn && !opt.ro && (isAdmin || can(f.role || ((f.memberships || []).find((m) => m.user_id === (user && user.id)) || {}).role, 'req_edit'))) {
         const b = el('button', 'btn small', '✓ Сверено'); b.type = 'button'; b.style.marginTop = '6px'; b.title = 'Проверил(а): реквизиты не меняются, строка на «Главной» и задача «Реквизиты от роботов» уберутся';
-        b.onclick = async () => { b.disabled = true; const e = await rgSeen(f); if (e) { b.disabled = false; alert(e); return; } b.replaceWith(el('div', 'small', '✓ Отмечено «Сверено»')); };
+        b.onclick = async () => { b.disabled = true; const e = await rgSeen(f); if (e) { b.disabled = false; showAlert(e); return; } b.replaceWith(el('div', 'small', '✓ Отмечено «Сверено»')); };
         w.append(b); }
       card.append(w); }
     const check = (c) => { const l = el('label'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !c.off; if (opt.ro) { cb.checked = false; cb.disabled = true; } const t = el('span');
@@ -10965,7 +11001,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     btn.disabled = false; rgApplying = false;
   };
   $('rq-sync').onclick = () => { if (rqFirm) rgRun([rqFirm], { fresh: true }); };
-  $('rq-sync-all').onclick = () => { if (rqShownList.length && (rqShownList.length < 6 || confirm('Сверить фирм: ' + rqShownList.length + '? Это займёт около ' + Math.ceil(rqShownList.length * 4 / 60) + ' мин.'))) rgRun(rqShownList); };
+  $('rq-sync-all').onclick = async () => { if (rqShownList.length && (rqShownList.length < 6 || (await askConfirm({ text: 'Сверить фирм: ' + rqShownList.length + '? Это займёт около ' + Math.ceil(rqShownList.length * 4 / 60) + ' мин.', ok: 'Сверить' })))) rgRun(rqShownList); };
 
   // ---------- ИИ-помощник: вопросы о кабинете и по данным пользователя (данные собирает сервер, в ИИ — только вопрос с метками; ответ сервера: answer — показать, model_text — в историю); доступ и дневной лимит — на сервере (ai_status/ai_take: всем участникам фирм общий лимит, исключения — ai_access) ----------
   let aiMsgs = [], aiBusy = false;
@@ -11263,7 +11299,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         };
         const del = el('button', 'btn ghost small', 'Убрать'); del.type = 'button';
         del.onclick = async () => {
-          if (!confirm('Убрать ' + (p.full_name || 'этого человека') + ' из фирмы?')) return;
+          if (!(await askConfirm({ text: 'Убрать ' + (p.full_name || 'этого человека') + ' из фирмы?', ok: 'Убрать', danger: true }))) return;
           const { error } = await sb.from('memberships').delete().eq('company_id', currentFirm.id).eq('user_id', m.user_id);
           if (error) msg($('members-msg'), errText(error), 'err'); else renderMembers();
         };
@@ -11281,7 +11317,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('own-go').onclick = async () => {
     const to = $('own-to'); if (!to.value) return;
     const who = to.options[to.selectedIndex].textContent; const me = $('own-me').value;
-    if (!confirm('Передать права владельца фирмы «' + currentFirm.name + '»?\n\nНовый владелец: ' + who + '\nВы: ' + (me ? ROLE[me] : 'выходите из фирмы') + '\n\nВернуть права сможет только новый владелец.')) return;
+    if (!(await askConfirm({ text: 'Передать права владельца фирмы «' + currentFirm.name + '»?\n\nНовый владелец: ' + who + '\nВы: ' + (me ? ROLE[me] : 'выходите из фирмы') + '\n\nВернуть права сможет только новый владелец.', ok: 'Передать права', danger: true }))) return;
     const { error } = await sb.rpc('transfer_ownership', { p_company: currentFirm.id, p_new_owner: to.value, p_me_role: me || null });
     if (error) { msg($('members-msg'), errText(error), 'err'); return; }
     if (!me) { location.hash = '#firms'; return; }
@@ -11516,7 +11552,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const pw = el('div', 'stack'); pw.style.gap = '4px';
     const show = el('button', 'btn small', 'Показать пароль для «Робота»'); show.type = 'button';
     show.onclick = async () => {
-      if (!confirm('Пароль покажется один раз. Сразу вставьте его в 1С в оба поля пароля «Робота». Показать?')) return;
+      if (!(await askConfirm({ text: 'Пароль покажется один раз. Сразу вставьте его в 1С в оба поля пароля «Робота». Показать?', ok: 'Показать' }))) return;
       show.disabled = true; const ok = await start(true); if (!ok) { show.disabled = false; return; }   // всегда новый код: прежний могла забрать обработка
       const { data, error } = await sb.functions.invoke('onec-enroll', { body: { action: 'claim_manual', code: S.code } });
       if (error || !data || !data.ok) { show.disabled = false; msg(m, (data && data.error) || errText(error) || 'Не получилось', 'err'); return; }
@@ -11563,7 +11599,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     renderInvites();
   });
   $('leave-firm').onclick = async () => {
-    if (!confirm('Выйти из фирмы «' + currentFirm.name + '»? Вернуться можно только по новому приглашению.')) return;
+    if (!(await askConfirm({ text: 'Выйти из фирмы «' + currentFirm.name + '»? Вернуться можно только по новому приглашению.', ok: 'Выйти из фирмы', danger: true }))) return;
     const { error } = await sb.from('memberships').delete().eq('company_id', currentFirm.id).eq('user_id', user.id);
     if (error) msg($('members-msg'), errText(error), 'err'); else location.hash = '#firms';
   };
@@ -11716,9 +11752,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         go.disabled = true;
         const { data: pv, error: pe } = await sb.rpc('admin_user_gift_preview', { p_user: u.id, p_date: d.value });
         if (pe) { go.disabled = false; msg($('pay-msg'), pe.message || errText(pe), 'err'); return; }
-        if (!confirm('«Оплачено до» ' + payD(d.value) + ' — фирмы пользователя ' + who + ' (' + pv.firms + ' ' + plural(pv.firms, 'фирма', 'фирмы', 'фирм') + ').\n\nПолучат дату: ' + pv.set + ' ' + plural(pv.set, 'подключение', 'подключения', 'подключений') + ' (без даты или с датой раньше).'
+        if (!(await askConfirm({ text: '«Оплачено до» ' + payD(d.value) + ' — фирмы пользователя ' + who + ' (' + pv.firms + ' ' + plural(pv.firms, 'фирма', 'фирмы', 'фирм') + ').\n\nПолучат дату: ' + pv.set + ' ' + plural(pv.set, 'подключение', 'подключения', 'подключений') + ' (без даты или с датой раньше).'
           + (pv.later ? '\nНе меняются — уже оплачены дольше: ' + pv.later + '.' : '') + (pv.trial ? '\nНе меняются — пробный период: ' + pv.trial + '.' : '')
-          + '\n\nРоботы, подключённые позже, получат ту же дату. Продолжить?')) { go.disabled = false; return; }
+          + '\n\nРоботы, подключённые позже, получат ту же дату. Продолжить?', ok: 'Продолжить' }))) { go.disabled = false; return; }
         const { data: r, error: e } = await sb.rpc('admin_user_gift_set', { p_user: u.id, p_date: d.value, p_note: note.value.trim() || null });
         go.disabled = false;
         if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; }
@@ -11727,7 +11763,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       };
       row.append(el('span', 'small', 'Оплачено до'), d, note, go);
       if (u.gift) { const rm = el('button', 'btn ghost small', 'Снять правило'); rm.type = 'button'; rm.title = 'Новые роботы перестанут получать дату. Даты, уже поставленные роботам, останутся.';
-        rm.onclick = async () => { if (!confirm('Снять правило подарка у ' + who + '? Даты, уже поставленные роботам, останутся; новые роботы его фирм будут приходить без даты.')) return;
+        rm.onclick = async () => { if (!(await askConfirm({ text: 'Снять правило подарка у ' + who + '? Даты, уже поставленные роботам, останутся; новые роботы его фирм будут приходить без даты.', ok: 'Снять правило', danger: true }))) return;
           const { error: e } = await sb.rpc('admin_user_gift_set', { p_user: u.id, p_date: null, p_note: null }); if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; } msg($('pay-msg'), who + ': правило подарка снято.', 'ok'); payDrawSubs(); };
         row.append(rm); }
       c.append(row); giftBox.append(c);
@@ -11763,7 +11799,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const save = async (r, robot, d) => {
       const what = robot ? '«' + r.robot + '»' : 'всех роботов фирмы';
       if (!d) { msg($('pay-msg'), 'Дату «Оплачено до» нельзя убрать — роботов без даты оплаты быть не должно. Выберите дату.', 'err'); return; }
-      if (d && d < today && !confirm('Дата ' + payD(d) + ' уже прошла. «Оплачено до» в прошлом — подписка ' + what + ' («' + r.firm + '») закончилась: роботы встанут на паузу на ближайшей ежедневной проверке, а включить их фирма сама не сможет. Поставить эту дату?')) return;
+      if (d && d < today && !(await askConfirm({ text: 'Дата ' + payD(d) + ' уже прошла. «Оплачено до» в прошлом — подписка ' + what + ' («' + r.firm + '») закончилась: роботы встанут на паузу на ближайшей ежедневной проверке, а включить их фирма сама не сможет. Поставить эту дату?', ok: 'Поставить дату', danger: true }))) return;
       const { data: n, error: e } = await sb.rpc('admin_set_paid_until', { p_company: r.company_id, p_robot: robot, p_date: d });
       if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; }
       msg($('pay-msg'), n ? '«' + r.firm + '»: «Оплачено до» ' + (d ? payD(d) : 'убрана') + ' — ' + what + '.' + (d && d >= today ? ' Фирма получила сообщение.' : '') : 'Дата уже такая — ничего не изменилось.', 'ok');
@@ -11772,7 +11808,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const giveGift = async (r, robot, d) => {
       const what = robot ? '«' + r.robot + '»' : 'всем роботам фирмы';
       if (!d || d < today) { msg($('pay-msg'), 'Подарок: выберите дату «Оплачено до» не раньше сегодня.', 'err'); return; }
-      const note = prompt('🎁 Подарок ESEP: «Оплачено до» ' + payD(d) + ' — ' + what + ' («' + r.firm + '»).\nФирма получит сообщение «Роботы оплачены до …», в «Журнале» — отметка подарка.\n\nКомментарий:', 'подарок');
+      const note = await askText({ title: '🎁 Подарок ESEP', text: '«Оплачено до» ' + payD(d) + ' — ' + what + ' («' + r.firm + '»).\nФирма получит сообщение «Роботы оплачены до …», в «Журнале» — отметка подарка.\n\nКомментарий:', value: 'подарок', ok: 'Подарить' });
       if (note === null) return;
       const { data: n, error: e } = await sb.rpc('admin_paid_gift_set', { p_company: r.company_id, p_robot: robot, p_date: d, p_note: note.trim() || null });
       if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; }
@@ -11947,7 +11983,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       fill.onclick = async () => {
         const L = picks.filter((x) => x.cb.checked); if (!L.length) return;
         if (L.some((x) => !x.dt.value || x.dt.value < today)) { msg($('pay-msg'), 'Проверьте даты: у отмеченных строк дата не раньше сегодня.', 'err'); return; }
-        if (!confirm('Проставить «Оплачено до» ' + L.length + ' ' + plural(L.length, 'подключению', 'подключениям', 'подключениям') + '? Фирмы получат сообщение «Роботы оплачены до …».')) return;
+        if (!(await askConfirm({ text: 'Проставить «Оплачено до» ' + L.length + ' ' + plural(L.length, 'подключению', 'подключениям', 'подключениям') + '? Фирмы получат сообщение «Роботы оплачены до …».', ok: 'Проставить' }))) return;
         fill.disabled = true;
         const { data: r, error: e } = await sb.rpc('admin_paid_until_fill', { p_items: L.map((x) => ({ company_id: x.m.company_id, robot_id: x.m.robot_id, date: x.dt.value })) });
         if (e) { fill.disabled = false; msg($('pay-msg'), e.message || errText(e), 'err'); return; }
@@ -12018,7 +12054,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const row = el('div', 'row'); row.style.gap = '8px';
     const sv = el('button', 'btn small', 'Сохранить'); sv.type = 'button';
     sv.onclick = async () => {
-      if (vol.checked && !st.pay_volume_on && !confirm('Включить контроль объёма?\n\nВыписки, счета поставщиков и акты сверки фирм без оплаченной ступени на этот месяц перестанут загружаться в 1С, пока фирма не оплатит объём на странице «Оплата».')) return;
+      if (vol.checked && !st.pay_volume_on && !(await askConfirm({ text: 'Включить контроль объёма?\n\nВыписки, счета поставщиков и акты сверки фирм без оплаченной ступени на этот месяц перестанут загружаться в 1С, пока фирма не оплатит объём на странице «Оплата».', ok: 'Включить' }))) return;
       sv.disabled = true;
       const { error: e } = await sb.rpc('admin_pay_settings_save', { p: { seller_company_id: sel.value || null, remind_days: Number(days.value), due_days: Number(due.value), short_days: Number(shortD.value), pay_volume_on: vol.checked, knp: knp.value.trim(), kaspi_link: link.value.trim(), kaspi_qr: qr || '' } });
       sv.disabled = false;
@@ -12294,7 +12330,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (['issued', 'partly', 'expired'].includes(i.status)) { act.append(' ', payAttachBtn(i.id, i.number)); }
       if (['issued', 'expired'].includes(i.status) && !(Number(i.paid_sum) > 0)) {
         const cx = el('button', 'btn small ghost', 'Отменить'); cx.type = 'button';
-        cx.onclick = async () => { if (!confirm('Отменить счёт ' + i.number + '? Отменённый счёт не оплачивайте; новый можно выставить в любой момент.' + (i.kind === 'renew' ? '\n\nЭто счёт на продление: после отмены автопродление этих роботов выключится — включить можно здесь же, «Продлевать автоматически».' : ''))) return;
+        cx.onclick = async () => { if (!(await askConfirm({ text: 'Отменить счёт ' + i.number + '? Отменённый счёт не оплачивайте; новый можно выставить в любой момент.' + (i.kind === 'renew' ? '\n\nЭто счёт на продление: после отмены автопродление этих роботов выключится — включить можно здесь же, «Продлевать автоматически».' : ''), ok: 'Отменить счёт', danger: true, cancel: 'Не отменять' }))) return;
           const { error: e } = await sb.rpc('pay_invoice_cancel', { p_id: i.id }); if (e) { msg($('pp-msg'), errText(e), 'err'); return; } msg($('pp-msg'), 'Счёт ' + i.number + ' отменён.', 'ok'); paySel = null; renderPayPage(); };
         act.append(' ', cx);
       }
@@ -12397,7 +12433,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const nt = el('input'); nt.placeholder = 'Основание (обязательно)'; nt.style.maxWidth = '260px';
         const ok = el('button', 'btn small', 'Провести'); ok.type = 'button';
         ok.onclick = async () => { const v = Number(am.value); if (!v) { msg($('pay-msg'), 'Впишите сумму.', 'err'); return; }
-          if (!confirm('Лицевой счёт «' + b.name + '»: ' + (v > 0 ? '+' : '−') + payMoney(Math.abs(v)) + '. Провести?')) return;
+          if (!(await askConfirm({ text: 'Лицевой счёт «' + b.name + '»: ' + (v > 0 ? '+' : '−') + payMoney(Math.abs(v)) + '. Провести?', ok: 'Провести' }))) return;
           ok.disabled = true; const { error: e } = await sb.rpc('admin_balance_move', { p_payer: b.payer_id, p_amount: v, p_kind: kd.value, p_note: nt.value }); ok.disabled = false;
           if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; } msg($('pay-msg'), 'Проведено.', 'ok'); payDrawBal(); };
         const lab = (t, x) => { const l = el('label', 'f', t); l.append(x); return l; };
@@ -12434,7 +12470,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           fb.onclick = async () => { const { data: u, error: e } = await sb.storage.from('pay-proofs').createSignedUrl(p.path, 300); if (e || !u) { msg($('pay-msg'), errText(e), 'err'); return; } window.open(u.signedUrl, '_blank', 'noopener'); };
           r.append(fb, el('span', 'tiny muted', fmt(p.at) + ' · ' + (p.status === 'new' ? 'на проверке' : p.status === 'accepted' ? 'принята' : 'отклонена' + (p.note ? ': ' + p.note : ''))));
           if (p.status === 'new') { const rj = el('button', 'btn small ghost', 'Отклонить платёжку'); rj.type = 'button';
-            rj.onclick = async () => { const why = prompt('Почему платёжка не подходит? Клиент увидит этот текст.'); if (!why || !why.trim()) return;
+            rj.onclick = async () => { const why = await askText({ title: 'Отклонить платёжку', text: 'Почему платёжка не подходит? Клиент увидит этот текст.', multi: true, ok: 'Отклонить', danger: true }); if (!why || !why.trim()) return;
               const { error: e } = await sb.rpc('admin_pay_reject', { p_proof: p.id, p_note: why.trim() }); if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; } msg($('pay-msg'), 'Платёжка отклонена, фирме ушло сообщение.', 'ok'); payDrawInv(scope); };
             r.append(rj); }
           c.append(r);
@@ -12448,7 +12484,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           ok.onclick = async () => {
             const sum = Number(am.value); if (!(sum > 0) && !(sum === 0 && Number(i.total) - Number(i.paid_sum) <= 0)) { msg($('pay-msg'), 'Впишите сумму оплаты.', 'err'); return; }
             const left = Number(i.total) - Number(i.paid_sum);
-            if (!confirm('Оплата по счёту ' + i.number + ': ' + payMoney(sum) + ' от ' + payD(dt.value) + '.\n\n' + (sum < left ? 'Это меньше остатка (' + payMoney(left) + ') — счёт будет «оплачен частично», роботы НЕ включатся, фирме уйдёт «доплатите».' : '«Оплачено до» продлится до конца оплаченного периода, роботы включатся, фирме уйдёт «Оплата получена».') + '\n\nПодтвердить?')) return;
+            if (!(await askConfirm({ text: 'Оплата по счёту ' + i.number + ': ' + payMoney(sum) + ' от ' + payD(dt.value) + '.\n\n' + (sum < left ? 'Это меньше остатка (' + payMoney(left) + ') — счёт будет «оплачен частично», роботы НЕ включатся, фирме уйдёт «доплатите».' : '«Оплачено до» продлится до конца оплаченного периода, роботы включатся, фирме уйдёт «Оплата получена».') + '\n\nПодтвердить?', ok: 'Подтвердить' }))) return;
             ok.disabled = true;
             const { data: res, error: e } = await sb.rpc('admin_pay_confirm', { p_invoice: i.id, p_amount: sum, p_paid_at: dt.value, p_note: nt.value || null });
             ok.disabled = false;
@@ -12484,7 +12520,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     out = out || $('promo-msg');
     let { data, error } = await sb.rpc('admin_promo_status', { p_id: p.id, p_status: st, p_stop_other: false });
     if (!error && data && data.conflict && data.conflict.length) {
-      if (!confirm('Уже действует акция того же вида: ' + data.conflict.map((x) => '«' + x.title + '»').join(', ') + '. Остановить её и запустить «' + p.title + '»?')) { msg(out, 'Акция «' + p.title + '» не запущена: уже действует «' + data.conflict[0].title + '».', 'err'); return false; }
+      if (!(await askConfirm({ text: 'Уже действует акция того же вида: ' + data.conflict.map((x) => '«' + x.title + '»').join(', ') + '. Остановить её и запустить «' + p.title + '»?', ok: 'Остановить и запустить' }))) { msg(out, 'Акция «' + p.title + '» не запущена: уже действует «' + data.conflict[0].title + '».', 'err'); return false; }
       ({ data, error } = await sb.rpc('admin_promo_status', { p_id: p.id, p_status: st, p_stop_other: true }));
     }
     if (error) { msg(out, error.message || errText(error), 'err'); return false; }
@@ -12507,7 +12543,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const lbl = el('label', 'gchip'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on; lbl.append(cb, ' ' + (on ? 'работает' : 'выключено'));
       cb.onchange = async () => {
         const off = !cb.checked;
-        if (off && !confirm('Выключить «' + title + '» для всех пользователей?\n\n' + (kind === 'robot' ? 'Подключённые фирмы встанут на паузу, настройки сохранятся.' : 'Пользователи не увидят эту функцию, сервер будет отвечать «Функция временно недоступна».'))) { cb.checked = true; return; }
+        if (off && !(await askConfirm({ text: 'Выключить «' + title + '» для всех пользователей?\n\n' + (kind === 'robot' ? 'Подключённые фирмы встанут на паузу, настройки сохранятся.' : 'Пользователи не увидят эту функцию, сервер будет отвечать «Функция временно недоступна».'), ok: 'Выключить', danger: true }))) { cb.checked = true; return; }
         cb.disabled = true;
         const { error } = await sb.rpc('admin_switch_set', { p_kind: kind, p_code: code, p_off: off });
         if (error) { cb.checked = !off; cb.disabled = false; msg($('sw-msg'), errText(error), 'err'); return; }
@@ -12546,7 +12582,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (p.status === 'paused') btn('Продолжить', 'btn small', async () => { if (await promoSetStatus(p, 'active')) renderPromos(); });
       if (p.status !== 'stopped') btn('Изменить', 'btn ghost small', () => promoForm(p, false));
       if (p.status !== 'stopped') btn('Остановить', 'btn ghost small del', async () => {
-        if (!confirm('Остановить «' + p.title + '»? Плашки пропадут, новые скидки записываться не будут. Уже записанные скидки останутся у фирм. Продолжить остановленную акцию нельзя — только «Копировать».')) return;
+        if (!(await askConfirm({ text: 'Остановить «' + p.title + '»? Плашки пропадут, новые скидки записываться не будут. Уже записанные скидки останутся у фирм. Продолжить остановленную акцию нельзя — только «Копировать».', ok: 'Остановить', danger: true }))) return;
         if (await promoSetStatus(p, 'stopped')) renderPromos();
       });
       btn('Копировать', 'btn ghost small', () => promoForm(p, true));
@@ -12570,7 +12606,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           gr.forEach((g) => {
             const r = el('div', 'row small'); r.style.gap = '8px';
             r.append(el('span', g.cancelled_at ? 'muted' : null, '«' + (g.firm || 'фирма удалена') + '» — ' + g.pct + '%, ' + dDate(g.granted_at) + (g.use_until ? ', до ' + promoD(g.use_until) : '') + (g.cancelled_at ? ' · отменена ' + dDate(g.cancelled_at) : '')));
-            if (!g.cancelled_at) { const x = el('button', 'linkbtn small', 'Отменить'); x.type = 'button'; x.onclick = async () => { if (!confirm('Отменить скидку фирме «' + (g.firm || '') + '»? Плашка скидки у фирмы пропадёт.')) return; const { error } = await sb.rpc('admin_grant_cancel', { p_grant: g.id }); if (error) msg($('promo-msg'), error.message || errText(error), 'err'); else renderPromos(); }; r.append(x); }
+            if (!g.cancelled_at) { const x = el('button', 'linkbtn small', 'Отменить'); x.type = 'button'; x.onclick = async () => { if (!(await askConfirm({ text: 'Отменить скидку фирме «' + (g.firm || '') + '»? Плашка скидки у фирмы пропадёт.', ok: 'Отменить скидку', danger: true, cancel: 'Не отменять' }))) return; const { error } = await sb.rpc('admin_grant_cancel', { p_grant: g.id }); if (error) msg($('promo-msg'), error.message || errText(error), 'err'); else renderPromos(); }; r.append(x); }
             hist.append(r);
           });
         }
@@ -12829,10 +12865,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (u.pending) {
         // приглашён, но ещё не зарегистрировался — это пока не пользователь: можно отправить ещё раз или отменить
         btn('Отправить ещё раз', 'ghost', () => call('reinvite', null, 'Приглашение для ' + who + ' отправлено ещё раз. Старая ссылка больше не действует.'));
-        btn('Отменить приглашение', 'ghost danger', () => { if (!confirm('Отменить приглашение для ' + who + '? Ссылка из письма перестанет работать.')) return; call('cancel_invite', null, 'Приглашение для ' + who + ' отменено.'); });
+        btn('Отменить приглашение', 'ghost danger', async () => { if (!(await askConfirm({ text: 'Отменить приглашение для ' + who + '? Ссылка из письма перестанет работать.', ok: 'Отменить приглашение', danger: true, cancel: 'Не отменять' }))) return; call('cancel_invite', null, 'Приглашение для ' + who + ' отменено.'); });
       } else if (!u.is_admin && u.id !== user.id) {
         if (u.blocked_at) btn('Убрать из чёрного списка', 'ghost', () => call('unblock', null, who + ' убран из чёрного списка.'));
-        else btn('В чёрный список', 'ghost', () => { const why = prompt('Причина (для себя, необязательно):', ''); if (why === null) return; call('block', { reason: why }, who + ' в чёрном списке — войти не сможет.'); });
+        else btn('В чёрный список', 'ghost', async () => { const why = await askText({ title: 'В чёрный список', text: 'Причина (для себя, необязательно):', ok: 'В чёрный список', danger: true }); if (why === null) return; call('block', { reason: why }, who + ' в чёрном списке — войти не сможет.'); });
         if (u.archived_at) {
           btn('Восстановить', '', () => call('restore', null, who + ' восстановлен со всеми фирмами и настройками.'));
           btn('Удалить навсегда', 'ghost danger', async () => {
@@ -12841,10 +12877,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
             if (pv.gone && pv.gone.length) lines.push('', 'Удалятся вместе со всеми отчётами фирмы, где он один: ' + pv.gone.join(', ') + '.');
             if (pv.keep && pv.keep.length) lines.push('', 'Останутся у других людей фирмы: ' + pv.keep.join(', ') + '.');
             if (!(pv.gone && pv.gone.length) && !(pv.keep && pv.keep.length)) lines.push('', 'Своих фирм у него нет.');
-            if (!confirm(lines.join('\n'))) return;
+            if (!(await askConfirm({ text: lines.join('\n'), ok: 'Удалить навсегда', danger: true }))) return;
             call('delete', null, who + ' удалён навсегда.');
           });
-        } else btn('Убрать в архив', 'ghost', () => { if (!confirm('Убрать ' + who + ' в архив? Войти он не сможет, но фирмы и настройки сохранятся — восстановить можно в любой момент.')) return; call('archive', null, who + ' в архиве.'); });
+        } else btn('Убрать в архив', 'ghost', async () => { if (!(await askConfirm({ text: 'Убрать ' + who + ' в архив? Войти он не сможет, но фирмы и настройки сохранятся — восстановить можно в любой момент.', ok: 'Убрать в архив' }))) return; call('archive', null, who + ' в архиве.'); });
       }
       r.append(nm, act);
       const firms = (u.firms || []).map((f) => f.name + ' (' + (ROLE[f.role] || f.role) + ')').join(', ');
@@ -12891,7 +12927,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const add = boxes.filter((b) => b.checked && !b.disabled && !mine[b.value]).map((b) => b.value);
       const rm = boxes.filter((b) => !b.checked && !b.disabled && mine[b.value]).map((b) => b.value);
       if (!add.length && !rm.length) { msg(m, 'Ничего не изменилось.', 'tip'); return; }
-      if (rm.length && !confirm('Убрать ' + who + ' из ' + rm.length + ' фирм(ы)? Доступ к ним пропадёт.')) return;
+      if (rm.length && !(await askConfirm({ text: 'Убрать ' + who + ' из ' + rm.length + ' фирм(ы)? Доступ к ним пропадёт.', ok: 'Убрать', danger: true }))) return;
       sv.disabled = true;
       const { data, error } = await sb.rpc('admin_set_user_firms', { p_user: u.id, p_add: add, p_role: role.value, p_remove: rm });
       sv.disabled = false;
@@ -12929,8 +12965,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     bulk.hidden = !!error || !rs || !rs.length;
     $('err-read').textContent = errFilter === 'open' ? '✓ Прочитано' : 'Вернуть в неразобранные';
     $('err-all').onclick = () => { const cs = [...$('err-list').querySelectorAll('input.err-ck')], on = !cs.every((c) => c.checked); cs.forEach((c) => { c.checked = on; }); upd(); };
-    $('err-read').onclick = async () => { const ids = sel(); if (!ids.length) return; $('err-read').disabled = true; const { error: e2 } = await sb.rpc('admin_resolve_runs', { p_runs: ids, p_resolved: errFilter === 'open' }); if (e2) alert(errText(e2)); renderErrors(); updateBadges(); };
-    $('err-del').onclick = async () => { const ids = sel(); if (!ids.length) return; if (!confirm('Удалить выбранные ошибки (' + ids.length + ') навсегда? Вернуть их будет нельзя. Отчёты роботов по фирмам при этом остаются.')) return; $('err-del').disabled = true; const { error: e2 } = await sb.rpc('admin_delete_runs', { p_runs: ids }); if (e2) alert(errText(e2)); renderErrors(); updateBadges(); };
+    $('err-read').onclick = async () => { const ids = sel(); if (!ids.length) return; $('err-read').disabled = true; const { error: e2 } = await sb.rpc('admin_resolve_runs', { p_runs: ids, p_resolved: errFilter === 'open' }); if (e2) showAlert(errText(e2)); renderErrors(); updateBadges(); };
+    $('err-del').onclick = async () => { const ids = sel(); if (!ids.length) return; if (!(await askConfirm({ text: 'Удалить выбранные ошибки (' + ids.length + ') навсегда? Вернуть их будет нельзя. Отчёты роботов по фирмам при этом остаются.', ok: 'Удалить', danger: true }))) return; $('err-del').disabled = true; const { error: e2 } = await sb.rpc('admin_delete_runs', { p_runs: ids }); if (e2) showAlert(errText(e2)); renderErrors(); updateBadges(); };
     if (error) { box.append(el('div', 'msg err', errText(error))); return; }
     if (!rs || !rs.length) { box.append(el('div', 'muted', errFilter === 'open' ? 'Ошибок нет — всё работает 👍' : 'Пока ничего не разобрано.')); return; }
     rs.forEach((r) => {
@@ -12982,7 +13018,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const a = el('a', null, g.name); a.href = '#f-' + g.company_id + '/team';
       const dt = el('input'); dt.type = 'date'; dt.title = 'Срок нового ключа: действует до'; dt.style.width = 'auto';
       const b = el('button', 'btn small', 'Ключ проверен и переключён'); b.type = 'button';
-      b.onclick = async () => { b.disabled = true; const { error: e2 } = await sb.rpc('admin_ecp_gost_done', { p_company: g.company_id, p_valid_to: dt.value || null }); if (e2) { alert(errText(e2)); b.disabled = false; return; } w.replaceChildren(el('span', 'ok-text', '✓ ' + g.name + ': ключ переключён')); };
+      b.onclick = async () => { b.disabled = true; const { error: e2 } = await sb.rpc('admin_ecp_gost_done', { p_company: g.company_id, p_valid_to: dt.value || null }); if (e2) { showAlert(errText(e2)); b.disabled = false; return; } w.replaceChildren(el('span', 'ok-text', '✓ ' + g.name + ': ключ переключён')); };
       w.append(el('span', 'warn-text', '🔑 Ключ ЭЦП ждёт проверки ESEP' + (g.mode === 'active' ? ' (уже действует)' : '') + ':'), a,
         el('span', 'muted', (g.file || '') + (g.at ? ' · ' + fmt(g.at) : '') + ' · загружен до 08.12.2026 22:57; прочитанный браузером компьютер ESEP переключит сам, иначе — проверить вручную (README, шаг 7)'),
         // компьютер ESEP сообщил, почему сам не переключит (inbox_gost_skip: «manual: <причина>») — один раз, без повторов
@@ -13027,11 +13063,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const note = el('input'); note.type = 'text'; note.maxLength = 300; note.placeholder = 'Причина отказа (увидит владелец)'; note.style.cssText = 'flex:1;min-width:220px';
         const ok = el('button', 'btn small', 'Подтвердить'), no = el('button', 'btn ghost small', 'Отклонить'); ok.type = no.type = 'button';
         const go = async (yes) => {
-          if (yes && !confirm('Кодовое слово' + (o.code ? ' ' + o.code : '') + ' пришло с номера владельца из договора?')) return;
+          if (yes && !(await askConfirm({ text: 'Кодовое слово' + (o.code ? ' ' + o.code : '') + ' пришло с номера владельца из договора?', ok: 'Да, с номера владельца' }))) return;
           if (!yes && note.value.trim().length < 3) { note.focus(); note.placeholder = 'Напишите причину отказа — её увидит владелец'; return; }
           ok.disabled = no.disabled = true;
           const { error: e2 } = await sb.rpc('admin_secret_out_decide', { p_id: o.id, p_ok: yes, p_note: yes ? null : note.value.trim() });
-          if (e2) { alert(errText(e2)); ok.disabled = no.disabled = false; return; }
+          if (e2) { showAlert(errText(e2)); ok.disabled = no.disabled = false; return; }
           renderSecretOut();
         };
         ok.onclick = () => go(true); no.onclick = () => go(false);
@@ -13183,7 +13219,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const st = (UQ_ST[x.status] || x.status) + (x.fake ? ' (тест)' : '') + (x.note ? ' — ' + x.note : '') + (x.status === 'queued' && x.not_before && new Date(x.not_before) > new Date() ? ' · не раньше ' + fmt(x.not_before) : '');
         const act = el('td');
         if (x.status === 'queued') { const c = el('button', 'linkbtn small', 'Убрать из очереди'); c.type = 'button';
-          c.onclick = async () => { c.disabled = true; const { error: e } = await sb.rpc('uipath_queue_cancel', { p_id: x.id }); if (e) { c.disabled = false; alert(errText(e)); return; } renderUq(); }; act.append(c); }
+          c.onclick = async () => { c.disabled = true; const { error: e } = await sb.rpc('uipath_queue_cancel', { p_id: x.id }); if (e) { c.disabled = false; showAlert(errText(e)); return; } renderUq(); }; act.append(c); }
         tr.append(el('td', null, x.position ? String(x.position) : ''), fc, el('td', null, x.robot_name || x.robot), el('td', null, (x.who || '—') + (x.kind === 'schedule' ? ' · по расписанию' : '')),
           el('td', null, fmt(x.created_at)), el('td', null, st), act);
         t.append(tr);
@@ -13354,7 +13390,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const all = [...document.querySelectorAll('.run-firm')]; const ids = all.filter((c) => c.checked).map((c) => c.value);
     if (!ids.length) { msg($('run-msg'), 'Отметьте хотя бы одну фирму.', 'err'); return; }
     const rname = $('run-robot').selectedOptions[0] ? $('run-robot').selectedOptions[0].textContent : '';
-    if (!confirm('Запустить «' + rname + '» для ' + ids.length + ' фирм(ы) на ' + dDate($('run-date').value) + '?\n\nЛюди фирм получат новый отчёт, а отметки «отработано» в прошлом отчёте сбросятся.')) return;
+    if (!(await askConfirm({ text: 'Запустить «' + rname + '» для ' + ids.length + ' фирм(ы) на ' + dDate($('run-date').value) + '?\n\nЛюди фирм получат новый отчёт, а отметки «отработано» в прошлом отчёте сбросятся.', ok: 'Запустить' }))) return;
     $('run-go').disabled = true;
     const { error } = await sb.rpc('admin_queue_run', { p_robot_code: $('run-robot').value, p_companies: ids.length === all.length ? null : ids, p_check_date: $('run-date').value });
     $('run-go').disabled = false;
@@ -13444,7 +13480,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const mn = el('input'); mn.type = 'number'; mn.min = '1'; mn.placeholder = '№'; mn.style.width = '90px';
       const mg = el('button', 'btn ghost small', 'Объединить с №…'); mg.type = 'button';
       mg.onclick = async () => { const n = Number(mn.value); if (!n) { mn.focus(); return; }
-        if (!confirm('Присоединить №' + r.no + (ks.length ? ' и присоединённые к нему' : '') + ' к обращению №' + n + '? Статус станет общим, текст ответа — только автору основного.')) return;
+        if (!(await askConfirm({ text: 'Присоединить №' + r.no + (ks.length ? ' и присоединённые к нему' : '') + ' к обращению №' + n + '? Статус станет общим, текст ответа — только автору основного.', ok: 'Присоединить' }))) return;
         const { error: e2 } = await sb.rpc('fb_merge', { p_id: r.id, p_into: n }); if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderFb(); loadFbCount(); };
       const row2 = el('div', 'row'); row2.style.cssText = 'gap:8px;align-items:center'; if (r.status !== 'withdrawn') row2.append(mn, mg);   // отозванное объединять нельзя
       if (r.kind === 'file') { const sl = el('label', 'small'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !!r.sample_done_at;
@@ -13455,7 +13491,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (r.status !== 'withdrawn') (hints.similar[r.id] || []).forEach((s) => {
         const sr = el('div', 'row small'); sr.style.cssText = 'gap:8px;align-items:center';
         const sb2 = el('button', 'linkbtn small', 'присоединить к №' + s.no); sb2.type = 'button';
-        sb2.onclick = async () => { if (!confirm('Присоединить №' + r.no + (ks.length ? ' и присоединённые к нему' : '') + ' к обращению №' + s.no + '? Статус станет общим, текст ответа — только автору основного.')) return;
+        sb2.onclick = async () => { if (!(await askConfirm({ text: 'Присоединить №' + r.no + (ks.length ? ' и присоединённые к нему' : '') + ' к обращению №' + s.no + '? Статус станет общим, текст ответа — только автору основного.', ok: 'Присоединить' }))) return;
           const { error: e2 } = await sb.rpc('fb_merge', { p_id: r.id, p_into: s.no }); if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderFb(); loadFbCount(); };
         sr.append(el('span', null, 'Похоже на №' + s.no + ' (сходство ' + Math.round((s.s || 0) * 100) + '%) —'), sb2); sims.push(sr);
       });
@@ -13608,7 +13644,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       r.append(el('span', 'small muted', 'создан ' + fmt(k.created_at) + (k.last_used_at ? ' · последний раз ' + fmt(k.last_used_at) : ' · ещё не использовался')));
       if (!k.revoked_at) {
         const b = el('button', 'btn ghost small', 'Отозвать'); b.type = 'button';
-        b.onclick = async () => { if (!confirm('Отозвать ключ «' + k.name + '»? Роботы с этим ключом перестанут работать.')) return; await sb.rpc('admin_revoke_robot_key', { p_id: k.id }); renderKeys(); };
+        b.onclick = async () => { if (!(await askConfirm({ text: 'Отозвать ключ «' + k.name + '»? Роботы с этим ключом перестанут работать.', ok: 'Отозвать', danger: true }))) return; await sb.rpc('admin_revoke_robot_key', { p_id: k.id }); renderKeys(); };
         r.append(b);
       } else r.append(el('span'));
       box.append(r);
@@ -13653,7 +13689,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           row.append(ext);
         }
         const pay = el('button', 'btn small', 'Сделать платным'); pay.type = 'button';
-        pay.onclick = async () => { if (!confirm('«' + (t.firm || '') + '»: роботы пробного периода становятся платными, «Оплачено до» — последний день пробного периода, дальше — по оплате. Продолжить?')) return; pay.disabled = true; const { error } = await sb.rpc('admin_trial_make_paid', { p_company: t.company_id }); if (error) { pay.disabled = false; msg($('admin-msg'), error.message || errText(error), 'err'); } else renderAdmin(); };
+        pay.onclick = async () => { if (!(await askConfirm({ text: '«' + (t.firm || '') + '»: роботы пробного периода становятся платными, «Оплачено до» — последний день пробного периода, дальше — по оплате. Продолжить?', ok: 'Сделать платным' }))) return; pay.disabled = true; const { error } = await sb.rpc('admin_trial_make_paid', { p_company: t.company_id }); if (error) { pay.disabled = false; msg($('admin-msg'), error.message || errText(error), 'err'); } else renderAdmin(); };
         row.append(pay); c.append(row);
       }
       box.append(c);
@@ -13693,7 +13729,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const { data: nd } = code ? await sb.functions.invoke('onec-need', { body: { action: 'robots', company_id: r.company_id, codes: [code] } }).catch(() => ({})) : {};
           if (nd && nd.robots && nd.robots.length) closed.push([r, nd.robots[0].missing.map((x) => x.label).join('; ')]); else go.push(r);
         }
-        if (closed.length && confirm('В 1С закрыто у ' + closed.length + ':\n' + closed.slice(0, 15).map(([r, t]) => '«' + ((r.companies || {}).name || '') + '», ' + (r.robots ? r.robots.name : '') + ': ' + t).join('\n') + (closed.length > 15 ? '\n…' : '') + '\n\nЗаявки и задачи созданы («Управление» → «Доступ к 1С и пароли «Робота»»). Всё равно включить и их? «Отмена» — включить только остальные (' + go.length + ').')) go.push(...closed.map((x) => x[0]));
+        if (closed.length && (await askConfirm({ text: 'В 1С закрыто у ' + closed.length + ':\n' + closed.slice(0, 15).map(([r, t]) => '«' + ((r.companies || {}).name || '') + '», ' + (r.robots ? r.robots.name : '') + ': ' + t).join('\n') + (closed.length > 15 ? '\n…' : '') + '\n\nЗаявки и задачи созданы («Управление» → «Доступ к 1С и пароли «Робота»»). Всё равно включить и их? «Отмена» — включить только остальные (' + go.length + ').', ok: 'Включить все', cancel: 'Только остальные' }))) go.push(...closed.map((x) => x[0]));
         let ok = 0; const bad = [];
         for (const [i, r] of go.entries()) {
           bulkBtn.textContent = 'Включаю… ' + (i + 1) + ' из ' + go.length;
@@ -13729,7 +13765,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           // сначала доступ к 1С: что-то закрыто — заявка и задача, робот не включается без подтверждения
           let code = ((robotsCatalog || []).find((x) => x.id === r.robot_id) || {}).code; if (!code) { const { data: rb } = await sb.from('robots').select('code').eq('id', r.robot_id).maybeSingle(); code = rb && rb.code; }
           const { data: nd } = code ? await sb.functions.invoke('onec-need', { body: { action: 'robots', company_id: r.company_id, codes: [code] } }).catch(() => ({})) : {};
-          if (nd && nd.robots && nd.robots.length && !confirm('«' + ((r.companies || {}).name || '') + '»: в 1С закрыто: ' + nd.robots[0].missing.map((x) => x.label).join('; ') + '.\n\nЗаявка и задача созданы («Управление» → «Доступ к 1С и пароли «Робота»»). Всё равно включить робота?')) { b.disabled = false; return; }
+          if (nd && nd.robots && nd.robots.length && !(await askConfirm({ text: '«' + ((r.companies || {}).name || '') + '»: в 1С закрыто: ' + nd.robots[0].missing.map((x) => x.label).join('; ') + '.\n\nЗаявка и задача созданы («Управление» → «Доступ к 1С и пароли «Робота»»). Всё равно включить робота?', ok: 'Включить' }))) { b.disabled = false; return; }
           const { error } = await sb.rpc('admin_set_robot_status', { p_company: r.company_id, p_robot: r.robot_id, p_status: 'active' });
           if (error) { b.disabled = false; msg($('admin-msg'), errText(error), 'err'); return; }
           const { data: cr } = await sb.from('company_robots').select('enabled,paid_until,paid_off_at').eq('company_id', r.company_id).eq('robot_id', r.robot_id).maybeSingle();
@@ -14045,7 +14081,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       // «Отозвать» — одной кнопкой с подтверждением, без причины (решение Жанны 10.12.2026); пока не «Сделано» и не «Не будем делать»
       if (!FB_CLOSED.includes(r.status)) {
         const wb = el('button', 'linkbtn small', '↩ Отозвать обращение'); wb.type = 'button';
-        wb.onclick = async () => { if (!confirm('Отозвать обращение №' + r.no + '?')) return; wb.disabled = true;
+        wb.onclick = async () => { if (!(await askConfirm({ text: 'Отозвать обращение №' + r.no + '?', ok: 'Отозвать', danger: true }))) return; wb.disabled = true;
           const { error: e2 } = await sb.rpc('fb_withdraw', { p_id: r.id }); wb.disabled = false;
           if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderAppeals(); updateBadges(); };
         const w2 = el('div'); w2.append(wb); c.append(w2);
@@ -14168,7 +14204,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const { data, error } = await sb.functions.invoke('test-login-as', { body: { email: em } });
           const th = data && data.token_hash;
           const r = th ? await sb.auth.verifyOtp({ type: 'magiclink', token_hash: th }) : null;
-          if (!th || (r && r.error)) { alert('Не получилось войти как «' + t + '»: ' + ((data && data.error) || (r && r.error && r.error.message) || (error && error.message) || 'ошибка')); b.textContent = t; testRoleMenuSync(); return; }
+          if (!th || (r && r.error)) { showAlert('Не получилось войти как «' + t + '»: ' + ((data && data.error) || (r && r.error && r.error.message) || (error && error.message) || 'ошибка')); b.textContent = t; testRoleMenuSync(); return; }
           location.hash = '#home'; location.reload();
         });
         menu.append(b);
@@ -14504,7 +14540,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     b.disabled = true;
     const [{ data: f }, { data: st }] = await Promise.all([sb.from('companies').select('id,name,onec_url').eq('id', fid).maybeSingle(), sb.rpc('onec_cred_status', { p_company: fid })]);
     b.disabled = false;
-    if (!f || !f.onec_url) { alert('У фирмы нет адреса 1С — обновите страницу.'); return; }
+    if (!f || !f.onec_url) { showAlert('У фирмы нет адреса 1С — обновите страницу.'); return; }
     c1rLast = st || null;   // адрес базы в окне и шаги подключения — этой фирмы
     c1rOpen(f, () => { onecSrc.at = 0; tasksLoad(); });
   }
@@ -14606,8 +14642,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function tkRobotRun(t, b) {
     const firms = t.firms || [], left = firms.filter((f) => !f.done), ids = (left.length ? left : firms).map((f) => f.id);
     if (!ids.length) return;
-    const { data: rb } = await sb.from('robots').select('id,name').eq('code', t.robot).maybeSingle(); if (!rb) { alert('Робот не найден.'); return; }
-    if (!confirm('Запустить «' + rb.name + '» по ' + ids.length + ' фирм(ам)' + (left.length ? ', где ещё нет галочки' : '') + '?')) return;
+    const { data: rb } = await sb.from('robots').select('id,name').eq('code', t.robot).maybeSingle(); if (!rb) { showAlert('Робот не найден.'); return; }
+    if (!(await askConfirm({ text: 'Запустить «' + rb.name + '» по ' + ids.length + ' фирм(ам)' + (left.length ? ', где ещё нет галочки' : '') + '?', ok: 'Запустить' }))) return;
     b.disabled = true; b.textContent = '⏳ Запускаю…';
     let err = '', ok = '';
     if (t.robot === 'esf_diagnostics' && canUipath) {
@@ -14622,7 +14658,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (error) err = error.message || errText(error); else ok = data.queued ? 'Запущено по ' + data.queued + ' фирм(ам).' + ((data.skipped || []).length ? ' Пропущены: ' + data.skipped.map((x) => x.name + ' — ' + x.why).join('; ') + '.' : '') : 'Ничего не запущено: ' + (data.skipped || []).map((x) => x.name + ' — ' + x.why).join('; ');
     }
     b.disabled = false; b.textContent = '▶ Запустить проверку';
-    alert(err || (ok + ' Галочки по фирмам появятся сами, когда робот отработает.'));
+    showAlert(err || (ok + ' Галочки по фирмам появятся сами, когда робот отработает.'));
   }
   // «Скрыть отмеченные»: в длинном чек-листе остаются только несделанные пункты; «Показать отмеченные» возвращает их — там же можно снять галочку
   function tkHideBar(x) {
@@ -14837,7 +14873,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         : kind === 'fno' ? 'Задачу ставит кабинет с начала срока сдачи — по фирмам, где эта форма указана. Когда робот увидит «принят», фирма уйдёт из задачи сама.'
         : 'Отчёты из последней проверки робота «Статистика». Срок задачи — самый ранний из несданных. Галочки те же, что «Сдано» в отчёте робота.');
   }
-  async function tkDo(fn, args) { const { error } = await sb.rpc(fn, args); if (error) alert(error.message || errText(error)); await tasksLoad(); }
+  async function tkDo(fn, args) { const { error } = await sb.rpc(fn, args); if (error) showAlert(error.message || errText(error)); await tasksLoad(); }
   // ---------- комментарии к задаче и к её пунктам (пункт чек-листа — 'cl:ключ', фирма — 'f:id'); новые чужие — счётчик в строке задачи ----------
   let tkCmOpen = '';   // у какого пункта открыто поле ввода: 'задача|пункт'
   const tkSeenAt = (id) => (prefGet('tkSeen', {}) || {})[id] || '';
@@ -14891,14 +14927,14 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     l.append(el('b', null, c.mine ? 'Вы' : c.by), el('span', 'tk-cm-t', c.text), el('span', 'tiny muted', tkCmTime(c.at)));
     if (c.auto) { const a = el('span', 'tiny muted', '↪ из начисления'); a.title = 'Перенесён автоматически из задачи «Начисление заработной платы» или из прошлой «Оплаты налогов»'; l.append(a); }
     if (c.edit) { const e = el('button', 'tk-cm-x', '✎'); e.type = 'button'; e.title = 'Изменить комментарий'; e.setAttribute('aria-label', 'Изменить комментарий');
-      e.onclick = () => { const v = prompt('Изменить комментарий', c.text); if (v != null && v.trim() && v.trim() !== c.text) tkDo('task_comment_edit', { p_id: c.id, p_body: v.trim() }); }; l.append(e); }
-    if (c.mine) { const x = el('button', 'tk-cm-x', '×'); x.type = 'button'; x.title = 'Удалить свой комментарий'; x.setAttribute('aria-label', 'Удалить комментарий'); x.onclick = () => { if (confirm('Удалить комментарий?')) tkDo('task_comment_del', { p_id: c.id }); }; l.append(x); }
+      e.onclick = async () => { const v = await askText({ title: 'Изменить комментарий', value: c.text, multi: true }); if (v != null && v.trim() && v.trim() !== c.text) tkDo('task_comment_edit', { p_id: c.id, p_body: v.trim() }); }; l.append(e); }
+    if (c.mine) { const x = el('button', 'tk-cm-x', '×'); x.type = 'button'; x.title = 'Удалить свой комментарий'; x.setAttribute('aria-label', 'Удалить комментарий'); x.onclick = async () => { if ((await askConfirm({ text: 'Удалить комментарий?', ok: 'Удалить', danger: true }))) tkDo('task_comment_del', { p_id: c.id }); }; l.append(x); }
     return l;
   }
   // поле ввода комментария: Enter — отправить (Shift+Enter — новая строка)
   function tkCmForm(t, item, ph) {
     const f = el('div', 'tk-cm-f'), ta = el('textarea'), b = el('button', 'btn small', 'Отправить'); ta.rows = 1; ta.maxLength = 2000; ta.placeholder = ph; ta.setAttribute('aria-label', ph); b.type = 'button';
-    const send = async () => { const v = ta.value.trim(); if (!v) return; b.disabled = true; tkCmOpen = ''; const { error } = await sb.rpc('task_comment_add', { p_task: t.id, p_body: v, p_item: item || null }); if (error) { alert(error.message || errText(error)); b.disabled = false; return; } await tasksLoad(); };
+    const send = async () => { const v = ta.value.trim(); if (!v) return; b.disabled = true; tkCmOpen = ''; const { error } = await sb.rpc('task_comment_add', { p_task: t.id, p_body: v, p_item: item || null }); if (error) { showAlert(error.message || errText(error)); b.disabled = false; return; } await tasksLoad(); };
     b.onclick = send; ta.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }; ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; };
     f.append(ta, b); return f;
   }
@@ -14982,11 +15018,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     ck.title = t.status === 'done' ? 'Вернуть в работу' : t.status === 'review' ? (creator ? 'Принять работу' : 'Ждёт проверки постановщика') : 'Завершить';
     ck.disabled = t.status === 'review' && !creator;
     const left = t.firms.filter((f) => !f.done).length;
-    ck.onclick = () => {
+    ck.onclick = async () => {
       if (t.status === 'done') return tkDo('task_action', { p_task: t.id, p_action: 'reopen' });
       if (t.status === 'review') return tkDo('task_action', { p_task: t.id, p_action: 'accept' });
-      if (left && t.firms.length > 1 && !confirm('Завершить задачу по всем фирмам? Не отмечено: ' + left + ' из ' + t.firms.length + '.')) return;
-      (async () => { const { data, error } = await sb.rpc('task_action', { p_task: t.id, p_action: 'finish' }); if (error) alert(error.message || errText(error));
+      if (left && t.firms.length > 1 && !(await askConfirm({ text: 'Завершить задачу по всем фирмам? Не отмечено: ' + left + ' из ' + t.firms.length + '.', ok: 'Завершить' }))) return;
+      (async () => { const { data, error } = await sb.rpc('task_action', { p_task: t.id, p_action: 'finish' }); if (error) showAlert(error.message || errText(error));
         await tasksLoad(); })();
     };
     const main = el('div', 'tk-main'); main.append(tkHead(tkIcon(t.title) + t.title, t.id));
@@ -15082,7 +15118,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (t.status === 'new' || t.status === 'work') btn(t.need_review && !creator ? 'Сдать на проверку' : 'Завершить', 'main', () => ck.onclick());
       if (t.status === 'review' && creator) { btn('Принять', 'main', () => tkDo('task_action', { p_task: t.id, p_action: 'accept' })); btn('Вернуть в работу', null, () => tkDo('task_action', { p_task: t.id, p_action: 'return' })); }
       if (t.status === 'done') btn('Возобновить', null, () => tkDo('task_action', { p_task: t.id, p_action: 'reopen' }));
-      if (creator) { btn('Изменить', null, () => taskDialog(t)); btn('Удалить', 'del', () => { if (confirm('Удалить задачу «' + t.title + '»?')) tkDo('task_delete', { p_task: t.id }); }); }
+      if (creator) { btn('Изменить', null, () => taskDialog(t)); btn('Удалить', 'del', async () => { if ((await askConfirm({ text: 'Удалить задачу «' + t.title + '»?', ok: 'Удалить', danger: true }))) tkDo('task_delete', { p_task: t.id }); }); }
       // кнопки управления — вверху задачи (в большом окне закреплены и видны при прокрутке), чтобы не спускаться к ним через список фирм
       a.classList.add('tk-act-top'); x.prepend(a);
       x.append(el('div', 'tiny muted', 'Поставлена ' + fmt(t.created_at) + (t.need_review ? ' · с проверкой после выполнения' : '') + (t.repeat ? ' · повтор: ' + tkRepText(t.repeat + ':' + (t.every || 1), t.due0 || t.due).trim() : '') + (t.done_at ? ' · выполнена ' + fmt(t.done_at) : '')));
@@ -15524,7 +15560,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       box.append(c);
     });
     const own = tkTpls.filter((u) => u.mine), got = tkTpls.filter((u) => !u.mine), hid = tkTplHidden();
-    const tplDo = async (args) => { const { error } = await sb.rpc('task_template_set', args); if (error) alert(error.message || errText(error)); tkRepLoad(); };
+    const tplDo = async (args) => { const { error } = await sb.rpc('task_template_set', args); if (error) showAlert(error.message || errText(error)); tkRepLoad(); };
     box.append(el('div', 'tk-g', 'Мои шаблоны · ' + own.length));
     if (!own.length) box.append(el('div', 'tk-empty', 'Своих шаблонов нет. В форме задачи нажмите «Сохранить как шаблон».'));
     own.forEach((u) => { const c = card(); c.append(el('b', null, tkTplTxt(tkTplNorm(u))));
@@ -15564,8 +15600,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     prefSet('fgroups', all); fgSelSet({ all: false, keys: ['c:' + id] });
     $('fg-dialog').close(); fgApply(); if (!$('mr-page').hidden) mrDraw(); if (!$('rq-page').hidden) rqPageDraw();
   };
-  $('fg-del').onclick = () => {
-    if (!fgEdit || !confirm('Удалить группу «' + fgEdit.name + '»? Сами фирмы останутся.')) return;
+  $('fg-del').onclick = async () => {
+    if (!fgEdit || !(await askConfirm({ text: 'Удалить группу «' + fgEdit.name + '»? Сами фирмы останутся.', ok: 'Удалить', danger: true }))) return;
     prefSet('fgroups', fgCustom().filter((x) => x.id !== fgEdit.id).map((x) => ({ id: x.id, name: x.name, ids: x.ids.slice() })));
     { const st = fgSel(); if (st.keys.includes('c:' + fgEdit.id)) fgSelSet({ all: st.all, keys: st.keys.filter((k) => k !== 'c:' + fgEdit.id) }); }
     $('fg-dialog').close(); fgApply(); if (!$('mr-page').hidden) mrDraw(); if (!$('rq-page').hidden) rqPageDraw();

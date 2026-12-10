@@ -110,7 +110,7 @@ create or replace function public.vault_report_nocopy(p_n int)
 returns void language plpgsql security definer set search_path = '' as $function$
 begin
   if p_n is null or p_n < 0 or p_n > 100000 then return; end if;
-  insert into private.settings(k, v) values ('vault_ecp_nocopy', p_n::text || '|' || to_char(now() at time zone 'Asia/Almaty', 'YYYY-MM-DD"T"HH24:MI'))
+  insert into private.settings(k, v) values ('vault_ecp_nocopy', p_n::text || '|' || to_char(now() at time zone 'Asia/Qyzylorda', 'YYYY-MM-DD"T"HH24:MI'))
   on conflict (k) do update set v = excluded.v;
 end $function$;
 revoke all on function public.vault_report_nocopy(int) from public, anon, authenticated;

@@ -812,7 +812,7 @@ function Protect-EsepForBrowser([string]$PubB64, [string]$Aad, [byte[]]$Plain) {
 # («Путь к ЭЦП» в папке фирмы, файл на месте, есть пароль) должен лежать и вложением в записи фирмы: сверка по SHA-256 файла с вложением.
 # Нет такого вложения — файл дозагружается вложением (прежние вложения остаются). Вложение для сверки скачивается один раз:
 # SHA-256 запоминается по id вложения в <Logs>\ecp-attach-sha.json (только id и хэш, без имён и путей).
-# Временный файл вложения — в C:\ESEP\vault\tmp (права папки C:\ESEP), удаляется сразу после подсчёта хэша.
+# Временный файл вложения — в C:\ESEP\vault\tmp (права папки C:\ESEP), удаляется сразу после подсчёта хэша; остатки убитого процесса — при следующем запуске.
 # → @{ Checked; Uploaded = @(БИН); Failed = @(БИН); Would = @(БИН) (только -DryRun) }
 function Sync-EsepEcpAttachments($Vault, $Items, [switch]$DryRun) {
   $res = @{ Checked = 0; Uploaded = @(); Failed = @(); Would = @() }
@@ -823,6 +823,8 @@ function Sync-EsepEcpAttachments($Vault, $Items, [switch]$DryRun) {
   }
   $seen = @{}
   $tmp = Join-Path (Split-Path $script:EsepVault.BwData -Parent) 'tmp'
+  # остатки прошлого запуска (процесс убит между скачиванием и удалением) — удалить сразу
+  if (Test-Path -LiteralPath $tmp) { Get-ChildItem -LiteralPath $tmp -File -Filter '*.bin' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }
   foreach ($it in @($Items)) {
     if ($null -eq $it -or -not (Test-EsepItemActive $it)) { continue }
     $b = Get-EsepItemBin $it

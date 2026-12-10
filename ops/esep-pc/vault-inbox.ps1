@@ -23,17 +23,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'vault-common.ps1')
 
 $log = 'vault-inbox'
-# вид секрета → поля записи фирмы (названия — как при переносе из Access; решение Жанны 08.12.2026, п. 8)
-$Map = @{
-  esf      = @{ pass = 'Пароль ЭСФ';        email = 'Логин ЭСФ' }
-  enbek    = @{ pass = 'Пароль енбек КЗ';   email = 'Почта енбек КЗ'; phone = 'Телефон енбек КЗ' }
-  goszakup = @{ pass = 'Пароль гос закупа'; email = 'Почта гос закупа' }
-  egov     = @{ pass = 'Пароль eGov';       login = 'Логин eGov' }
-  stat     = @{ pass = 'Пароль Статистика'; login = 'Логин Статистика' }
-  ofd      = @{ pass = 'Пароль ОФД';        login = 'Логин ОФД' }
-  edo      = @{ pass = 'Пароль ЭДО';        login = 'Логин ЭДО' }
-  bank     = @{ pass = 'Пароль банк';       login = 'Логин банк' }
-  mail     = @{ pass = 'Пароль почта';      login = 'Логин почта' }
+# вид секрета → поля записи фирмы — одна таблица с выдачей владельцу (vault-common.ps1, $script:EsepPortalFields; решение Жанны 08.12.2026, п. 8)
+$Map = $script:EsepPortalFields
 }
 $Final = @('bad_password', 'wrong_owner', 'expired', 'bad_file', 'not_found_vault', 'bad_env')
 class InboxFail : System.Exception { [string]$Code; InboxFail([string]$c, [string]$m) : base($m) { $this.Code = $c } }

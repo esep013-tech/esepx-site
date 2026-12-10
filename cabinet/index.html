@@ -1346,6 +1346,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <button type="button" role="tab" id="at-err" aria-selected="false">Ошибки <span id="err-count"></span></button>
       <button type="button" role="tab" id="at-switch" aria-selected="false">Роботы и функции</button>
       <button type="button" role="tab" id="at-onec" aria-selected="false">Доступ к 1С <span id="onec-count"></span></button>
+      <button type="button" role="tab" id="at-sout" aria-selected="false">Выдача ключей <span id="sout-count"></span></button>
       <button type="button" role="tab" id="at-users" aria-selected="false">Пользователи</button>
       <button type="button" role="tab" id="at-promo" aria-selected="false">Акции</button>
       <button type="button" role="tab" id="at-ai" aria-selected="false">Журнал ИИ</button>
@@ -1523,6 +1524,10 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div id="onec-msg" class="msg" hidden></div>
       <details class="card" id="onec-cred-card"><summary><b>Пароли «Робота»</b> <span class="small muted" id="onec-cred-sum"></span></summary><div id="onec-cred" class="stack" style="gap:6px;margin-top:8px"></div></details>
       <div id="onec-list" class="stack"></div>
+    </div>
+    <div id="admin-sout" class="stack" hidden>
+      <p class="muted" style="margin:0">Владелец фирмы потерял ключ ЭЦП или пароль и просит копию из хранилища ESEP. Перед подтверждением позвоните ему по телефону из договора. После подтверждения компьютер ESEP сам зашифрует копию под браузер владельца — ни вы, ни сервер её не видите; владелец скачивает один раз в течение 24 часов.</p>
+      <div id="sout-list" class="stack"></div>
     </div>
     <div id="admin-err" class="stack" hidden>
       <p class="muted" style="margin:0">Запуски роботов, которые закончились с ошибкой. Разберитесь и нажмите «Разобрано» — ошибка уйдёт из счётчика.</p>
@@ -1847,6 +1852,26 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div class="row"><button class="btn small" type="submit" id="sec-go">Сохранить</button><button class="btn ghost small" type="button" id="sec-back" hidden>Нет, выбрать другой</button></div>
     <p class="tiny muted" style="margin:0" id="sec-note">🔒 Пароль и файл ключа шифруются у вас в браузере и уходят в зашифрованное хранилище ESEP в Казахстане. Кабинет их не видит и не хранит — только маску пароля (первый и последний знак) и срок ключа.</p>
   </form>
+</dialog>
+<!-- копия утерянного ключа или пароля — только владельцу, после подтверждения ESEP (карточка 2026-12-10-uteryannye-klyuchi) -->
+<dialog id="so-dlg" style="width:min(560px,calc(100vw - 24px));max-height:92vh;overflow:auto">
+  <form id="so-form" class="stack" autocomplete="off">
+    <div class="row" style="justify-content:space-between;align-items:center"><b>Запросить копию у ESEP</b><button class="btn ghost small" type="button" id="so-x">Отмена</button></div>
+    <div class="small muted" id="so-firm"></div>
+    <label class="f">Что нужно<select id="so-kind"></select></label>
+    <label class="f">Зачем (необязательно)<input type="text" id="so-reason" maxlength="300" placeholder="например: потеряли флешку с ключом"></label>
+    <div class="msg tip">Копию ESEP выдаёт только владельцу фирмы: ESEP позвонит вам по телефону из договора и подтвердит заявку. Скачать можно один раз, только в этом браузере на этом устройстве, в течение 24 часов после подтверждения. Остальные участники фирмы, кто меняет реквизиты, получат задачу-уведомление о заявке. Пароль «Робота» ESEP в 1С не выдаётся.</div>
+    <label class="f">Пароль от кабинета ESEP — подтвердите, что это вы<input type="password" id="so-pass" autocomplete="current-password" maxlength="128" spellcheck="false"></label>
+    <div id="so-msg" class="msg" hidden></div>
+    <div class="row"><button class="btn small" type="submit" id="so-go">Запросить</button></div>
+  </form>
+</dialog>
+<dialog id="so-get" style="width:min(560px,calc(100vw - 24px));max-height:92vh;overflow:auto">
+  <div class="stack">
+    <div class="row" style="justify-content:space-between;align-items:center"><b id="so-get-t">Копия от ESEP</b><button class="btn ghost small" type="button" id="so-get-x">Закрыть</button></div>
+    <div id="so-get-body" class="stack" style="gap:6px"></div>
+    <p class="tiny muted" style="margin:0">Пароль на экран не выводится — только «Скопировать». Закроете окно — копия стирается со страницы, скачать её ещё раз нельзя. Совет: смените пароль и загрузите новый в кабинет.</p>
+  </div>
 </dialog>
 <dialog id="nom-dlg" style="width:min(560px,calc(100vw - 24px));max-height:92vh;overflow:auto">
   <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:6px"><b>Новая номенклатура в 1С</b><button class="btn ghost small" type="button" id="nom-x">Отмена</button></div>
@@ -3108,11 +3133,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // нет ключа ЭЦП, а подключённым роботам он нужен (в том числе ждут настройки и пробные) — у тех, кто меняет реквизиты (08.12.2026)
     const ecm = src ? src.miss : null;
     const { data: ecpP } = await sb.rpc('my_ecp_pending');
+    // копия ключа или пароля от ESEP готова — скачать до … (только автору заявки, 10.12.2026)
+    const { data: sout } = await sb.rpc('my_secret_out');
     if (nq !== homeLoadN) return;
     ecpPendSet(ecpP);
     // те же данные — в задачу «Ключи ЭЦП»; изменилась — перерисовать и панель задач (иначе она догонит «Главную» только при следующей загрузке задач)
     { const nx = ecpMerge(autoRaw); if (JSON.stringify(nx) !== JSON.stringify(autoTasks)) { autoTasks = nx; try { tasksDraw(); } catch (e) { /* панель ещё не готова */ } } }
-    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [], secErr: Array.isArray(sce) ? sce : [], ecpMiss: Array.isArray(ecm) ? ecm : [] }; homeDraw(); homeView();
+    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [], secErr: Array.isArray(sce) ? sce : [], ecpMiss: Array.isArray(ecm) ? ecm : [], secOut: Array.isArray(sout) ? sout : [] }; homeDraw(); homeView();
   }
   function homeDraw() {
     const kb = $('home-kpi'), nb = $('home-need'); if (!kb || !user) return;
@@ -3256,6 +3283,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // пароль портала не принят — строка по фирме, как раньше
     ((homeEv && homeEv.secErr) || []).filter((x) => x.kind !== 'ecp' && (!G || G.has(x.company_id))).forEach((x) => {
       row('Пароль', 'warn', x.name + ': пароль ' + (SEC_NAME[x.kind] || x.kind) + ' не принят — загрузите заново', 'причина: ' + (x.error_text || 'компьютер ESEP не принял') + (x.at ? ' · загружен ' + fmt(x.at) : ''), 'Внести', goEcp(x.company_id, 'rq-acc'), false, [[x.company_id, x.name]]);
+    });
+    // копия от ESEP готова — скачать в том же браузере до срока
+    ((homeEv && homeEv.secOut) || []).filter((x) => !G || G.has(x.company_id)).forEach((x) => {
+      row('Копия', 'warn', x.name + ': копия готова — ' + x.what, 'скачать до ' + fullTime(x.expires_at) + ' · только в браузере, где запрашивали', 'Скачать', goEcp(x.company_id, 'firm-sout'), false, [[x.company_id, x.name]]);
     });
     const d3 = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE');
     auR.map((x) => ({ a: x.a, soon: x.soon.filter((i) => i.due <= d3) })).filter((x) => x.soon.length)
@@ -8977,6 +9008,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const w = el('div', 'row'); w.append(b); box.append(w);
     } else line('Ключ ЭЦП загружают владелец, главный бухгалтер или сопровождение фирмы.', 'tiny muted');
     line('🔒 Ключ и пароль шифруются у вас в браузере и хранятся в зашифрованном хранилище ESEP в Казахстане; в кабинете видна только маска пароля. КНП — вход по этому ключу и паролю.', 'tiny muted');
+    await soDraw(f, box).catch(() => {});   // «Потеряли ключ ЭЦП или пароль?» — копия у ESEP только владельцу (10.12.2026)
   }
   // окно загрузки: ключ ЭЦП (файл + пароль) или пароль портала (одно поле). extra — логин / почта / телефон портала (несекретное, для записи в хранилище)
   let secCtx = null;
@@ -9071,6 +9103,149 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     } catch (err) { say((err && err.message) || String(err)); }
     finally { go.disabled = false; }
   };
+  // ---------- копия утерянного ключа или пароля — только владельцу фирмы, после подтверждения ESEP (карточка 2026-12-10-uteryannye-klyuchi) ----------
+  // «Обратный почтовый ящик»: браузер владельца создаёт одноразовую пару ключей RSA-OAEP 4096 (закрытый — неэкспортируемый, в IndexedDB этого
+  // браузера), на сервер уходит только открытый. Компьютер ESEP шифрует копию под него; скачать — один раз, только здесь, 24 ч после подтверждения.
+  // Пароль на экран не выводится — только «Скопировать» (решения Жанны 08.12 и 10.12.2026). Пароль «Робота» 1С не выдаётся никому.
+  const SO_KINDS = [['ecp', 'Ключ ЭЦП — текущий (файл и пароль)'], ['ecp_old', 'Прежние ключи ЭЦП из архива ESEP (файлы и пароли)'], ['ecp_pass', 'Только пароль ЭЦП'],
+    ['esf', 'Пароль ИС ЭСФ'], ['enbek', 'Пароль Енбек'], ['goszakup', 'Пароль Госзакуп'], ['egov', 'Пароль eGov'], ['stat', 'Пароль Статистика'], ['ofd', 'Пароль ОФД'],
+    ['edo', 'Пароль ЭДО'], ['bank', 'Пароль интернет-банка'], ['mail', 'Пароль почты фирмы'], ['onec_user', 'Логин и пароль 1С фирмы']];
+  const soIdb = () => new Promise((ok, no) => { const r = indexedDB.open('esep-out', 1); r.onupgradeneeded = () => r.result.createObjectStore('keys'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  // закрытый ключ заявки в этом браузере: get / put / del
+  async function soKey(op, id, val) {
+    const db = await soIdb();
+    try {
+      return await new Promise((ok, no) => {
+        const tx = db.transaction('keys', op === 'get' ? 'readonly' : 'readwrite'), st = tx.objectStore('keys');
+        const r = op === 'get' ? st.get(id) : op === 'put' ? st.put(val, id) : st.delete(id);
+        tx.oncomplete = () => ok(r.result); tx.onerror = () => no(tx.error); tx.onabort = () => no(tx.error);
+      });
+    } finally { db.close(); }
+  }
+  const soB64 = (s) => { const t = atob(String(s || '')); const u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
+  function soStatus(o) {
+    switch (o.status) {
+      case 'wait': return ['⏳ Ждёт подтверждения ESEP — ESEP позвонит владельцу', 'warn-text'];
+      case 'approved': case 'taken': return ['⏳ ESEP готовит копию — обычно в течение нескольких минут', 'warn-text'];
+      case 'ready': return ['✓ Готово — скачать до ' + fullTime(o.expires_at), 'ok-text'];
+      case 'downloaded': return ['Скачано ' + fullTime(o.downloaded_at), 'muted'];
+      case 'rejected': return ['✕ Отклонено: ' + (o.decide_note || 'без причины'), 'err-text'];
+      case 'expired': return ['Истекла — не скачана вовремя', 'muted'];
+      case 'error': return ['✕ Не выдано: ' + (o.error_text || 'ошибка'), 'err-text'];
+      case 'cancelled': return ['Отозвана', 'muted'];
+      default: return [o.status, 'muted'];
+    }
+  }
+  // блок «Копия у ESEP» внизу блока «ЭЦП»: владельцу — заявки и «Запросить копию»; тем, кто меняет реквизиты, — заявки и серая строка; остальным — ничего
+  async function soDraw(f, box) {
+    const own = can(f.role, 'secret_out'), ed = can(f.role, 'req_edit');
+    if (!own && !ed) return;
+    const w = el('div', 'stack'); w.id = 'firm-sout'; w.style.cssText = 'gap:6px;border-top:1px solid var(--line);padding-top:8px;margin-top:4px';
+    box.append(w);
+    w.append(el('b', 'small', 'Потеряли ключ ЭЦП или пароль?'));
+    const { data } = await sb.rpc('secret_out_mine', { p_company: f.id }); if (!currentFirm || currentFirm.id !== f.id) return;
+    const L = Array.isArray(data) ? data : [];
+    L.forEach((o) => {
+      const [t, cls] = soStatus(o), r = el('div', 'row small'); r.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
+      r.append(el('span', null, (o.name || o.kind).replace(/^./, (c) => c.toUpperCase()) + ' — ' + (o.mine ? 'ваша заявка' : 'запросил ' + (o.who || 'владелец')) + ' ' + fullTime(o.requested_at) + ':'), el('span', cls, t));
+      if (o.mine && o.status === 'ready') { const b = el('button', 'btn small', '⬇ Скачать'); b.type = 'button'; b.onclick = async () => { b.disabled = true; try { await soGet(o, f); } finally { b.disabled = false; } }; r.append(b); }
+      if (o.mine && ['wait', 'approved', 'taken', 'ready'].includes(o.status)) {
+        const b = el('button', 'linkbtn small', 'Отозвать'); b.type = 'button';
+        b.onclick = async () => { if (!confirm('Отозвать заявку? Копия не будет выдана.')) return; b.disabled = true; const { error } = await sb.rpc('secret_out_cancel', { p_id: o.id }); if (error) { msg($('ecp-msg'), errText(error), 'err'); b.disabled = false; return; } soKey('del', o.id).catch(() => {}); renderEcp(f); };
+        r.append(b);
+      }
+      w.append(r);
+    });
+    if (own) {
+      w.append(el('div', 'tiny muted', 'ESEP выдаёт копию ключа ЭЦП и паролей только владельцу фирмы — после звонка вам. Скачать можно один раз, в этом браузере, в течение 24 часов после подтверждения.'));
+      const b = el('button', 'btn ghost small', 'Запросить копию у ESEP'); b.type = 'button'; b.onclick = () => soOpen(f);
+      const rw = el('div', 'row'); rw.append(b); w.append(rw);
+    } else w.append(el('div', 'tiny muted', 'Копию ключа ЭЦП или пароля может запросить только владелец фирмы.'));
+  }
+  let soCtx = null;
+  function soOpen(f) {
+    soCtx = { f };
+    $('so-firm').textContent = f.name + (f.bin ? ' · ' + binLbl(f) + ' ' + f.bin : '');
+    $('so-kind').replaceChildren(...SO_KINDS.map(([k, t]) => { const o = el('option', null, t); o.value = k; return o; }));
+    $('so-reason').value = ''; $('so-pass').value = ''; msg($('so-msg'), '', 'ok'); $('so-go').disabled = false;
+    $('so-dlg').showModal(); $('so-kind').focus();
+  }
+  $('so-x').onclick = () => { $('so-pass').value = ''; soCtx = null; $('so-dlg').close(); };
+  $('so-dlg').addEventListener('close', () => { $('so-pass').value = ''; });
+  $('so-form').onsubmit = async (e) => {
+    e.preventDefault(); const f = soCtx && soCtx.f; if (!f) return;
+    const say = (t, k) => msg($('so-msg'), t, k || 'err'), go = $('so-go'), kind = $('so-kind').value, pass = $('so-pass').value;
+    if (!pass) { say('Введите пароль от кабинета ESEP — так ESEP знает, что заявку отправили вы.'); $('so-pass').focus(); return; }
+    if (!window.crypto || !crypto.subtle || !window.indexedDB) { say('Этот браузер не может сохранить ключ для скачивания — откройте кабинет в Chrome, Edge или Firefox (не в режиме инкогнито).'); return; }
+    go.disabled = true;
+    try {
+      // повторный ввод пароля кабинета: сервер принимает заявку, только если вход паролем был не раньше 10 минут назад
+      const { error: le } = await sb.auth.signInWithPassword({ email: user.email, password: pass });
+      $('so-pass').value = '';
+      if (le) { say('Пароль от кабинета не подходит. Проверьте раскладку и Caps Lock.'); $('so-pass').focus(); return; }
+      say('Готовим ключ для скачивания…', 'tip');
+      const kp = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, false, ['encrypt', 'decrypt']);
+      const spki = new Uint8Array(await crypto.subtle.exportKey('spki', kp.publicKey));
+      let bin = ''; spki.forEach((x) => { bin += String.fromCharCode(x); });
+      const { data, error } = await sb.rpc('secret_out_request', { p_company: f.id, p_kind: kind, p_pubkey: btoa(bin), p_reason: $('so-reason').value.trim() || null });
+      if (error) { say(errText(error)); return; }
+      try { await soKey('put', data.id, kp.privateKey); }
+      catch (er) { await sb.rpc('secret_out_cancel', { p_id: data.id }); say('Браузер не сохранил ключ для скачивания (режим инкогнито?) — заявка отозвана. Откройте кабинет в обычном окне и запросите снова.'); return; }
+      soCtx = null; $('so-dlg').close();
+      if (currentFirm && currentFirm.id === f.id) { await renderEcp(f); msg($('ecp-msg'), 'Заявка отправлена в ESEP. ESEP позвонит вам по телефону из договора и подтвердит; потом здесь появится «⬇ Скачать» (в этом браузере).', 'ok'); }
+    } catch (err) { say((err && err.message) || String(err)); }
+    finally { go.disabled = false; }
+  };
+  // скачать: сначала — есть ли ключ в этом браузере (иначе сервер стёр бы копию впустую), потом копия (сервер стирает её сразу), расшифровка здесь
+  async function soGet(o, f) {
+    const say = (t, k) => msg($('ecp-msg'), t, k || 'err');
+    const pk = await soKey('get', o.id).catch(() => null);
+    if (!pk) { say('Скачать можно только в том браузере и на том устройстве, где запрашивали. Если там уже нельзя — отзовите заявку и запросите заново здесь.'); return; }
+    const { data, error } = await sb.rpc('secret_out_fetch', { p_id: o.id });
+    if (error || !data || !data.ok) { say(error ? errText(error) : (data && data.error) || 'Не удалось скачать'); renderEcp(f); return; }
+    let P = null;
+    try {
+      const E = data.env || {};
+      const raw = await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, pk, soB64(E.ek));
+      const ak = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']); new Uint8Array(raw).fill(0);
+      const pt = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: soB64(E.iv), additionalData: new TextEncoder().encode(o.id + '|' + f.id + '|' + data.kind), tagLength: 128 }, ak, soB64(E.ct)));
+      P = JSON.parse(new TextDecoder().decode(pt)); pt.fill(0);
+      if (!P || P.id !== o.id || P.company_id !== f.id || P.kind !== data.kind) throw new Error('копия не для этой заявки');
+    } catch (err) { say('Копию не удалось расшифровать — запросите заново. (' + ((err && err.message) || 'ошибка') + ')'); renderEcp(f); return; }
+    soKey('del', o.id).catch(() => {});
+    soShow(f, P, data.kind);
+    renderEcp(f);
+  }
+  // окно с копией: файлы — кнопками «Скачать», пароли — только «Скопировать»; закрыли — всё стёрто из страницы
+  function soShow(f, P, kind) {
+    const body = $('so-get-body'); body.replaceChildren();
+    $('so-get-t').textContent = 'Копия от ESEP: ' + f.name;
+    const urls = [];
+    (P.files || []).forEach((x) => {
+      const r = el('div', 'row small'); r.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
+      const b = el('button', 'btn small', '⬇ ' + x.name); b.type = 'button';
+      b.onclick = () => { const u = URL.createObjectURL(new Blob([soB64(x.b64)], { type: 'application/x-pkcs12' })); urls.push(u); const a = document.createElement('a'); a.href = u; a.download = x.name; document.body.append(a); a.click(); a.remove(); b.textContent = '✓ ' + x.name + ' — скачан'; };
+      r.append(b, el('span', 'muted', x.where === 'прежний' ? 'прежний ключ (передан ESEP до кабинета) — кабинетом не проверен' : x.where === 'текущий' ? 'текущий ключ' : x.where || ''));
+      body.append(r);
+    });
+    if (P.skipped) body.append(el('div', 'tiny muted', 'Ещё прежних ключей: ' + P.skipped + ' — не поместились в одну выдачу; нужны — напишите в «Мои обращения».'));
+    const copyBtn = (label, val) => {
+      const b = el('button', 'btn ghost small', label); b.type = 'button';
+      b.onclick = async () => { try { await navigator.clipboard.writeText(val); b.textContent = '✓ Скопировано'; setTimeout(() => { b.textContent = label; }, 2000); } catch (e) { b.textContent = 'Браузер не дал скопировать'; } };
+      const n = Array.from(String(val)).length, r = el('div', 'row small'); r.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
+      r.append(b, el('span', 'muted', n + ' ' + plural(n, 'знак', 'знака', 'знаков'))); body.append(r);
+    };
+    ['login', 'email', 'phone'].forEach((k) => { if (P[k]) body.append(el('div', 'small', ({ login: 'Логин', email: 'Почта', phone: 'Телефон' })[k] + ': ' + P[k])); });
+    if (P.password) copyBtn(kind === 'onec_user' ? 'Скопировать пароль 1С' : /^ecp/.test(kind) ? 'Скопировать пароль ЭЦП' : 'Скопировать пароль', P.password);
+    if (Array.isArray(P.passwords) && P.passwords.length) {
+      body.append(el('div', 'tiny muted', 'Пароли прежних ключей — какой к какому ключу, в хранилище не записано: попробуйте по очереди (NCALayer скажет «неверный пароль»).'));
+      P.passwords.forEach((p, i) => copyBtn('Скопировать пароль ' + (i + 1), p));
+    }
+    const dlg = $('so-get');
+    dlg.addEventListener('close', () => { body.replaceChildren(); urls.forEach((u) => URL.revokeObjectURL(u)); P = null; }, { once: true });
+    dlg.showModal();
+  }
+  $('so-get-x').onclick = () => $('so-get').close();
   // «Доступы к порталам» в «Реквизитах» (решение Жанны 08.12.2026, п. 8): почта / телефон / логин — открыто (requisites.access), пароль — маской из хранилища ESEP.
   // КНП — отдельной строки нет: вход по ЭЦП и паролю ЭЦП (блок «ЭЦП»).
   const RQ_ACCESS = [
@@ -10649,7 +10824,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-10.5';
+  const APP_VER = '2026-12-10.6';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11252,6 +11427,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     req_edit: ['owner', 'chief_accountant', 'service'], mark: ['owner', 'chief_accountant', 'operator_1c', 'service'],
     note: ['owner', 'manager', 'chief_accountant', 'operator_1c', 'service'], ai: ['owner', 'manager', 'chief_accountant', 'operator_1c', 'service'],
     pay: ['owner', 'manager', 'chief_accountant', 'operator_1c', 'service'],
+    secret_out: ['owner'],   // копию утерянного ключа или пароля запрашивает только владелец (10.12.2026)
   };
   let myRoles = {};   // роль вошедшего по фирмам: { company_id: role }
   const can = (role, act) => !!role && (RIGHTS[act] || []).includes(role);
@@ -11271,7 +11447,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   });
   function adminTab(t) {
     $('at-switch').setAttribute('aria-selected', t === 'switch'); $('admin-switch').hidden = t !== 'switch';
-    if (t === 'switch') { ['dash', 'tasks', 'fb', 'run', 'err', 'users', 'onec', 'promo', 'ai', 'pay'].forEach((k) => { const b = $('at-' + k), p = $('admin-' + k); if (b) b.setAttribute('aria-selected', false); if (p) p.hidden = true; }); renderSwitch(); return; }
+    if (t === 'switch') { ['dash', 'tasks', 'fb', 'run', 'err', 'users', 'onec', 'sout', 'promo', 'ai', 'pay'].forEach((k) => { const b = $('at-' + k), p = $('admin-' + k); if (b) b.setAttribute('aria-selected', false); if (p) p.hidden = true; }); renderSwitch(); return; }
     $('at-dash').setAttribute('aria-selected', t === 'dash');
     $('at-tasks').setAttribute('aria-selected', t === 'tasks');
     $('admin-dash').hidden = t !== 'dash';
@@ -11285,6 +11461,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('at-users').setAttribute('aria-selected', t === 'users');
     $('admin-users').hidden = t !== 'users';
     $('at-onec').setAttribute('aria-selected', t === 'onec'); $('admin-onec').hidden = t !== 'onec';
+    $('at-sout').setAttribute('aria-selected', t === 'sout'); $('admin-sout').hidden = t !== 'sout';
     $('at-promo').setAttribute('aria-selected', t === 'promo'); $('admin-promo').hidden = t !== 'promo';
     $('at-ai').setAttribute('aria-selected', t === 'ai'); $('admin-ai').hidden = t !== 'ai';
     $('at-pay').setAttribute('aria-selected', t === 'pay'); $('admin-pay').hidden = t !== 'pay';
@@ -11292,6 +11469,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (t === 'promo') { renderPromos(); return; }
     if (t === 'ai') { renderAiLog(); return; }
     if (t === 'onec') { renderOnec(); return; }
+    if (t === 'sout') { renderSecretOut(); return; }
     if (t === 'users') { renderUsers(); return; }
     if (t === 'dash') renderDash(); else if (t === 'fb') renderFb(); else if (t === 'run') renderRuns(); else if (t === 'err') renderErrors(); else renderAdmin();
   }
@@ -11299,6 +11477,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   $('at-err').onclick = () => { location.hash = '#admin/errors'; };
   $('at-users').onclick = () => { location.hash = '#admin/users'; };
   $('at-onec').onclick = () => { location.hash = '#admin/onec'; };
+  $('at-sout').onclick = () => { location.hash = '#admin/secret-out'; };
   $('at-promo').onclick = () => { location.hash = '#admin/promo'; };
   $('at-ai').onclick = () => { location.hash = '#admin/ai'; };
   // ---------- Управление → «Журнал ИИ» (04.12.2026): что ушло в модель и что пришло; только администратор ESEP (admin_ai_log) ----------
@@ -12554,7 +12733,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const firms = {};
     if (ids.length) { const { data: cs } = await sb.from('companies').select('id,name').in('id', ids); (cs || []).forEach((c) => { firms[c.id] = c.name; }); }
     const box = fresh('err-list');
-    if (errFilter === 'open') { inboxAdminDraw(box); ecpAdminDraw(box); secAdminDraw(box); schemaWarnDraw(box); }
+    if (errFilter === 'open') { inboxAdminDraw(box); ecpAdminDraw(box); secAdminDraw(box); soutAdminDraw(box); schemaWarnDraw(box); }
     // выбор нескольких ошибок: «Отметить все», «Прочитано» (в «Разобраны» / обратно), «Удалить» — навсегда, с подтверждением
     const bulk = $('err-bulk'), sel = () => [...$('err-list').querySelectorAll('input.err-ck:checked')].map((c) => c.value);
     const upd = () => { const n = sel().length, all = $('err-list').querySelectorAll('input.err-ck').length; $('err-read').disabled = $('err-del').disabled = !n; $('err-n').textContent = n ? 'выбрано: ' + n + ' из ' + all : 'показано: ' + all + (all >= 100 ? ' (первые 100)' : ''); $('err-all').textContent = n && n === all ? 'Снять отметки' : 'Отметить все'; };
@@ -12606,6 +12785,64 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       row.append(w);
     });
     box.prepend(row);
+  }
+  // ---------- «Управление» → «Выдача ключей» (#admin/secret-out): заявки владельцев на копию ключа ЭЦП или пароля (карточка 2026-12-10-uteryannye-klyuchi) ----------
+  // Секретов здесь нет: администратор только подтверждает после звонка владельцу (по телефону из договора) или отклоняет с причиной.
+  const SOUT_ACT = { out_request: 'запрос', out_approved: 'подтверждено', out_rejected: 'отклонено', out_ready: 'готово к скачиванию', out_downloaded: 'скачано',
+    out_expired: 'истекла', out_cancelled: 'отозвана владельцем', out_error: 'не выдано' };
+  const ROLE_RU = { owner: 'владелец', manager: 'руководитель', chief_accountant: 'главный бухгалтер', operator_1c: 'оператор 1С', service: 'сопровождение' };
+  async function renderSecretOut() {
+    const box = $('sout-list'); box.replaceChildren(el('div', 'small muted', 'Загрузка…'));
+    const { data: d, error } = await sb.rpc('admin_secret_out_list', { p_days: 60 });
+    if (error || !d) { box.replaceChildren(el('div', 'small err-text', error ? errText(error) : 'Нет ответа')); return; }
+    $('sout-count').textContent = d.wait ? '(' + d.wait + ')' : '';
+    box.replaceChildren();
+    if (Number(d.stuck)) box.append(el('div', 'msg err', '⚠ Подтверждено, но компьютер ESEP не выдал дольше 2 часов: ' + d.stuck + (d.stuck_text ? ' · последняя ошибка: ' + d.stuck_text : '') + ' — проверьте задание «ESEP Хранилище - выдача владельцу» (ops/esep-pc/README.md, шаг 10).'));
+    const items = Array.isArray(d.items) ? d.items : [];
+    if (!items.length) box.append(el('div', 'small muted', 'Заявок нет.'));
+    items.forEach((o) => {
+      const row = el('div', 'errrow'), [st, cls] = soStatus(o);
+      const h = el('div', 'row small'); h.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
+      const a = el('a', null, o.firm + (o.short_no ? ' (№' + o.short_no + ')' : '')); a.href = '#f-' + o.company_id + '/team';
+      h.append(el('b', null, (o.what || o.kind).replace(/^./, (c) => c.toUpperCase())), el('span', 'muted', '·'), a, el('span', cls, st));
+      row.append(h);
+      row.append(el('div', 'small', 'Запросил: ' + (o.who || '—') + (o.email ? ', ' + o.email : '') + ' · роль в фирме сейчас: ' + (ROLE_RU[o.role] || 'нет роли') + ' · ' + fullTime(o.requested_at)
+        + (o.reason ? ' · зачем: «' + o.reason + '»' : '')));
+      if (o.decided_at) row.append(el('div', 'small muted', (o.status === 'rejected' ? 'Отклонил' : 'Подтвердил') + ': ' + (o.decided_by || '—') + ' ' + fullTime(o.decided_at) + (o.status !== 'rejected' && o.decide_note ? ' · ' + o.decide_note : '')));
+      if (['approved', 'taken'].includes(o.status) && o.error_text) row.append(el('div', 'small err-text', 'Компьютер ESEP: ' + o.error_text + (o.tries ? ' (попыток ' + o.tries + ')' : '')));
+      if (o.meta && Array.isArray(o.meta.names) && o.meta.names.length) row.append(el('div', 'small muted', 'Файлы: ' + o.meta.names.join(', ') + (o.meta.legacy ? ' · прежний ключ, кабинетом не проверен' : '')));
+      if (o.status === 'wait') {
+        row.append(el('div', 'small warn-text', '☎ Перед подтверждением позвоните владельцу по телефону из договора (не из кабинета) и спросите, он ли запросил. «Владелец» в кабинете не руководитель по документам или не дозвонились — отклоните.'));
+        const w = el('div', 'row small'); w.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
+        const note = el('input'); note.type = 'text'; note.maxLength = 300; note.placeholder = 'Причина отказа (увидит владелец)'; note.style.cssText = 'flex:1;min-width:220px';
+        const ok = el('button', 'btn small', 'Подтвердить'), no = el('button', 'btn ghost small', 'Отклонить'); ok.type = no.type = 'button';
+        const go = async (yes) => {
+          if (yes && !confirm('Вы позвонили владельцу по телефону из договора, и он подтвердил заявку?')) return;
+          if (!yes && note.value.trim().length < 3) { note.focus(); note.placeholder = 'Напишите причину отказа — её увидит владелец'; return; }
+          ok.disabled = no.disabled = true;
+          const { error: e2 } = await sb.rpc('admin_secret_out_decide', { p_id: o.id, p_ok: yes, p_note: yes ? null : note.value.trim() });
+          if (e2) { alert(errText(e2)); ok.disabled = no.disabled = false; return; }
+          renderSecretOut();
+        };
+        ok.onclick = () => go(true); no.onclick = () => go(false);
+        w.append(ok, note, no); row.append(w);
+      }
+      box.append(row);
+    });
+    const log = Array.isArray(d.log) ? d.log : [];
+    if (log.length) {
+      box.append(el('h3', null, 'Журнал выдач'));
+      const lw = el('div', 'stack'); lw.style.gap = '2px';
+      log.forEach((l) => lw.append(el('div', 'small', fullTime(l.at) + ' · ' + (SOUT_ACT[l.action] || l.action) + ' · ' + l.firm + ' · ' + (l.action === 'out_error' ? 'код ' + (l.note || '') : (l.note || l.kind)) + (l.who ? ' · ' + l.who : ''))));
+      box.append(lw);
+    }
+  }
+  // «Ошибки»: подтверждено, а компьютер ESEP не выдаёт дольше 2 часов (только администратор, только чтение)
+  async function soutAdminDraw(box) {
+    const { data: d, error } = await sb.rpc('admin_secret_out_list', { p_days: 1 }); if (error || !d || !Number(d.stuck)) return;
+    const row = el('div', 'errrow'), a = el('a', null, '«Выдача ключей»'); a.href = '#admin/secret-out';
+    const t = el('div', 'err-text', '⚠ Выдача ключей владельцам: подтверждено, но компьютер ESEP не выдал дольше 2 часов — ' + d.stuck + (d.stuck_text ? ' · ' + d.stuck_text : '') + ' · ');
+    t.append(a); row.append(t); box.prepend(row);
   }
   // правка схемы, которая на сервере не встала (миграция оставила след private.settings 'schema_warn:…' вместо ошибки — синхронизация не останавливается)
   async function schemaWarnDraw(box) {
@@ -13760,7 +13997,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (h === 'pay') { show('pay'); renderPayPage(); return; }
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }
     if (h === 'useful') { show('useful'); if (!$('useful-frame').src) $('useful-frame').src = '/polezno.html?embed=1&v=' + APP_VER; return; }
-    if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/promo' || h === 'admin/ai' || h === 'admin/pay') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/promo' ? 'promo' : h === 'admin/ai' ? 'ai' : h === 'admin/pay' ? 'pay' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
+    if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/secret-out' || h === 'admin/promo' || h === 'admin/ai' || h === 'admin/pay') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/secret-out' ? 'sout' : h === 'admin/promo' ? 'promo' : h === 'admin/ai' ? 'ai' : h === 'admin/pay' ? 'pay' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
     // #f-<id>/ev/<id события> — переход к конкретному сообщению (09.12.2026): см. evOpen
     { const me = h.match(/^f-([0-9a-f-]{36})\/ev\/([0-9a-f-]{36})$/); if (me) { evOpen(me[1], me[2]); return; } }
     const m = h.match(/^f-([0-9a-f-]{36})(?:\/(robots|feed|team|tax|bank|inv|akt|rb)(?:\/([a-z0-9_]+))?)?$/);
@@ -13901,6 +14138,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         setB('nb-admin', (a.feedback || 0) + (a.setup || 0) + (a.errors || 0) + newUsersN, [newUsersN ? 'новых пользователей: ' + newUsersN : '', a.setup ? 'роботов ждут настройки: ' + a.setup : '', a.feedback ? 'новых обращений: ' + a.feedback : '', a.errors ? 'ошибок роботов: ' + a.errors : ''].filter(Boolean).join(', '));
         $('dash-count').textContent = newUsersN ? '(' + newUsersN + ')' : '';
         $('err-count').textContent = a.errors ? '(' + a.errors + ')' : '';
+        sb.rpc('admin_secret_out_list', { p_days: 1 }).then(({ data: so }) => { $('sout-count').textContent = so && so.wait ? '(' + so.wait + ')' : ''; }, () => {});
       }
     }
   }

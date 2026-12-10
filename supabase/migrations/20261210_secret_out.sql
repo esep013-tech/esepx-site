@@ -169,7 +169,7 @@ begin
             where ms.company_id = p_company and ms.user_id <> auth.uid() and public.role_can(ms.role::text, 'req_edit') loop
     perform private.secret_out_task(m.user_id, 'Владелец запросил у ESEP копию: ' || v_name || ' — ' || c.name,
       'Владелец фирмы ' || v_who || ' запросил у ESEP копию: ' || v_name || '. ESEP выдаст её только владельцу и только после звонка ему. '
-      || 'Если вы не знаете об этой заявке — сразу напишите в [«Мои обращения»](#appeals). Фирма: [«Настройки фирмы»](#f-' || p_company || '/team).',
+      || 'Если вы не знаете об этой заявке — сразу напишите в [«Мои обращения»](#appeals). Фирма: [«Карточка фирмы»](#f-' || p_company || '/team/sout).',
       'secout:' || v_id || ':' || m.user_id);
   end loop;
   -- администраторам ESEP — подтвердить или отклонить
@@ -296,7 +296,7 @@ begin
     update private.secret_out set status = 'rejected', decided_by = auth.uid(), decided_at = now(), decide_note = v_note, env = null, closed_at = now() where id = p_id;
     insert into public.secret_log(company_id, kind, action, user_id, note) values (r.company_id, r.kind, 'out_rejected', auth.uid(), left(private.secret_out_name(r.kind) || ': ' || v_note, 400));
     perform private.secret_out_task(r.requested_by, 'ESEP отклонил выдачу копии: ' || private.secret_out_name(r.kind) || ' — ' || c.name,
-      'Причина: ' || private.secret_out_plain(v_note, 300) || '. Вопросы — в [«Мои обращения»](#appeals). Фирма: [«Настройки фирмы»](#f-' || r.company_id || '/team).',
+      'Причина: ' || private.secret_out_plain(v_note, 300) || '. Вопросы — в [«Мои обращения»](#appeals). Фирма: [«Карточка фирмы»](#f-' || r.company_id || '/team/sout).',
       'secout:' || p_id || ':' || r.requested_by || ':rejected');
   end if;
   perform private.secret_out_close_tasks(p_id);
@@ -375,7 +375,7 @@ begin
     insert into public.secret_log(company_id, kind, action, note) values (r.company_id, r.kind, 'out_error', p_code);
     select private.secret_out_plain(name, 120) as name into c from public.companies where id = r.company_id;
     perform private.secret_out_task(r.requested_by, 'Копию выдать не удалось: ' || private.secret_out_name(r.kind) || ' — ' || c.name,
-      'Причина: ' || v_msg || '. Вопросы — в [«Мои обращения»](#appeals). Фирма: [«Настройки фирмы»](#f-' || r.company_id || '/team).',
+      'Причина: ' || v_msg || '. Вопросы — в [«Мои обращения»](#appeals). Фирма: [«Карточка фирмы»](#f-' || r.company_id || '/team/sout).',
       'secout:' || p_id || ':' || r.requested_by || ':error');
   else
     update private.secret_out set status = 'approved', taken_at = null, error_code = coalesce(nullif(p_code, ''), 'temp'),
@@ -407,7 +407,7 @@ begin
     -- подтверждено, но компьютер ESEP так и не выдал за 3 дня — владельцу сообщение (замечание контролёра 10.12.2026)
     if r.status in ('approved','taken') then
       perform private.secret_out_task(r.requested_by, 'Копию выдать не удалось: ' || private.secret_out_name(r.kind) || ' — ' || private.secret_out_plain(r.name, 120),
-        'ESEP подтвердил заявку, но не смог подготовить копию за 3 дня. Запросите заново или напишите в [«Мои обращения»](#appeals). Фирма: [«Настройки фирмы»](#f-' || r.company_id || '/team).',
+        'ESEP подтвердил заявку, но не смог подготовить копию за 3 дня. Запросите заново или напишите в [«Мои обращения»](#appeals). Фирма: [«Карточка фирмы»](#f-' || r.company_id || '/team/sout).',
         'secout:' || r.id || ':' || r.requested_by || ':expired');
     end if;
   end loop;

@@ -281,6 +281,71 @@
 - `vault_report_nocopy`: время — `Asia/Qyzylorda`, как в кабинете (в файле миграции и в esep-test).
 - Проверено: `shellcheck` обоих `.sh` — чисто, парсер pwsh — все `.ps1` без ошибок, расшифровка новой `.esepsrv` в pwsh — архив тот же, порча → HMAC.
 
+### Сделано — часть А (пароль «Робота» 1С в хранилище)
+Программист, 10.12.2026 (решение Жанны: базы 1С переводить, когда часть А будет готова, — поэтому не ждём выпуска зависимостей).
+
+**Порядок выпуска:** ветка `dev/robot-v-vault` = `origin/dev/parol-robota-1c` (0b37bbe) + слияние `dev/uteryannye-klyuchi` (a26381b, коммит `1f6e48a`).
+В `main` — **после** `dev/parol-robota-1c` и `dev/uteryannye-klyuchi`, и **после части Б** (`dev/robot-v-vault-i-kopii`), если та выходит раньше:
+при слиянии с частью Б в `robot-api/backup.ts` → `INBOX_ACTIONS` дописать `onec_vault_take`, `onec_vault_done`, `onec_vault_error`
+(в `test` это сделано в слиянии `d1b208d`; в самой ветке части А список действий — `inboxAct` в `robot-api/index.ts`, файла `backup.ts` в ней нет).
+`version.json` → `notes` при выпуске вместе — вернуть строки версий 2026-12-09.18 / 2026-12-10.8 / 2026-12-10.9, если они выходят той же выкладкой.
+
+Коммиты (ветка `dev/robot-v-vault`): `e28835d` SQL · `70f9411` `_shared` + onec-enroll · `0a29a4a` robot-api · `66e11bb` компьютер ESEP + README ·
+`a49951e` тексты, «Управление», версия 2026-12-10.10 · `6cf0a6f` мелочь. На `test` — слияния `d1b208d`, `f932fd4`, `b6cec65` (со свежим test, часть Б).
+
+Файлы:
+- SQL `supabase/migrations/20261210_zz_onec_vault.sql` (применён в esep-test; «zz» — после `20261210_secret_out.sql`, оба пересоздают `secret_log_action_check`):
+  `private.onec_vault_inbox` (одна строка на базу, RLS, без прав), `onec_cred.vault_at / vault_err`, `secret_log.action` + `vault_copy`;
+  функции (service role): `onec_vault_firms`, `onec_vault_put` (kid — только из `inbox_kids`, база — только с рабочим паролем), `onec_vault_put_error`,
+  `onec_vault_need`, `onec_vault_take`, `onec_vault_done`, `onec_vault_error`; администратору: `admin_onec_vault_status`, `onec_cred_admin` (+ `vault`);
+  `onec_enroll_finish` — тот же, новый текст сообщения фирмам.
+- `supabase/functions/_shared/inbox_seal.ts` (`inboxKey`, `inboxImport`, `inboxSeal`), `inbox_key.ts` (открытые ключи боя и теста), `inbox_seal_test.ts`.
+- `supabase/functions/_shared/onec_auth.ts` — `onecVaultCopy(base, login, password)` (не бросает; ошибка → `onec_cred.vault_err` и журнал функции, без пароля);
+  вызов в `onecCredPut` (пароль задан администратором, `onec-check cred_set`).
+- `supabase/functions/onec-enroll/index.ts` — `onecVaultCopy` после `onec_enroll_finish(ok)` в `verify` (обработка, «вручную», «Проверить ещё раз»);
+  действие `vault_backfill` (только `am_i_admin`).
+  Места, где пароль становится рабочим (grep `onec_cred_put|onec_enroll_finish|onecCredPut`): `onec-enroll` verify → `onec_enroll_finish(true)`;
+  `_shared/onec_auth.ts` `onecCredPut` → `onec_cred_put` (вызывает `onec-check` `cred_set`). Других нет; «Сменить пароль сейчас» ещё не сделана —
+  при ней вызвать `onecCredPut` или `onecVaultCopy`. Временный пароль (`tmp`) не отправляется.
+- `supabase/functions/robot-api/index.ts` — `onec_vault_take / done / error`, только ключ `inbox`; в `test` — через `backup.ts INBOX_ACTIONS` (+ `backup_test.ts`).
+- `ops/esep-pc/vault-inbox.ps1` — `Open-Envelope $It $AadHead` (одна функция для фирм и 1С), приём конвертов 1С после фирм; `-DryRun` — «проверка: 1С <хост> — расшифрован».
+- `ops/esep-pc/vault-common.ps1` — `OnecCollection` (`ESEP_VAULT_ONEC_COLLECTION`), `Get-EsepVaultCollectionId`, `Find-EsepVaultLogin`, `New-EsepVaultLogin`, `Set-EsepVaultLogin`.
+- `ops/esep-pc/README.md` шаг 7: п. 2 — ключ ящика в двух местах; п. 6 — коллекция «1С Робот» (Жанна делает руками) и права; тест — `ESEP_VAULT_ONEC_COLLECTION`.
+- Тексты «задаёт сервер ESEP, вам и сотрудникам не показывается; копия — в защищённом хранилище ESEP»: `cabinet/index.html` (2 места), `changelog.json`
+  (строка 09.12), сообщение фирмам (SQL), `GUIDE` (`assistant`), `ops/1c/README.md`, комментарий `onec-enroll`, `Module.bsl` стр. 520 и 549.
+- **`Module.bsl` изменён — `.epf` пересобрать вручную** в Конфигураторе и вшить в помощник (`ops/1c/README.md`, «сборка вручную»); до этого обработка
+  показывает прежний текст «его не знает никто из людей».
+- `cabinet/index.html`: «Управление» → «Доступ к 1С» → «Пароли «Робота»» — столбец «Копия в хранилище» (✓ дата / ⏳ ждёт с … / ⚠ текст) и кнопка
+  «Отправить копии в хранилище»; «Управление» → «Ошибки» — строка «Пароли «Робота» 1С — копии в хранилище» (ждут > 6 ч, ошибка, нет копии).
+  Версия `2026-12-10.10` (`APP_VER`, `version.json`, `changelog.json`: строка для всех + строка «(админ)»).
+
+Функции в esep-test (загрузчик с `b6cec65`): `onec-enroll` v5 (verify_jwt false), `onec-check` v16 (true), `robot-api` v41 (false), `assistant` v135 (true).
+Сигнал версии в esep-test: `app_version = 2026-12-10.10`. Секреты не заводил; на сервер и компьютер ESEP ничего не ставил.
+
+Проверил сам:
+- `deno check` onec-enroll, onec-check, robot-api, assistant — чисто; `deno test` `_shared/inbox_seal_test.ts`, `onec_auth_test.ts`, `robot-api/*` — 29 из 29.
+- Формат конверта: Deno `inboxSeal` → расшифровка в PowerShell 7 (`/tmp/pwsh`) тем же кодом, что `Open-Envelope` (RSA-OAEP SHA-256 + AesGcm, AAD `onec|<база>|<kid>`):
+  база, логин, пароль, фирмы совпали; чужой AAD — отказ. Ключи `inbox_key.ts` = `cabinet/inbox-key*.json` (тест).
+- PowerShell: парсер — 0 ошибок во всех `ops/esep-pc/*.ps1` (и после слияния с частью Б).
+- `node --check` скрипта `cabinet/index.html` — чисто; `changelog.json`, `version.json` — JSON верный.
+- SQL на esep-test (в одном блоке с откатом): чужой kid → «не разрешён»; put → take → новый put при «взятом» конверте → done по старому id отказ
+  («уже заменён новым»), новый конверт не тронут; error `vault_down` → снова ждёт; done → `env = null`, `status = done`, `vault_at` есть, строка `vault_copy`
+  в журнале фирмы; `onec_vault_need` пуст после приёма.
+- Не проверил: вызов функций по сети (с этой машины esep-test недоступен — прокси), запись в Vaultwarden (нужен компьютер ESEP, коллекция «1С Робот (тест)»
+  и закрытый тестовый ключ — пара `test-2026-12-08` у компьютера ESEP не открывается, см. README шаг 7 «на тесте»: до новой тестовой пары конверты
+  будут ждать с `no_key` — это проверка ветки «⏳ ждёт»).
+
+Отклонение от плана:
+- `onec_vault_done / onec_vault_error` — по `id` конверта, а не по `base`: новый конверт (смена пароля) заменяет незабранный, и подтверждение по старому
+  конверту иначе стёрло бы новый пароль. `id` новый на каждый конверт.
+- Открытый ключ для сервера — `_shared/inbox_key.ts` (модуль TS), а не `_shared/inbox-key*.json`: импорт JSON через загрузчик и на своём сервере — лишний риск;
+  совпадение с `cabinet/inbox-key*.json` проверяет `inbox_seal_test.ts`. kid сверяет SQL (`inbox_kids`).
+- Логин в записи — из конверта (обычно «Робот»), без жёсткой проверки «Робот»: администратор в `cred_set` может задать другой логин, копия не должна теряться.
+  Проверяется: логин не пустой, без «:» и переводов строки; база в конверте = база очереди; адрес https.
+- Окончательный отказ компьютера ESEP — только `bad_env`; остальное (нет ключа, нет коллекции, хранилище недоступно) — конверт снова ждёт, «Ошибки».
+- Коллекция «1С Робот» — в README шаг 7, п. 6 (по плану; контролёр части Б предлагал после шага 11 — оставил рядом с почтовым ящиком, задание то же).
+- `onecVaultCopy` вызывается и в `onecCredPut` (пароль, заданный администратором), не только в `onec-enroll`.
+
 ## Проверка кода
 Контролёр, 10.12.2026 — **часть Б**, ветка `dev/robot-v-vault-i-kopii` = `16fedf9`. **Вердикт: Доработать** (одна важная правка, маленькая; остальное — мелочи).
 

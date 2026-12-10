@@ -36,8 +36,9 @@ hmac(){
   printf "$ip" > "$T/hi"
   # shellcheck disable=SC2059
   printf "$op" > "$T/ho"
-  cat "$T/hi" "$@" | openssl dgst -sha256 -binary > "$T/hin"
-  cat "$T/ho" "$T/hin" | openssl dgst -sha256 -binary
+  cat "$T/hi" "$@" | openssl dgst -sha256 -binary > "$T/hin" || return 1
+  [ "$(stat -c %s "$T/hin")" -eq 32 ] || return 1
+  cat "$T/ho" "$T/hin" | openssl dgst -sha256 -binary || return 1
   rm -f "$T/hi" "$T/ho" "$T/hin"
 }
 # shellcheck disable=SC2059
@@ -47,23 +48,33 @@ byte(){ printf "\\x$(printf %02x "$1")"; }
 pubkid(){ sed -n '1s/^# *kid: *\([A-Za-z0-9-]\{4,40\}\) *$/\1/p' "$1"; }
 
 # seal <вход> <выход> <открытый ключ.pem> — зашифровать файл для компьютера ESEP
+# seal вызывается как «seal … || fail» — там bash не выполняет set -e внутри функции, поэтому каждый шаг проверяется явно (|| return 1)
 seal(){
   local in=$1 out=$2 pub=$3 kid ekn
   kid=$(pubkid "$pub"); [ -n "$kid" ] || { echo "в $pub нет первой строки «# kid: …»" >&2; return 1; }
-  openssl rand 32 > "$T/s"; openssl rand 32 > "$T/m"
-  od -An -tx1 -v "$T/s" | tr -d ' \n' > "$T/p"
-  cat "$T/s" "$T/m" > "$T/sm"
+  [ -s "$in" ] || { echo "нет архива $in" >&2; return 1; }
+  rm -f "$out" "$out.part"
+  openssl rand 32 > "$T/s" || return 1
+  openssl rand 32 > "$T/m" || return 1
+  { [ "$(stat -c %s "$T/s")" -eq 32 ] && [ "$(stat -c %s "$T/m")" -eq 32 ]; } || { echo "не получил случайные ключи" >&2; return 1; }
+  od -An -tx1 -v "$T/s" | tr -d ' \n' > "$T/p" || return 1
+  [ "$(stat -c %s "$T/p")" -eq 64 ] || { echo "пароль шифрования не собран" >&2; return 1; }
+  cat "$T/s" "$T/m" > "$T/sm" || return 1
   openssl pkeyutl -encrypt -pubin -inkey "$pub" -in "$T/sm" -out "$T/ek" \
-    -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256
+    -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 || { echo "открытый ключ компьютера ESEP не подошёл (pkeyutl)" >&2; return 1; }
   rm -f "$T/s" "$T/sm"
-  ekn=$(stat -c %s "$T/ek")
-  { printf 'ESEPSRV1'; byte ${#kid}; printf '%s' "$kid"; byte $((ekn >> 8)); byte $((ekn & 255)); cat "$T/ek"; } > "$T/hdr"
-  openssl enc -aes-256-cbc -pbkdf2 -iter "$ITER" -md sha256 -salt -pass "file:$T/p" -in "$in" -out "$T/ct"
+  [ -s "$T/ek" ] || { echo "ключ копии не зашифрован (ek пустой)" >&2; return 1; }
+  ekn=$(stat -c %s "$T/ek") || return 1
+  [ "$ekn" -ge 256 ] && [ "$ekn" -le 1024 ] || { echo "ключ копии неверной длины ($ekn)" >&2; return 1; }
+  { printf 'ESEPSRV1'; byte ${#kid}; printf '%s' "$kid"; byte $((ekn >> 8)); byte $((ekn & 255)); cat "$T/ek"; } > "$T/hdr" || return 1
+  openssl enc -aes-256-cbc -pbkdf2 -iter "$ITER" -md sha256 -salt -pass "file:$T/p" -in "$in" -out "$T/ct" || { echo "архив не зашифрован (openssl enc)" >&2; return 1; }
   rm -f "$T/p"
-  hmac "$T/m" "$T/hdr" "$T/ct" > "$T/mac"
+  [ -s "$T/ct" ] && [ "$(stat -c %s "$T/ct")" -gt "$(stat -c %s "$in")" ] || { echo "шифротекст пустой или короче архива" >&2; return 1; }
+  hmac "$T/m" "$T/hdr" "$T/ct" > "$T/mac" || { echo "HMAC не посчитан" >&2; return 1; }
   rm -f "$T/m"
   [ "$(stat -c %s "$T/mac")" -eq 32 ] || { echo "HMAC не посчитан" >&2; return 1; }
-  cat "$T/hdr" "$T/ct" "$T/mac" > "$out.part" && mv -f "$out.part" "$out"
+  cat "$T/hdr" "$T/ct" "$T/mac" > "$out.part" || { rm -f "$out.part"; return 1; }
+  mv -f "$out.part" "$out" || return 1
   rm -f "$T/hdr" "$T/ct" "$T/mac" "$T/ek"
 }
 
@@ -96,7 +107,8 @@ sqlite3 "$D/db.sqlite3" ".backup '$T/v/db.sqlite3'"
 [ "$(sqlite3 "$T/v/db.sqlite3" 'pragma integrity_check')" = ok ] || fail "копия базы хранилища повреждена (integrity_check)"
 for x in "$D"/attachments "$D"/sends "$D"/config.json "$D"/rsa_key*; do if [ -e "$x" ]; then cp -a "$x" "$T/v/"; fi; done
 f="$B/vault-$(date +%F).tar.gz"
-tar -czf "$f.part" -C "$T/v" . && mv -f "$f.part" "$f"
+tar -czf "$f.part" -C "$T/v" . || { rm -f "$f.part"; fail "архив копии не собран (tar)"; }
+mv -f "$f.part" "$f" || fail "архив копии не переименован"
 rm -rf "$T/v"
 find "$B" -name 'vault-*.tar.gz' -mtime +30 -delete
 log "копия $f готова"
@@ -108,7 +120,9 @@ if [ ! -s "$PUB" ]; then
   dblog "" "" "" "" skip "нет открытого ключа компьютера ESEP на сервере"; exit 0
 fi
 kid=$(pubkid "$PUB")
-seal "$f" "$T/$name" "$PUB" || fail "не зашифровал копию для компьютера ESEP"
+if ! seal "$f" "$T/$name" "$PUB" 2> "$T/seal.err"; then
+  fail "не зашифровал копию для компьютера ESEP: $(grep -v '^$' "$T/seal.err" | tail -1 | cut -c1-300)"
+fi
 size=$(stat -c %s "$T/$name"); sha=$(sha256sum "$T/$name" | cut -d' ' -f1)
 code=$(st POST "vault/$name" -H 'x-upsert: true' -H 'Content-Type: application/octet-stream' --data-binary "@$T/$name") || code=000
 [ "$code" = 200 ] || fail "копия не загружена в бакет $BUCKET (HTTP $code: $(head -c 200 "$T/resp" 2>/dev/null | tr -d '\n'))"

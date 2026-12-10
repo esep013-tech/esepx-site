@@ -30,4 +30,6 @@
 - esep-test: миграция применена; `pay_settings.auto_off = true`, default true, метка правки в pay_tick (2 места), pay_guard, admin_pay_settings_save; `schema_warn:pay_auto_off` нет; запись в pay_log одна; права на `admin_pay_settings_save` сохранились (authenticated — да, anon — нет).
 - Проверки откатом: `admin_pay_settings_save({"auto_off": false})` от администратора → auto_off остаётся true; повторный прогон правки — все три функции «уже исправлено» (повторяемо).
 - `node --check` скриптов index.html, `deno check` assistant, JSON — без ошибок.
-- Функция assistant выложена в esep-test загрузчиком (см. коммит выкладки).
+- Коммиты dev: миграция, кабинет+версия+GUIDE, карточка. Слияние в test: f1e305e (конфликты версии/«Что нового»/GUIDE с dev/forma-obrashcheniy разрешены: 2026-12-10.2, наша строка сверху, строки 10.1 сохранены).
+- Функция assistant в esep-test: загрузчик на f1e305e, verify_jwt = true (как было), версия 124.
+- Сигнал версии в esep-test: app_version = 2026-12-10.2.

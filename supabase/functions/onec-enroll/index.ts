@@ -80,7 +80,7 @@ Deno.serve(async (req) => {
       const [{ data: adm }, { data: can }] = await Promise.all([sbUser.rpc('am_i_admin'), sbUser.rpc('firm_can', { p_company: id, p_action: 'req_edit' })]);
       if (!adm && !can) return j({ ok: false, error: 'Подключать роботов к 1С могут владелец, главный бухгалтер и сопровождение фирмы' }, 403);
       const { data: f } = await srv.from('companies').select('onec_url').eq('id', id).maybeSingle();
-      if (!f || !f.onec_url) return j({ ok: false, error: 'Сначала укажите адрес облачной 1С в «Настройках фирмы» и сохраните' });
+      if (!f || !f.onec_url) return j({ ok: false, error: 'Сначала укажите адрес облачной 1С в «Карточке фирмы» и сохраните' });
       let base: string;
       try { base = onecBase(f.onec_url); await onecHostPublic(base); } catch (e) { return j({ ok: false, error: (e as Error).message }); }
       const code = newCode();
@@ -204,7 +204,7 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
   try { r = await onecTryGet(t.base, t.login, pass, '?$format=json'); }
   catch (x) { const e = x as Error; return fail((e.name === 'OnecError' ? e.message : e.name === 'AbortError' ? '1С не ответила серверу ESEP за 20 секунд.' : '1С недоступна с сервера ESEP: ' + clip(e.message, 200) + '.') + AGAIN); }
   if (r.status === 401) return fail('1С не приняла новый пароль «Робота».' + AGAIN + ' Если повторится — напишите в ESEP.');
-  if (r.status >= 300 && r.status < 400) return fail('Сервер 1С перенаправляет запрос — проверьте адрес 1С в «Настройках фирмы».' + AGAIN);
+  if (r.status >= 300 && r.status < 400) return fail('Сервер 1С перенаправляет запрос — проверьте адрес 1С в «Карточке фирмы».' + AGAIN);
   // 403 = «1С приняла логин и пароль, прав нет» — только если ответ похож на ошибку OData самой 1С (не WAF/nginx облака; круг 2, замечание 3)
   if (r.status === 403 && !/"odata\.error"|<m:error/i.test(r.text)) return fail('Сервер 1С отказал в доступе (403) не от имени 1С — возможно, адрес сервера ESEP закрыт у хостера 1С.' + AGAIN);
   if (r.status !== 200 && r.status !== 403) return fail('OData 1С ответила ошибкой ' + r.status + ' — проверьте, что в публикации базы включена OData.' + AGAIN);

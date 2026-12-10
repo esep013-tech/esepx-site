@@ -1818,7 +1818,6 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     <div class="row" style="justify-content:space-between;align-items:center"><b>Запросить копию у ESEP</b><button class="btn ghost small" type="button" id="so-x">Отмена</button></div>
     <div class="small muted" id="so-firm"></div>
     <label class="f">Что нужно<select id="so-kind"></select></label>
-    <label class="f">Зачем (необязательно)<input type="text" id="so-reason" maxlength="300" placeholder="например: потеряли флешку с ключом"></label>
     <div class="msg tip">Копию ESEP выдаёт только владельцу фирмы: ESEP позвонит вам по телефону из договора и подтвердит заявку. Скачать можно один раз, только в этом браузере на этом устройстве, в течение 24 часов после подтверждения. Остальные участники фирмы, кто меняет реквизиты, получат задачу-уведомление о заявке. Пароль «Робота» ESEP в 1С не выдаётся.</div>
     <label class="f">Пароль от кабинета ESEP — подтвердите, что это вы<input type="password" id="so-pass" autocomplete="current-password" maxlength="128" spellcheck="false"></label>
     <div id="so-msg" class="msg" hidden></div>
@@ -9107,7 +9106,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('so-firm').textContent = f.name + (f.bin ? ' · ' + binLbl(f) + ' ' + f.bin : '');
     $('so-kind').replaceChildren(...(G || []).map(([gt, items]) => { const og = document.createElement('optgroup'); og.label = gt;
       items.forEach(([k, t]) => { const o = el('option', null, t); o.value = k; og.append(o); }); return og; }));
-    $('so-reason').value = ''; $('so-pass').value = ''; msg($('so-msg'), '', 'ok'); $('so-go').disabled = false;
+    $('so-pass').value = ''; msg($('so-msg'), '', 'ok'); $('so-go').disabled = false;
     $('so-dlg').showModal(); $('so-kind').focus();
   }
   $('so-x').onclick = () => { $('so-pass').value = ''; soCtx = null; $('so-dlg').close(); };
@@ -9127,7 +9126,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const kp = await crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 4096, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, false, ['encrypt', 'decrypt']);
       const spki = new Uint8Array(await crypto.subtle.exportKey('spki', kp.publicKey));
       let bin = ''; spki.forEach((x) => { bin += String.fromCharCode(x); });
-      const { data, error } = await sb.rpc('secret_out_request', { p_company: f.id, p_kind: kind, p_pubkey: btoa(bin), p_reason: $('so-reason').value.trim() || null });
+      const { data, error } = await sb.rpc('secret_out_request', { p_company: f.id, p_kind: kind, p_pubkey: btoa(bin), p_reason: null });   // поле «Зачем» убрано (Жанна 10.12.2026); параметр остаётся для совместимости
       if (error) { say(errText(error)); return; }
       try { await soKey('put', data.id, kp.privateKey); }
       catch (er) { await sb.rpc('secret_out_cancel', { p_id: data.id }); say('Браузер не сохранил ключ для скачивания (режим инкогнито?) — заявка отозвана. Откройте кабинет в обычном окне и запросите снова.'); return; }

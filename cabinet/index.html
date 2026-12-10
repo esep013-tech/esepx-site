@@ -1359,7 +1359,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <button type="button" role="tab" id="at-run" aria-selected="false">Запуски</button>
       <button type="button" role="tab" id="at-err" aria-selected="false">Ошибки <span id="err-count"></span></button>
       <button type="button" role="tab" id="at-switch" aria-selected="false">Роботы и функции</button>
-      <button type="button" role="tab" id="at-onec" aria-selected="false">Доступ к 1С <span id="onec-count"></span></button>
+      <button type="button" role="tab" id="at-onec" aria-selected="false">Доступ к 1С и пароли «Робота» <span id="onec-count"></span></button>
       <button type="button" role="tab" id="at-sout" aria-selected="false">Выдача ключей <span id="sout-count"></span></button>
       <button type="button" role="tab" id="at-users" aria-selected="false">Пользователи</button>
       <button type="button" role="tab" id="at-promo" aria-selected="false">Акции</button>
@@ -1536,7 +1536,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><div class="sub" id="onec-filter"><button type="button" data-f="open" aria-pressed="true">Ждут</button><button type="button" data-f="done" aria-pressed="false">Отработаны</button></div>
         <button type="button" class="btn small" id="onec-scan" title="По очереди проверить базы всех фирм с адресом 1С: выписки, счета, доверенности, акты и подключённые роботы">Проверить все фирмы</button><span class="tiny muted" id="onec-scan-st"></span></div>
       <div id="onec-msg" class="msg" hidden></div>
-      <details class="card" id="onec-cred-card"><summary><b>Пароли «Робота»</b> <span class="small muted" id="onec-cred-sum"></span></summary><div id="onec-cred" class="stack" style="gap:6px;margin-top:8px"></div></details>
+      <details class="card" id="onec-cred-card"><summary><b>Пароли «Робота» и копии в хранилище</b> <span class="small muted" id="onec-cred-sum"></span></summary><div id="onec-cred" class="stack" style="gap:6px;margin-top:8px"></div></details>
       <div id="onec-list" class="stack"></div>
     </div>
     <div id="admin-sout" class="stack" hidden>
@@ -5137,7 +5137,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const w = el('div', 'bk-w ' + (isAdmin ? 'red' : 'yellow') + ' stack'); w.style.gap = '4px';
     w.append(el('b', null, '«' + name + '»: ' + (isAdmin ? 'в 1С фирмы закрыт доступ к нужным данным.' : 'нужна настройка доступа к 1С.')));
     if (isAdmin) { const ul = el('ul', 'small'); ul.style.margin = '0'; missing.forEach((x) => ul.append(el('li', null, x.label))); w.append(ul); }   // подробности — только администратору
-    w.append(el('div', 'small', isAdmin ? 'Откройте их в 1С: Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав», затем отметьте «Отработано» в «Управлении» → «Доступ к 1С».'
+    w.append(el('div', 'small', isAdmin ? 'Откройте их в 1С: Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав», затем отметьте «Отработано» в «Управлении» → «Доступ к 1С и пароли «Робота»».'
       : 'Администратор ESEP уже получил задачу. Когда всё будет готово, придёт сообщение «Доступ к 1С открыт»' + (again ? ' — ' + again : '') + '.'));
     return w;
   }
@@ -6170,7 +6170,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (!from || !to) { bank1c = { skip: 'В выписке не найден период — сверить с 1С нельзя.' }; bankDraw(); return; }
     bank1c = { loading: true }; bankDraw(); msg($('bank-msg'), 'Сверяю с 1С… Это может занять до минуты — таблица обновится сама.', 'tip');
     const done = () => { const b = $('bank-msg'); if (/^Сверяю с 1С/.test(b.textContent || '')) msg(b, '', 'ok'); };
-    { const nd = await onecNeed(firmId, 'bank'); if (bankSt !== st) return; if (!nd.ok) { bank1c = { skip: (isAdmin ? 'Выписки банка: в 1С фирмы закрыт доступ к нужным данным — ' + nd.missing.map((x) => x.label).join('; ') + '. ' : 'Выписки банка: нужна настройка доступа к 1С. ') + (isAdmin ? 'Откройте их в 1С (Настройка стандартного интерфейса OData) и отметьте «Отработано» в «Управлении» → «Доступ к 1С».' : 'Администратор ESEP уже получил задачу; когда всё будет готово, придёт сообщение «Доступ к 1С открыт» — тогда загрузите выписку ещё раз.') }; done(); bankDraw(); return; } }
+    { const nd = await onecNeed(firmId, 'bank'); if (bankSt !== st) return; if (!nd.ok) { bank1c = { skip: (isAdmin ? 'Выписки банка: в 1С фирмы закрыт доступ к нужным данным — ' + nd.missing.map((x) => x.label).join('; ') + '. ' : 'Выписки банка: нужна настройка доступа к 1С. ') + (isAdmin ? 'Откройте их в 1С (Настройка стандартного интерфейса OData) и отметьте «Отработано» в «Управлении» → «Доступ к 1С и пароли «Робота»».' : 'Администратор ESEP уже получил задачу; когда всё будет готово, придёт сообщение «Доступ к 1С открыт» — тогда загрузите выписку ещё раз.') }; done(); bankDraw(); return; } }
     let data = null, err = '';
     try { const r = await sb.functions.invoke('bank-1c', { body: { company_id: firmId, account: st.account, from, to, bins: [...new Set(st.rows.map((r) => r.bin).filter(Boolean))], ctr_nos: [...new Set(st.rows.map((r) => bankCtrNo(r.purpose)).filter(Boolean))] } }); data = r.data; if (r.error) err = errText(r.error); }
     catch (e) { err = (e && e.message) || 'нет связи'; }
@@ -7493,11 +7493,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       '2. Там же ссылка «Дополнительные сведения» → слева «Реализации ТМЗ и услуг» → «Создать»: наименование «Оригинал накладной», тип значения «Булево» → «Записать и закрыть». Ещё одно: «Оригинал доверенности», «Булево».',
       '3. Слева «Поступления ТМЗ и услуг» → «Создать»: «Оригинал накладной», «Булево».',
       '   Название может быть своим, но со словом «Оригинал»; у доверенности — со словом «дов» (например «Оригинал дов-сти/без дов-сти»).',
-      '4. Открыть данные для кабинета: Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» → «Состав» — регистр сведений «Дополнительные сведения», справочник «Наборы дополнительных реквизитов и сведений», план видов характеристик «Дополнительные реквизиты и сведения», документы «Реализация ТМЗ и услуг», «Поступление ТМЗ и услуг», «Электронный акт выполненных работ», справочник «Контрагенты» → «Сохранить и закрыть». Проверить: Управление → «Доступ к 1С».',
+      '4. Открыть данные для кабинета: Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» → «Состав» — регистр сведений «Дополнительные сведения», справочник «Наборы дополнительных реквизитов и сведений», план видов характеристик «Дополнительные реквизиты и сведения», документы «Реализация ТМЗ и услуг», «Поступление ТМЗ и услуг», «Электронный акт выполненных работ», справочник «Контрагенты» → «Сохранить и закрыть». Проверить: Управление → «Доступ к 1С и пароли «Робота»».',
       'Как отмечать: в документе — «Дополнительные сведения» (кнопка в шапке или «Ещё») → «Да», когда оригинал на руках. Не отмечено «Да» — оригинала нет. Доверенность проверяется, только если в реализации заполнены номер или дата доверенности.'],
     '1c': ['Учёт оригиналов 1С — настройка базы 1С (один раз):',
       '1. Включить учёт оригиналов первичных документов: Администрирование → Общие настройки (раздел про документы) → флажок «Учет оригиналов первичных документов». В списках документов появится колонка с состоянием оригинала.',
-      '2. Открыть данные для кабинета: Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» → «Состав» — найти по слову «оригинал» и отметить все три (константа «Использовать учет оригиналов первичных документов», справочник и регистр сведений «Состояния оригиналов первичных документов»), а также документы «Реализация ТМЗ и услуг», «Поступление ТМЗ и услуг», «Электронный акт выполненных работ», справочник «Контрагенты» → «Сохранить и закрыть». Проверить: Управление → «Доступ к 1С».',
+      '2. Открыть данные для кабинета: Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» → «Состав» — найти по слову «оригинал» и отметить все три (константа «Использовать учет оригиналов первичных документов», справочник и регистр сведений «Состояния оригиналов первичных документов»), а также документы «Реализация ТМЗ и услуг», «Поступление ТМЗ и услуг», «Электронный акт выполненных работ», справочник «Контрагенты» → «Сохранить и закрыть». Проверить: Управление → «Доступ к 1С и пароли «Робота»».',
       'Как отмечать: в списке документов — значок в колонке состояния → «Оригинал получен». Всё остальное («Форма напечатана», «Оригиналы не все», пусто) — оригинала нет.',
       'Если раньше состояния не вели — поставьте «Документы с» на дату, с которой начали отмечать, иначе в журнал попадут все документы.'],
   };
@@ -12612,7 +12612,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     renderOnec(); tasksLoad();
   };
   async function onecCount() { const { count } = await sb.from('onec_issues').select('id', { count: 'exact', head: true }).eq('status', 'open'); $('onec-count').textContent = count ? '(' + count + ')' : ''; }
-  // «Пароли «Робота»»: базы 1С фирм, статус пароля «Робота», последнее подключение (только администратор; без паролей)
+  // «Пароли «Робота» и копии в хранилище»: базы 1С фирм, статус пароля «Робота», последнее подключение (только администратор; без паролей)
   async function onecCredDraw() {
     const box = $('onec-cred'); if (!box) return;
     const { data, error } = await sb.rpc('onec_cred_admin');
@@ -12865,7 +12865,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     upd();
   }
   // «Пароли «Робота» 1С — копии в хранилище» (только администратор, только чтение; решение Жанны 10.12.2026): ждут дольше 6 ч — компьютер ESEP
-  // выключен или нет связи; копия не ушла или не принята; базы со своим паролем без копии — «Доступ к 1С» → «Отправить копии в хранилище»
+  // выключен или нет связи; копия не ушла или не принята; базы со своим паролем без копии — «Доступ к 1С и пароли «Робота»» → «Отправить копии в хранилище»
   async function onecVaultAdminDraw(box) {
     const { data: d, error } = await sb.rpc('admin_onec_vault_status'); if (error || !d) return;
     const wait = Number(d.wait) || 0, old = Number(d.old) || 0, failed = Number(d.failed) || 0, missing = Number(d.missing) || 0;
@@ -12878,7 +12878,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (missing) parts.push('нет копии или устарела — ' + missing);
     row.append(el('div', old || failed ? 'err-text' : null, (old || failed ? '⚠ ' : '🔐 ') + 'Пароли «Робота» 1С — копии в хранилище: ' + parts.join(', ') + (d.oldest ? ' · самая старая с ' + fmt(d.oldest) : '')));
     if (d.temp_error) row.append(el('div', 'small err-text', 'Последняя временная ошибка компьютера ESEP: ' + d.temp_error));
-    const a = el('a', 'small', 'Открыть «Доступ к 1С» → «Пароли «Робота»»'); a.href = '#admin/onec'; row.append(a);
+    const a = el('a', 'small', 'Открыть «Пароли «Робота» и копии в хранилище»'); a.href = '#admin/onec/robot'; row.append(a);
     box.prepend(row);
   }
   // «Почтовый ящик ЭЦП» (только администратор ESEP, только чтение): сколько ждут приёма, старше 6 ч — ошибка (компьютер ESEP выключен или нет связи),
@@ -13611,7 +13611,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const { data: nd } = code ? await sb.functions.invoke('onec-need', { body: { action: 'robots', company_id: r.company_id, codes: [code] } }).catch(() => ({})) : {};
           if (nd && nd.robots && nd.robots.length) closed.push([r, nd.robots[0].missing.map((x) => x.label).join('; ')]); else go.push(r);
         }
-        if (closed.length && confirm('В 1С закрыто у ' + closed.length + ':\n' + closed.slice(0, 15).map(([r, t]) => '«' + ((r.companies || {}).name || '') + '», ' + (r.robots ? r.robots.name : '') + ': ' + t).join('\n') + (closed.length > 15 ? '\n…' : '') + '\n\nЗаявки и задачи созданы («Доступ к 1С»). Всё равно включить и их? «Отмена» — включить только остальные (' + go.length + ').')) go.push(...closed.map((x) => x[0]));
+        if (closed.length && confirm('В 1С закрыто у ' + closed.length + ':\n' + closed.slice(0, 15).map(([r, t]) => '«' + ((r.companies || {}).name || '') + '», ' + (r.robots ? r.robots.name : '') + ': ' + t).join('\n') + (closed.length > 15 ? '\n…' : '') + '\n\nЗаявки и задачи созданы («Управление» → «Доступ к 1С и пароли «Робота»»). Всё равно включить и их? «Отмена» — включить только остальные (' + go.length + ').')) go.push(...closed.map((x) => x[0]));
         let ok = 0; const bad = [];
         for (const [i, r] of go.entries()) {
           bulkBtn.textContent = 'Включаю… ' + (i + 1) + ' из ' + go.length;
@@ -13647,7 +13647,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           // сначала доступ к 1С: что-то закрыто — заявка и задача, робот не включается без подтверждения
           let code = ((robotsCatalog || []).find((x) => x.id === r.robot_id) || {}).code; if (!code) { const { data: rb } = await sb.from('robots').select('code').eq('id', r.robot_id).maybeSingle(); code = rb && rb.code; }
           const { data: nd } = code ? await sb.functions.invoke('onec-need', { body: { action: 'robots', company_id: r.company_id, codes: [code] } }).catch(() => ({})) : {};
-          if (nd && nd.robots && nd.robots.length && !confirm('«' + ((r.companies || {}).name || '') + '»: в 1С закрыто: ' + nd.robots[0].missing.map((x) => x.label).join('; ') + '.\n\nЗаявка и задача созданы («Доступ к 1С»). Всё равно включить робота?')) { b.disabled = false; return; }
+          if (nd && nd.robots && nd.robots.length && !confirm('«' + ((r.companies || {}).name || '') + '»: в 1С закрыто: ' + nd.robots[0].missing.map((x) => x.label).join('; ') + '.\n\nЗаявка и задача созданы («Управление» → «Доступ к 1С и пароли «Робота»»). Всё равно включить робота?')) { b.disabled = false; return; }
           const { error } = await sb.rpc('admin_set_robot_status', { p_company: r.company_id, p_robot: r.robot_id, p_status: 'active' });
           if (error) { b.disabled = false; msg($('admin-msg'), errText(error), 'err'); return; }
           const { data: cr } = await sb.from('company_robots').select('enabled,paid_until,paid_off_at').eq('company_id', r.company_id).eq('robot_id', r.robot_id).maybeSingle();

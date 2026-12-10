@@ -1389,7 +1389,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
         <summary><h2>Ключи для роботов</h2><span class="small muted" id="keys-sum"></span></summary>
         <div class="stack" style="margin-top:12px">
         <p class="small muted" style="margin:0">Ключ нужен роботу (UiPath), чтобы брать список фирм и писать сообщения в кабинет. Ключ показывается один раз — сохраните его в Orchestrator как Credential/Asset. Если ключ утёк — отзовите и создайте новый.</p>
-        <div class="row"><input type="text" id="key-name" placeholder="название, например: UiPath Orchestrator" style="flex:1;min-width:200px"><button class="btn small" type="button" id="key-new">Создать ключ</button><button class="btn ghost small" type="button" id="key-new-inbox" title="Отдельный ключ для задания «почтовый ящик» на компьютере ESEP: работает только с ключами ЭЦП и паролями, загруженными в кабинете">Ключ компьютера ESEP — почтовый ящик ЭЦП</button></div>
+        <div class="row"><input type="text" id="key-name" placeholder="название, например: UiPath Orchestrator" style="flex:1;min-width:200px"><button class="btn small" type="button" id="key-new">Создать ключ</button><button class="btn ghost small" type="button" id="key-new-inbox" title="Отдельный ключ для задания «почтовый ящик» на компьютере ESEP: работает только с ключами ЭЦП и паролями, загруженными в кабинете">Ключ компьютера ESEP — почтовый ящик ЭЦП</button><button class="btn ghost small" type="button" id="key-new-backup" title="Отдельный ключ для задания «копия хранилища» на компьютере ESEP: умеет только скачать последнюю ночную копию хранилища и сообщить, что забрал">Ключ компьютера ESEP — копии хранилища</button></div>
         <div id="key-show" class="msg ok" hidden></div>
         <div id="keys" class="stack" style="gap:0"></div>
         </div>
@@ -10837,7 +10837,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-10.8';
+  const APP_VER = '2026-12-10.9';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12755,7 +12755,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const firms = {};
     if (ids.length) { const { data: cs } = await sb.from('companies').select('id,name').in('id', ids); (cs || []).forEach((c) => { firms[c.id] = c.name; }); }
     const box = fresh('err-list');
-    if (errFilter === 'open') { inboxAdminDraw(box); ecpAdminDraw(box); secAdminDraw(box); soutAdminDraw(box); schemaWarnDraw(box); }
+    if (errFilter === 'open') { backupAdminDraw(box); inboxAdminDraw(box); ecpAdminDraw(box); secAdminDraw(box); soutAdminDraw(box); schemaWarnDraw(box); }
     // выбор нескольких ошибок: «Отметить все», «Прочитано» (в «Разобраны» / обратно), «Удалить» — навсегда, с подтверждением
     const bulk = $('err-bulk'), sel = () => [...$('err-list').querySelectorAll('input.err-ck:checked')].map((c) => c.value);
     const upd = () => { const n = sel().length, all = $('err-list').querySelectorAll('input.err-ck').length; $('err-read').disabled = $('err-del').disabled = !n; $('err-n').textContent = n ? 'выбрано: ' + n + ' из ' + all : 'показано: ' + all + (all >= 100 ? ' (первые 100)' : ''); $('err-all').textContent = n && n === all ? 'Снять отметки' : 'Отметить все'; };
@@ -12858,6 +12858,29 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       log.forEach((l) => lw.append(el('div', 'small', fullTime(l.at) + ' · ' + (SOUT_ACT[l.action] || l.action) + ' · ' + l.firm + ' · ' + (l.action === 'out_error' ? 'код ' + (l.note || '') : (l.note || l.kind)) + (l.who ? ' · ' + l.who : ''))));
       box.append(lw);
     }
+  }
+  // «Копия хранилища» (только администратор ESEP, только чтение; карточка 2026-12-10-robot-v-vault-i-kopii, часть Б): когда сервер сделал ночную
+  // копию Vaultwarden и когда её забрал компьютер ESEP. ⚠ — серверной нет больше 26 ч, не ушла в бакет, компьютер ESEP не забирал больше 26 ч,
+  // его отчёт с ошибкой, новая копия меньше прошлой больше чем на 20 %, ключи ЭЦП без вложения в записи. Пока ничего не настроено — строки нет.
+  async function backupAdminDraw(box) {
+    const { data: d, error } = await sb.rpc('admin_backup_status'); if (error || !d) return;
+    if (!d.any && !Number(d.backup_keys)) return;
+    const dm = (x) => new Date(x).toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', '');
+    const mb = (n) => (Number(n) / 1048576).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' МБ';
+    const warn = [];
+    if (d.server_err) warn.push('сервер: копия не ушла в бакет — ' + d.server_err);
+    else if (d.server_skip) warn.push('сервер: копия в бакет не отправлена — ' + d.server_skip);
+    else if (d.server_old) warn.push(d.server_at ? 'сервер не делал копию с ' + dm(d.server_at) : 'сервер ещё не прислал ни одной копии');
+    if (d.shrink) warn.push('новая копия меньше прошлой больше чем на 20 %: ' + mb(d.server_size) + ' против ' + mb(d.prev_size));
+    if (d.pc_err) warn.push('компьютер ESEP не смог забрать копию: ' + d.pc_err + (d.pc_err_at ? ' (' + dm(d.pc_err_at) + ')' : ''));
+    else if (d.pc_old) warn.push(d.pc_at ? 'компьютер ESEP не забирал копию с ' + dm(d.pc_at) : 'компьютер ESEP ещё не забирал копию');
+    if (Number(d.ecp_nocopy)) warn.push('ключей ЭЦП без вложения в записи хранилища (их нет в копии): ' + d.ecp_nocopy);
+    if (!Number(d.backup_keys)) warn.push('нет ключа компьютера ESEP для копий — «Ключи для роботов» → «Ключ компьютера ESEP — копии хранилища» (ops/esep-pc/README.md, шаг 11)');
+    const row = el('div', 'errrow');
+    row.append(el('div', warn.length ? 'err-text' : null, (warn.length ? '⚠ ' : '🗄 ') + 'Копия хранилища: сервер — ' + (d.server_at ? dm(d.server_at) + (d.server_size ? ', ' + mb(d.server_size) : '') : 'нет')
+      + '; компьютер ESEP — ' + (d.pc_at ? dm(d.pc_at) + (d.pc_kept != null ? ', хранит ' + d.pc_kept + ' ' + plural(Number(d.pc_kept), 'копию', 'копии', 'копий') : '') : 'не забирал')));
+    warn.forEach((w) => row.append(el('div', 'small err-text', w)));
+    box.prepend(row);
   }
   // «Ошибки»: подтверждено, а компьютер ESEP не выдаёт дольше 2 часов (только администратор, только чтение)
   async function soutAdminDraw(box) {
@@ -13393,7 +13416,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('keys-sum').textContent = act ? 'действует: ' + act : 'нет действующих ключей';
     (ks || []).forEach((k) => {
       const r = el('div', 'urow');
-      r.append(el('span', null, k.name + ' · …' + k.key_hint + (k.scope === 'inbox' ? ' · только почтовый ящик ЭЦП' : '')), el('span', 'small ' + (k.revoked_at ? 'muted' : 'ok-text'), k.revoked_at ? 'отозван' : 'действует'));
+      r.append(el('span', null, k.name + ' · …' + k.key_hint + (k.scope === 'inbox' ? ' · только почтовый ящик ЭЦП' : k.scope === 'backup' ? ' · только копии хранилища' : '')), el('span', 'small ' + (k.revoked_at ? 'muted' : 'ok-text'), k.revoked_at ? 'отозван' : 'действует'));
       r.append(el('span', 'small muted', 'создан ' + fmt(k.created_at) + (k.last_used_at ? ' · последний раз ' + fmt(k.last_used_at) : ' · ещё не использовался')));
       if (!k.revoked_at) {
         const b = el('button', 'btn ghost small', 'Отозвать'); b.type = 'button';
@@ -13406,6 +13429,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // «Ключ компьютера ESEP — почтовый ящик ЭЦП» (решение Жанны 08.12.2026): отдельный ключ только для inbox_take / inbox_done / inbox_error
   $('key-new-inbox').onclick = () => keyNew('admin_new_inbox_key');
+  // «Ключ компьютера ESEP — копии хранилища» (10.12.2026): только backup_latest / backup_report (ops/esep-pc/vault-backup.ps1)
+  $('key-new-backup').onclick = () => keyNew('admin_new_backup_key');
   $('key-new').onclick = () => keyNew('admin_new_robot_key');
   async function keyNew(fn) {
     const { data: key, error } = await sb.rpc(fn, { p_name: $('key-name').value });

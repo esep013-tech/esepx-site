@@ -60,6 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz
 
 ## Что дальше
 - Перенос паролей из Access и задание «новые фирмы» — `ops/esep-pc/README.md`.
+- Вторая копия хранилища — на компьютере ESEP, каждую ночь (`ops/esep-pc/README.md`, шаг 11).
 - Раз в месяц: своя учётка → **Инструменты → Экспорт** → формат **.json (Зашифрованный)**, тип «Защищён паролем» →
   файл на флешку в сейф.
 - По желанию: **Настройки → Экстренный доступ** — доверенный человек получит доступ, если вы не сможете войти.
@@ -71,8 +72,44 @@ curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz
   без HTTPS у кабинета; делать в тихое время.
 - Caddy базы: `/opt/esep-db/volumes/proxy/caddy/vault.caddy` + строка `import` в `Caddyfile`; перед каждой правкой — копии
   `Caddyfile.bak-<время>`, `vault.caddy.bak-<время>` (30 дней). /admin открыт или закрыт — `/opt/vault/admin-state`.
-- Копии: `/usr/local/bin/vault-backup`, cron 03:40, `/opt/vault-backup/vault-ГГГГ-ММ-ДД.tar.gz`, 30 дней, журнал `/var/log/vault-backup.log`.
-  Вторая копия вне сервера — следующий этап (карточка).
+- Копии: `/usr/local/bin/vault-backup` (из `ops/kz/vault-backup.sh`, ставит `vault.sh`), cron 03:40, `/opt/vault-backup/vault-ГГГГ-ММ-ДД.tar.gz`,
+  30 дней, журнал `/var/log/vault-backup.log`. Вторая копия — **на компьютере ESEP** (карточка `docs/tasks/2026-12-10-robot-v-vault-i-kopii.md`):
+  сервер шифрует архив открытым ключом компьютера ESEP (`/opt/vault/backup-pub.pem` из `ops/kz/backup-pub.pem`, первая строка `# kid: …`)
+  и кладёт в закрытый бакет `esep-backup` базы кабинета (`vault/vault-ГГГГ-ММ-ДД.esepsrv`, там 3 последних; строка — `private.backup_log`);
+  компьютер ESEP забирает его в 04:30 (`ops/esep-pc/vault-backup.ps1`, README шаг 11). Свежесть — «Управление» → «Ошибки», строка «Копия хранилища».
+  Ключа ещё нет — копия только на сервере, в «Ошибках» «⚠ … нет открытого ключа». Ключ сервиса базы скрипт берёт из `/opt/esep-db/.env`
+  и передаёт curl через stdin; ключи шифрования копии — только в файлах временной папки (700), в командной строке их нет.
+  Предел файла хранилища базы — `FILE_SIZE_LIMIT` службы storage (`/opt/esep-db/docker-compose.yml`, по умолчанию 50 МБ): копия больше — «HTTP 413» в журнале, поднять предел.
 - fail2ban: `fail2ban-client status vaultwarden`; снять бан — `fail2ban-client set vaultwarden unbanip <IP>`.
 - Версия образа — `IMAGE` в `ops/kz/vault.sh`; обновлять вместе с bw CLI на компьютере ESEP, повторным запуском скрипта.
-- Восстановление: остановить контейнер, распаковать архив в `/opt/vault/data` (db.sqlite3, attachments, rsa_key*), запустить.
+- Восстановление — раздел ниже (`vault.sh --restore`).
+
+## Восстановление на новом сервере
+Когда: сервер db.esepx.kz потерян или хранилище испорчено. Нужны: компьютер ESEP (или любой с PowerShell 7.4+ и файлами
+`vault-common.ps1`, `vault-restore.ps1`), последняя копия `C:\ESEP\backup\vault-ГГГГ-ММ-ДД.esepbak` (или с флешки) и **пароль копии с бумаги**.
+1. Новый сервер (hoster.kz) → база кабинета, как раньше (`ops/kz/install.sh`), затем хранилище — шаг 2 этой инструкции.
+   Версия `IMAGE` в `vault.sh` — та же, что была (видно в журнале установки / `docker inspect vaultwarden`), не новее.
+2. На компьютере ESEP:
+   ```
+   pwsh -NoProfile -File C:\ESEP\vault\vault-restore.ps1 -File C:\ESEP\backup\vault-ГГГГ-ММ-ДД.esepbak -Out C:\ESEP\restore
+   ```
+   Пароль копии — с бумаги. Получится `C:\ESEP\restore\vault-ГГГГ-ММ-ДД.tar.gz`. В нём ключ подписи сервера (`rsa_key*`) открыт — не пересылать.
+3. Перенести архив на сервер одной командой PowerShell (по паролю root нового сервера; SSH открыт только на время переноса):
+   ```
+   scp C:\ESEP\restore\vault-ГГГГ-ММ-ДД.tar.gz root@<IP нового сервера>:/root/
+   ```
+   После — удалить архив на компьютере: `Remove-Item C:\ESEP\restore\vault-ГГГГ-ММ-ДД.tar.gz`.
+4. VNC-консоль нового сервера под root:
+   ```
+   curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz/vault.sh | bash -s -- --restore /root/vault-ГГГГ-ММ-ДД.tar.gz
+   ```
+   Скрипт проверит базу в архиве (`integrity_check`), остановит контейнер, прежние данные перенесёт в `/opt/vault/data.before-restore-<время>`
+   (не удаляет), распакует копию, запустит и проверит `/alive`. Затем удалить архив: `rm -f /root/vault-ГГГГ-ММ-ДД.tar.gz`.
+5. DNS: запись **vault** → IP нового сервера (шаг 1). Войти своей учёткой (приложение Bitwarden или сайт), открыть 2–3 записи —
+   личную и из «ЭЦП фирм», скачать вложение ключа.
+6. На компьютере ESEP: `pwsh -NoProfile -File C:\ESEP\vault\vault-inbox.ps1 -DryRun` и
+   `powershell -NoProfile -ExecutionPolicy Bypass -File C:\ESEP\vault\vault-sync.ps1 -DryRun` — вход служебной учёткой работает
+   (если bw ругается на сервер — `C:\ESEP\bw\bw.exe logout`, повторить).
+7. Закрыть админку (`--close-admin`, шаг 4), проверить `fail2ban-client status vaultwarden`. Новая пара ключей копий не нужна:
+   `vault.sh` ставит тот же открытый ключ из репозитория, ночные копии продолжатся сами (первая — в 03:40).
+Инструкцию один раз пройти на временном (не боевом) сервере, прежде чем полагаться на неё.

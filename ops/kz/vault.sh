@@ -7,6 +7,8 @@
 #   curl -fsSL .../ops/kz/vault.sh | bash -s -- --new-admin-token
 # Закрыть страницу /admin после настройки (открыть снова — --open-admin; выбор запоминается):
 #   curl -fsSL .../ops/kz/vault.sh | bash -s -- --close-admin
+# Восстановить хранилище из копии (новый сервер после установки этим же скриптом; ops/kz/vault.md, «Восстановление на новом сервере»):
+#   curl -fsSL .../ops/kz/vault.sh | bash -s -- --restore /root/vault-ГГГГ-ММ-ДД.tar.gz
 #
 # Что делает:
 #  - контейнер vaultwarden/server (версия закреплена), данные — /opt/vault/data; наружу порт не открывается,
@@ -16,7 +18,9 @@
 #  - регистрация закрыта (SIGNUPS_ALLOWED=false), вход новых — только по приглашению;
 #  - токен админки генерируется здесь, на сервере, показывается один раз; на диске — только его argon2-хэш (/opt/vault/vault.env, 600);
 #  - fail2ban: 5 неудачных входов (пароль, код 2FA, токен админки) за 15 мин — IP закрыт на 4 часа;
-#  - ночная копия в 03:40 (после копии базы кабинета в 03:30): sqlite .backup + attachments + rsa_key* → /opt/vault-backup, 30 дней.
+#  - ночная копия в 03:40 (после копии базы кабинета в 03:30): sqlite .backup + attachments + rsa_key* → /opt/vault-backup, 30 дней;
+#    она же, зашифрованная открытым ключом компьютера ESEP (ops/kz/backup-pub.pem), — в закрытый бакет esep-backup базы кабинета,
+#    откуда её каждую ночь забирает компьютер ESEP (ops/kz/vault-backup.sh, ops/esep-pc/vault-backup.ps1; 10.12.2026).
 # Скрипт можно запускать повторно: сделанные шаги пропускаются, токен админки не меняется (без --new-admin-token).
 # Записи хранилища зашифрованы на устройствах (мастер-паролем); сервер их не расшифровывает.
 set -euo pipefail
@@ -28,14 +32,17 @@ BAK="/opt/vault-backup"
 SB="/opt/esep-db"
 CADDY_DIR="$SB/volumes/proxy/caddy"
 VNET="esep-vault"
-NEW_TOKEN=0; ADMIN_SET=""
-for a in "$@"; do
-  case "$a" in
+RAW="https://raw.githubusercontent.com/esep013-tech/esepx-site/${VAULT_REF:-main}/ops/kz"
+NEW_TOKEN=0; ADMIN_SET=""; RESTORE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --new-admin-token) NEW_TOKEN=1;;
     --close-admin) ADMIN_SET=closed;;
     --open-admin) ADMIN_SET=open;;
-    *) echo "Неизвестный ключ: $a"; exit 1;;
+    --restore) RESTORE=${2:-}; [ -n "$RESTORE" ] || { echo "--restore <архив vault-ГГГГ-ММ-ДД.tar.gz>"; exit 1; }; shift;;
+    *) echo "Неизвестный ключ: $1"; exit 1;;
   esac
+  shift
 done
 
 say(){ printf '\n\033[1;35m== %s\033[0m\n' "$*"; }
@@ -44,6 +51,34 @@ die(){ printf '\n\033[1;31mОШИБКА: %s\033[0m\n' "$*"; exit 1; }
 [ "$(id -u)" = 0 ] || die "Запустите под root"
 docker inspect supabase-caddy >/dev/null 2>&1 || die "Нет контейнера supabase-caddy — сначала база кабинета (ops/kz/install.sh)"
 [ -f "$CADDY_DIR/Caddyfile" ] || die "Нет $CADDY_DIR/Caddyfile"
+
+# ---------- восстановление из копии (ops/kz/vault.md, «Восстановление на новом сервере») ----------
+# Текущие данные не удаляются: переносятся в /opt/vault/data.before-restore-<время>. После — проверка базы и /alive.
+if [ -n "$RESTORE" ]; then
+  [ -f "$DIR/docker-compose.yml" ] || die "Хранилище ещё не установлено — сначала запустите скрипт без --restore"
+  [ -f "$RESTORE" ] || die "Нет файла $RESTORE"
+  command -v sqlite3 >/dev/null || { apt-get update -qq; apt-get -y -qq install sqlite3 >/dev/null; }
+  say "Восстановление из $(basename "$RESTORE")"
+  umask 077
+  R=$(mktemp -d); trap 'rm -rf "$R"' EXIT
+  tar -xzf "$RESTORE" -C "$R" || die "Архив не распаковался"
+  [ -f "$R/db.sqlite3" ] || die "В архиве нет db.sqlite3 — это не копия хранилища"
+  [ "$(sqlite3 "$R/db.sqlite3" 'pragma integrity_check')" = ok ] || die "База в архиве повреждена (integrity_check)"
+  docker compose -f "$DIR/docker-compose.yml" stop
+  STAMP=$(date +%Y%m%d-%H%M%S)
+  [ -d "$DIR/data" ] && mv "$DIR/data" "$DIR/data.before-restore-$STAMP"
+  mkdir -p "$DIR/data" && chmod 700 "$DIR/data"
+  cp -a "$R/." "$DIR/data/"
+  touch "$DIR/data/vaultwarden.log"
+  docker compose -f "$DIR/docker-compose.yml" up -d
+  for _ in $(seq 1 30); do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' vaultwarden 2>/dev/null)" = healthy ] && break; sleep 3
+  done
+  [ "$(docker inspect -f '{{.State.Health.Status}}' vaultwarden)" = healthy ] || die "vaultwarden не поднялся после восстановления. Прежние данные — $DIR/data.before-restore-$STAMP. Пришлите Claude: docker logs --tail 50 vaultwarden"
+  curl -fsS -m 15 "https://$DOMAIN/alive" >/dev/null 2>&1 && echo "ГОТОВО: https://$DOMAIN отвечает." || echo "Контейнер работает; https://$DOMAIN пока не отвечает — проверьте DNS (запись vault → IP этого сервера)."
+  echo "Прежние данные (если были) — $DIR/data.before-restore-$STAMP. Удалите архив: rm -f $RESTORE (в нём ключ подписи сервера rsa_key)."
+  exit 0
+fi
 
 say "1/7 Пакеты (sqlite3, argon2)"
 export DEBIAN_FRONTEND=noninteractive
@@ -209,23 +244,22 @@ $DIR/data/vaultwarden.log {
 }
 LR
 
-say "7/7 Ночная копия хранилища (03:40, хранится 30 дней)"
-cat > /usr/local/bin/vault-backup <<'SH'
-#!/bin/sh
-# копия хранилища паролей ЭЦП (данные зашифрованы мастер-паролями пользователей); создан ops/kz/vault.sh
-set -eu
-umask 077
-D=/opt/vault/data; B=/opt/vault-backup
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-sqlite3 "$D/db.sqlite3" ".backup '$T/db.sqlite3'"
-[ "$(sqlite3 "$T/db.sqlite3" 'pragma integrity_check')" = ok ] || { echo "$(date -Is) копия базы хранилища повреждена"; exit 1; }
-for x in "$D"/attachments "$D"/sends "$D"/config.json "$D"/rsa_key*; do [ -e "$x" ] && cp -a "$x" "$T/"; done
-f="$B/vault-$(date +%F).tar.gz"
-tar -czf "$f.part" -C "$T" . && mv -f "$f.part" "$f"
-find "$B" -name 'vault-*.tar.gz' -mtime +30 -delete
-echo "$(date -Is) копия $f готова"
-SH
-chmod 700 /usr/local/bin/vault-backup
+say "7/7 Ночная копия хранилища (03:40, хранится 30 дней; зашифрованная — для компьютера ESEP)"
+# скрипт копии — из репозитория (ops/kz/vault-backup.sh), проверяется на синтаксис до замены
+curl -fsSL "$RAW/vault-backup.sh" -o /usr/local/bin/vault-backup.new || die "Не скачал vault-backup.sh из репозитория"
+bash -n /usr/local/bin/vault-backup.new || die "vault-backup.sh не прошёл проверку синтаксиса — прежний оставлен"
+chmod 700 /usr/local/bin/vault-backup.new && mv -f /usr/local/bin/vault-backup.new /usr/local/bin/vault-backup
+# открытый ключ компьютера ESEP (не секрет) — ops/kz/backup-pub.pem; пока его нет — копия только на сервере
+if curl -fsSL "$RAW/backup-pub.pem" -o "$DIR/backup-pub.pem.new" 2>/dev/null \
+   && head -1 "$DIR/backup-pub.pem.new" | grep -Eq '^# *kid: *[A-Za-z0-9-]{4,40} *$' \
+   && openssl pkey -pubin -in "$DIR/backup-pub.pem.new" -noout 2>/dev/null; then
+  chmod 600 "$DIR/backup-pub.pem.new" && mv -f "$DIR/backup-pub.pem.new" "$DIR/backup-pub.pem"
+  echo "Ключ компьютера ESEP для копий: $(head -1 "$DIR/backup-pub.pem" | sed 's/^# *//'), отпечаток $(openssl pkey -pubin -in "$DIR/backup-pub.pem" -outform DER 2>/dev/null | sha256sum | cut -c1-16)…"
+else
+  rm -f "$DIR/backup-pub.pem.new"
+  [ -s "$DIR/backup-pub.pem" ] && echo "Ключ компьютера ESEP в репозитории не найден — оставлен прежний." \
+    || echo "Ключа компьютера ESEP для копий ещё нет (ops/esep-pc/README.md, шаг 11) — копия только на сервере."
+fi
 echo '40 3 * * * root /usr/local/bin/vault-backup >> /var/log/vault-backup.log 2>&1' > /etc/cron.d/vault-backup
 /usr/local/bin/vault-backup || echo "Пробная копия не удалась — пришлите Claude: tail /var/log/vault-backup.log"
 

@@ -4,6 +4,8 @@
 # Затем сообщает кабинету (robot-api vault_report), у каких фирм ключ ЭЦП уже есть в хранилище — только БИН (без паролей и путей):
 # по этому кабинет пишет «роботы пока работают на прежнем ключе ESEP» вместо «нет ключа ЭЦП» (08.12.2026; с 09.12.2026 — только ключи,
 # лежащие в папке фирмы C:\ESEP\ЭЦП\<БИН>\, и число записей с ключом вне неё — Яндекс.Диск, для «Управление → Ошибки»).
+# С 10.12.2026 ещё сверяет, что каждый действующий ключ ЭЦП лежит вложением в записи фирмы (SHA-256 файла = вложение), иначе дозагружает:
+# так ключи попадают в ночную копию хранилища (карточка 2026-12-10-robot-v-vault-i-kopii, часть Б); не вышло — «Ошибки».
 # Журнал: C:\ESEP\vault\logs\vault-sync-ГГГГ-ММ.log — только счёт и БИН, без паролей.
 # Ошибка → «Управление» → «Ошибки» кабинета (не чаще раза в 6 часов на одинаковый текст).
 #   -DryRun      только показать, какие записи были бы созданы
@@ -40,9 +42,19 @@ try {
   # у каких фирм ключ ЭЦП лежит в папке ключей — в кабинет только БИН и число ключей вне папки; в журнал — только числа, когда изменились
   $ecp = @(Get-EsepVaultEcpBins $items)
   $out = Get-EsepVaultOutsideCount $items
-  if ($DryRun) { Write-EsepVaultLog $log ("ключ ЭЦП в папке ключей у {0} фирм, вне папки (Яндекс.Диск) — {1} — отправил бы в кабинет" -f $ecp.Count, $out) }
+  # 10.12.2026: каждый действующий ключ — и вложением в записи фирмы (тогда он в ночной копии хранилища); нет — дозагрузить
+  $att = Sync-EsepEcpAttachments $vault $items -DryRun:$DryRun
+  if ($DryRun) {
+    Write-EsepVaultLog $log ("ключ ЭЦП в папке ключей у {0} фирм, вне папки (Яндекс.Диск) — {1} — отправил бы в кабинет" -f $ecp.Count, $out)
+    Write-EsepVaultLog $log ("ключи ЭЦП вложением в записи: проверено {0}, дозагрузил бы {1}: {2}" -f $att.Checked, $att.Would.Count, ($att.Would -join ', '))
+  }
   else {
-    $rep = Send-EsepVaultReport $ecp $out
+    if ($att.Uploaded.Count) { Write-EsepVaultLog $log ("ключ ЭЦП дозагружен вложением в запись: {0}" -f ($att.Uploaded -join ', ')) }
+    if ($att.Failed.Count) {
+      Write-EsepVaultLog $log ("ключ ЭЦП не скопирован вложением в запись: {0}" -f ($att.Failed -join ', '))
+      Send-EsepVaultError ('ключ ЭЦП не скопирован в хранилище (его нет в ночной копии): БИН ' + ($att.Failed -join ', ')) $ErrorRobot
+    }
+    $rep = Send-EsepVaultReport $ecp $out $att.Failed.Count
     $nf = Join-Path $script:EsepVault.Logs 'vault-report-count.txt'
     $last = ''; if (Test-Path $nf) { $last = (Get-Content $nf -Raw -Encoding UTF8).Trim() }
     $now = [string]$ecp.Count + '/' + [string]$out

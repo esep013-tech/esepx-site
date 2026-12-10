@@ -11,7 +11,7 @@ Set-StrictMode -Version 2
 
 # Настройки по умолчанию — боевые. Для проверки на тесте их меняют переменные окружения (README.md, «Проверка на тесте»):
 # ESEP_VAULT_API, ESEP_VAULT_SERVER, ESEP_VAULT_ORG, ESEP_VAULT_COLLECTION, ESEP_VAULT_BWDATA, ESEP_VAULT_LOGS, ESEP_VAULT_ROBOTKEY,
-# ESEP_VAULT_ECPDIR (папка ключей ЭЦП: бой — C:\ESEP\ЭЦП, тест — C:\ESEP\ЭЦП-тест).
+# ESEP_VAULT_ECPDIR (папка ключей ЭЦП: бой — C:\ESEP\ЭЦП, тест — C:\ESEP\ЭЦП-тест), ESEP_VAULT_BACKUPKEY, ESEP_VAULT_BACKUPPASS, ESEP_VAULT_BACKUPDIR (копии хранилища).
 function Get-EsepVaultSetting([string]$Name, [string]$Default) {
   $v = [Environment]::GetEnvironmentVariable($Name)
   if ($v) { return $v } else { return $Default }
@@ -30,6 +30,9 @@ $script:EsepVault = [ordered]@{
   Api          = Get-EsepVaultSetting 'ESEP_VAULT_API' 'https://db.esepx.kz/functions/v1/robot-api'
   Mutex        = 'Global\ESEP-Vault-bw' # bw не любит, когда его запускают двое сразу (задание и робот)
   EcpDir       = Get-EsepVaultSetting 'ESEP_VAULT_ECPDIR' 'C:\ESEP\ЭЦП'   # файлы ключей: <папка>\<БИН>\, старые — <БИН>\архив\<дата>\
+  CredBackupKey  = Get-EsepVaultSetting 'ESEP_VAULT_BACKUPKEY' 'ESEP-BackupKey'    # ключ robot-api вида backup (только backup_latest / backup_report)
+  CredBackupPass = Get-EsepVaultSetting 'ESEP_VAULT_BACKUPPASS' 'ESEP-Backup'      # пароль копий хранилища (на бумаге в сейфе рядом с мастер-паролем)
+  BackupDir      = Get-EsepVaultSetting 'ESEP_VAULT_BACKUPDIR' 'C:\ESEP\backup'    # копии хранилища .esepbak (тест — C:\ESEP\backup-тест)
 }
 
 # Поля записи «фирма» (кроме пароля ЭЦП — это поле «Пароль» самой записи). Тип: 0 — текст, 1 — скрытое.
@@ -355,10 +358,11 @@ function Get-EsepVaultOutsideCount($Items) {
 }
 
 # robot-api vault_report: у этих фирм прежний ключ ЭЦП лежит в папке ключей (кабинет: «роботы пока работают на прежнем ключе ESEP») → {count, marked};
-# -Left — сколько ключей ещё вне папки ключей (только число; меньше 0 — не отправлять)
-function Send-EsepVaultReport([string[]]$Bins, [int]$Left = -1) {
+# -Left — сколько ключей ещё вне папки ключей (только число; меньше 0 — не отправлять); -NoCopy — сколько ключей без вложения в записи
+function Send-EsepVaultReport([string[]]$Bins, [int]$Left = -1, [int]$NoCopy = -1) {
   $body = @{ action = 'vault_report'; bins = @($Bins) }
   if ($Left -ge 0) { $body['yandex'] = $Left }
+  if ($NoCopy -ge 0) { $body['nocopy'] = $NoCopy }   # 10.12.2026: сколько ключей не удалось положить вложением в запись (ночная копия хранилища)
   return (Invoke-EsepRobotApi $body 60)
 }
 
@@ -801,4 +805,196 @@ function Protect-EsepForBrowser([string]$PubB64, [string]$Aad, [byte[]]$Plain) {
     if ($key) { [Array]::Clear($key, 0, $key.Length) }
     $rsa.Dispose()
   }
+}
+
+# ---------- папка ЭЦП в ночной копии хранилища (vault-sync.ps1, карточка 2026-12-10-robot-v-vault-i-kopii, часть Б; Windows PowerShell 5.1 и 7) ----------
+# Ночная копия хранилища (сервер → компьютер ESEP) содержит вложения записей, но не папку C:\ESEP\ЭЦП. Поэтому каждый действующий ключ
+# («Путь к ЭЦП» в папке фирмы, файл на месте, есть пароль) должен лежать и вложением в записи фирмы: сверка по SHA-256 файла с вложением.
+# Нет такого вложения — файл дозагружается вложением (прежние вложения остаются). Вложение для сверки скачивается один раз:
+# SHA-256 запоминается по id вложения в <Logs>\ecp-attach-sha.json (только id и хэш, без имён и путей).
+# Временный файл вложения — в C:\ESEP\vault\tmp (права папки C:\ESEP), удаляется сразу после подсчёта хэша.
+# → @{ Checked; Uploaded = @(БИН); Failed = @(БИН); Would = @(БИН) (только -DryRun) }
+function Sync-EsepEcpAttachments($Vault, $Items, [switch]$DryRun) {
+  $res = @{ Checked = 0; Uploaded = @(); Failed = @(); Would = @() }
+  $cacheFile = Join-Path $script:EsepVault.Logs 'ecp-attach-sha.json'
+  $cache = @{}
+  if (Test-Path -LiteralPath $cacheFile) {
+    try { $o = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($cacheFile)); foreach ($p in $o.PSObject.Properties) { $cache[$p.Name] = [string]$p.Value } } catch { $cache = @{} }
+  }
+  $seen = @{}
+  $tmp = Join-Path (Split-Path $script:EsepVault.BwData -Parent) 'tmp'
+  foreach ($it in @($Items)) {
+    if ($null -eq $it -or -not (Test-EsepItemActive $it)) { continue }
+    $b = Get-EsepItemBin $it
+    if (-not $b -or -not (Get-EsepItemPassword $it)) { continue }
+    $p = Get-EsepItemField $it 'Путь к ЭЦП'
+    if (-not (Test-EsepEcpPathOk $p $b) -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+    $res.Checked++
+    try {
+      $fh = (Get-EsepSha256 $p).ToLowerInvariant(); $flen = (Get-Item -LiteralPath $p).Length
+      $atts = @(); if ($it.PSObject.Properties['attachments'] -and $it.attachments) { $atts = @($it.attachments) }
+      $same = $false
+      foreach ($a in $atts) {
+        $aid = [string]$a.id; if (-not $aid) { continue }
+        $seen[$aid] = $true
+        $asz = -1L; [void][long]::TryParse([string]$a.size, [ref]$asz)
+        if ($asz -ne $flen) { continue }
+        if (-not $cache.ContainsKey($aid)) {
+          if (-not (Test-Path -LiteralPath $tmp)) { New-Item -ItemType Directory -Path $tmp -Force | Out-Null }
+          $tf = Join-Path $tmp ([guid]::NewGuid().ToString('N') + '.bin')
+          try {
+            Invoke-EsepBw @('get', 'attachment', $aid, '--itemid', ([string]$it.id), '--output', $tf) -Session $Vault.Session | Out-Null
+            $cache[$aid] = (Get-EsepSha256 $tf).ToLowerInvariant()
+          } finally { if (Test-Path -LiteralPath $tf) { Remove-Item -LiteralPath $tf -Force -ErrorAction SilentlyContinue } }
+        }
+        if ($cache[$aid] -eq $fh) { $same = $true; break }
+      }
+      if ($same) { continue }
+      if ($DryRun) { $res.Would += $b; continue }
+      $before = @{}; foreach ($a in $atts) { $before[[string]$a.id] = $true }
+      Add-EsepVaultAttachment $Vault $it $p
+      $new = @(); if ($it.PSObject.Properties['attachments'] -and $it.attachments) { $new = @($it.attachments | Where-Object { -not $before.ContainsKey([string]$_.id) }) }
+      foreach ($a in $new) { $cache[[string]$a.id] = $fh; $seen[[string]$a.id] = $true }
+      $res.Uploaded += $b
+    } catch { $res.Failed += $b }
+  }
+  # в кэше — только вложения, которые ещё есть в записях
+  $keep = [ordered]@{}; foreach ($k in $cache.Keys) { if ($seen.ContainsKey($k)) { $keep[$k] = $cache[$k] } }
+  if (-not $DryRun) { try { [IO.File]::WriteAllText($cacheFile, (ConvertTo-Json -InputObject $keep -Compress), [Text.Encoding]::UTF8) } catch { } }
+  return $res
+}
+
+# ---------- копия хранилища: ночная копия сервера на компьютер ESEP (vault-backup.ps1, vault-restore.ps1; только PowerShell 7.4+) ----------
+# Карточка docs/tasks/2026-12-10-robot-v-vault-i-kopii.md, часть Б (ответы Жанны 10.12.2026). Сервер (ops/kz/vault-backup.sh) шифрует копию
+# открытым ключом ESEP-Backup-<kid> (inbox-keygen.ps1 -Purpose backup); здесь — расшифровка в памяти и перешифровка паролем копии.
+# Открытый архив на диск не пишется: всё в памяти, массивы с ключами и архивом стираются после работы.
+# Формат .esepsrv — см. ops/kz/vault-backup.sh. Формат .esepbak (пароль копии из Диспетчера учётных данных «ESEP-Backup»):
+#   «ESEPBAK1» | число итераций PBKDF2 (4 байта, старший первым) | соль (16) | iv (12) | тег (16) | шифротекст;
+#   ключ = PBKDF2-SHA256(пароль UTF-8, соль, итерации, 32 байта); AES-256-GCM, доп. данные (AAD) — первые 40 байт (метка, итерации, соль, iv).
+$script:EsepBakMagic = 'ESEPBAK1'
+$script:EsepBakIter = 600000
+$script:EsepBakMaxBytes = 512MB   # больше — в памяти не расшифровываем (README, «Копия хранилища»: сказать Claude, сделать потоком)
+
+function Get-EsepBytes([byte[]]$A, [long]$Offset, [long]$Count) {
+  if ($Offset -lt 0 -or $Count -lt 0 -or $Offset + $Count -gt $A.Length) { throw 'файл копии обрезан или повреждён' }
+  $r = [byte[]]::new($Count); [Array]::Copy($A, $Offset, $r, 0, $Count); return , $r
+}
+function Clear-EsepBytes { foreach ($a in $args) { if ($a -is [byte[]]) { [Array]::Clear($a, 0, $a.Length) } } }
+function Test-EsepBytesEqual([byte[]]$A, [byte[]]$B) {   # сравнение за постоянное время
+  if ($A.Length -ne $B.Length) { return $false }
+  $d = 0; for ($i = 0; $i -lt $A.Length; $i++) { $d = $d -bor ($A[$i] -bxor $B[$i]) }
+  return ($d -eq 0)
+}
+function Get-EsepSha256Bytes([byte[]]$A) { return ([System.Security.Cryptography.SHA256]::HashData($A) | ForEach-Object { $_.ToString('x2') }) -join '' }
+
+# kid серверной копии (без расшифровки) → строка
+function Get-EsepServerBackupKid([byte[]]$Data) {
+  if ($Data.Length -lt 64 -or [Text.Encoding]::ASCII.GetString($Data, 0, 8) -ne 'ESEPSRV1') { throw 'это не копия сервера ESEP (нет метки ESEPSRV1)' }
+  return [Text.Encoding]::ASCII.GetString($Data, 9, $Data[8])
+}
+# Серверная копия .esepsrv → tar.gz (массив байт). $Rsa — закрытый ключ (на компьютере ESEP — CNG ESEP-Backup-<kid>).
+# Сначала HMAC по всему файлу (не совпал — 'копия повреждена (HMAC)', ничего не расшифровываем), потом AES-256-CBC.
+function Open-EsepServerBackup([byte[]]$Data, [System.Security.Cryptography.RSA]$Rsa) {
+  $kid = Get-EsepServerBackupKid $Data
+  $o = 9 + $Data[8]
+  $ekn = [int]$Data[$o] * 256 + [int]$Data[$o + 1]
+  $ek = Get-EsepBytes $Data ($o + 2) $ekn
+  $body = $o + 2 + $ekn; $macAt = $Data.Length - 32
+  if ($macAt - $body -lt 32) { throw 'файл копии обрезан или повреждён' }
+  $sm = $null; $s = $null; $m = $null; $pass = $null; $kdf = $null; $key = $null
+  try {
+    try { $sm = $Rsa.Decrypt($ek, [System.Security.Cryptography.RSAEncryptionPadding]::OaepSHA256) }
+    catch { throw "ключ компьютера ESEP не подходит к копии (kid $kid)" }
+    if ($sm.Length -ne 64) { throw 'копия повреждена (ключ)' }
+    $s = Get-EsepBytes $sm 0 32; $m = Get-EsepBytes $sm 32 32
+    $h = [System.Security.Cryptography.HMACSHA256]::new($m)
+    try { $calc = $h.ComputeHash($Data, 0, $macAt) } finally { $h.Dispose() }
+    if (-not (Test-EsepBytesEqual $calc (Get-EsepBytes $Data $macAt 32))) { throw 'копия повреждена (HMAC)' }
+    if ([Text.Encoding]::ASCII.GetString($Data, $body, 8) -ne 'Salted__') { throw 'копия повреждена (нет соли)' }
+    $salt = Get-EsepBytes $Data ($body + 8) 8
+    $ct = Get-EsepBytes $Data ($body + 16) ($macAt - $body - 16)
+    $pass = [Text.Encoding]::ASCII.GetBytes(([Convert]::ToHexString($s)).ToLowerInvariant())
+    $kdf = [System.Security.Cryptography.Rfc2898DeriveBytes]::Pbkdf2($pass, $salt, 10000, [System.Security.Cryptography.HashAlgorithmName]::SHA256, 48)
+    $key = Get-EsepBytes $kdf 0 32
+    $aes = [System.Security.Cryptography.Aes]::Create()
+    try { $aes.Key = $key; $plain = $aes.DecryptCbc($ct, (Get-EsepBytes $kdf 32 16), [System.Security.Cryptography.PaddingMode]::PKCS7) } finally { $aes.Dispose() }
+    return , $plain
+  } finally { Clear-EsepBytes $sm $s $m $pass $kdf $key }
+}
+
+# Ключ из пароля копии (PBKDF2-SHA256)
+function Get-EsepBakKey([string]$Password, [byte[]]$Salt, [int]$Iter) {
+  $p = [Text.Encoding]::UTF8.GetBytes($Password)
+  try { return , [System.Security.Cryptography.Rfc2898DeriveBytes]::Pbkdf2($p, $Salt, $Iter, [System.Security.Cryptography.HashAlgorithmName]::SHA256, 32) }
+  finally { Clear-EsepBytes $p }
+}
+# tar.gz → .esepbak паролем копии; соль и iv — случайные каждый раз
+function Protect-EsepBackup([byte[]]$Plain, [string]$Password) {
+  if (-not $Password -or $Password.Length -lt 16) { throw 'пароль копии короче 16 знаков — задайте длинный (README, «Копия хранилища»)' }
+  $salt = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes(16)
+  $iv = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes(12)
+  $it = [BitConverter]::GetBytes([int]$script:EsepBakIter); if ([BitConverter]::IsLittleEndian) { [Array]::Reverse($it) }
+  $hdr = [byte[]]::new(40)
+  [Array]::Copy([Text.Encoding]::ASCII.GetBytes($script:EsepBakMagic), 0, $hdr, 0, 8); [Array]::Copy($it, 0, $hdr, 8, 4)
+  [Array]::Copy($salt, 0, $hdr, 12, 16); [Array]::Copy($iv, 0, $hdr, 28, 12)
+  $key = Get-EsepBakKey $Password $salt $script:EsepBakIter
+  try {
+    $out = [byte[]]::new(56 + $Plain.Length); $ct = [byte[]]::new($Plain.Length); $tag = [byte[]]::new(16)
+    $g = [System.Security.Cryptography.AesGcm]::new($key, 16)
+    try { $g.Encrypt($iv, $Plain, $ct, $tag, $hdr) } finally { $g.Dispose() }
+    [Array]::Copy($hdr, 0, $out, 0, 40); [Array]::Copy($tag, 0, $out, 40, 16); [Array]::Copy($ct, 0, $out, 56, $ct.Length)
+    return , $out
+  } finally { Clear-EsepBytes $key }
+}
+# .esepbak → tar.gz; неверный пароль или испорченный файл — 'пароль не подходит или файл повреждён'
+function Unprotect-EsepBackup([byte[]]$Data, [string]$Password) {
+  if ($Data.Length -lt 57 -or [Text.Encoding]::ASCII.GetString($Data, 0, 8) -ne $script:EsepBakMagic) { throw 'это не копия хранилища ESEP (нет метки ESEPBAK1)' }
+  $it = Get-EsepBytes $Data 8 4; if ([BitConverter]::IsLittleEndian) { [Array]::Reverse($it) }
+  $iter = [BitConverter]::ToInt32($it, 0)
+  if ($iter -lt 100000 -or $iter -gt 10000000) { throw 'файл копии повреждён (итерации)' }
+  $hdr = Get-EsepBytes $Data 0 40
+  $key = Get-EsepBakKey $Password (Get-EsepBytes $Data 12 16) $iter
+  try {
+    $ct = Get-EsepBytes $Data 56 ($Data.Length - 56); $plain = [byte[]]::new($ct.Length)
+    $g = [System.Security.Cryptography.AesGcm]::new($key, 16)
+    try { $g.Decrypt((Get-EsepBytes $Data 28 12), $ct, (Get-EsepBytes $Data 40 16), $plain, $hdr) }
+    catch { throw 'пароль не подходит или файл повреждён' }
+    finally { $g.Dispose() }
+    return , $plain
+  } finally { Clear-EsepBytes $key }
+}
+
+# Что внутри tar.gz копии (в памяти): → @{ Files; Db (db.sqlite3 — база SQLite); Attachments; RsaKey; Config }
+# Без db.sqlite3 или с не-SQLite внутри — это не копия Vaultwarden.
+function Test-EsepVaultTar([byte[]]$Gz) {
+  if ($Gz.Length -lt 2 -or $Gz[0] -ne 0x1F -or $Gz[1] -ne 0x8B) { throw 'внутри не архив tar.gz' }
+  Add-Type -AssemblyName System.Formats.Tar -ErrorAction SilentlyContinue
+  $r = @{ Files = 0; Db = $false; Attachments = 0; RsaKey = $false; Config = $false }
+  $ms = [IO.MemoryStream]::new($Gz, $false)
+  $zs = [IO.Compression.GZipStream]::new($ms, [IO.Compression.CompressionMode]::Decompress)
+  $tr = [System.Formats.Tar.TarReader]::new($zs)
+  try {
+    while ($null -ne ($e = $tr.GetNextEntry())) {
+      if ($e.EntryType -notin @([System.Formats.Tar.TarEntryType]::RegularFile, [System.Formats.Tar.TarEntryType]::V7RegularFile)) { continue }
+      $n = ([string]$e.Name) -replace '^\./', ''
+      $r.Files++
+      if ($n -eq 'db.sqlite3' -and $e.DataStream) {
+        $b = [byte[]]::new(16); $k = 0
+        while ($k -lt 16) { $x = $e.DataStream.Read($b, $k, 16 - $k); if ($x -le 0) { break }; $k += $x }
+        $r.Db = ([Text.Encoding]::ASCII.GetString($b, 0, $k) -eq "SQLite format 3`0")
+      }
+      elseif ($n -like 'attachments/*') { $r.Attachments++ }
+      elseif ($n -like 'rsa_key*') { $r.RsaKey = $true }
+      elseif ($n -eq 'config.json') { $r.Config = $true }
+    }
+  } finally { $tr.Dispose(); $zs.Dispose(); $ms.Dispose() }
+  if (-not $r.Db) { throw 'в копии нет базы db.sqlite3 — это не копия Vaultwarden' }
+  return $r
+}
+
+# Хранить последние $Keep копий .esepbak в папке; старые удалить → сколько осталось
+function Remove-EsepOldBackups([string]$Dir, [int]$Keep) {
+  $all = @(Get-ChildItem -LiteralPath $Dir -File -Filter 'vault-*.esepbak' | Sort-Object Name -Descending)
+  for ($i = [Math]::Max($Keep, 1); $i -lt $all.Count; $i++) { Remove-Item -LiteralPath $all[$i].FullName -Force }
+  return [Math]::Min($all.Count, [Math]::Max($Keep, 1))
 }

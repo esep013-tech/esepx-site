@@ -7,7 +7,7 @@
 -- (private.user_gift_origin), остальное — по последней записи журнала оплат про этот робот:
 --   user_gift — подарок пользователю; gift — подарок ESEP фирме/роботу (кнопка «🎁 Дать в подарок»);
 --   invoice — оплачено счётом (ref — номер счёта); trial_end — по пробному периоду («Готов к работе», «Сделать платным»);
---   manual — поставил администратор; old — дата без записи в журнале (до 04.12.2026); null — даты нет.
+--   gift_off — подарок снят при передаче фирмы; manual — поставил администратор; old — дата без записи в журнале (до 04.12.2026); null — даты нет.
 create or replace function private.paid_src(p_company uuid, p_robot uuid, p_date date, out src text, out ref text)
 language plpgsql stable security definer set search_path = '' as $$
 declare o record; l record;
@@ -28,8 +28,8 @@ begin
       src := 'invoice'; ref := l.a->>'invoice'; return;
     end if;
     if coalesce((l.a->>'gift')::boolean, false) then src := 'gift'; ref := l.a->>'note'; return; end if;
-    -- «Готов к работе» по подарку владельца пишется без отметки user_gift — это тоже подарок пользователю
-    if coalesce((l.a->>'ready')::boolean, false) and l.a->>'basis' = 'gift' then src := 'user_gift'; return; end if;
+    -- подарок снят при передаче фирмы (user_gift_owner_change)
+    if coalesce((l.a->>'gift_off')::boolean, false) then src := 'gift_off'; return; end if;
     if coalesce((l.a->>'ready')::boolean, false) and l.a->>'basis' = 'trial' or coalesce((l.a->>'trial_paid')::boolean, false) then
       src := 'trial_end'; return;
     end if;
@@ -74,7 +74,9 @@ begin
         from public.promotion_grants g join public.promotions p on p.id = g.promotion_id
        where g.company_id = cr.company_id and g.cancelled_at is null and g.used_at is null
          and (g.use_until is null or g.use_until >= (now() at time zone 'Asia/Almaty')::date)
-         and (coalesce(cardinality(g.robot_ids), 0) = 0 or cr.robot_id = any(g.robot_ids))
+         -- пустой список роботов — все платные, кроме «Продаж Kaspi Магазина в 1С» (как в акциях); подарочные контролёры — без скидки
+         and (cr.robot_id = any(g.robot_ids)
+              or (coalesce(cardinality(g.robot_ids), 0) = 0 and rb.code <> 'kaspi_1c' and rb.calc_key is not null and not cr.gift))
        order by g.pct desc limit 1) pg on true), '[]'::jsonb);
 end $$;
 revoke all on function public.admin_pay_subs() from public, anon;
@@ -82,11 +84,12 @@ grant execute on function public.admin_pay_subs() to authenticated, service_role
 
 -- «🎁 Дать в подарок»: «Оплачено до» роботу (p_robot) или всем роботам фирмы (p_robot = null) с отметкой подарка в журнале.
 -- Дату ставит тот же admin_set_paid_until (включение после паузы, сообщение фирме); его записи журнала получают gift + note.
--- Если дата уже такая — в журнал пишется отметка подарка без смены даты. Подарок фирме — не подарок пользователю:
--- при передаче фирмы он не снимается (правило user_gift_origin не меняется).
+-- Если дата уже такая — в журнал пишется отметка подарка без смены даты. При передаче фирмы подарок ESEP снимается —
+-- см. 20261210_upr_podarok_esep.sql. Пометка на уже стоящую дату пишется с «было» = та же дата: дата, поставленная
+-- вручную или оплаченная счётом, при передаче остаётся (если её ставил подарок пользователю — правило идёт дальше по цепочке).
 create or replace function public.admin_paid_gift_set(p_company uuid, p_robot uuid, p_date date, p_note text default 'подарок')
 returns integer language plpgsql security definer set search_path = '' as $$
-declare v_today date := (now() at time zone 'Asia/Almaty')::date; v_note text := nullif(btrim(coalesce(p_note, '')), ''); n integer; m integer := 0; r record;
+declare v_today date := (now() at time zone 'Asia/Almaty')::date; v_note text := nullif(btrim(coalesce(p_note, '')), ''); n integer; m integer := 0; r record; v_id bigint;
 begin
   if not private.is_admin() then raise exception 'Только для администратора ESEP'; end if;
   if p_date is null or p_date < v_today then raise exception 'Подарок — дата «Оплачено до» не раньше сегодня'; end if;
@@ -97,11 +100,12 @@ begin
                             jsonb_build_object('paid_until', p_date, 'gift', true, 'note', v_note, 'mark', true));
     m := m + 1;
   end loop;
+  select coalesce(max(id), 0) into v_id from public.pay_log;        -- метим только записи этого вызова
   n := public.admin_set_paid_until(p_company, p_robot, p_date);   -- проверки фирмы, робота, контролёров 1С и даты — там
   update public.pay_log
      set after = after || jsonb_build_object('gift', true, 'note', v_note)
    where action = 'paid_until_edit' and at = now() and company_id = p_company and (p_robot is null or robot_id = p_robot)
-     and user_id is not distinct from auth.uid() and after->>'paid_until' = p_date::text and not (after ? 'gift');
+     and id > v_id and user_id is not distinct from auth.uid() and after->>'paid_until' = p_date::text and not (after ? 'gift');
   return n + m;
 end $$;
 revoke all on function public.admin_paid_gift_set(uuid, uuid, date, text) from public, anon;

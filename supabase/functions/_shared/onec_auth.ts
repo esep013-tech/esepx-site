@@ -243,11 +243,13 @@ function ip6Parse(ip: string): number[] | null {
   if (halves.length === 1 ? n !== 8 : n > 7) return null;
   return [...head, ...Array(8 - n).fill(0), ...rest, ...tail];
 }
-// Встроенный IPv4: ::ffff:a.b.c.d (IPv4-mapped) и 64:ff9b::a.b.c.d (NAT64/DNS64, RFC 6052) — соединение уходит на этот IPv4
+// Встроенный IPv4: ::ffff:a.b.c.d (IPv4-mapped, ровно ::ffff:0:0/96), 64:ff9b::a.b.c.d (NAT64/DNS64, RFC 6052)
+// и 2002:AABB:CCDD::/48 (6to4, IPv4 в h[1], h[2]) — решаем по этому IPv4
 function ip6Embedded4(h: number[]): number[] | null {
-  const v4 = () => [h[6] >> 8, h[6] & 255, h[7] >> 8, h[7] & 255];
-  if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff) return v4();
-  if (h[0] === 0x64 && h[1] === 0xff9b && h.slice(2, 6).every((x) => x === 0)) return v4();
+  const v4 = (x: number, y: number) => [x >> 8, x & 255, y >> 8, y & 255];
+  if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff) return v4(h[6], h[7]);
+  if (h[0] === 0x64 && h[1] === 0xff9b && h.slice(2, 6).every((x) => x === 0)) return v4(h[6], h[7]);
+  if (h[0] === 0x2002) return v4(h[1], h[2]);
   return null;
 }
 function ipPrivate(ip: string): boolean {
@@ -257,11 +259,12 @@ function ipPrivate(ip: string): boolean {
   if (!h) return true;   // не похоже на адрес — считаем опасным
   const e4 = ip6Embedded4(h);
   if (e4) return ip4Private(e4[0], e4[1], e4[2]);
-  return h.slice(0, 6).every((x) => x === 0) ||            // ::, ::1, ::a.b.c.d (устаревший IPv4-compatible)
-    (h[0] & 0xfe00) === 0xfc00 || (h[0] & 0xffc0) === 0xfe80 || (h[0] & 0xff00) === 0xff00 ||   // fc00::/7, fe80::/10, ff00::/8
-    (h[0] === 0x64 && h[1] === 0xff9b) ||                   // 64:ff9b:1::/48 — местный NAT64 (RFC 8215) и прочее в 64:ff9b, кроме ::/96
-    (h[0] === 0x2001 && h[1] === 0x0db8) ||                 // документация
-    h.slice(0, 5).every((x) => x === 0) && h[5] === 0;      // ::/96 целиком
+  return h.slice(0, 5).every((x) => x === 0) ||              // ::/80 кроме ::ffff:0:0/96: ::, ::1, ::a.b.c.d (IPv4-compatible) и прочее
+    (h.slice(0, 4).every((x) => x === 0) && h[4] === 0xffff) ||   // ::ffff:0:0:0/96 (SIIT) и прочее в ::ffff:…/80
+    (h[0] & 0xfe00) === 0xfc00 || (h[0] & 0xffc0) === 0xfe80 || (h[0] & 0xffc0) === 0xfec0 || (h[0] & 0xff00) === 0xff00 ||   // fc00::/7, fe80::/10, fec0::/10, ff00::/8
+    (h[0] === 0x100 && h.slice(1, 4).every((x) => x === 0)) ||   // 100::/64 (discard)
+    (h[0] === 0x64 && h[1] === 0xff9b) ||                     // 64:ff9b:1::/48 — местный NAT64 (RFC 8215) и прочее в 64:ff9b, кроме ::/96
+    (h[0] === 0x2001 && h[1] === 0x0db8);                     // документация
 }
 // Отказ по частному адресу — и при частной AAAA рядом с публичными A: fetch в Deno (hyper, getaddrinfo + happy eyeballs)
 // может пойти по любому адресу из списка, в том числе по IPv6. Адреса NAT64/IPv4-mapped решаются по встроенному IPv4 (ipPrivate).

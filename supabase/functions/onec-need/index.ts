@@ -119,7 +119,7 @@ Deno.serve(async (req) => {
       for (const a of ads || []) {
         let { data: t } = await db.from('user_tasks').select('id').eq('title', TASK_T).eq('assignee_id', a.user_id).in('status', ['new', 'work']).order('created_at', { ascending: false }).limit(1).maybeSingle();
         if (!t) ({ data: t } = await db.from('user_tasks').insert({ title: TASK_T, created_by: a.user_id, assignee_id: a.user_id, due_date: today,
-          body: 'По каждой фирме: в её 1С — Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав» — отметьте объекты из чек-листа под фирмой и сохраните. Потом «✓ Отработано» в «Управлении» → «Доступ к 1С»: кабинет проверит базу, пользователям придёт «Готово», фирма в задаче отметится сама. Все фирмы отмечены — задача закроется.' }).select('id').single());
+          body: 'По каждой фирме: в её 1С — Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав» — отметьте объекты из чек-листа под фирмой и сохраните. Потом «✓ Отработано» в «Управлении» → «Доступ к 1С и пароли «Робота»»: кабинет проверит базу, пользователям придёт «Готово», фирма в задаче отметится сама. Все фирмы отмечены — задача закроется.' }).select('id').single());
         if (!t?.id) continue;
         const { data: row } = await db.from('user_task_firms').select('subs').eq('task_id', t.id).eq('company_id', f.id).maybeSingle();
         const subs: any[] = Array.isArray(row?.subs) ? [...row!.subs] : [];

@@ -102,6 +102,22 @@ begin
 end $$;
 revoke all on function private.secret_out_task(uuid, text, text, text) from public, anon, authenticated;
 
+-- есть ли у ESEP этот вид по данным кабинета — те же правила, что окно запроса (soAvail в кабинете; решения 10.12.2026):
+-- ключ ЭЦП — принят из кабинета (ok / check) или прежний ключ ESEP; прежние ключи — была замена или есть прежний ключ ESEP;
+-- пароль портала — принят и есть маска; вход в 1С — у фирмы указан адрес 1С
+create or replace function private.secret_out_have(p_company uuid, p_kind text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select case
+    when p_kind in ('ecp','ecp_pass') then exists (select 1 from public.firm_secrets s where s.company_id = p_company and s.kind = 'ecp' and s.status in ('ok','check'))
+                                        or coalesce(private.ecp_legacy(p_company), false)
+    when p_kind = 'ecp_old' then exists (select 1 from public.firm_secrets s where s.company_id = p_company and s.kind = 'ecp' and (s.replaced_at is not null or s.prev->'file' is not null))
+                                  or coalesce(private.ecp_legacy(p_company), false)
+    when p_kind = 'onec_user' then exists (select 1 from public.companies c where c.id = p_company and coalesce(btrim(c.onec_url), '') <> '')
+    else exists (select 1 from public.firm_secrets s where s.company_id = p_company and s.kind = p_kind and s.status = 'ok' and s.mask is not null)
+  end;
+$$;
+revoke all on function private.secret_out_have(uuid, text) from public, anon, authenticated;
+
 -- ---------- запрос владельца ----------
 create or replace function public.secret_out_request(p_company uuid, p_kind text, p_pubkey text, p_reason text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -118,6 +134,9 @@ begin
   if not public.firm_can(p_company, 'secret_out') then raise exception 'Запросить копию ключа или пароля может только владелец фирмы'; end if;
   select id, name, short_no, archived_at into c from public.companies where id = p_company;
   if c.id is null or c.archived_at is not null then raise exception 'Фирма в архиве — выдача недоступна'; end if;
+  if not private.secret_out_have(p_company, p_kind) then
+    raise exception 'У ESEP нет по данным кабинета: % — выберите из списка в окне запроса', private.secret_out_name(p_kind);
+  end if;
   if not exists (select 1 from auth.users u where u.id = auth.uid() and u.email_confirmed_at is not null) then
     raise exception 'Почта вашей учётной записи не подтверждена — выдача недоступна. Напишите в «Мои обращения»';
   end if;

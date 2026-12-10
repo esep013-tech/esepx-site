@@ -690,13 +690,14 @@ $script:EsepPortalFields = @{
 $script:EsepOutMaxBytes = 256KB   # прежние ключи: не больше 256 КБ файлов за одну выдачу (конверт ≤ 700 000 знаков)
 $script:EsepOutMaxFiles = 12
 
-# Прежние пароли ЭЦП из «Истории пароля» записи: только пароли записи (у полей в истории — «Имя поля: значение»), без повторов, до 10
+# Прежние пароли ЭЦП из «Истории пароля» записи: только пароли записи — всё вида «Имя: значение» (история полей: пароли порталов, путь, логины)
+# пропускаем, даже если имя поля незнакомое (замечание контролёра 10.12.2026); без повторов, до 10
 function Get-EsepOldEcpPasswords($Item) {
   $out = @()
   if (-not $Item.PSObject.Properties['passwordHistory'] -or -not $Item.passwordHistory) { return $out }
   foreach ($h in @($Item.passwordHistory)) {
     $p = [string]$h.password
-    if (-not $p -or $p -match '^(Пароль|Путь|Логин|Почта|Телефон|URL)[^:\r\n]{0,40}: ') { continue }
+    if (-not $p -or $p -match '^[^:\r\n]{1,60}: ') { continue }
     if ($out -notcontains $p) { $out += $p }
     if ($out.Count -ge 10) { break }
   }

@@ -25,7 +25,6 @@ $ErrorActionPreference = 'Stop'
 $log = 'vault-inbox'
 # вид секрета → поля записи фирмы — одна таблица с выдачей владельцу (vault-common.ps1, $script:EsepPortalFields; решение Жанны 08.12.2026, п. 8)
 $Map = $script:EsepPortalFields
-}
 $Final = @('bad_password', 'wrong_owner', 'expired', 'bad_file', 'not_found_vault', 'bad_env')
 class InboxFail : System.Exception { [string]$Code; InboxFail([string]$c, [string]$m) : base($m) { $this.Code = $c } }
 function Fail([string]$Code, [string]$Text) { throw [InboxFail]::new($Code, $Text) }

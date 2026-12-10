@@ -65,11 +65,23 @@ returns text language sql immutable set search_path = '' as $$
     else p_kind end;
 $$;
 
--- текст из профиля / названия фирмы в задаче — без разметки ссылок: в задачах [текст](#адрес) и https://… кликабельны (замечание контролёра 10.12.2026)
+-- текст из профиля / названия фирмы в задаче — без ссылок: в задачах [текст](#адрес) и https://… кликабельны (замечания контролёра 10.12.2026, круги 1–2).
+-- Порядок важен: сначала управляющие и невидимые знаки и []()<> (иначе «h<>ttps://», «htt()ps://» склеиваются в ссылку), потом до неизменности —
+-- всё с «:/», «www.» и голые домены (.kz, .ru, .com …), в конце — пробелы и обрезка.
 create or replace function private.secret_out_plain(p text, p_max int default 80)
-returns text language sql immutable set search_path = '' as $$
-  select left(btrim(regexp_replace(regexp_replace(regexp_replace(coalesce(p, ''), '(https?|ftp)://\S*|www\.\S*', '', 'gi'), '[][()<>]', '', 'g'), '\s+', ' ', 'g')), greatest(1, p_max));
-$$;
+returns text language plpgsql immutable set search_path = '' as $$
+declare v text := coalesce(p, ''); w text;
+begin
+  v := regexp_replace(v, '[\u0000-\u001F\u007F-\u009F\u2028\u2029]', ' ', 'g');
+  v := regexp_replace(v, '[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]', '', 'g');
+  v := regexp_replace(v, '[][()<>]', '', 'g');
+  loop
+    w := v;
+    v := regexp_replace(v, '\S*:/\S*|\S*www\.\S*|\S+\.(kz|ru|com|net|org|io|app|xyz|me|info|рф|қаз)\M\S*', '', 'gi');
+    exit when v = w;
+  end loop;
+  return left(btrim(regexp_replace(v, '\s+', ' ', 'g')), greatest(1, p_max));
+end $$;
 revoke all on function private.secret_out_plain(text, int) from public, anon, authenticated;
 
 -- закрыть задачи администраторов «подтвердить или отклонить» (задачи участников «владелец запросил» остаются — их закрывают сами)

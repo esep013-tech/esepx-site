@@ -10559,7 +10559,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.20';
+  const APP_VER = '2026-12-10.1';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11021,7 +11021,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         go.onclick = async () => { go.disabled = true; const ok = await start(); go.disabled = false; if (!ok) return;
           if (!S.link) { msg(m, 'Для этого адреса 1С способ «в один клик» не подходит — выберите «Скачать обработку».', 'err'); return; }
           location.href = S.link; drawSteps(); };
-        body.append(h, el('div', null, null), el('div', 'small', 'Нажмите «Подключить» → помощник спросит «Подключить роботов ESEP к базе …?» → «Да» → откроется 1С: войдите под администратором → в окне «Подключение ESEP» нажмите «Подключить».'));
+        body.append(h, el('div', null, null), el('div', 'small', 'Нажмите «Подключить» → помощник спросит «Подключить роботов ESEP к базе …?» → «Да» → откроется 1С: войдите под администратором → в окне «Подключение ESEP» нажмите «Подключить».'),
+          el('div', 'small', 'Если 1С этой базы уже открыта, помощник спросит, где подключать: «Да» — в открытой 1С (помощник скопирует код и подскажет: Файл → Открыть → обработка, Ctrl+V → «Подключить»), «Нет» — в новом окне 1С (после подключения его можно закрыть).'));
         body.children[1].append(go);
       } else if (S.way === 'file') {
         const a = el('a', null, 'Скачать обработку «Подключение ESEP» (esep-connect.epf)'); a.href = 'esep-connect.epf'; a.download = 'esep-connect.epf';
@@ -11046,15 +11047,15 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const d0 = c1rLast || {}, e = (d0.enroll || {}), mine = S.t0 && e.created_at && new Date(e.created_at).getTime() >= S.t0 - 60000;
       if (!S.code || S.way === 'manual') return;
       const ok = mine && e.step === 'ok', line = (done, t) => steps.append(el('div', done ? null : 'muted', (done ? '✓ ' : '○ ') + t));
-      line(mine && !!e.opened_at, '1С открыта, обработка запущена');
+      line(mine && (!!e.opened_at || !!e.claimed_at || ok), '1С открыта, обработка запущена');   // в открытой 1С код вставляют вручную — «открыта» приходит вместе с паролем
       line(mine && (!!e.claimed_at || ok), 'пароль «Робота» поставлен');
       line(ok, 'вход «Робота» проверен сервером ESEP');
       if (ok) { steps.append(el('b', null, '✓ Роботы ESEP подключены к 1С. Окно можно закрыть.')); const n = (e.info || {}).notes || []; if (n.length) steps.append(el('div', 'small', 'Что ещё сделать в 1С: ' + n.join(' '))); }
       if (mine && e.step === 'error' && e.error_text) steps.append(el('div', 'small', '✕ ' + e.error_text));
       if (mine && c1rNeedCheck(e)) steps.append(c1rRecheckBtn(f, (t) => msg(m, t, /^✓/.test(t) ? 'ok' : 'err')));
       if (mine && e.step === 'not_admin') steps.append(c1rNotAdmin(f, () => pick('manual')));
-      if (S.way === 'click' && !(mine && e.opened_at) && Date.now() - S.t0 > 180000)
-        steps.append(el('div', 'small', 'Не открылась 1С? Скачайте помощник ESEP заново (ссылка выше) и откройте его — он обновится, или выберите «Скачать обработку».'));
+      if (S.way === 'click' && !(mine && (e.opened_at || e.claimed_at || ok)) && Date.now() - S.t0 > 180000)
+        steps.append(el('div', 'small', 'Не открылась 1С? Скачайте помощник ESEP заново (ссылка выше) и откройте его — он обновится, или выберите «Скачать обработку». Подключаете в уже открытой 1С — откройте там обработку, вставьте код (Ctrl+V) и нажмите «Подключить».'));
     }
     function poll() {
       clearInterval(c1rPoll);

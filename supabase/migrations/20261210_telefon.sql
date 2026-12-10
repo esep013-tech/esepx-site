@@ -119,7 +119,7 @@ begin
             where ms.company_id = p_company and ms.user_id <> auth.uid() and public.role_can(ms.role::text, 'req_edit') loop
     perform private.secret_out_task(m.user_id, 'Владелец запросил у ESEP копию: ' || v_name || ' — ' || c.name,
       'Владелец фирмы ' || v_who || ' запросил у ESEP копию: ' || v_name || '. ESEP выдаст её только владельцу и только после звонка ему. '
-      || 'Если вы не знаете об этой заявке — сразу напишите в [«Мои обращения»](#appeals). Фирма: [«Настройки фирмы»](#f-' || p_company || '/team).',
+      || 'Если вы не знаете об этой заявке — сразу напишите в [«Мои обращения»](#appeals). Фирма: [«Карточка фирмы»](#f-' || p_company || '/team/sout).',
       'secout:' || v_id || ':' || m.user_id);
   end loop;
   -- администраторам ESEP — подтвердить или отклонить

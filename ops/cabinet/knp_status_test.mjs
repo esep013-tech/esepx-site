@@ -40,6 +40,10 @@ eq(h2 && h2.on, false, 'прошедшая: «снять отметку?» ес�
 // старый снимок, в котором строка с to уже прошла (кабинет сам не считает её текущей)
 const h2b = C.knpSuspHint({ kgd_card: { status: [{ name: 'Глобальные статусы налогоплательщика', value: 'Приостановление деятельности', from: '2023-01-01', to: '2024-01-01' }, st2[0]] }, reports_suspended: true });
 eq(h2b && h2b.on, false, 'to в прошлом: не приостановлена, «снять отметку?»');
+// to == сегодня — уже история (как histPast на сервере)
+const tdy = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+eq(C.knpRows({ kgd_card: { status: [{ name: 'Глобальные статусы налогоплательщика', value: 'Приостановление деятельности', from: '2023-01-01', to: tdy }, st2[0]] } }), [st2[0]], 'to == сегодня — история');
+eq(histPast(tdy.split('-').reverse().join('.')), true, 'сервер: to == сегодня — история');
 // срок «до» в будущем — снимать не предлагаем (старый снимок мог потерять строку приостановления)
 eq(C.knpSuspHint({ kgd_card: { status: st2 }, reports_suspended: true, reports_suspended_until: '2029-03-11' }), null, 'срок «до» в будущем — молчим');
 

@@ -1,7 +1,8 @@
 // Подключение роботов ESEP к 1С «в один клик» (этап 2 карточки docs/tasks/2026-12-09-parol-robota-1c.md, решения Жанны 09.12.2026).
 // Кабинет выдаёт одноразовый код → обработка «Подключение ESEP» (ops/1c/esep-connect) в 1С клиента по коду получает пароль «Робота»,
 // ставит его сама и сообщает «готово» → сервер проверяет OData новым паролем и только тогда сохраняет пароль базы (private.onec_cred, ok).
-// Пароль генерирует сервер; его не видит никто из людей. В ответах — только в одном ответе claim (обработке), в логи и журналы не пишется.
+// Пароль генерирует сервер; клиенту и сотрудникам не показывается (кроме способа «вручную» — один раз), копия — в защищённом хранилище ESEP
+// (onecVaultCopy, решение Жанны 10.12.2026). В ответах — только в одном ответе claim (обработке), в логи и журналы не пишется.
 //
 // Действия:
 //   start  { company_id }                 — кабинет, вход обязателен; владелец/главбух/сопровождение фирмы (req_edit) или администратор ESEP.
@@ -13,11 +14,13 @@
 //   recheck { company_id }                — кабинет (вход, req_edit): «Проверить ещё раз» — повторная проверка последнего выданного пароля (до 24 часов).
 //   claim_manual { code }                 — запасной путь «вручную»: кабинет (вход, req_edit) показывает пароль один раз, пользователь вводит его в 1С;
 //                                           потом кабинет вызывает finish тем же кодом.
+//   vault_backfill {}                     — только администратор ESEP («Управление» → «Доступ к 1С» → «Отправить копии в хранилище»): базы с рабочим
+//                                           паролем без принятой копии → копия в хранилище ESEP (onecVaultCopy). Ответ: сколько отправлено, ошибки без паролей.
 // Ошибки по коду одинаковые («код не подходит или устарел») — не раскрывают, есть ли такой код.
 // Сверка ws= в claim защищает только от запуска «не в той базе» по ошибке: строку соединения присылает сам держатель кода.
 // Защита держится на секретности одноразового кода (192 бита, 30 минут, в базе только хеш) и на правиле onec_enroll_start (база других фирм — только администратор).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { onecBase, onecGenPassword, onecSeal, onecOpen, onecTryGet, onecHostPublic } from '../_shared/onec_auth.ts';
+import { onecBase, onecGenPassword, onecSeal, onecOpen, onecTryGet, onecHostPublic, onecVaultCopy, ONEC_VAULT_STALE } from '../_shared/onec_auth.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -98,6 +101,28 @@ Deno.serve(async (req) => {
       const { data: rc } = await srv.rpc('onec_enroll_recheck', { p_company: id });
       if (!rc?.ok) return j({ ok: false, error: rc?.error || 'Проверять нечего — нажмите «Подключить роботов ESEP» ещё раз' });
       return j(await verify(String(rc.hash), null));
+    }
+
+    // «Отправить копии в хранилище» (решение Жанны 10.12.2026): уже подключённые базы — копия пароля «Робота» компьютеру ESEP
+    if (action === 'vault_backfill') {
+      const sbUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
+      const { data: u } = await sbUser.auth.getUser();
+      if (!u?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
+      const { data: adm } = await sbUser.rpc('am_i_admin');
+      if (!adm) return j({ ok: false, error: 'Только для администратора ESEP' }, 403);
+      const { data: need, error } = await srv.rpc('onec_vault_need');
+      if (error) return j({ ok: false, error: 'Не удалось прочитать базы: ' + error.message });
+      let sent = 0, stale = 0; const errors: string[] = [];
+      for (const c of (Array.isArray(need) ? need : []) as any[]) {
+        const host = (() => { try { return new URL(String(c.base)).host; } catch { return '?'; } })();
+        let pass = '';
+        try { pass = await onecOpen(String(c.base), String(c.login), { ct: c.ct, iv: c.iv, kid: c.kid }); }
+        catch (x) { errors.push(host + ': ' + (x as Error).message); await srv.rpc('onec_vault_put_error', { p_base: c.base, p_text: 'копия не отправлена: ' + (x as Error).message }); continue; }
+        const t = await onecVaultCopy(String(c.base), String(c.login), pass, String(c.ct_sha || '') || null);
+        pass = '';
+        if (t === ONEC_VAULT_STALE) stale++; else if (t) errors.push(host + ': ' + t); else sent++;
+      }
+      return j({ ok: true, sent, stale, errors });
     }
 
     // дальше — по коду (обработка из 1С — без входа в кабинет)
@@ -201,5 +226,7 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
   const { data: d } = await srv.rpc('onec_enroll_finish', { p_hash: hash, p_ok: true, p_error: null });
   if (!d?.ok) return { ok: false, error: BAD_CODE };
   if (cred) await srv.rpc('onec_cred_warn', { p_base: t.base, p_text: cred });
+  // пароль стал рабочим — копия в хранилище ESEP (ошибка копии подключение не ломает: «⚠» в «Управление» → «Доступ к 1С»)
+  await onecVaultCopy(String(t.base), String(t.login), pass);
   return { ok: true, warn };
 }

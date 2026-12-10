@@ -4,10 +4,12 @@
 // Пароль «Робота» — свой у каждой базы 1С (решение Жанны 09.12.2026, карточка docs/tasks/2026-12-09-parol-robota-1c.md):
 //   private.onec_cred — шифротекст AES-256-GCM, ключ ONEC_KEY только в окружении функций (в базе его нет);
 //   AAD = адрес базы + логин: запись, перенесённая к другому адресу, не расшифровывается.
+//   Копия рабочего пароля — в хранилище ESEP на компьютере ESEP (onecVaultCopy, решение Жанны 10.12.2026); клиентам не выдаётся.
 // Нет пароля базы — пока идёт переход, общий логин ONEC_USER / ONEC_PASSWORD (выключается private.settings onec_common_off = 'true').
 // Правила: только https; переадресация = ошибка (по ней не идём и пароль не шлём); пароль уходит только на адрес своей базы.
 // Пароль и заголовок Authorization не пишутся в логи, ответы и ошибки.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { inboxKey, inboxSeal } from './inbox_seal.ts';
 
 const USER = Deno.env.get('ONEC_USER') || '';
 const PASS = Deno.env.get('ONEC_PASSWORD') || '';
@@ -158,6 +160,34 @@ export async function onecCredPut(url: string, login: string, password: string, 
   const { error } = await db().rpc('onec_cred_put', { p_base: base, p_login: login, p_ct: e.ct, p_iv: e.iv, p_kid: e.kid, p_by: by });
   if (error) throw new OnecError('cred_write', 'Не удалось сохранить пароль «Робота» 1С: ' + error.message);
   cache.delete(base);
+  await onecVaultCopy(base, login, password);
+}
+
+// Копия пароля базы в хранилище ESEP (решение Жанны 10.12.2026, карточка docs/tasks/2026-12-10-robot-v-vault-i-kopii.md):
+// конверт под открытый ключ компьютера ESEP (AAD = onec|<база>|<kid>) → private.onec_vault_inbox; компьютер ESEP (vault-inbox.ps1)
+// кладёт запись «1С Робот — <база>» в коллекцию «1С Робот». Вызывать везде, где пароль базы стал рабочим (onecCredPut, onec-enroll после
+// onec_enroll_finish ok, «Отправить копии в хранилище»). Временный пароль не отправлять. Никогда не бросает: ошибка не ломает подключение 1С —
+// текст (без пароля) в onec_cred.vault_err и журнал функции. Возвращает '', ONEC_VAULT_STALE или текст ошибки.
+export const ONEC_VAULT_STALE = 'stale';   // ответ onecVaultCopy: пароль уже сменили, копию отправило новое подключение
+// ctSha — sha256 шифротекста пароля, из которого сделана копия (только «Отправить копии»): пароль базы уже сменили — копию не кладём (stale).
+export async function onecVaultCopy(base: string, login: string, password: string, ctSha: string | null = null): Promise<string> {
+  try {
+    if (!password || !onecLoginOk(login)) throw new Error('нет логина или пароля');
+    const k = await inboxKey();
+    const { data: firms } = await db().rpc('onec_vault_firms', { p_base: base });
+    const env = await inboxSeal(k, 'onec|' + base + '|' + k.kid, { base, login, password, firms: String(firms || ''), at: new Date().toISOString() });
+    const { data, error } = await db().rpc('onec_vault_put_checked', { p_base: base, p_kid: k.kid, p_env: env, p_ct_sha: ctSha });
+    if (error) throw new Error(error.message);
+    if ((data as any)?.stale) return ONEC_VAULT_STALE;   // пароль сменило новое подключение — оно само отправило копию нового пароля
+    if (!(data as any)?.ok) throw new Error(String((data as any)?.error || 'конверт не принят'));
+    return '';
+  } catch (e) {
+    const t = 'копия в хранилище не отправлена: ' + String((e as Error)?.message || e).slice(0, 200);
+    let host = '?'; try { host = new URL(base).host; } catch { /* адрес не разобрался — без хоста */ }
+    console.log('onec vault copy', host, t);
+    try { await db().rpc('onec_vault_put_error', { p_base: base, p_text: t }); } catch { /* запасная запись не вышла — останется в журнале функции */ }
+    return t;
+  }
 }
 // Проверить логин и пароль на базе, ничего не сохраняя (только GET корня OData, без переадресаций)
 export async function onecTry(url: string, login: string, password: string): Promise<number> {

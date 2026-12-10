@@ -1,6 +1,7 @@
 // API для роботов ESEP (UiPath и др.). Заголовок: x-robot-key — ключ робота (robot_keys.scope = 'robot');
 //   ключ компьютера ESEP для почтового ящика ЭЦП (scope = 'inbox') — только inbox_* (08.12.2026) и out_* — выдача ключей владельцу (10.12.2026)
 //   ключ компьютера ESEP для копий хранилища (scope = 'backup') — только backup_latest / backup_report (10.12.2026)
+//   и onec_vault_* (ключ почтового ящика) — копия пароля «Робота» 1С в хранилище ESEP (10.12.2026)
 // jobs        {robot}                       -> фирмы, где робот готов к работе
 // run_take    {robot, run_id?}              -> задание: дата проверки + фирмы (из очереди или плановое на все фирмы)
 // run_finish  {robot, run_id, status, note} -> закрыть задание (done | error)
@@ -98,6 +99,11 @@
 //      path — подписанная ссылка на чтение от корня базы (/storage/v1/object/sign/…), 10 минут; копий нет -> {ok:true, none:true}.
 //      backup_report {name, sha256, size, ok, skip?, kept, error?} — отчёт компьютера ESEP -> private.backup_log («Управление» → «Ошибки»).
 //      vault_report {…, nocopy?} — сколько действующих ключей ЭЦП не удалось положить вложением в запись фирмы (только число).
+// 10.12.2026: копия пароля «Робота» 1С в хранилище ESEP (ops/esep-pc/vault-inbox.ps1, карточка 2026-12-10-robot-v-vault-i-kopii), только ключ почтового ящика:
+//      onec_vault_take {limit?} -> {count, items:[{id, base, kid, env, firms}]} — конверты на базу 1С (шифротекст, AAD onec|<база>|<kid>),
+//      повтор через 15 мин без ответа; onec_vault_done {id} — запись в хранилище сделана: конверт стёрт, у базы «копия в хранилище» с датой;
+//      onec_vault_error {id, code, text} — bad_env окончательно (конверт стёрт, «⚠» в «Управление» → «Доступ к 1С»), иначе — снова ждёт.
+//      Клиентам пароль «Робота» не выдаётся (out_* его не знают); в журнал функции — только id и код.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -443,6 +449,31 @@ Deno.serve(async (req) => {
       const { data, error } = await db.rpc('secret_out_error', { p_id: id, p_code: code, p_text: String(p.text ?? '').slice(0, 500) });
       if (error) return json({ ok: false, error: error.message }, 500);
       console.log('robot-api out_error', id, code, data?.final ?? '');
+      return json(data ?? { ok: false });
+    }
+    // 10.12.2026: копия пароля «Робота» 1С в хранилище — только компьютер ESEP (vault-inbox.ps1); в журнал — id, код и число, без содержимого
+    if (p.action === 'onec_vault_take') {
+      const { data, error } = await db.rpc('onec_vault_take', { p_limit: Math.max(1, Math.min(100, Number(p.limit) || 20)) });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      const items = Array.isArray(data) ? data : [];
+      console.log('robot-api onec_vault_take', items.length);
+      return json({ ok: true, count: items.length, items });
+    }
+    if (p.action === 'onec_vault_done') {
+      const id = String(p.id ?? '');
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ ok: false, error: 'Нужен id конверта' }, 400);
+      const { data, error } = await db.rpc('onec_vault_done', { p_id: id });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api onec_vault_done', id, data?.ok ?? '');
+      return json(data ?? { ok: false });
+    }
+    if (p.action === 'onec_vault_error') {
+      const id = String(p.id ?? '');
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ ok: false, error: 'Нужен id конверта' }, 400);
+      const code = inboxCode(p.code);
+      const { data, error } = await db.rpc('onec_vault_error', { p_id: id, p_code: code, p_text: String(p.text ?? '').slice(0, 500) });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api onec_vault_error', id, code, data?.final ?? '');
       return json(data ?? { ok: false });
     }
     // 08.12.2026 22:57: ключи прежней схемы, прочитанные браузером, — компьютер ESEP переключает сам (vault-inbox.ps1, ключ почтового ящика)

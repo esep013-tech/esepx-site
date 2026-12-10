@@ -113,3 +113,19 @@ Deno.test('NAT64 и IPv4-mapped — решаем по встроенному IPv
     eq(_onecTest.ipPrivate(ip), false);
   eq(JSON.stringify(_onecTest.ip6Parse('64:ff9b::6ded:6e22')), JSON.stringify([0x64, 0xff9b, 0, 0, 0, 0, 0x6ded, 0x6e22]));
 });
+
+Deno.test('link-local fe80 без зоны в AAAA — пропускаем, если есть публичный адрес', async () => {
+  const { _onecTest } = await import('./onec_auth.ts');
+  const code = (ips: string[]) => { try { _onecTest.onecIpsCheck('vc07.vci.kz', ips); return 'ok'; } catch (e) { return (e as { code?: string }).code ?? (e as Error).name; } };
+  eq(code(['185.146.0.131', 'fe80::225:90ff:fef5:3b32']), 'ok');
+  eq(code(['185.146.0.131', '2a00:1450:4001::1', 'FE80::1']), 'ok');
+  eq(code(['fe80::225:90ff:fef5:3b32']), 'private_host');
+  eq(code(['fe80::1', 'febf::2']), 'private_host');
+  eq(code(['185.146.0.131', 'fc00::1']), 'private_host');
+  eq(code(['185.146.0.131', '::1']), 'private_host');
+  eq(code(['185.146.0.131', 'fe80::1', '10.0.0.1']), 'private_host');
+  eq(code(['185.146.0.131', 'fe80::1%eth0']), 'private_host');
+  eq(code(['185.146.0.131', 'fec0::1']), 'private_host');
+  eq(code([]), 'dns');
+  try { _onecTest.onecIpsCheck('vc07.vci.kz', ['185.146.0.131', 'fe80::1', 'fd00::5']); } catch (e) { eq((e as Error).message.includes('fd00::5') && !(e as Error).message.includes('fe80'), true); }
+});

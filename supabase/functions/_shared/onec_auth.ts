@@ -278,11 +278,26 @@ export async function onecHostPublic(base: string): Promise<void> {
       if (!(e instanceof Deno.errors.NotFound) && !/no ?data|not ?found|nxdomain|no records/i.test(String((e as Error)?.message))) throw new OnecError('dns', 'Не удалось проверить адрес сервера 1С (DNS) — попробуйте ещё раз');
     }
   }
+  onecIpsCheck(host, ips);
+}
+// link-local fe80::/10 без зоны («%eth0»): из DNS зона не приходит, а connect() к fe80:: без scope_id в Linux — EINVAL,
+// так что fetch по такому адресу не подключится (hyper-util перебирает адреса и уходит на следующий, в т. ч. на IPv4).
+// Пример: VCI опубликовал для vc07.vci.kz AAAA fe80::225:90ff:fef5:3b32 при публичной A (бой, 11.12.2026).
+// Такие адреса пропускаем, если остался хотя бы один публичный адрес и других частных нет; только link-local — отказ.
+function ipLinkLocalNoZone(ip: string): boolean {
+  if (ip.includes('%')) return false;
+  const h = ip6Parse(ip);
+  return !!h && (h[0] & 0xffc0) === 0xfe80;
+}
+function onecIpsCheck(host: string, ips: string[]): void {
   if (!ips.length) throw new OnecError('dns', 'Адрес сервера 1С не найден — проверьте адрес 1С');
-  const bad = ips.filter(ipPrivate);
+  const ll = ips.filter(ipLinkLocalNoZone);
+  const rest = ips.filter((ip) => !ipLinkLocalNoZone(ip));
+  const bad = rest.length ? rest.filter(ipPrivate) : ll;
   if (bad.length) {
     console.warn('onecHostPublic: private_host', host, 'ips=', ips.join(', '), 'private=', bad.join(', '));
     throw new OnecError('private_host', `Адрес 1С ведёт во внутреннюю сеть (${host} → ${bad.join(', ')}) — такой адрес не подходит`);
   }
+  if (ll.length) console.warn('onecHostPublic: link-local пропущен', host, 'ips=', ips.join(', '), 'link-local=', ll.join(', '));
 }
-export const _onecTest = { ipPrivate, ip6Parse };
+export const _onecTest = { ipPrivate, ip6Parse, onecIpsCheck };

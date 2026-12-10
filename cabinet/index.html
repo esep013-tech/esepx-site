@@ -2209,7 +2209,11 @@ function askDlg(o) {
     const cancel = () => done(o.input ? null : (o.alert ? undefined : false));
     f.onsubmit = (e) => { e.preventDefault(); done(o.input ? inp.value : (o.alert ? undefined : true)); };
     if (no) no.onclick = cancel;
-    d.addEventListener('cancel', (e) => { e.preventDefault(); cancel(); });
+    d.addEventListener('cancel', (e) => { e.preventDefault(); e.stopPropagation(); cancel(); });
+    // Esc — только этому окну: не доходит до обработчиков страницы (панель задач, предпросмотр документа)
+    d.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); } });
+    // многострочный ввод: Enter — сохранить, Shift+Enter — новая строка (как в комментариях задач)
+    if (inp && o.multi) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); f.requestSubmit(ok); } });
     d.addEventListener('close', cancel);
     let downIn = false; d.addEventListener('pointerdown', (e) => { downIn = e.target !== d || ((r) => e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)(d.getBoundingClientRect()); });
     d.addEventListener('click', (e) => { if (e.target !== d || downIn) return; const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) cancel(); });
@@ -2568,7 +2572,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (!error && mailChange) {
       const r2 = await sb.auth.updateUser({ email: newMail }, { emailRedirectTo: location.origin + '/cabinet/#profile' });
       if (r2.error) msg($('sp-msg'), 'Пароль сохранён, но почту сменить не получилось: ' + errText(r2.error) + ' Это можно сделать позже в профиле.', 'err');
-      else showAlert('Мы отправили письмо на ' + newMail + '. Почта сменится, когда вы подтвердите её по ссылке. А пока входите по ' + user.email + '.');
+      else await showAlert('Мы отправили письмо на ' + newMail + '. Почта сменится, когда вы подтвердите её по ссылке. А пока входите по ' + user.email + '.');
     }
     if (error && /different from the old/i.test(error.message)) ({ error } = await sb.auth.updateUser({ data: { has_password: true } }));
     $('sp-send').disabled = false;
@@ -5754,7 +5758,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     bar.append(tabs, ...(opt.extra || []), pr, sv, cl);
     if (opt.note) { const n = el('div', 'tiny'); n.style.cssText = 'width:min(100%,900px);color:#fff'; n.textContent = opt.note; ov.append(bar, n, fr); } else ov.append(bar, fr);
     document.body.append(ov); show(0);
-    const esc0 = (e) => { if (e.key === 'Escape' && $('doc-pv') === ov) { ov.remove(); document.removeEventListener('keydown', esc0); } }; document.addEventListener('keydown', esc0);
+    const esc0 = (e) => { if (e.key === 'Escape' && $('doc-pv') === ov && !document.querySelector('dialog.ask-dlg[open]')) { ov.remove(); document.removeEventListener('keydown', esc0); } }; document.addEventListener('keydown', esc0);
     return ov;
   }
   // PDF из формы: html2pdf загружается внутри отдельного окна-рамки, чтобы стили кабинета не смешивались с формой
@@ -15725,7 +15729,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     setTimeout(() => { const r = find(); if (!r) return; r.scrollIntoView({ block: 'center', behavior: 'smooth' }); r.classList.add('tk-flash'); setTimeout(() => r.classList.remove('tk-flash'), 1800); }, 60);
   }
   $('tk-close').onclick = $('tasks-back').onclick = () => tkToggle(false);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('task-dialog').open && !$('sec-dlg').open) tkToggle(false); });   // Esc в окне ключа ЭЦП закрывает только окно
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('task-dialog').open && !$('sec-dlg').open && !document.querySelector('dialog.ask-dlg[open]')) tkToggle(false); });   // Esc в окне ключа ЭЦП закрывает только окно
 
   // шапка фирмы прилипает под верхним меню; название фирмы в ней видно, когда большой заголовок ушёл вверх
   (() => {

@@ -1,6 +1,7 @@
 ﻿# Общие функции хранилища паролей ЭЦП (https://vault.esepx.kz, Vaultwarden) на компьютере ESEP.
 # Подключают: vault-sync.ps1 (задание «Хранилище: новые фирмы»), vault-import.ps1 (перенос из Access), vault-read.ps1 (роботы UiPath),
-# vault-inbox.ps1 (почтовый ящик: ключи ЭЦП и пароли порталов, загруженные в кабинете; только PowerShell 7).
+# vault-inbox.ps1 (почтовый ящик: ключи ЭЦП и пароли порталов, загруженные в кабинете; только PowerShell 7),
+# vault-outbox.ps1 (выдача утерянных ключей и паролей владельцу фирмы; только PowerShell 7).
 # Одно действие — одна функция: вход в хранилище, список записей, создание записи живут только здесь.
 # Секретов в файле нет: пароль и API-ключ служебной учётки, ключ робота — в Диспетчере учётных данных Windows
 # (решение Жанны 06.12.2026, вопрос 3а). В журнал пишутся только счёт записей, БИН и тексты ошибок — без паролей и путей к ключам.
@@ -671,4 +672,133 @@ function Reject-EsepEcpPending($Vault, $Item, [string]$Bin, [string]$Mode, [stri
     Move-Item -LiteralPath $cur -Destination (Join-Path $rej (Split-Path $cur -Leaf)) -Force
   }
   return 'ok'
+}
+
+# ---------- выдача утерянных ключей и паролей владельцу фирмы (vault-outbox.ps1, карточка 2026-12-10-uteryannye-klyuchi; только PowerShell 7.4+) ----------
+# Вид пароля портала → поля записи фирмы: одна таблица для приёма (vault-inbox.ps1) и выдачи (vault-outbox.ps1); названия — как при переносе из Access
+$script:EsepPortalFields = @{
+  esf      = @{ pass = 'Пароль ЭСФ';        email = 'Логин ЭСФ' }
+  enbek    = @{ pass = 'Пароль енбек КЗ';   email = 'Почта енбек КЗ'; phone = 'Телефон енбек КЗ' }
+  goszakup = @{ pass = 'Пароль гос закупа'; email = 'Почта гос закупа' }
+  egov     = @{ pass = 'Пароль eGov';       login = 'Логин eGov' }
+  stat     = @{ pass = 'Пароль Статистика'; login = 'Логин Статистика' }
+  ofd      = @{ pass = 'Пароль ОФД';        login = 'Логин ОФД' }
+  edo      = @{ pass = 'Пароль ЭДО';        login = 'Логин ЭДО' }
+  bank     = @{ pass = 'Пароль банк';       login = 'Логин банк' }
+  mail     = @{ pass = 'Пароль почта';      login = 'Логин почта' }
+}
+$script:EsepOutMaxBytes = 256KB   # прежние ключи: не больше 256 КБ файлов за одну выдачу (конверт ≤ 700 000 знаков)
+$script:EsepOutMaxFiles = 12
+
+# Прежние пароли ЭЦП из «Истории пароля» записи: только пароли записи — всё вида «Имя: значение» (история полей: пароли порталов, путь, логины)
+# пропускаем, даже если имя поля незнакомое (замечание контролёра 10.12.2026); без повторов, до 10
+function Get-EsepOldEcpPasswords($Item) {
+  $out = @()
+  if (-not $Item.PSObject.Properties['passwordHistory'] -or -not $Item.passwordHistory) { return $out }
+  foreach ($h in @($Item.passwordHistory)) {
+    $p = [string]$h.password
+    if (-not $p -or $p -match '^[^:\r\n]{1,60}: ') { continue }
+    if ($out -notcontains $p) { $out += $p }
+    if ($out.Count -ge 10) { break }
+  }
+  return $out
+}
+
+# Файл ключа → @{ name; b64; where } (where — «текущий», «прежний» или «архив <дата>»); байты сразу стираются
+function Get-EsepKeyFileForOut([string]$Path, [string]$Where) {
+  $b = [IO.File]::ReadAllBytes($Path)
+  try {
+    if ($b.Length -lt 100 -or $b.Length -gt 32768) { return $null }
+    return [ordered]@{ name = [IO.Path]::GetFileName($Path); b64 = [Convert]::ToBase64String($b); where = $Where; size = $b.Length }
+  } finally { [Array]::Clear($b, 0, $b.Length) }
+}
+
+# Что выдать по виду заявки — только из записи фирмы и папки ключей <EcpDir>\<БИН>\ (никогда не Яндекс.Диск и не другие папки).
+# → @{ Code = 'ok' | 'not_found_vault' | 'no_file' | 'refused'; Text; Data (секреты — только в памяти); Meta (несекретное: files, names, legacy) }
+# Пароль «Робота» 1С здесь не хранится и не выдаётся; «Логин 1С / Пароль 1С» записи — вход самого клиента (ответ Жанны 10.12.2026, п. 1),
+# но если там логин «Робот» — отказ.
+function Get-EsepVaultSecret($Item, [string]$Kind, [string]$Bin) {
+  $no = { param($c, $t) @{ Code = $c; Text = $t; Data = $null; Meta = @{} } }
+  switch ($Kind) {
+    'ecp' {
+      $pass = Get-EsepItemPassword $Item
+      $path = Get-EsepItemField $Item 'Путь к ЭЦП'
+      if (-not $pass) { return (& $no 'not_found_vault' 'в записи нет пароля ЭЦП') }
+      if (-not (Test-EsepEcpPathOk $path $Bin) -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { return (& $no 'no_file' 'файла ключа нет в папке ключей компьютера ESEP') }
+      $legacy = (Split-Path (Split-Path $path -Parent) -Leaf) -eq $script:EsepLegacyDir
+      $f = Get-EsepKeyFileForOut $path $(if ($legacy) { 'прежний' } else { 'текущий' })
+      if (-not $f) { return (& $no 'no_file' 'файл ключа неверного размера') }
+      return @{ Code = 'ok'; Data = [ordered]@{ files = @($f); password = $pass; legacy = $legacy }; Meta = @{ files = 1; names = @($f.name); legacy = $legacy } }
+    }
+    'ecp_old' {
+      # прежние ключи: <БИН>\архив\<дата>\ и <БИН>\прежний\ (кроме текущего), новые сверху; пароли — текущий и прежние из истории записи
+      # (какой к какому ключу — не записано: владелец подбирает, NCALayer скажет «неверный пароль»)
+      $dir = Join-Path $script:EsepVault.EcpDir $Bin
+      $cur = Get-EsepItemField $Item 'Путь к ЭЦП'
+      # текущий ключ не повторяем, кроме прежнего ключа ESEP (папка «прежний»): для владельца это тоже прежний ключ (решение 10.12.2026)
+      $curFull = ''; if ($cur -and (Test-EsepEcpPathOk $cur $Bin) -and (Split-Path (Split-Path $cur -Parent) -Leaf) -ne $script:EsepLegacyDir) { $curFull = [IO.Path]::GetFullPath($cur) }
+      $cand = @()
+      foreach ($sub in @('архив', $script:EsepLegacyDir)) {
+        $d = Join-Path $dir $sub
+        if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
+        $cand += @(Get-ChildItem -LiteralPath $d -File -Recurse | Where-Object { $_.Extension -match '^\.(p12|pfx)$' -and $_.FullName -ne $curFull -and (Test-EsepEcpPathOk $_.FullName $Bin) })
+      }
+      if (-not $cand.Count) { return (& $no 'not_found_vault' 'в архиве ключей фирмы нет прежних ключей') }
+      $files = @(); $total = 0; $skipped = 0
+      foreach ($c in ($cand | Sort-Object LastWriteTime -Descending)) {
+        if ($files.Count -ge $script:EsepOutMaxFiles -or $total + $c.Length -gt $script:EsepOutMaxBytes) { $skipped++; continue }
+        $where = if ($c.Directory.Name -eq $script:EsepLegacyDir) { 'прежний' } else { 'архив ' + $c.Directory.Name }
+        $f = Get-EsepKeyFileForOut $c.FullName $where
+        if ($f) { $files += $f; $total += $f.size }
+      }
+      if (-not $files.Count) { return (& $no 'not_found_vault' 'прежние ключи неверного размера') }
+      $pw = @(); $p0 = Get-EsepItemPassword $Item; if ($p0) { $pw += $p0 }
+      foreach ($p in (Get-EsepOldEcpPasswords $Item)) { if ($pw -notcontains $p) { $pw += $p } }
+      return @{ Code = 'ok'; Data = [ordered]@{ files = $files; passwords = $pw; skipped = $skipped }; Meta = @{ files = $files.Count; names = @($files | ForEach-Object { $_.name }); legacy = $false } }
+    }
+    'ecp_pass' {
+      $pass = Get-EsepItemPassword $Item
+      if (-not $pass) { return (& $no 'not_found_vault' 'в записи нет пароля ЭЦП') }
+      return @{ Code = 'ok'; Data = [ordered]@{ password = $pass }; Meta = @{} }
+    }
+    'onec_user' {
+      $login = Get-EsepItemField $Item 'Логин 1С'; $pass = Get-EsepItemField $Item 'Пароль 1С'
+      if ($login -match '^\s*(робот|robot)\b') { return (& $no 'refused' 'это вход «Робота» ESEP в 1С — он не выдаётся никому') }
+      if (-not $pass) { return (& $no 'not_found_vault' 'в записи нет пароля 1С') }
+      return @{ Code = 'ok'; Data = [ordered]@{ login = $login; password = $pass }; Meta = @{} }
+    }
+    default {
+      $m = $script:EsepPortalFields[$Kind]
+      if (-not $m) { return (& $no 'refused' 'этот вид ESEP не выдаёт') }
+      $pass = Get-EsepItemField $Item $m.pass
+      if (-not $pass) { return (& $no 'not_found_vault' ('в записи нет поля «' + $m.pass + '»')) }
+      $d = [ordered]@{ password = $pass }
+      foreach ($k in @('login', 'email', 'phone')) { if ($m.ContainsKey($k)) { $v = Get-EsepItemField $Item $m[$k]; if ($v) { $d[$k] = $v } } }
+      return @{ Code = 'ok'; Data = $d; Meta = @{} }
+    }
+  }
+}
+
+# Конверт для браузера владельца: AES-256-GCM (случайный ключ, iv 12 байт, AAD) + ключ AES под открытый ключ браузера RSA-OAEP SHA-256 (4096).
+# $PubB64 — SPKI base64 из заявки; $Plain — байты JSON (вызывающий стирает). → @{ v = '1'; ek; iv; ct } (ct — шифротекст и тег 16 байт в конце, как у WebCrypto)
+function Protect-EsepForBrowser([string]$PubB64, [string]$Aad, [byte[]]$Plain) {
+  $rsa = [System.Security.Cryptography.RSA]::Create()
+  $key = $null
+  try {
+    $read = 0
+    $rsa.ImportSubjectPublicKeyInfo([Convert]::FromBase64String($PubB64), [ref]$read)
+    if ($rsa.KeySize -ne 4096) { throw "ключ браузера не RSA 4096 ($($rsa.KeySize))" }
+    $key = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+    $iv = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes(12)
+    $ct = [byte[]]::new($Plain.Length); $tag = [byte[]]::new(16)
+    $g = [System.Security.Cryptography.AesGcm]::new($key, 16)
+    try { $g.Encrypt($iv, $Plain, $ct, $tag, [Text.Encoding]::UTF8.GetBytes($Aad)) } finally { $g.Dispose() }
+    $all = [byte[]]::new($ct.Length + 16)
+    [Array]::Copy($ct, 0, $all, 0, $ct.Length); [Array]::Copy($tag, 0, $all, $ct.Length, 16)
+    $ek = $rsa.Encrypt($key, [System.Security.Cryptography.RSAEncryptionPadding]::OaepSHA256)
+    return [ordered]@{ v = '1'; ek = [Convert]::ToBase64String($ek); iv = [Convert]::ToBase64String($iv); ct = [Convert]::ToBase64String($all) }
+  } finally {
+    if ($key) { [Array]::Clear($key, 0, $key.Length) }
+    $rsa.Dispose()
+  }
 }

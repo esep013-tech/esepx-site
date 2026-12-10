@@ -33,9 +33,9 @@ begin
       if not is_gift and v_paid < p_date then v_money := greatest(v_money, v_paid); continue; end if;
       exit;
     end if;
-    -- подарок: отметка user_gift; или дата, поставленная кнопкой «Оплачено до — всем фирмам пользователя» в первой редакции
-    -- (через admin_set_paid_until, без отметки) — рядом в той же транзакции запись user_gift с той же датой
-    if coalesce((l.a->>'user_gift')::boolean, false) is not true
+    -- подарок: отметка user_gift; «Готов к работе» по подарку владельца (basis = gift); или дата, поставленная кнопкой
+    -- «Оплачено до — всем фирмам пользователя» в первой редакции (через admin_set_paid_until, без отметки) — рядом в той же транзакции запись user_gift с той же датой
+    if coalesce((l.a->>'user_gift')::boolean, false) is not true and coalesce(l.a->>'basis', '') <> 'gift'
        and not (l.action = 'paid_until_edit' and exists (select 1 from public.pay_log g where g.action = 'user_gift' and g.at = l.at
                                                           and g.after->>'paid_until' = l.a->>'paid_until')) then exit; end if;
     if not is_gift then

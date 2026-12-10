@@ -1,5 +1,5 @@
 // API для роботов ESEP (UiPath и др.). Заголовок: x-robot-key — ключ робота (robot_keys.scope = 'robot');
-//   ключ компьютера ESEP для почтового ящика ЭЦП (scope = 'inbox') — только inbox_take / inbox_done / inbox_error (08.12.2026)
+//   ключ компьютера ESEP для почтового ящика ЭЦП (scope = 'inbox') — только inbox_* (08.12.2026) и out_* — выдача ключей владельцу (10.12.2026)
 // jobs        {robot}                       -> фирмы, где робот готов к работе
 // run_take    {robot, run_id?}              -> задание: дата проверки + фирмы (из очереди или плановое на все фирмы)
 // run_finish  {robot, run_id, status, note} -> закрыть задание (done | error)
@@ -84,6 +84,14 @@
 //      inbox_gost_done {bin} — хранилище переключено → gost_checked(ok) с сертификатом из кабинета (сервер ещё раз сверяет владельца и срок).
 //      inbox_gost_skip {bin, code, text} — сам не переключить (владелец / срок не прошли строгую сверку, в хранилище нет ключа): причина один раз —
 //      «Управление» → «Ошибки» и задача администраторам; ключ уходит из inbox_gost_list до новой загрузки.
+// 10.12.2026: выдача утерянных ключей и паролей владельцу фирмы (ops/esep-pc/vault-outbox.ps1, логика — outbox.ts), только ключ почтового ящика:
+//      out_take {limit?} -> {count, items:[{id, company_id, bin, short_no, kind, pubkey}]} — заявки, подтверждённые администратором ESEP
+//      («Управление» → «Выдача ключей»); повтор через 15 мин без ответа. kind: ecp | ecp_old | ecp_pass | esf … mail | onec_user;
+//      пароль «Робота» 1С не выдаётся (SQL такую заявку не принимает).
+//      out_done {id, env:{v:1, ek, iv, ct}, meta:{files, names, legacy}} — шифротекст под ключ браузера владельца (сервер не расшифрует),
+//      у владельца «Готово — скачать до …» (24 ч, один раз);
+//      out_error {id, code, text} — not_found_vault | no_file | bad_pubkey | refused | too_big — окончательно (владельцу причина),
+//      иначе (vault_down и пр.) — заявка снова ждёт, видно в «Управление» → «Выдача ключей».
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -91,6 +99,7 @@ import { normText, normModeOf } from '../_shared/text_norm.ts';
 import { kgdCard } from './knp.ts';
 import { vaultBins, vaultFirms, vaultLeft } from './vault.ts';
 import { inboxAdminText, inboxCode, inboxFile, inboxGostSkipText, inboxGostText } from './inbox.ts';
+import { outCode, outEnv, outMeta } from './outbox.ts';
 import { gostAdminText, gostCert, gostCode, gostVerdict } from './gost.ts';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
@@ -320,9 +329,10 @@ Deno.serve(async (req) => {
 
     let p: Record<string, unknown>;
     try { p = await req.json(); } catch { return json({ ok: false, error: 'Тело запроса должно быть JSON' }, 400); }
-    const inboxAct = p.action === 'inbox_take' || p.action === 'inbox_done' || p.action === 'inbox_error' || p.action === 'inbox_gost_list' || p.action === 'inbox_gost_done' || p.action === 'inbox_gost_skip';
+    const inboxAct = p.action === 'inbox_take' || p.action === 'inbox_done' || p.action === 'inbox_error' || p.action === 'inbox_gost_list' || p.action === 'inbox_gost_done' || p.action === 'inbox_gost_skip'
+      || p.action === 'out_take' || p.action === 'out_done' || p.action === 'out_error';
     if (inboxAct && scope !== 'inbox') return json({ ok: false, error: 'Почтовый ящик ЭЦП — только ключом компьютера ESEP («Управление» → «Ключи для роботов»)' }, 403);
-    if (!inboxAct && scope !== 'robot') return json({ ok: false, error: 'Ключ почтового ящика ЭЦП подходит только для inbox_take / inbox_done / inbox_error / inbox_gost_list / inbox_gost_done / inbox_gost_skip' }, 403);
+    if (!inboxAct && scope !== 'robot') return json({ ok: false, error: 'Ключ почтового ящика ЭЦП подходит только для inbox_take / inbox_done / inbox_error / inbox_gost_list / inbox_gost_done / inbox_gost_skip / out_take / out_done / out_error' }, 403);
 
     // 06.12.2026: хранилище паролей ЭЦП — список действующих фирм (только БИН и название); не робот, поле robot не нужно
     if (p.action === 'vault_firms') {
@@ -376,6 +386,33 @@ Deno.serve(async (req) => {
       const { data, error } = await db.rpc('inbox_error', { p_id: id, p_code: code, p_text: String(p.text ?? '').slice(0, 500) });
       if (error) return json({ ok: false, error: error.message }, 500);
       console.log('robot-api inbox_error', id, code, data?.final ?? '');
+      return json(data ?? { ok: false });
+    }
+    // 10.12.2026: выдача утерянных ключей и паролей владельцу — только компьютер ESEP (vault-outbox.ps1); в журнал — id, вид, код, без содержимого
+    if (p.action === 'out_take') {
+      const { data, error } = await db.rpc('secret_out_take', { p_limit: Math.max(1, Math.min(50, Number(p.limit) || 10)) });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      const items = Array.isArray(data) ? data : [];
+      console.log('robot-api out_take', items.length);
+      return json({ ok: true, count: items.length, items });
+    }
+    if (p.action === 'out_done') {
+      const id = String(p.id ?? '');
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ ok: false, error: 'Нужен id заявки' }, 400);
+      const env = outEnv(p.env);
+      if (!env) return json({ ok: false, error: 'Конверт неверного вида или слишком большой' }, 400);
+      const { data, error } = await db.rpc('secret_out_done', { p_id: id, p_env: env, p_meta: outMeta(p.meta) });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api out_done', id, data?.kind ?? '', data?.ok ?? '');
+      return json(data ?? { ok: false });
+    }
+    if (p.action === 'out_error') {
+      const id = String(p.id ?? '');
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ ok: false, error: 'Нужен id заявки' }, 400);
+      const code = outCode(p.code);
+      const { data, error } = await db.rpc('secret_out_error', { p_id: id, p_code: code, p_text: String(p.text ?? '').slice(0, 500) });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api out_error', id, code, data?.final ?? '');
       return json(data ?? { ok: false });
     }
     // 08.12.2026 22:57: ключи прежней схемы, прочитанные браузером, — компьютер ESEP переключает сам (vault-inbox.ps1, ключ почтового ящика)

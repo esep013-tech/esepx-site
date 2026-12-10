@@ -40,7 +40,7 @@ end $$;
 revoke all on function private.paid_src(uuid, uuid, date) from public, anon, authenticated;
 
 -- Подписки для «Управления»: прежние поля (на них опираются «Настройки» и «Подарок пользователю») + владелец, «моя»,
--- откуда дата, последняя оплата счётом, действующая скидка по акции. Только читает.
+-- откуда дата, «Оплачено всего» (подтверждённые оплаты за всё время), действующая скидка по акции. Только читает.
 create or replace function public.admin_pay_subs()
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 begin
@@ -53,7 +53,7 @@ begin
       'owner_id', co.owner_id, 'owner', coalesce(nullif(pr.full_name, ''), pr.email), 'mine', co.owner_id = auth.uid(),
       'src', ps.src, 'src_ref', ps.ref,
       'gift_note', case when ps.src = 'user_gift' then ug.note end,
-      'last_pay', lp.v, 'promo', pg.v)
+      'paid_total', pt.robot, 'firm_paid_total', pt.firm, 'promo', pg.v)
       order by co.name, rb.sort_order)
     from public.company_robots cr
     join public.companies co on co.id = cr.company_id and co.archived_at is null
@@ -61,14 +61,12 @@ begin
     left join public.profiles pr on pr.id = co.owner_id
     left join public.user_gifts ug on ug.user_id = co.owner_id
     left join lateral private.paid_src(cr.company_id, cr.robot_id, case when cr.gift then null else cr.paid_until end) ps on true
+    -- «Оплачено всего»: строки подтверждённых счетов (paid_at, не отменён) за всё время — по роботу и по фирме целиком
+    -- (у фирмы — и доплата за объём, и строки без робота)
     left join lateral (
-      select jsonb_build_object('paid_at', i.paid_at, 'number', i.number, 'id', i.id,
-               'sum', (select sum(l2.sum) from public.invoice_lines l2 where l2.invoice_id = i.id and l2.company_id = cr.company_id and l2.robot_id = cr.robot_id),
-               'firm_sum', (select sum(l3.sum) from public.invoice_lines l3 where l3.invoice_id = i.id and l3.company_id = cr.company_id)) as v
-        from public.invoices i
-       where i.paid_at is not null and i.cancelled_at is null
-         and exists (select 1 from public.invoice_lines il where il.invoice_id = i.id and il.company_id = cr.company_id and il.robot_id = cr.robot_id)
-       order by i.paid_at desc limit 1) lp on true
+      select coalesce(sum(il.sum) filter (where il.robot_id = cr.robot_id), 0) as robot, coalesce(sum(il.sum), 0) as firm
+        from public.invoice_lines il join public.invoices i on i.id = il.invoice_id
+       where il.company_id = cr.company_id and i.paid_at is not null and i.cancelled_at is null) pt on true
     left join lateral (
       select jsonb_build_object('pct', g.pct, 'title', p.title, 'use_until', g.use_until) as v
         from public.promotion_grants g join public.promotions p on p.id = g.promotion_id

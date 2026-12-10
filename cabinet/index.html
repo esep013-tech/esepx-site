@@ -1606,7 +1606,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
   </section>
   <section id="v-appeals" class="stack" hidden>
     <h1>Мои обращения</h1>
-    <p class="small muted" style="margin:0">Идеи, ошибки, нераспознанные файлы и вопросы, которые вы отправили в ESEP: номер, статус и ответ. Новое обращение — кнопка ниже или «✉️ Написать в ESEP» внизу любой страницы.</p>
+    <p class="small muted" style="margin:0">Идеи, ошибки, нераспознанные файлы и вопросы, которые вы отправили в ESEP: номер, статус и ответ. Новое обращение — кнопка ниже или «✉️ Написать в ESEP» внизу любой страницы. Скриншоты и файлы хранятся 90 дней после закрытия обращения (нераспознанный файл — 30 дней после разбора), текст обращения остаётся.</p>
     <div class="row" style="gap:8px;align-items:center">
       <div class="sub" id="ap-filter">
         <button type="button" data-f="open" aria-pressed="true">Открытые</button>
@@ -1954,7 +1954,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
       <input type="file" id="fb-shot-in" accept="image/png,image/jpeg,image/webp" multiple hidden>
       <input type="file" id="fb-file-in" accept=".pdf,.xlsx,.xls,.docx,.txt,.csv,.jpg,.jpeg,.png,.webp" multiple hidden>
       <div class="fb-att" id="fb-att"></div>
-      <div class="tiny muted">До 5 скриншотов и до 3 файлов по 15 МБ: PDF, Excel, Word, TXT/CSV (выписка 1С), JPG, PNG, WebP.</div>
+      <div class="tiny muted">До 5 скриншотов и до 3 файлов по 15 МБ: PDF, Excel, Word, TXT/CSV (выписка 1С), JPG, PNG, WebP. Вложения хранятся 90 дней после закрытия обращения, нераспознанный файл — 30 дней после того, как ESEP его разобрал; текст обращения остаётся.</div>
     </div>
     <label class="small" id="fb-tech-l" hidden><input type="checkbox" id="fb-tech" checked> Приложить технические сведения (страница, версия кабинета, браузер, последние ошибки кабинета — без паролей и личных данных)</label>
     <div class="row">
@@ -10629,7 +10629,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-10.1';
+  const APP_VER = '2026-12-10.5';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12511,7 +12511,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   ['fb-f-kind', 'fb-f-st', 'fb-f-urg'].forEach((id) => { $(id).onchange = () => renderFb(); });
   // «Управление → Обращения»: основные обращения (присоединённые — списком «+N»), анкета, авто-сведения, вложения (только «Скачать»), ответ и статус, «Объединить с №…»
   async function renderFb() {
-    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,done_ver,withdrawn_at,urgency,page,app_ver,meta,votes,sample_done_at,auto,created_at,user_id,company_id,companies(name),feedback_files(id,kind,name,path,mime,size)')
+    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,done_ver,withdrawn_at,files_purged_at,urgency,page,app_ver,meta,votes,sample_done_at,auto,created_at,user_id,company_id,companies(name),feedback_files(id,kind,name,path,mime,size)')
       .is('parent_id', null).order('created_at', { ascending: false }).limit(200);
     // отозванные автором — отдельный отбор (решение Жанны 09.12.2026)
     q = fbFilter === 'done' ? q.in('status', ['done', 'rejected']) : fbFilter === 'withdrawn' ? q.eq('status', 'withdrawn') : q.not('status', 'in', '(done,rejected,withdrawn)');
@@ -12522,6 +12522,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const { data: rows, error } = await q;
     const ids = (rows || []).map((r) => r.id), kids = {};
     if (!error && ids.length) { const { data: ch } = await sb.from('feedback').select('id,no,user_id,parent_id,created_at,feedback_files(id,kind,name,path,mime,size)').in('parent_id', ids).order('created_at'); (ch || []).forEach((c) => { (kids[c.parent_id] = kids[c.parent_id] || []).push(c); }); }
+    // подсказки: похожие по тексту открытые обращения того же вида и раздела, сколько рабочих дней ждёт «Принято» (этап 2)
+    let hints = { similar: {}, stale: {} };
+    if (!error && ids.length) { const { data: hh } = await sb.rpc('fb_admin_hints', { p_ids: ids }); if (hh) hints = { similar: hh.similar || {}, stale: hh.stale || {} }; }
     const uids = [...new Set([...(rows || []).map((r) => r.user_id), ...Object.values(kids).flat().map((c) => c.user_id)])]; const ppl = {};
     if (!error && uids.length) { const { data: ps } = await sb.from('profiles').select('id,full_name,email,phone').in('id', uids); (ps || []).forEach((p) => { ppl[p.id] = p; }); }
     const vers = [APP_VER];
@@ -12540,6 +12543,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if ((r.votes || 1) > 1) h.append(el('span', 'nbadge', '+' + r.votes));
       if (r.auto) h.append(el('span', 'small muted', 'запись кабинета, без файла'));
       h.append(el('span', 'muted small', fmt(r.created_at)));
+      if (hints.stale[r.id]) h.append(el('span', 'small', '⏳ ждёт ' + hints.stale[r.id] + ' раб. дн.'));
       c.append(h, fbQa(r.answers, r.body));
       if (r.status === 'withdrawn') c.append(el('div', 'small', 'Отозвано автором' + (r.withdrawn_at ? ' ' + fmt(r.withdrawn_at) : '')));
       const p = ppl[r.user_id] || {};
@@ -12554,6 +12558,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (m.ua || (m.errors && m.errors.length)) { const d = el('details'); d.append(el('summary', 'small', 'Технические сведения')); if (m.ua) d.append(el('div', 'tiny muted', m.ua)); (m.errors || []).forEach((t) => d.append(el('div', 'tiny', t))); c.append(d); }
       const mb = el('div', 'msg'); mb.hidden = true;
       await fbAttDraw(r.feedback_files, c, mb);
+      if (r.files_purged_at) c.append(el('div', 'small muted', 'Вложения удалены по сроку хранения ' + fmt(r.files_purged_at) + '.'));
       const ks = kids[r.id] || [];
       if (ks.length) { const d = el('div', 'small'); d.append('Присоединены: ' + ks.map((k) => '№' + k.no + ' (' + who(k.user_id) + ', ' + fmt(k.created_at) + ')').join(', ')); c.append(d);
         for (const k of ks) if ((k.feedback_files || []).length) { c.append(el('div', 'tiny muted', 'Вложения №' + k.no + ':')); await fbAttDraw(k.feedback_files, c, mb); } }
@@ -12583,7 +12588,16 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (r.kind === 'file') { const sl = el('label', 'small'), cb = el('input'); cb.type = 'checkbox'; cb.checked = !!r.sample_done_at;
         cb.onchange = async () => { const { error: e2 } = await sb.rpc('fb_sample_done', { p_id: r.id, p_on: cb.checked }); if (e2) { cb.checked = !cb.checked; msg(mb, errText(e2), 'err'); } };
         sl.append(cb, ' Образец разобран'); row2.append(sl); }
-      ctl.append(ans, row, row2); c.append(ctl, mb); box.append(c);
+      // похоже на другие открытые обращения — присоединить одним нажатием (чужие обращения пользователю не показываются — только здесь)
+      const sims = [];
+      if (r.status !== 'withdrawn') (hints.similar[r.id] || []).forEach((s) => {
+        const sr = el('div', 'row small'); sr.style.cssText = 'gap:8px;align-items:center';
+        const sb2 = el('button', 'linkbtn small', 'присоединить к №' + s.no); sb2.type = 'button';
+        sb2.onclick = async () => { if (!confirm('Присоединить №' + r.no + (ks.length ? ' и присоединённые к нему' : '') + ' к обращению №' + s.no + '? Статус станет общим, текст ответа — только автору основного.')) return;
+          const { error: e2 } = await sb.rpc('fb_merge', { p_id: r.id, p_into: s.no }); if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderFb(); loadFbCount(); };
+        sr.append(el('span', null, 'Похоже на №' + s.no + ' (сходство ' + Math.round((s.s || 0) * 100) + '%) —'), sb2); sims.push(sr);
+      });
+      ctl.append(ans, row, row2, ...sims); c.append(ctl, mb); box.append(c);
     }
   }
   function alertMsg(e) { msg($('admin-msg'), errText(e), 'err'); }
@@ -13120,7 +13134,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function renderAppeals() {
     if (!user) return;
     const tk = ($('ap-list')._q = ($('ap-list')._q || 0) + 1);
-    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,answered_at,done_ver,withdrawn_at,created_at,changed_at,user_seen_at,parent_id,feedback_files(id,kind,name,path,mime,size)')
+    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,answered_at,done_ver,withdrawn_at,files_purged_at,created_at,changed_at,user_seen_at,parent_id,feedback_files(id,kind,name,path,mime,size)')
       .eq('user_id', user.id).order('created_at', { ascending: false }).limit(200);
     q = apFilter === 'closed' ? q.in('status', FB_CLOSED) : q.not('status', 'in', '(done,rejected,withdrawn)');
     const { data: rows, error } = await q;
@@ -13141,6 +13155,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (r.status === 'done') { const d = el('div', 'small'); d.innerHTML = aiHtml('Сделано' + (r.done_ver ? ' в версии ' + r.done_ver : '') + ' — подробнее в [«Что нового»](#news)'); c.append(d); }
       const mb = el('div', 'msg'); mb.hidden = true;
       await fbAttDraw(r.feedback_files, c, mb);
+      if (r.files_purged_at) c.append(el('div', 'small muted', 'Скриншоты и файлы удалены по сроку хранения ' + fmt(r.files_purged_at) + ', текст обращения остался.'));
       if (r.status === 'need_info') {
         const t = el('textarea'); t.rows = 3; t.maxLength = 2000; t.placeholder = 'Ваш ответ на вопрос ESEP';
         const b = el('button', 'btn small', 'Ответить'); b.type = 'button'; b.style.justifySelf = 'start';

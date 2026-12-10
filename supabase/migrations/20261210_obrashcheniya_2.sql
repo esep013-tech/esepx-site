@@ -213,18 +213,30 @@ end $function$;
 revoke all on function public.fb_admin_hints(uuid[]) from public, anon;
 grant execute on function public.fb_admin_hints(uuid[]) to authenticated, service_role;
 
--- ===== 9. Сроки хранения вложений: 90 дней после «Сделано» / «Не будем делать» / «Отозвано»; у «Не распознан файл» — 30 дней после «Образец разобран».
+-- ===== 9. Сроки хранения вложений: 90 дней после «Сделано» / «Не будем делать» / «Отозвано»; у «Не распознан файл» — 30 дней после «Образец разобран»;
+--         файлы без строки вложения (fb_attach не прошёл) — через 2 дня.
 --         Удаляет функция fb-clean через Storage API (не delete из storage.objects — на своём сервере файл остался бы на диске);
 --         здесь — только список и отметка после удаления. Текст обращения хранится. =====
-create or replace function public.fb_purge_list(p_limit integer default 500)
- returns jsonb language sql stable security definer set search_path = '' as $function$
-  select coalesce(jsonb_agg(path), '[]'::jsonb) from (
-    select ff.path from public.feedback_files ff
+-- что вышло по сроку: вложения по правилам выше + «сироты» — объекты бакета без строки вложения (загружены, но fb_attach не прошёл), старше 2 дней
+create or replace function private.fb_purge_paths(p_limit integer)
+ returns setof text language sql stable security definer set search_path = '' as $function$
+  select path from (
+    select ff.path, ff.created_at from public.feedback_files ff
       join public.feedback f on f.id = ff.feedback_id
       left join public.feedback m on m.id = coalesce(f.parent_id, f.id)
      where (f.status in ('done', 'rejected', 'withdrawn') and f.closed_at < now() - interval '90 days')
         or (m.kind = 'file' and m.sample_done_at < now() - interval '30 days')
-     order by ff.created_at limit least(greatest(coalesce(p_limit, 500), 1), 1000)) s;
+    union all
+    select o.name, o.created_at from storage.objects o
+     where o.bucket_id = 'fb-files' and o.created_at < now() - interval '2 days'
+       and not exists (select 1 from public.feedback_files ff where ff.path = o.name)) s
+  order by created_at limit least(greatest(coalesce(p_limit, 500), 1), 1000);
+$function$;
+revoke all on function private.fb_purge_paths(integer) from public, anon, authenticated;
+
+create or replace function public.fb_purge_list(p_limit integer default 500)
+ returns jsonb language sql stable security definer set search_path = '' as $function$
+  select coalesce(jsonb_agg(p), '[]'::jsonb) from private.fb_purge_paths(p_limit) p;
 $function$;
 revoke all on function public.fb_purge_list(integer) from public, anon, authenticated;
 grant execute on function public.fb_purge_list(integer) to service_role;
@@ -250,9 +262,7 @@ create or replace function private.fb_clean_kick()
  returns bigint language plpgsql security definer set search_path = '' as $function$
 declare v_key text; v_url text;
 begin
-  if not exists (select 1 from public.feedback_files ff join public.feedback f on f.id = ff.feedback_id left join public.feedback m on m.id = coalesce(f.parent_id, f.id)
-                  where (f.status in ('done', 'rejected', 'withdrawn') and f.closed_at < now() - interval '90 days')
-                     or (m.kind = 'file' and m.sample_done_at < now() - interval '30 days')) then return null; end if;
+  if not exists (select 1 from private.fb_purge_paths(1)) then return null; end if;
   select v into v_key from private.settings where k = 'server_robot_key';
   select nullif(v, '') into v_url from private.settings where k = 'functions_url';
   if v_key is null or v_url is null then return null; end if;

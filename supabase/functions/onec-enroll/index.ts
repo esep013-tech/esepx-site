@@ -20,7 +20,7 @@
 // Сверка ws= в claim защищает только от запуска «не в той базе» по ошибке: строку соединения присылает сам держатель кода.
 // Защита держится на секретности одноразового кода (192 бита, 30 минут, в базе только хеш) и на правиле onec_enroll_start (база других фирм — только администратор).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { onecBase, onecGenPassword, onecSeal, onecOpen, onecTryGet, onecHostPublic, onecVaultCopy } from '../_shared/onec_auth.ts';
+import { onecBase, onecGenPassword, onecSeal, onecOpen, onecTryGet, onecHostPublic, onecVaultCopy, ONEC_VAULT_STALE } from '../_shared/onec_auth.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -112,7 +112,7 @@ Deno.serve(async (req) => {
       if (!adm) return j({ ok: false, error: 'Только для администратора ESEP' }, 403);
       const { data: need, error } = await srv.rpc('onec_vault_need');
       if (error) return j({ ok: false, error: 'Не удалось прочитать базы: ' + error.message });
-      let sent = 0; const errors: string[] = [];
+      let sent = 0, stale = 0; const errors: string[] = [];
       for (const c of (Array.isArray(need) ? need : []) as any[]) {
         const host = (() => { try { return new URL(String(c.base)).host; } catch { return '?'; } })();
         let pass = '';
@@ -120,9 +120,9 @@ Deno.serve(async (req) => {
         catch (x) { errors.push(host + ': ' + (x as Error).message); await srv.rpc('onec_vault_put_error', { p_base: c.base, p_text: 'копия не отправлена: ' + (x as Error).message }); continue; }
         const t = await onecVaultCopy(String(c.base), String(c.login), pass, String(c.ct_sha || '') || null);
         pass = '';
-        if (t) errors.push(host + ': ' + t); else sent++;
+        if (t === ONEC_VAULT_STALE) stale++; else if (t) errors.push(host + ': ' + t); else sent++;
       }
-      return j({ ok: true, sent, errors });
+      return j({ ok: true, sent, stale, errors });
     }
 
     // дальше — по коду (обработка из 1С — без входа в кабинет)

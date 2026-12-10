@@ -167,7 +167,8 @@ export async function onecCredPut(url: string, login: string, password: string, 
 // конверт под открытый ключ компьютера ESEP (AAD = onec|<база>|<kid>) → private.onec_vault_inbox; компьютер ESEP (vault-inbox.ps1)
 // кладёт запись «1С Робот — <база>» в коллекцию «1С Робот». Вызывать везде, где пароль базы стал рабочим (onecCredPut, onec-enroll после
 // onec_enroll_finish ok, «Отправить копии в хранилище»). Временный пароль не отправлять. Никогда не бросает: ошибка не ломает подключение 1С —
-// текст (без пароля) в onec_cred.vault_err и журнал функции. Возвращает '' или текст ошибки.
+// текст (без пароля) в onec_cred.vault_err и журнал функции. Возвращает '', ONEC_VAULT_STALE или текст ошибки.
+export const ONEC_VAULT_STALE = 'stale';   // ответ onecVaultCopy: пароль уже сменили, копию отправило новое подключение
 // ctSha — sha256 шифротекста пароля, из которого сделана копия (только «Отправить копии»): пароль базы уже сменили — копию не кладём (stale).
 export async function onecVaultCopy(base: string, login: string, password: string, ctSha: string | null = null): Promise<string> {
   try {
@@ -177,7 +178,7 @@ export async function onecVaultCopy(base: string, login: string, password: strin
     const env = await inboxSeal(k, 'onec|' + base + '|' + k.kid, { base, login, password, firms: String(firms || ''), at: new Date().toISOString() });
     const { data, error } = await db().rpc('onec_vault_put_checked', { p_base: base, p_kid: k.kid, p_env: env, p_ct_sha: ctSha });
     if (error) throw new Error(error.message);
-    if ((data as any)?.stale) return '';   // пароль сменило новое подключение — оно само отправило копию нового пароля
+    if ((data as any)?.stale) return ONEC_VAULT_STALE;   // пароль сменило новое подключение — оно само отправило копию нового пароля
     if (!(data as any)?.ok) throw new Error(String((data as any)?.error || 'конверт не принят'));
     return '';
   } catch (e) {

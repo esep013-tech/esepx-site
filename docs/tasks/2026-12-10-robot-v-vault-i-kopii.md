@@ -381,6 +381,60 @@
 - `shellcheck` обоих `.sh` — чисто; парсер pwsh — все `.ps1` без ошибок; файлы `.ps1` с BOM (для Windows PowerShell 5.1 в `vault-sync`).
 - Порядок выпуска: ветка содержит `dev/uteryannye-klyuchi` (a26381b), сливается в `main` без конфликтов; миграции по имени: `secret_out` → `vault_backup`, от `dev/parol-robota-1c` не зависят. Выпускать после `uteryannye-klyuchi`; `vault.sh` Жанна перезапускает в VNC после появления `ops/kz/backup-pub.pem`.
 
+## Проверка кода — часть А
+Контролёр, 10.12.2026 — ветка `dev/robot-v-vault` = `a752859` (основа `0b37bbe` + `a26381b`; смотрел `1f6e48a..a752859`). **Вердикт: Доработать** (две правки, обе небольшие; остальное — мелочи).
+
+Важное:
+1. **Устаревшая копия не досылается.** `20261210_zz_onec_vault.sql:80` (`onec_vault_need`: `c.vault_at is null`), `:162` (`admin_onec_vault_status.missing` — то же),
+   `cabinet/index.html` `onecCredDraw` (`need = … !x.vault.at && !x.vault.wait`). Если копия у базы уже была, а при смене пароля (повторное подключение, `cred_set`)
+   `onecVaultCopy` не дошла (сеть, ключ не в `inbox_kids`) или компьютер ESEP ответил `bad_env`, — в хранилище остаётся **прежний** пароль, `vault_at` старый,
+   и кнопка «Отправить копии в хранилище» эту базу не берёт (выключена: «у всех баз… копия есть»), хотя текст ошибки (`:130`) отправляет именно к ней.
+   Проверил на PG16: `vault_at` есть, `set_at > vault_at`, `vault_err` = «…— «Отправить копии в хранилище»», `onec_vault_need()` = `[]`.
+   Исправить можно только новым подключением — а смысл части А как раз в том, чтобы копия совпадала с рабочим паролем.
+   → Как должно быть: «нужна копия» = `vault_at is null or vault_at < set_at or vault_err is not null` (без ждущего конверта) — одинаково в `onec_vault_need`,
+   `missing` и в кнопке (или отдавать из `onec_cred_admin` готовый признак `need`). Проверка: принять копию → сменить пароль с неверным kid → кнопка активна, после неё ✓ с новой датой.
+2. **Повтор одной и той же беды каждые 5 минут по каждой базе.** `ops/esep-pc/vault-inbox.ps1:329` + `:350`: нет коллекции «1С Робот» (самый вероятный случай при первом выпуске —
+   коллекцию Жанна создаёт руками, README шаг 7.6) → `Get-EsepVaultCollectionId` бросает на **каждой** базе (`$onecCol` остаётся `$null`), и `Send-EsepVaultError`
+   шлёт текст с хостом базы. Защита от повтора (`last-error.txt`) помнит один последний текст, поэтому при 2+ базах строки в «Управление» → «Ошибки» (`robot_runs`, робот `kn_monitoring`)
+   добавляются каждые 5 минут по каждой базе.
+   → Как должно быть: коллекция не найдена — одна ошибка за запуск без хоста («нет коллекции «1С Робот» — README шаг 7.6»), остальные конверты этого запуска
+   сразу `onec_vault_error` с тем же кодом, без `Send-EsepVaultError`; (по желанию) то же для `no_key`.
+
+Мелочи (на усмотрение, можно этим же кругом):
+3. Гонка «Отправить копии» и новое подключение той же базы (`onec-enroll/index.ts` `vault_backfill`): backfill расшифровал старый `ct`, тем временем `verify` положил конверт с новым паролем,
+   backfill следом кладёт старый — в хранилище прежний пароль с новой датой. Окно узкое, только администратор. → передавать в `onec_vault_put` `set_at` (или хэш `ct`) из `onec_vault_need`
+   и отказывать, если у базы он уже другой.
+4. `_shared/onec_auth.ts` `onecVaultCopy`, ветка `catch`: `new URL(base).host` сам может бросить — тогда функция, которая «никогда не бросает», бросит (база всегда нормализована, на деле не случится) → `try`, как в `vault_backfill`.
+5. Тестировщику: после смены пароля в записи «1С Робот — …» в «Истории пароля» должна быть **одна** запись прежнего пароля — `Set-EsepVaultLogin` добавляет историю сам, а bw при `edit` может добавить и свою (тот же приём, что у пароля ЭЦП).
+6. `onec_vault_done` пишет `vault_copy` в `secret_log` и фирмам в архиве (в `onec_vault_firms` архивные исключены) — безвредно, можно `and co.archived_at is null`.
+
+Проверено и в порядке:
+- Пароль открытым текстом нигде не пишется: `onecVaultCopy` — в журнал функции только хост и текст ошибки; `vault_err` / `error_text` — тексты без пароля; robot-api `onec_vault_*` — в журнал id, код, число;
+  `secret_log` — `vault_copy` с постоянной заметкой; Telegram/«Ошибки» (`Send-EsepVaultError`) — хост + текст исключения (bw/HTTP, без stdin); `vault-inbox.ps1` — только хост и итог,
+  `Write-Host` нет, результат `New-EsepVaultLogin` в `Out-Null`, переменные с паролем обнуляются в `finally`; запись в bw — через stdin (base64), не в аргументах.
+- Конверт: Deno `inboxSeal` → независимая расшифровка в pwsh 7 (`/tmp/pwsh`, .NET RSA OAEP-SHA256 + AesGcm, AAD `onec|<база>|<kid>`) — база, логин, пароль (не ASCII), фирмы совпали; чужой AAD — отказ.
+  Ключ AES и IV новые каждый раз, тег 128, `raw`/`pt` затираются. Открытый ключ — из `_shared/inbox_key.ts` с проверкой отпечатка; совпадение с `cabinet/inbox-key*.json` — тест; kid сверяет SQL (`inbox_kids`).
+  На компьютере ESEP: kid ⇔ `env.kid`, `o.base == base очереди`, логин без «:»/переводов строки, https; фирмы — из расшифрованного конверта, не из очереди.
+- SQL на PG16 (заглушка Supabase + `20261209_onec_*`): `20261210_zz_onec_vault.sql` одной транзакцией `-1 ON_ERROR_STOP` — дважды без ошибок; `secret_log_action_check` после —
+  все значения `secret_out` + `vault_copy` (ничего не потеряно; порядок по имени `secret_out` → `zz_onec_vault` верный).
+  `onec_vault_*` — только `service_role` (authenticated/anon — `permission denied`); `admin_onec_vault_status`, `onec_cred_admin` — authenticated + `is_admin()`, не-админу — отказ;
+  `private.onec_vault_inbox` — RLS, прав у anon/authenticated нет; все функции `security definer` + `search_path = ''`.
+  Поток: чужой kid — отказ (и `vault_err`); база без рабочего пароля — отказ; две фирмы на базе — одна строка, обе в `firms`; take → новый put → done/error по старому id — «заменён новым»,
+  новый конверт цел; `vault_down` → снова `wait`, конверт цел; done → `env = null`, `vault_at`, `vault_copy` в журнале; повторный done — «уже обработан».
+  `onec_enroll_finish` и `onec_cred_admin` отличаются от `20261209_onec_enroll.sql` только текстом сообщения и полем `vault`.
+- Клиент пароль не получит: `secret_out` не тронут (отказ `onec_*`/`robot` на месте), записи 1С в отдельной коллекции, `vault-sync`/`vault-outbox`/`vault-read` читают только `$Vault.CollectionId` («ЭЦП фирм»);
+  `vault_backfill` — вход + `am_i_admin`, ответ — число и ошибки без паролей; конверты отдаются только ключом `inbox`.
+- Ошибка копии не ломает подключение: `onecVaultCopy` вызывается после `onec_enroll_finish(ok)` / `onec_cred_put`, всё в `try`, возвращает текст. Временный пароль не отправляется. Других мест, где пароль становится рабочим, нет (grep).
+- Тексты — формулировка Жанны: кабинет (2 места + текст для администратора 1С), `changelog.json` 09.12, сообщение фирмам (SQL), `GUIDE`, `ops/1c/README.md`, комментарий `onec-enroll`, `Module.bsl` 520/549.
+  **`Module.bsl` изменён — `.epf` пересобрать вручную в Конфигураторе и вшить в помощник** (`cabinet/esep-connect.epf`, sha256, `EPF_SHA256`); до этого обработка показывает старый текст.
+- Версия `2026-12-10.10` — `APP_VER` = `version.json`; `changelog.json` — строка для всех + `(админ)`; `GUIDE` дополнен (админский абзац). Миграции сигнала версии в ветке нет — добавить при выпуске в `main`.
+  Новое видно только в «Управлении»; столбец — в той же таблице (левое выравнивание, без своей прокрутки).
+- `deno check` onec-enroll, robot-api, onec-check — чисто; `deno test` `_shared/inbox_seal_test.ts`, `onec_auth_test.ts`, `robot-api/` — 29/29; парсер pwsh — все `ops/esep-pc/*.ps1` без ошибок.
+  `tmmzufjavpczqgyxbgeh` в коде ветки нет; секретов нет (в `inbox_key.ts` — открытые ключи).
+- Порядок выпуска с частью Б описан: в `test` (слияние `d1b208d`) `INBOX_ACTIONS` в `robot-api/backup.ts` уже с `onec_vault_*`, `backup_test.ts` это проверяет. Пробное слияние частей А и Б —
+  конфликты в `changelog.json`, `version.json`, `index.html`, `vault-common.ps1`, `robot-api/index.ts`, карточке: брать разрешение из `test`. Если при слиянии забыть `INBOX_ACTIONS`,
+  `onec_vault_*` уйдут под ключ робота (отдаётся только шифротекст, но компьютер ESEP получит 403) — тест `backup_test.ts` это поймает.
+
 ## Тест
 (тестировщик: критерии ✅/❌ с доказательствами)
 

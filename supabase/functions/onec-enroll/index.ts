@@ -118,7 +118,7 @@ Deno.serve(async (req) => {
         let pass = '';
         try { pass = await onecOpen(String(c.base), String(c.login), { ct: c.ct, iv: c.iv, kid: c.kid }); }
         catch (x) { errors.push(host + ': ' + (x as Error).message); await srv.rpc('onec_vault_put_error', { p_base: c.base, p_text: 'копия не отправлена: ' + (x as Error).message }); continue; }
-        const t = await onecVaultCopy(String(c.base), String(c.login), pass);
+        const t = await onecVaultCopy(String(c.base), String(c.login), pass, String(c.ct_sha || '') || null);
         pass = '';
         if (t) errors.push(host + ': ' + t); else sent++;
       }

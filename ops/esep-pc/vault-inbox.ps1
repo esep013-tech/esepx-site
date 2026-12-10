@@ -315,7 +315,9 @@ try {
   }
   # пароли «Робота» 1С — копия в хранилище ESEP (решение Жанны 10.12.2026): запись «1С Робот — <база>» в коллекции «1С Робот»,
   # ищем по скрытому полю «База»; есть — новый пароль (прежний — в «Историю пароля»), нет — создаём. В журнал — только хост базы и итог.
-  $onecCol = $null
+  # нет коллекции «1С Робот» / нет ключа компьютера ESEP — беда общая для всех баз: проверяем коллекцию один раз за запуск, в «Ошибки» —
+  # одна строка на код без хоста; остальные конверты этого запуска сразу возвращаются в очередь (onec_vault_error), без новых строк
+  $onecCol = $null; $onecColErr = ''; $onecSent = @{}
   foreach ($it in $onec) {
     $o = $null; $pass = $null; $base = [string]$it.base; $h = '?'
     try { $h = ([Uri]$base).Authority } catch { }
@@ -326,7 +328,11 @@ try {
       $login = [string]$o.login; $pass = [string]$o.password
       if (-not $login -or $login -match '[:\r\n]' -or -not $pass) { Fail 'bad_env' 'в конверте нет логина или пароля' }
       if ($DryRun) { Write-EsepVaultLog $log ("проверка: 1С $h — расшифрован"); continue }
-      if (-not $onecCol) { $onecCol = Get-EsepVaultCollectionId $vault $script:EsepVault.OnecCollection }
+      if ($onecColErr) { Fail 'no_collection' $onecColErr }
+      if (-not $onecCol) {
+        try { $onecCol = Get-EsepVaultCollectionId $vault $script:EsepVault.OnecCollection }
+        catch { $onecColErr = 'нет коллекции «' + $script:EsepVault.OnecCollection + '» или она не видна служебной учётке — README, шаг 7, п. 6'; Fail 'no_collection' $onecColErr }
+      }
       $firms = [string]$o.firms; $day = Get-Date -Format 'dd.MM.yyyy'
       $vi = Find-EsepVaultLogin $vault $onecCol $script:EsepOnecBaseField $base
       if ($vi) {
@@ -346,7 +352,11 @@ try {
       Write-EsepVaultLog $log ("1С $h — не принято: $c" + $(if ($fin) { '' } else { ': ' + $t }))
       if (-not $DryRun) {
         try { Invoke-EsepRobotApi @{ action = 'onec_vault_error'; id = [string]$it.id; code = $c; text = $(if ($fin) { '' } else { $t }) } -Cred $script:EsepVault.CredInboxKey | Out-Null } catch { }
-        if (-not $fin) { Send-EsepVaultError ('пароль «Робота» 1С: ' + $h + ' — ' + $t) $ErrorRobot }
+        # временная беда — одна строка в «Ошибки» на код за запуск; общие (коллекция, ключ) — без хоста базы
+        if (-not $fin -and -not $onecSent.ContainsKey($c)) {
+          $onecSent[$c] = $true
+          Send-EsepVaultError ('пароль «Робота» 1С: ' + $(if ($c -in @('no_collection', 'no_key')) { '' } else { $h + ' — ' }) + $t) $ErrorRobot
+        }
       }
     } finally {
       $o = $null; $pass = $null; $login = $null

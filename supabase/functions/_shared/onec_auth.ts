@@ -168,19 +168,22 @@ export async function onecCredPut(url: string, login: string, password: string, 
 // кладёт запись «1С Робот — <база>» в коллекцию «1С Робот». Вызывать везде, где пароль базы стал рабочим (onecCredPut, onec-enroll после
 // onec_enroll_finish ok, «Отправить копии в хранилище»). Временный пароль не отправлять. Никогда не бросает: ошибка не ломает подключение 1С —
 // текст (без пароля) в onec_cred.vault_err и журнал функции. Возвращает '' или текст ошибки.
-export async function onecVaultCopy(base: string, login: string, password: string): Promise<string> {
+// ctSha — sha256 шифротекста пароля, из которого сделана копия (только «Отправить копии»): пароль базы уже сменили — копию не кладём (stale).
+export async function onecVaultCopy(base: string, login: string, password: string, ctSha: string | null = null): Promise<string> {
   try {
     if (!password || !onecLoginOk(login)) throw new Error('нет логина или пароля');
     const k = await inboxKey();
     const { data: firms } = await db().rpc('onec_vault_firms', { p_base: base });
     const env = await inboxSeal(k, 'onec|' + base + '|' + k.kid, { base, login, password, firms: String(firms || ''), at: new Date().toISOString() });
-    const { data, error } = await db().rpc('onec_vault_put', { p_base: base, p_kid: k.kid, p_env: env });
+    const { data, error } = await db().rpc('onec_vault_put_checked', { p_base: base, p_kid: k.kid, p_env: env, p_ct_sha: ctSha });
     if (error) throw new Error(error.message);
+    if ((data as any)?.stale) return '';   // пароль сменило новое подключение — оно само отправило копию нового пароля
     if (!(data as any)?.ok) throw new Error(String((data as any)?.error || 'конверт не принят'));
     return '';
   } catch (e) {
     const t = 'копия в хранилище не отправлена: ' + String((e as Error)?.message || e).slice(0, 200);
-    console.log('onec vault copy', new URL(base).host, t);
+    let host = '?'; try { host = new URL(base).host; } catch { /* адрес не разобрался — без хоста */ }
+    console.log('onec vault copy', host, t);
     try { await db().rpc('onec_vault_put_error', { p_base: base, p_text: t }); } catch { /* запасная запись не вышла — останется в журнале функции */ }
     return t;
   }

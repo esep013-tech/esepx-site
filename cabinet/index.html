@@ -1483,7 +1483,7 @@ body.tk-dock.has-tasks #nav-tasks{display:none}
     </div>
     <!-- Управление → «Оплаты» (04.12.2026, этап 1): «Оплачено до» по подключениям, фирма-продавец, выключение после конца подписки, журнал -->
     <div id="admin-pay" class="stack" hidden>
-      <p class="muted" style="margin:0">Счета клиентов и подписки на роботов. «Ждут подтверждения» — выставленные счета (сверху — с платёжкой): проверьте поступление и подтвердите оплату — «Оплачено до» продлится до конца оплаченного периода, роботы включатся. «Оплачено до» — последний оплаченный день; пустой даты не бывает: новый робот ждёт оплаты, бессрочные старые — в списке «Без даты» в «Подписках».</p>
+      <p class="muted" style="margin:0">Счета клиентов и подписки на роботов. «Ждут подтверждения» — выставленные счета (сверху — с платёжкой): проверьте поступление и подтвердите оплату — «Оплачено до» продлится до конца оплаченного периода, роботы включатся. «Оплачено до» — последний оплаченный день; пустой даты не бывает: новый робот ждёт оплаты, старые подключения без даты — в списке «Без даты» в «Подписках».</p>
       <div class="sub" id="pay-filter"><button type="button" data-f="wait" aria-pressed="true">Ждут подтверждения</button><button type="button" data-f="inv" aria-pressed="false">Все счета</button><button type="button" data-f="bal" aria-pressed="false">Лицевые счета</button><button type="button" data-f="subs" aria-pressed="false">Подписки</button><button type="button" data-f="set" aria-pressed="false">Настройки</button><button type="button" data-f="log" aria-pressed="false">Журнал</button></div>
       <div id="pay-msg" class="msg" hidden></div>
       <div id="pay-box" class="stack"></div>
@@ -11082,7 +11082,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const c = el('div', 'card stack'); c.style.gap = '8px';
       const n = (u.firms || []).length, who = u.name || u.email || 'пользователь';
       c.append(el('b', null, 'Подарок пользователю: «Оплачено до» всем его фирмам'),
-        el('div', 'small muted', who + ' — владелец ' + n + ' ' + plural(n, 'фирмы', 'фирм', 'фирм') + '. Дата ставится роботам этих фирм, у которых даты нет или она раньше; более поздняя дата не уменьшается, пробный период не меняется. Фирмы получают сообщение «Роботы оплачены до …». Роботы, которых пользователь подключит позже (к этим или к новым своим фирмам), получат ту же дату, а не бесплатно бессрочно.'));
+        el('div', 'small muted', who + ' — владелец ' + n + ' ' + plural(n, 'фирмы', 'фирм', 'фирм') + '. Дата ставится роботам этих фирм, у которых даты нет или она раньше; более поздняя дата не уменьшается, пробный период не меняется. Фирмы получают сообщение «Роботы оплачены до …». Роботы, которых пользователь подключит позже (к этим или к новым своим фирмам), получат ту же дату.'));
       if (u.gift) c.append(el('div', 'small', 'Сейчас действует: до ' + payD(u.gift.paid_until) + (u.gift.note ? ' («' + u.gift.note + '»)' : '') + ' · поставил' + (u.gift.set_by ? ' ' + u.gift.set_by : '') + ' ' + fmt(u.gift.set_at)));
       const row = el('div', 'row'); row.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
       const d = el('input'); d.type = 'date'; d.min = today; d.value = u.gift ? u.gift.paid_until : payAddDays(today, 365); d.style.cssText = 'width:auto;padding:5px 8px';
@@ -11165,7 +11165,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       : r.src === 'invoice' ? 'оплачено счётом № ' + r.src_ref : r.src === 'gift_off' ? 'подарок снят при передаче фирмы' : r.src === 'trial_end' ? 'по пробному периоду' : r.src === 'old' ? 'вручную (до журнала)' : 'вручную';
     const promoText = (p) => p ? 'скидка по акции ' + p.pct + ' %' + (p.use_until ? ' до ' + payD(p.use_until) : '') : '';
     // «Оплачено всего, ₸» (решение Жанны 10.12.2026): сумма подтверждённых оплат за всё время — по роботу или по фирме целиком
-    const PAID_HINT = 'Сумма подтверждённых оплат за всё время';
+    const PAID_HINT = 'Стоимость оплаченных счетов за всё время; возвраты на лицевой счёт не вычитаются';
+    const paidNum = (v) => Math.round(Number(v) || 0).toLocaleString('ru-RU').replace(/[\u00a0\u202f,]/g, ' ');   // в ячейках — число с пробелами, «₸» только в заголовке
     const paidOf = (x) => Number(x.paid != null ? x.paid : x.paid_total) || 0;
     const isMoney = (r) => !r.gift && !r.is_trial && r.paid_until && ['invoice', 'manual', 'old', 'gift_off'].includes(r.src || 'manual');
     const minD = (a, b) => !a ? b : !b ? a : a < b ? a : b;
@@ -11209,7 +11210,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (k) { h.style.cursor = 'pointer'; h.title = (hint ? hint + '. ' : '') + 'Сортировать'; h.onclick = () => { paySort = paySort.k === k ? { k, d: -paySort.d } : { k, d: 1 }; draw(); }; } tr.append(h); }); th.replaceChildren(tr); return cols.length; };
     let shown = { view: 'firm', list: [] };
     // итог «Оплачено всего» внизу таблицы — по строкам на экране после отборов
-    const foot = (n, idx, list) => { const tr = el('tr'); for (let i = 0; i < n; i++) { const td = el('td', null, i === 0 ? 'Итого' : i === idx ? payMoney(list.reduce((a, x) => a + paidOf(x), 0)) : ''); td.style.fontWeight = '600'; tr.append(td); } tf.append(tr); };
+    const foot = (n, idx, list) => { const tr = el('tr'); for (let i = 0; i < n; i++) { const td = el('td', null, i === 0 ? 'Итого' : i === idx ? paidNum(list.reduce((a, x) => a + paidOf(x), 0)) : ''); td.style.fontWeight = '600'; tr.append(td); } tf.append(tr); };
     const draw = () => {
       tb.replaceChildren(); tf.replaceChildren(); firmChip.replaceChildren();
       const soon = payAddDays(today, Math.max(1, Number(payN) || 7));
@@ -11228,7 +11229,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const cm = el('td'); if (f.money) cm.append(dateSpan(f.money, soon)); else cm.append(el('span', 'muted', '—'));
           const ce = el('td'); if (f.end) ce.append(dateSpan(f.end, soon)); else ce.append(el('span', 'muted', '—'));
           tr.append(c0, el('td', 'small', f.owner || '—'), el('td', null, f.mine ? '✓' : ''), el('td', 'small', cnt(f)), cg, cm,
-            el('td', null, f.trial ? payD(f.trial) : '—'), el('td', null, f.nodate ? String(f.nodate) : '—'), ce, el('td', null, payMoney(f.paid)));
+            el('td', null, f.trial ? payD(f.trial) : '—'), el('td', null, f.nodate ? String(f.nodate) : '—'), ce, el('td', null, paidNum(f.paid)));
           tb.append(tr);
         });
         return;
@@ -11265,7 +11266,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         }
         if (!r.gift && r.autorenew === false) ed.append(el('div', 'tiny muted', 'клиент: «Не продлевать»'));
         const rc = el('td'); if (!grouped) rc.append(el('div', 'small', r.firm + ' · БИН/ИИН ' + (r.bin || '—'))); rc.append(el('div', null, r.robot));
-        tr.append(rc, el('td', 'small', (r.owner || '—') + (r.mine ? ' ✓' : '')), el('td', 'small', state(r)), pu, el('td', 'small', srcText(r)), el('td', 'small', promoText(r.promo) || '—'), el('td', null, payMoney(r.paid_total)), ed); tb.append(tr);
+        tr.append(rc, el('td', 'small', (r.owner || '—') + (r.mine ? ' ✓' : '')), el('td', 'small', state(r)), pu, el('td', 'small', srcText(r)), el('td', 'small', promoText(r.promo) || '—'), el('td', null, paidNum(r.paid_total)), ed); tb.append(tr);
       });
     };
     // Excel — то, что на экране после отборов, в выбранном виде; логотип в круге, всё по левому краю, шапка закреплена

@@ -227,11 +227,13 @@ if [ "$WHICH" = prod ]; then
       GOTRUE_MAILER_TEMPLATES_MAGIC_LINK: $E/magic_link.html
       GOTRUE_MAILER_TEMPLATES_RECOVERY: $E/recovery.html
       GOTRUE_MAILER_TEMPLATES_EMAIL_CHANGE: $E/email_change.html
+      GOTRUE_MAILER_TEMPLATES_REAUTHENTICATION: $E/reauthentication.html
       GOTRUE_MAILER_SUBJECTS_INVITE: "Приглашение в кабинет ESEP"
       GOTRUE_MAILER_SUBJECTS_CONFIRMATION: "Подтвердите почту — ESEP"
       GOTRUE_MAILER_SUBJECTS_MAGIC_LINK: "Вход в кабинет ESEP"
       GOTRUE_MAILER_SUBJECTS_RECOVERY: "Восстановление доступа — ESEP"
       GOTRUE_MAILER_SUBJECTS_EMAIL_CHANGE: "Подтвердите смену почты — ESEP"
+      GOTRUE_MAILER_SUBJECTS_REAUTHENTICATION: "Код подтверждения — ESEP"
 YML
     if sh run.sh recreate auth >>"$LOG" 2>&1; then echo "почта настроена" | tee -a "$LOG"; else echo "ВНИМАНИЕ: служба входа не перезапустилась" | tee -a "$LOG"; fi
   fi

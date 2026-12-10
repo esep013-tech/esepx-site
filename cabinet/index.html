@@ -11606,7 +11606,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const firmChip = el('div');
     const xls = el('button', 'btn ghost small', 'Excel'); xls.type = 'button'; xls.title = 'Выгрузить то, что на экране после отборов';
     const wrap = el('div', 'bulk-wrap'), t = el('table', 'bulk-tbl');
-    const th = el('thead'), tb = el('tbody'); t.append(th, tb); wrap.append(t);
+    const th = el('thead'), tb = el('tbody'), tf = el('tfoot'); t.append(th, tb, tf); wrap.append(t);
     const dateCtl = (val, onSave, label, onGift) => {
       const c = el('div', 'row'); c.style.cssText = 'gap:6px;flex-wrap:nowrap;align-items:center';
       const i = el('input'); i.type = 'date'; i.value = val || ''; i.style.cssText = 'width:auto;padding:5px 8px';
@@ -11645,7 +11645,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       : r.src === 'user_gift' ? 'подарок пользователю' + (r.gift_note ? ' («' + r.gift_note + '»)' : '') : r.src === 'gift' ? '🎁 подарок ESEP' + (r.src_ref ? ' («' + r.src_ref + '»)' : '')
       : r.src === 'invoice' ? 'оплачено счётом № ' + r.src_ref : r.src === 'gift_off' ? 'подарок снят при передаче фирмы' : r.src === 'trial_end' ? 'по пробному периоду' : r.src === 'old' ? 'вручную (до журнала)' : 'вручную';
     const promoText = (p) => p ? 'скидка по акции ' + p.pct + ' %' + (p.use_until ? ' до ' + payD(p.use_until) : '') : '';
-    const lastText = (lp, firm) => lp ? dDate(lp.paid_at) + ' · ' + payMoney(firm ? lp.firm_sum : lp.sum) + ' · № ' + lp.number : '';
+    // «Оплачено всего, ₸» (решение Жанны 10.12.2026): сумма подтверждённых оплат за всё время — по роботу или по фирме целиком
+    const PAID_HINT = 'Сумма подтверждённых оплат за всё время';
+    const paidOf = (x) => Number(x.paid != null ? x.paid : x.paid_total) || 0;
     const isMoney = (r) => !r.gift && !r.is_trial && r.paid_until && ['invoice', 'manual', 'old', 'gift_off'].includes(r.src || 'manual');
     const minD = (a, b) => !a ? b : !b ? a : a < b ? a : b;
     const dateSpan = (d, soon) => { const sp = el('span', null, payD(d)); if (d && d <= soon) { sp.style.color = d < today ? 'var(--bad)' : 'var(--warn)'; sp.style.fontWeight = '600'; } return sp; };
@@ -11663,7 +11665,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const firmsOf = (rows, soon) => {
       const M = new Map();
       rows.forEach((r) => { let f = M.get(r.company_id);
-        if (!f) { f = { company_id: r.company_id, firm: r.firm, bin: r.bin, owner: r.owner || '', mine: !!r.mine, rows: [], ok: false, work: 0, pause: 0, setup: 0, ug: null, eg: null, g1c: false, promo: null, money: null, trial: null, nodate: 0, end: null, last: null }; M.set(r.company_id, f); }
+        if (!f) { f = { company_id: r.company_id, firm: r.firm, bin: r.bin, owner: r.owner || '', mine: !!r.mine, rows: [], ok: false, work: 0, pause: 0, setup: 0, ug: null, eg: null, g1c: false, promo: null, money: null, trial: null, nodate: 0, end: null, paid: Number(r.firm_paid_total) || 0 }; M.set(r.company_id, f); }
         f.rows.push(r); if (rowOk(r, soon)) f.ok = true;
         if (!r.gift) { if (r.status !== 'active') f.setup++; else if (r.paid_off_at || !r.enabled) f.pause++; else f.work++; }
         const k = srcKey(r);
@@ -11673,28 +11675,31 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         if (isMoney(r)) f.money = minD(f.money, r.paid_until);
         if (!r.gift && r.paid_until) f.end = minD(f.end, r.paid_until);
         if (r.promo && (!f.promo || r.promo.pct > f.promo.pct)) f.promo = r.promo;
-        if (r.last_pay && (!f.last || r.last_pay.paid_at > f.last.paid_at)) f.last = r.last_pay; });
+      });
       return [...M.values()].filter((f) => f.ok);
     };
     const giftTags = (f) => [f.ug ? 'подарок пользователю до ' + payD(f.ug) : '', f.eg ? '🎁 подарок ESEP до ' + payD(f.eg) : '', f.g1c ? 'контролёры НДС/СНР' : '', promoText(f.promo)].filter(Boolean);
     const cnt = (f) => 'работает ' + f.work + ' · на паузе ' + f.pause + ' · ждёт настройки ' + f.setup;
     // сортировка нажатием на заголовок; повторное — в обратную сторону
-    const SORT = { firm: (x) => String(x.firm || '').toLowerCase(), owner: (x) => String(x.owner || '').toLowerCase(), money: (x) => x.money || '', end: (x) => x.end || '', until: (x) => x.paid_until || '', last: (x) => (x.last || x.last_pay || {}).paid_at || '' };
+    const SORT = { firm: (x) => String(x.firm || '').toLowerCase(), owner: (x) => String(x.owner || '').toLowerCase(), money: (x) => x.money || '', end: (x) => x.end || '', until: (x) => x.paid_until || '', paid: paidOf };
     const sortBy = (L) => { const f = SORT[paySort.k] || SORT.firm; return L.slice().sort((a, b) => { const A = f(a), B = f(b);
-      if (A !== B) { if (!A) return 1; if (!B) return -1; return (A < B ? -1 : 1) * paySort.d; }
+      if (A !== B) { if (A === '') return 1; if (B === '') return -1; return (A < B ? -1 : 1) * paySort.d; }
       return 0; }); };   // равные — в порядке сервера: фирма, роботы по порядку
-    const head = (cols) => { const tr = el('tr'); cols.forEach(([tx, k]) => { const h = el('th', null, tx + (k && paySort.k === k ? (paySort.d > 0 ? ' ▲' : ' ▼') : ''));
-      if (k) { h.style.cursor = 'pointer'; h.title = 'Сортировать'; h.onclick = () => { paySort = paySort.k === k ? { k, d: -paySort.d } : { k, d: 1 }; draw(); }; } tr.append(h); }); th.replaceChildren(tr); return cols.length; };
+    const head = (cols) => { const tr = el('tr'); cols.forEach(([tx, k, hint]) => { const h = el('th', null, tx + (k && paySort.k === k ? (paySort.d > 0 ? ' ▲' : ' ▼') : ''));
+      if (hint) h.title = hint;
+      if (k) { h.style.cursor = 'pointer'; h.title = (hint ? hint + '. ' : '') + 'Сортировать'; h.onclick = () => { paySort = paySort.k === k ? { k, d: -paySort.d } : { k, d: 1 }; draw(); }; } tr.append(h); }); th.replaceChildren(tr); return cols.length; };
     let shown = { view: 'firm', list: [] };
+    // итог «Оплачено всего» внизу таблицы — по строкам на экране после отборов
+    const foot = (n, idx, list) => { const tr = el('tr'); for (let i = 0; i < n; i++) { const td = el('td', null, i === 0 ? 'Итого' : i === idx ? payMoney(list.reduce((a, x) => a + paidOf(x), 0)) : ''); td.style.fontWeight = '600'; tr.append(td); } tf.append(tr); };
     const draw = () => {
-      tb.replaceChildren(); firmChip.replaceChildren();
+      tb.replaceChildren(); tf.replaceChildren(); firmChip.replaceChildren();
       const soon = payAddDays(today, Math.max(1, Number(payN) || 7));
       if (payView === 'robot' && payFirm) { const f = (data || []).find((r) => r.company_id === payFirm);
         const b = el('button', 'btn ghost small', 'Фирма: ' + (f ? f.firm : '—') + ' ✕'); b.type = 'button'; b.title = 'Показать все фирмы'; b.onclick = () => { payFirm = ''; draw(); }; firmChip.append(b); }
       const base = (data || []).filter(firmOk);
       if (payView === 'firm') {
-        const n = head([['Фирма (БИН)', 'firm'], ['Владелец', 'owner'], ['Моя'], ['Роботов'], ['В подарок'], ['Оплачено деньгами до', 'money'], ['Пробный до'], ['Без даты'], ['Ближайший конец', 'end'], ['Последняя оплата', 'last']]);
-        const L = sortBy(firmsOf(base, soon)); shown = { view: 'firm', list: L };
+        const n = head([['Фирма (БИН)', 'firm'], ['Владелец', 'owner'], ['Моя'], ['Роботов'], ['В подарок'], ['Оплачено деньгами до', 'money'], ['Пробный до'], ['Без даты'], ['Ближайший конец', 'end'], ['Оплачено всего, ₸', 'paid', PAID_HINT]]);
+        const L = sortBy(firmsOf(base, soon)); shown = { view: 'firm', list: L }; if (L.length) foot(n, 9, L);
         if (!L.length) { const tr = el('tr'), td = el('td', 'muted', 'Нет фирм по этому отбору.'); td.colSpan = n; tr.append(td); tb.append(tr); return; }
         L.forEach((f) => {
           const tr = el('tr'), c0 = el('td'), a = el('a', null, f.firm); a.href = '#admin/pay'; a.title = 'Открыть роботов фирмы';
@@ -11704,13 +11709,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           const cm = el('td'); if (f.money) cm.append(dateSpan(f.money, soon)); else cm.append(el('span', 'muted', '—'));
           const ce = el('td'); if (f.end) ce.append(dateSpan(f.end, soon)); else ce.append(el('span', 'muted', '—'));
           tr.append(c0, el('td', 'small', f.owner || '—'), el('td', null, f.mine ? '✓' : ''), el('td', 'small', cnt(f)), cg, cm,
-            el('td', null, f.trial ? payD(f.trial) : '—'), el('td', null, f.nodate ? String(f.nodate) : '—'), ce, el('td', 'small', lastText(f.last, true) || '—'));
+            el('td', null, f.trial ? payD(f.trial) : '—'), el('td', null, f.nodate ? String(f.nodate) : '—'), ce, el('td', null, payMoney(f.paid)));
           tb.append(tr);
         });
         return;
       }
-      const n = head([['Фирма · робот', 'firm'], ['Владелец', 'owner'], ['Состояние'], ['Оплачено до', 'until'], ['Откуда дата'], ['Скидка по акции'], ['Последняя оплата', 'last'], ['Изменить дату']]);
-      const rows = sortBy(base.filter((r) => rowOk(r, soon))); shown = { view: 'robot', list: rows };
+      const n = head([['Фирма · робот', 'firm'], ['Владелец', 'owner'], ['Состояние'], ['Оплачено до', 'until'], ['Откуда дата'], ['Скидка по акции'], ['Оплачено всего, ₸', 'paid', PAID_HINT], ['Изменить дату']]);
+      const rows = sortBy(base.filter((r) => rowOk(r, soon))); shown = { view: 'robot', list: rows }; if (rows.length) foot(n, 6, rows);
       if (!rows.length) { const tr = el('tr'), td = el('td', 'muted', 'Нет подключений по этому отбору.'); td.colSpan = n; tr.append(td); tb.append(tr); return; }
       let cur = null;
       const grouped = paySort.k === 'firm';   // после другой сортировки шапки фирм не повторяются — фирма в строке робота
@@ -11741,7 +11746,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         }
         if (!r.gift && r.autorenew === false) ed.append(el('div', 'tiny muted', 'клиент: «Не продлевать»'));
         const rc = el('td'); if (!grouped) rc.append(el('div', 'small', r.firm + ' · БИН/ИИН ' + (r.bin || '—'))); rc.append(el('div', null, r.robot));
-        tr.append(rc, el('td', 'small', (r.owner || '—') + (r.mine ? ' ✓' : '')), el('td', 'small', state(r)), pu, el('td', 'small', srcText(r)), el('td', 'small', promoText(r.promo) || '—'), el('td', 'small', lastText(r.last_pay) || '—'), ed); tb.append(tr);
+        tr.append(rc, el('td', 'small', (r.owner || '—') + (r.mine ? ' ✓' : '')), el('td', 'small', state(r)), pu, el('td', 'small', srcText(r)), el('td', 'small', promoText(r.promo) || '—'), el('td', null, payMoney(r.paid_total)), ed); tb.append(tr);
       });
     };
     // Excel — то, что на экране после отборов, в выбранном виде; логотип в круге, всё по левому краю, шапка закреплена
@@ -11751,15 +11756,17 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         const firmV = shown.view === 'firm';
         const ws = wb.addWorksheet(firmV ? 'По фирмам' : 'По роботам', { views: [{ state: 'frozen', ySplit: 2 }] });
         const cols = firmV
-          ? [['firm', 'Фирма', 34], ['bin', 'БИН/ИИН', 15], ['owner', 'Владелец', 26], ['mine', 'Моя', 6], ['cnt', 'Роботов', 36], ['gift', 'В подарок', 40], ['money', 'Оплачено деньгами до', 14], ['trial', 'Пробный до', 12], ['nodate', 'Без даты', 9], ['end', 'Ближайший конец', 14], ['last', 'Последняя оплата', 34]]
-          : [['firm', 'Фирма', 34], ['bin', 'БИН/ИИН', 15], ['robot', 'Робот', 34], ['owner', 'Владелец', 26], ['mine', 'Моя', 6], ['state', 'Состояние', 30], ['until', 'Оплачено до', 12], ['src', 'Откуда дата', 34], ['promo', 'Скидка по акции', 24], ['last', 'Последняя оплата', 34]];
+          ? [['firm', 'Фирма', 34], ['bin', 'БИН/ИИН', 15], ['owner', 'Владелец', 26], ['mine', 'Моя', 6], ['cnt', 'Роботов', 36], ['gift', 'В подарок', 40], ['money', 'Оплачено деньгами до', 14], ['trial', 'Пробный до', 12], ['nodate', 'Без даты', 9], ['end', 'Ближайший конец', 14], ['paid', 'Оплачено всего, ₸', 16]]
+          : [['firm', 'Фирма', 34], ['bin', 'БИН/ИИН', 15], ['robot', 'Робот', 34], ['owner', 'Владелец', 26], ['mine', 'Моя', 6], ['state', 'Состояние', 30], ['until', 'Оплачено до', 12], ['src', 'Откуда дата', 34], ['promo', 'Скидка по акции', 24], ['paid', 'Оплачено всего, ₸', 16]];
         ws.columns = cols.map(([key, , width]) => ({ key, width }));
         ws.getRow(1).height = 44; ws.getCell(1, 2).value = 'ESEP — подписки на роботов ' + (firmV ? 'по фирмам' : 'по роботам') + ', ' + payD(today); ws.getCell(1, 2).font = { bold: true, size: 13 };
         { const lg = await rqLogo(); if (lg) { const id = wb.addImage({ base64: lg, extension: 'png' }); ws.addImage(id, { tl: { col: 0.15, row: 0.1 }, ext: { width: 40, height: 40 } }); } }
         const hr = ws.getRow(2); cols.forEach(([, h], i) => { hr.getCell(i + 1).value = h; }); hr.font = { bold: true };
         shown.list.forEach((x) => ws.addRow(firmV
-          ? { firm: x.firm, bin: x.bin || '', owner: x.owner, mine: x.mine ? '✓' : '', cnt: cnt(x), gift: giftTags(x).join('; '), money: payD(x.money), trial: payD(x.trial), nodate: x.nodate || '', end: payD(x.end), last: lastText(x.last, true) }
-          : { firm: x.firm, bin: x.bin || '', robot: x.robot, owner: x.owner || '', mine: x.mine ? '✓' : '', state: state(x), until: payD(x.paid_until), src: srcText(x), promo: promoText(x.promo), last: lastText(x.last_pay) }));
+          ? { firm: x.firm, bin: x.bin || '', owner: x.owner, mine: x.mine ? '✓' : '', cnt: cnt(x), gift: giftTags(x).join('; '), money: payD(x.money), trial: payD(x.trial), nodate: x.nodate || '', end: payD(x.end), paid: paidOf(x) }
+          : { firm: x.firm, bin: x.bin || '', robot: x.robot, owner: x.owner || '', mine: x.mine ? '✓' : '', state: state(x), until: payD(x.paid_until), src: srcText(x), promo: promoText(x.promo), paid: paidOf(x) }));
+        { const tr = ws.addRow({ firm: 'Итого', paid: shown.list.reduce((a, x) => a + paidOf(x), 0) }); tr.font = { bold: true }; }
+        ws.getColumn('paid').numFmt = '#,##0';
         ws.eachRow((row) => { row.alignment = { vertical: 'top', horizontal: 'left', wrapText: true }; });
         bulkSave(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'ESEP — подписки ' + (firmV ? 'по фирмам' : 'по роботам') + ' ' + today + '.xlsx');
       } catch (e) { msg($('pay-msg'), e.message || String(e), 'err'); }

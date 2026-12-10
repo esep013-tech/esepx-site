@@ -1008,17 +1008,17 @@ function Remove-EsepOldBackups([string]$Dir, [int]$Keep) {
 # vault-outbox.ps1 работают только с коллекцией «ЭЦП фирм» и этих записей не видят — клиентам пароль «Робота» не выдаётся.
 # Запись вида «Логин»: логин, пароль, адрес базы (URI), скрытое поле «База» (нормализованный адрес — по нему ищем, не по имени), заметка.
 $script:EsepOnecBaseField = 'База'
-# id коллекции по имени в организации открытого хранилища; не видна служебной учётке — исключение
+# id коллекции по имени в организации открытого хранилища; нет такой (или не видна служебной учётке) — ''; сбой bw — исключение
 function Get-EsepVaultCollectionId($Vault, [string]$Name) {
   $col = @(ConvertFrom-EsepJson (Invoke-EsepBw @('list', 'collections', '--organizationid', $Vault.OrgId) -Session $Vault.Session)) |
-    Where-Object { $_.name -eq $Name } | Select-Object -First 1
-  if (-not $col) { throw "Служебной учётке не видна коллекция «$Name» (README, шаг 7, п. 6)" }
+    Where-Object { $_.name -ceq $Name } | Select-Object -First 1
+  if (-not $col) { return '' }
   return [string]$col.id
 }
 # запись коллекции с полем $Field = $Value (без корзины) → объект или $null
 function Find-EsepVaultLogin($Vault, [string]$CollectionId, [string]$Field, [string]$Value) {
   $all = @(ConvertFrom-EsepJson (Invoke-EsepBw @('list', 'items', '--collectionid', $CollectionId) -Session $Vault.Session))
-  return ($all | Where-Object { (Get-EsepItemField $_ $Field) -eq $Value } | Select-Object -First 1)
+  return ($all | Where-Object { (Get-EsepItemField $_ $Field) -ceq $Value } | Select-Object -First 1)
 }
 # новая запись «Логин» в коллекции; $Fields — @{ имя = @{ value; type } }
 function New-EsepVaultLogin($Vault, [string]$CollectionId, [string]$Name, [string]$User, [string]$Password, [string]$Uri, [hashtable]$Fields = @{}, [string]$Notes = '') {
@@ -1043,20 +1043,21 @@ function New-EsepVaultLogin($Vault, [string]$CollectionId, [string]$Name, [strin
 function Set-EsepVaultLogin($Vault, $Item, [string]$User, [string]$Password, [string]$NoteLine = '') {
   if (-not $Item.PSObject.Properties['login'] -or -not $Item.login) { $Item | Add-Member -NotePropertyName login -NotePropertyValue ([pscustomobject]@{ username = ''; password = $null; totp = $null; uris = @() }) -Force }
   $changed = $false
-  if ([string]$Item.login.username -ne $User) { $Item.login.username = $User; $changed = $true }
+  # сравнение с учётом регистра: пароль, отличающийся только регистром, — другой пароль
+  if ([string]$Item.login.username -cne $User) { $Item.login.username = $User; $changed = $true }
   $old = [string]$Item.login.password
-  if ($old -ne $Password) { if ($old) { Add-EsepItemHistory $Item $old }; $Item.login.password = $Password; $changed = $true }
+  if ($old -cne $Password) { if ($old) { Add-EsepItemHistory $Item $old }; $Item.login.password = $Password; $changed = $true }
   if ($changed -and $NoteLine) { Add-EsepItemNote $Item $NoteLine }
   if ($changed) {
     Save-EsepVaultItem $Vault $Item
     # bw при edit может сам дописать прежний пароль в историю — тогда он там дважды; оставляем одну запись (пароли случайные, повторов не бывает)
-    if ($old -and $old -ne $Password) {
+    if ($old -and $old -cne $Password) {
       try {
         $f = Get-EsepVaultItem $Vault ([string]$Item.id)
         $h = @(); if ($f -and $f.PSObject.Properties['passwordHistory'] -and $f.passwordHistory) { $h = @($f.passwordHistory) }
-        if (@($h | Where-Object { [string]$_.password -eq $old }).Count -gt 1) {
+        if (@($h | Where-Object { [string]$_.password -ceq $old }).Count -gt 1) {
           $keep = @(); $seen = $false
-          foreach ($x in $h) { if ([string]$x.password -ne $old) { $keep += $x } elseif (-not $seen) { $seen = $true; $keep += $x } }
+          foreach ($x in $h) { if ([string]$x.password -cne $old) { $keep += $x } elseif (-not $seen) { $seen = $true; $keep += $x } }
           if ($Item.PSObject.Properties['passwordHistory']) { $Item.passwordHistory = $keep } else { $Item | Add-Member -NotePropertyName passwordHistory -NotePropertyValue $keep -Force }
           Save-EsepVaultItem $Vault $Item
         }

@@ -186,7 +186,7 @@ begin
     'last_take', (select max(taken_at) from private.onec_vault_inbox),
     'temp_error', (select error_text from private.onec_vault_inbox where status in ('wait','taken') and error_code is not null order by created_at desc limit 1),
     'failed', (select count(*) from private.onec_cred where status = 'ok' and vault_err is not null),
-    'missing', (select count(*) from private.onec_cred c where private.onec_vault_needs(c)));
+    'missing', (select count(*) from private.onec_cred c where private.onec_vault_needs(c) and c.vault_err is null));   -- базы с ошибкой — в failed
 end $$;
 revoke all on function public.admin_onec_vault_status() from public, anon;
 grant execute on function public.admin_onec_vault_status() to authenticated;

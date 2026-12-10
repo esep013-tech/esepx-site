@@ -12575,11 +12575,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const r = el('div', 'row'); r.style.cssText = 'gap:10px;align-items:center;flex-wrap:wrap';
     const b = el('button', 'btn small', 'Отправить копии в хранилище'); b.type = 'button'; b.disabled = !need;
     b.title = 'Базам со своим паролем «Робота», у которых копии в хранилище ESEP ещё нет: сервер зашифрует пароль ключом компьютера ESEP, компьютер положит его в коллекцию «1С Робот»';
-    const st = el('span', 'small muted', need ? 'без копии в хранилище: ' + need : 'у всех баз со своим паролем копия есть или ждёт приёма');
+    const st = el('span', 'small muted', need ? 'нужна копия (нет, устарела или с ошибкой): ' + need : 'у всех баз со своим паролем копия есть или ждёт приёма');
     b.onclick = async () => { b.disabled = true; st.textContent = 'Отправляю…';
       const { data: d, error: e2 } = await sb.functions.invoke('onec-enroll', { body: { action: 'vault_backfill' } }).catch((x) => ({ error: x }));
       if (e2 || !d || !d.ok) { st.textContent = '✕ ' + ((d && d.error) || errText(e2)); b.disabled = false; return; }
-      st.textContent = 'Отправлено: ' + d.sent + (d.errors && d.errors.length ? ' · не вышло: ' + d.errors.join('; ') : '') + ' — компьютер ESEP заберёт в течение 5 минут';
+      st.textContent = 'Отправлено: ' + d.sent + (d.stale ? ' · пароль уже сменён, копию отправило подключение: ' + d.stale : '') + (d.errors && d.errors.length ? ' · не вышло: ' + d.errors.join('; ') : '') + ' — компьютер ESEP заберёт в течение 5 минут';
       setTimeout(onecCredDraw, 1500); };
     r.append(b, st); box.append(r);
   }
@@ -12812,7 +12812,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     if (old) parts.push('ждут приёма дольше 6 ч — ' + old + ' (компьютер ESEP выключен или нет связи)');
     else if (wait) parts.push('ждут приёма — ' + wait);
     if (failed) parts.push('с ошибкой — ' + failed);
-    if (missing) parts.push('без копии — ' + missing);
+    if (missing) parts.push('нет копии или устарела — ' + missing);
     row.append(el('div', old || failed ? 'err-text' : null, (old || failed ? '⚠ ' : '🔐 ') + 'Пароли «Робота» 1С — копии в хранилище: ' + parts.join(', ') + (d.oldest ? ' · самая старая с ' + fmt(d.oldest) : '')));
     if (d.temp_error) row.append(el('div', 'small err-text', 'Последняя временная ошибка компьютера ESEP: ' + d.temp_error));
     const a = el('a', 'small', 'Открыть «Доступ к 1С» → «Пароли «Робота»»'); a.href = '#admin/onec'; row.append(a);

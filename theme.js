@@ -114,26 +114,15 @@ if (/^test\./.test(location.hostname)) { try { var nr = document.createElement('
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') close(); });
   window.addEventListener('resize', close); window.addEventListener('scroll', close, { passive: true });
   if (mq && mq.addEventListener) mq.addEventListener('change', paint);
-  // кнопки «Наверх» и «Вниз» на всех страницах (решение Жанны 08.12.2026): «Наверх» — когда прокрутили больше экрана,
-  // «Вниз» — когда до низа страницы далеко (внизу, например, бегунок широкой таблицы)
+  // кнопка «Наверх» на всех страницах: появляется, когда прокрутили больше экрана
   function toTop() {
     if (document.querySelector('.to-top')) return;
-    var mk = function (cls, title, d, go) {
-      var b = document.createElement('button'); b.type = 'button'; b.className = cls; b.title = title; b.setAttribute('aria-label', title);
-      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + d + '"/></svg>';
-      b.onclick = go; document.body.appendChild(b); return b;
-    };
-    var up = mk('to-top', 'Наверх', 'M12 19V5M5 12l7-7 7 7', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
-    var dn = mk('to-top to-bot', 'Вниз', 'M12 5v14M5 12l7 7 7-7', function () { window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' }); });
-    var upd = function () {
-      var h = window.innerHeight, rest = document.documentElement.scrollHeight - window.scrollY - h;
-      up.classList.toggle('show', window.scrollY > Math.max(400, h * 0.8));
-      dn.classList.toggle('show', rest > Math.max(300, h * 0.5));
-    };
-    window.addEventListener('scroll', upd, { passive: true }); window.addEventListener('resize', upd);
-    // высота страницы меняется и без прокрутки (переход между разделами кабинета, раскрытие списков)
-    if (window.ResizeObserver) new ResizeObserver(upd).observe(document.body);
-    upd();
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'to-top'; b.title = 'Наверх'; b.setAttribute('aria-label', 'Наверх');
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+    b.onclick = function () { window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    document.body.appendChild(b);
+    var upd = function () { b.classList.toggle('show', window.scrollY > Math.max(400, window.innerHeight * 0.8)); };
+    window.addEventListener('scroll', upd, { passive: true }); upd();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', toTop); else toTop();
   window.esepTheme = {

@@ -11420,10 +11420,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return { cls: '', text: 'Не подключён' };
   }
   // окно подключения: три способа; пока окно открыто — статус раз в 5 секунд
-  let c1rDlg = null, c1rPoll = null;
-  function c1rOpen(f) {
+  // after — что сделать после закрытия окна (задача «Перевести базы 1С на отдельный пароль «Робота»» перечитывает список баз)
+  let c1rDlg = null, c1rPoll = null, c1rAfter = null;
+  function c1rOpen(f, after) {
     if (!c1rDlg) { c1rDlg = el('dialog'); c1rDlg.id = 'c1r-dialog'; c1rDlg.style.width = 'min(680px,calc(100vw - 24px))'; document.body.append(c1rDlg);
-      c1rDlg.addEventListener('close', () => { clearInterval(c1rPoll); c1rPoll = null; if (currentFirm) c1Robot(); }); }
+      c1rDlg.addEventListener('close', () => { clearInterval(c1rPoll); c1rPoll = null; if (currentFirm) c1Robot(); const a = c1rAfter; c1rAfter = null; if (a) a(); }); }
+    c1rAfter = after || null;
     const d = c1rDlg, S = { f, code: null, link: null, exp: null, way: '', t0: 0 };
     const box = el('div', 'stack'); box.style.gap = '10px'; d.replaceChildren(box);
     const addr = (c1rLast && c1rLast.base_path) || f.onec_url.replace(/^https:\/\//i, '');
@@ -14466,8 +14468,59 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const out = rest.slice(), at = Math.max(0, all.findIndex((x) => x.kind === 'eds'));
     const add2 = [...(items.length ? [{ id: 'ecp', kind: 'eds', also: [], title: 'Ключи ЭЦП: загрузить', items, ecp: true }] : []), ...ren];
     out.splice(Math.min(at, out.length), 0, ...add2);
+    { const ot = onecTask(); if (ot) out.push(ot); }   // администратору ESEP — «Перевести базы 1С на отдельный пароль «Робота»» (собирается здесь же, в браузере)
     if (ren.some((r) => !ecpWho.has(r.items[0].company_id))) setTimeout(() => ecpWhoLoad(ren.map((r) => r.items[0].company_id)), 0);   // «Исполнители» продления — догрузить
     return out;
+  }
+  // «Перевести базы 1С на отдельный пароль «Робота»» (задача Жанны 10.12.2026): задача кабинета только администратору ESEP — базы 1С, куда роботы
+  // ещё ходят общим паролем (onec_cred_admin, статус common), по строке на базу с её фирмами и «Подключить» у каждой — то же окно, что
+  // «Подключить роботов ESEP» в «Карточке фирмы» (c1rOpen; одна кнопка — одна база). Собирается в браузере, как «Ключи ЭЦП»: id 'onec' — одна задача, без дублей.
+  // База, подключённая в этой вкладке, остаётся строкой «✓ Подключён»; все подключены — задача закрыта, после обновления страницы её нет.
+  let onecSrc = { list: null, at: 0 }, onecReq = null;
+  const onecSeen = new Map();   // база → фирмы: какие базы были в задаче в этой вкладке
+  function onecFetch(maxAge) {
+    if (!isAdmin) return Promise.resolve(null);
+    if (onecReq) return onecReq;
+    if (onecSrc.list && Date.now() - onecSrc.at < maxAge) return Promise.resolve(onecSrc);
+    const q = sb.rpc('onec_cred_admin').then(({ data, error }) => { if (error || !Array.isArray(data)) return null; onecSrc = { list: data, at: Date.now() }; return onecSrc; })
+      .catch(() => null).finally(() => { if (onecReq === q) onecReq = null; });
+    onecReq = q; return q;
+  }
+  function onecTask() {
+    if (!isAdmin || !onecSrc.list) return null;
+    const by = new Map(onecSrc.list.map((x) => [x.base, x])), items = [];
+    onecSrc.list.forEach((x) => { if (x.status === 'common' && (x.firms || []).length) onecSeen.set(x.base, x.firms); });
+    onecSeen.forEach((firms, base) => { const x = by.get(base); if (!x) return;   // базы больше нет (фирмы в архиве, адрес сменили) — строки нет
+      items.push({ base, firms: (x.firms || []).length ? x.firms : firms, name: base.replace(/^https:\/\//i, ''), key: 'onec:' + base, due: null, label: null,
+        status: x.status, enroll: x.enroll || null, done: x.status === 'ok' }); });
+    if (!items.length) return null;
+    items.sort((p, q) => (p.done - q.done) || p.name.localeCompare(q.name, 'ru', { numeric: true }));
+    return { id: 'onec', kind: 'onec', also: [], title: 'Перевести базы 1С на отдельный пароль «Робота»', items, onec: true };
+  }
+  // строка базы: адрес · фирмы этой базы · состояние · «Подключить»
+  function onecItemRow(it) {
+    const l = el('label', 'ecp-row' + (it.done ? ' ecp-up' : '')), tx = el('span', null, it.name), fs = el('small', 'muted');
+    fs.style.marginLeft = '8px';
+    it.firms.forEach((f, i) => { if (i) fs.append(', '); const a = el('a', null, f.name); a.href = '#f-' + f.id + '/team'; a.title = 'Карточка фирмы — «Пользователь «Робот» в 1С»'; a.onclick = (e) => e.stopPropagation(); fs.append(a); });
+    const e = it.enroll || {};
+    const why = it.done ? ['ok-text', '✓ Подключён'] : e.step === 'error' && e.error_text ? ['err-text', '✕ ' + e.error_text]
+      : it.status === 'tmp' ? ['muted', '⏳ подключение начато'] : it.status === 'error' ? ['err-text', '✕ 1С не пускает «Робота»'] : ['muted', 'общий пароль'];
+    const d = el('small', why[0], why[1]); d.style.marginLeft = '8px';
+    l.append(tx, fs, d);
+    if (!it.done) { const fl = el('span', 'tk-fl'), b = el('button', 'btn small', 'Подключить'); b.type = 'button';
+      b.title = 'Открыть окно «Подключить роботов ESEP к 1С» для этой базы — здесь же, без перехода';
+      b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); onecTaskOpen(it, b); }; fl.append(b); l.append(fl); }
+    return l;
+  }
+  // «Подключить»: окно «Подключить роботов ESEP к 1С» по первой фирме базы (пароль — у базы, сообщение получат все её фирмы); после закрытия — список заново
+  async function onecTaskOpen(it, b) {
+    const fid = (it.firms[0] || {}).id; if (!fid) return;
+    b.disabled = true;
+    const [{ data: f }, { data: st }] = await Promise.all([sb.from('companies').select('id,name,onec_url').eq('id', fid).maybeSingle(), sb.rpc('onec_cred_status', { p_company: fid })]);
+    b.disabled = false;
+    if (!f || !f.onec_url) { alert('У фирмы нет адреса 1С — обновите страницу.'); return; }
+    c1rLast = st || null;   // адрес базы в окне и шаги подключения — этой фирмы
+    c1rOpen(f, () => { onecSrc.at = 0; tasksLoad(); });
   }
   // «Загрузить» у фирмы в задаче «Ключи ЭЦП»: то же окно «Загрузить ключ ЭЦП», что в «Карточке фирмы», — поверх панели задач или «Главной», без перехода
   async function ecpTaskLoad(cid, name) {
@@ -14501,8 +14554,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function tasksLoad(opt) {
     if (!user) return;
     // источники «Ключей ЭЦП» (не принят / нет ключа) — при обычной загрузке и не чаще раза в минуту при живом обновлении
-    const [{ data, error }, { data: au }] = await Promise.all([sb.rpc('my_tasks'), sb.rpc('my_auto_tasks'), ecpFetch(opt && opt.live ? 60e3 : 10e3)]); if (error) return;
-    const raw = JSON.stringify([data, au, ecpSrc.miss, ecpSrc.err]);
+    const [{ data, error }, { data: au }] = await Promise.all([sb.rpc('my_tasks'), sb.rpc('my_auto_tasks'), ecpFetch(opt && opt.live ? 60e3 : 10e3), onecFetch(opt && opt.live ? 60e3 : 10e3)]); if (error) return;
+    const raw = JSON.stringify([data, au, ecpSrc.miss, ecpSrc.err, onecSrc.list]);
     // есть крайний срок: без срока или когда начало уже наступило — задача живёт до крайнего срока («с 01.11 · крайний срок 25.11»)
     { const td = tkToday(), nx = (data || []).map((t) => { t.due0 = t.due; t.aid = t.assignee_id; { const co = t.co_ids || []; if (co.length) { t.team = [t.assignee, ...(t.co || [])].join(', '); if (co.includes(user.id)) t.assignee_id = user.id; } } if (t.deadline) { if (!t.due) Object.assign(t, { due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); else if (t.due <= td && t.deadline > t.due) Object.assign(t, { start: t.due, due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); } return t; });
       const sig = raw + '|' + td + '|' + nx.filter((t) => tkLate(t, td)).map((t) => t.id).join();
@@ -14700,7 +14753,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const today = tkToday(), id = 'auto:' + a.id, late = !!a.due && a.due < today;
     const r = el('div', 'tk auto' + (a.left ? '' : ' done'));
     r.dataset.tk = id;
-    const ic = el('span', 'tk-ic', a.kind === 'eds' ? '🔑' : a.kind === 'ls' ? '🤖' : a.kind === 'fno' ? '📄' : '📊');
+    const ic = el('span', 'tk-ic', a.kind === 'eds' ? '🔑' : a.kind === 'onec' ? '🔐' : a.kind === 'ls' ? '🤖' : a.kind === 'fno' ? '📄' : '📊');
     const main = el('div', 'tk-main'); main.append(tkHead(a.title, id));
     const m = el('div', 'tk-m');
     if (a.due && a.renew) { if (late) m.append(el('span', 'due bad', 'срок истёк')); }   // дата — уже в названии «Продлить ключ ЭЦП … до …»
@@ -14710,7 +14763,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // «Ключи ЭЦП»: загружено в этой вкладке; кто не загружает ключи (нет права менять реквизиты ни по одной фирме задачи) — прежний счёт по галочкам
     if (a.renew) { /* одна фирма — счёт не нужен */ }
     else if (a.ecp && a.items.some((i) => can(myRoles[i.company_id], 'req_edit'))) m.append(el('span', null, 'загружено: ' + a.items.filter((i) => i.up).length + ' из ' + a.items.length));
-    else m.append(el('span', null, (a.kind === 'stat' ? 'отчёты: ' : 'фирмы: ') + (a.items.length - a.left) + ' из ' + a.items.length));
+    else m.append(el('span', null, (a.kind === 'stat' ? 'отчёты: ' : a.onec ? 'подключено баз: ' : 'фирмы: ') + (a.items.length - a.left) + ' из ' + a.items.length));
     if (!open) { const sp = el('span', null, who.ppl); sp.title = 'С кем задача: ' + who.all; m.append(sp, el('span', null, 'поставил кабинет')); }   // раскрыта — то же строкой «Исполнители»
     main.append(m); if (!tkInFull) main.onclick = () => { if (tkShow(id)) return; if (tkPhone()) { tkFullId = id; tasksDraw(); return; } if (tkOpen.has(id)) tkOpen.delete(id); else tkOpen.add(id); tasksDraw(); }; else main.style.cursor = 'default';
     r.append(ic, main);
@@ -14719,11 +14772,12 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (tkInFull && !tkInPage) { const ar = el('div', 'tk-act'); ar.append(tkFullBtn(id)); x.append(ar); }   // на странице «← Назад» — в шапке страницы
       x.append(el('div', 'tk-who small muted', 'Исполнители: ' + who.all + ' · поставил: кабинет'));
       // «Поручить…» (решение Жанны 08.12.2026, вариант Б): обычная задача исполнителю и соисполнителям из людей фирм задачи; задача кабинета остаётся как есть
-      { const left = a.items.filter((it) => !it.done && (!a.ecp || it.srv)); if (left.length) { const pr = el('div', 'row small'); pr.style.cssText = 'gap:8px;margin:0 0 6px'; const b = el('button', 'linkbtn', '👤 Поручить…'); b.type = 'button';
+      { const left = a.onec ? [] : a.items.filter((it) => !it.done && (!a.ecp || it.srv)); if (left.length) { const pr = el('div', 'row small'); pr.style.cssText = 'gap:8px;margin:0 0 6px'; const b = el('button', 'linkbtn', '👤 Поручить…'); b.type = 'button';
         b.title = 'Поставить обычную задачу по несделанным фирмам — исполнителю и соисполнителям из людей этих фирм'; b.onclick = (e) => { e.stopPropagation(); tkOrder(a.srvId ? { ...a, id: a.srvId } : a, left); }; pr.append(b); x.append(pr); } }
       if (a.ecp && !a.renew) ecpTaskTop(a, x);
       a.items.forEach((it) => {
         if (a.ecp) { const n = ecpItemRow(a, it, today); if (n) fb.append(n); return; }
+        if (a.onec) { fb.append(onecItemRow(it)); return; }
         const l = el('label', it.done ? 'on' : null), c = el('input'); c.type = 'checkbox'; c.checked = !!it.done;
         c.onchange = () => { c.disabled = true; if (it.event_id) tkDo('set_event_mark', { p_event: it.event_id, p_key: it.key, p_done: c.checked }); else tkDo('auto_mark', { p_company: it.company_id, p_key: it.key, p_done: c.checked }); };
         const tx = el('span', null, it.name + (it.label ? ' — ' + it.label : ''));
@@ -14789,7 +14843,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       items: items.filter((it) => it.company_id).map((it) => ({ company_id: it.company_id, key: it.key })) });
   }
   function tkAutoHint(kind) {
-    return (kind === 'ls' ? 'Задачу ставит кабинет за 3 дня до дня X — по фирмам с роботом «Мониторинг КН». Подготовьте ноутбук и ключи и запустите робота в ночь на день X. Когда робот возьмёт лицевой счёт, фирма уйдёт из задачи сама; если не взял — задача останется красной.'
+    return (kind === 'onec' ? 'Задача администратора ESEP: базы 1С, куда роботы ещё ходят общим паролем «Робота». «Подключить» открывает здесь же окно «Подключить роботов ESEP» (как в «Карточке фирмы»): помощник ESEP откроет 1С этой базы с обработкой «Подключение ESEP», войдите администратором 1С и нажмите «Подключить». Пароль задаётся один на базу — для всех её фирм. Подключённая база становится «✓ Подключён»; когда подключены все, задача закрывается.'
+        : kind === 'ls' ? 'Задачу ставит кабинет за 3 дня до дня X — по фирмам с роботом «Мониторинг КН». Подготовьте ноутбук и ключи и запустите робота в ночь на день X. Когда робот возьмёт лицевой счёт, фирма уйдёт из задачи сама; если не взял — задача останется красной.'
         : kind === 'ecp' ? 'В задаче — фирмы, где ключ ЭЦП нужно загрузить в кабинет: ключ не принят, не загружен в кабинет или его нет, а роботам он нужен. «Загрузить» открывает окно загрузки ключа здесь же; загруженная фирма остаётся строкой «✓ загружен, ждёт приёма», не принятый ключ вернётся с причиной.'
         : kind === 'eds-renew' ? 'Срок ключа ЭЦП заканчивается (кабинет ставит задачу за 30 дней) или истёк. Получите новый ключ на сайте НУЦ РК pki.gov.kz — перевыпуск регистрационного свидетельства — и нажмите «Загрузить новый ключ»: окно загрузки откроется здесь же. Задача закроется после загрузки; если ключ не примут — фирма вернётся в «Ключи ЭЦП: загрузить» с причиной.'
         : kind === 'eds' ? 'Задачу ставит кабинет за 30 дней до конца срока ключа ЭЦП. Новый ключ — на сайте НУЦ РК pki.gov.kz, загрузить — «Карточка фирмы» → «ЭЦП».'

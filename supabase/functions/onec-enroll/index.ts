@@ -52,7 +52,10 @@ const clip = (s: unknown, n: number) => String(s ?? '').replace(/[\x00-\x1f\x7f]
 function cleanInfo(x: any) {
   if (!x || typeof x !== 'object') return null;
   const arr = (v: any) => Array.isArray(v) ? v.slice(0, 20).map((s) => clip(s, 120)) : [];
-  return { removed: arr(x.removed), profiles: arr(x.profiles), notes: arr(x.notes), user: clip(x.user, 20), platform: clip(x.platform, 40) };
+  // must_change / pwd_days — обработка с 10.12.2026: требует ли 1С у «Робота» смену пароля при входе, срок действия пароля (дней, 0 — нет)
+  const days = Number(x.pwd_days);
+  return { removed: arr(x.removed), profiles: arr(x.profiles), notes: arr(x.notes), user: clip(x.user, 20), platform: clip(x.platform, 40),
+    must_change: x.must_change === true, pwd_days: Number.isFinite(days) && days > 0 ? Math.min(Math.floor(days), 100000) : 0 };
 }
 // база из строки соединения 1С: ws="https://…/база"; (файловая или серверная база — null)
 function connBase(conn: string): string | null {
@@ -207,6 +210,10 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
   if (r.status !== 200 && r.status !== 403) return fail('OData 1С ответила ошибкой ' + r.status + ' — проверьте, что в публикации базы включена OData.' + AGAIN);
   const warn: string[] = [];
   let cred = '';
+  // находка 10.12.2026 (trever): OData пускает, а обычный вход «Робота» (так входит UiPath) 1С останавливает окном «Смена пароля».
+  // Обработка снимает это требование сама; если не смогла — не «подключён», а понятная ошибка. Пароль остаётся во временных (24 часа).
+  if (info && info.must_change) return fail('1С требует у «Робота» сменить пароль при входе — роботы на этом остановятся. Снимите у «Робота» галочку «Потребовать установку пароля при входе» (1С: Администрирование → Настройки пользователей и прав → Пользователи → «Робот») и нажмите в кабинете ESEP «Проверить ещё раз».');
+  if (info && info.pwd_days > 0) warn.push('В 1С задан срок действия паролей — ' + info.pwd_days + ' дн.: потом 1С потребует у «Робота» новый пароль, и роботы остановятся. Уберите срок действия паролей в настройках входа 1С или напишите в ESEP.');
   if (r.status === 403) {
     cred = 'Нет прав OData — добавьте «Роботу» профиль «Робот ESEP» (роль «Удаленный доступ (OData)»)';
     warn.push('У «Робота» нет права «Удаленный доступ (OData)» — добавьте ему профиль «Робот ESEP». Пароль принят и сохранён.');

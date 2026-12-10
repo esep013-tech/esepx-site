@@ -454,6 +454,9 @@ SQL — в том же файле `20261210_zz_onec_vault.sql` (ещё не в `
 пока конверт ждёт — не нужна; после `bad_env` — снова нужна. `deno check` onec-enroll / onec-check, `deno test _shared` 23/23, `node --check` кабинета, парсер pwsh — чисто.
 `Module.bsl` в этом круге не менялся; версия в ветке, `a49951e`, финальная — `.epf` можно собирать.
 
+Обработка пересобрана с `Module.bsl` из a49951e (Конфигуратор 8.3.23.2040): `cabinet/esep-connect.epf` — 15998 байт,
+sha256 `79582a9f350fd3897e65f4c0e818454cf848663ce8a3c31139f3c7fe3b3573d9`; вшита в `cabinet/esep-open-1c.js` (`ops/1c/embed.mjs`, `EPF_SHA256` тот же), `node --check` — чисто.
+
 ## Тест
 (тестировщик: критерии ✅/❌ с доказательствами)
 

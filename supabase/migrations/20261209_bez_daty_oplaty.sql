@@ -36,7 +36,8 @@ begin
   select * into s from private.paid_until_suggest(new.company_id, new.robot_id);
   if s.d is not null then
     perform private.pay_log('paid_until_edit', new.company_id, new.robot_id, jsonb_build_object('paid_until', new.paid_until),
-                            jsonb_build_object('paid_until', s.d, 'ready', true, 'basis', s.basis));
+                            jsonb_build_object('paid_until', s.d, 'ready', true, 'basis', s.basis)
+                              || case when s.basis = 'gift' then jsonb_build_object('user_gift', true) else '{}'::jsonb end);   -- подарок: снимается при передаче
     if not new.enabled and new.paid_off_at is not null then new.enabled := true; end if;   -- была пауза по оплате (ждёт оплаты) — дата есть, работает
     new.paid_until := s.d; new.paid_off_at := null; new.paid_warned7_at := null; new.paid_warned1_at := null;
     return new;

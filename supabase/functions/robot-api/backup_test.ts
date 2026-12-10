@@ -7,6 +7,9 @@ Deno.test('keyNeed: каждому действию — свой вид ключ
   assertEquals(keyNeed('backup_report'), 'backup');
   assertEquals(keyNeed('inbox_take'), 'inbox');
   assertEquals(keyNeed('out_done'), 'inbox');
+  assertEquals(keyNeed('onec_vault_take'), 'inbox');
+  assertEquals(keyNeed('onec_vault_done'), 'inbox');
+  assertEquals(keyNeed('onec_vault_error'), 'inbox');
   assertEquals(keyNeed('vault_firms'), 'robot');
   assertEquals(keyNeed('firms'), 'robot');
   assertEquals(keyNeed(undefined), 'robot');

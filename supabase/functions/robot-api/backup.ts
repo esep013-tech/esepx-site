@@ -2,7 +2,8 @@
 // Ключ вида 'backup' умеет только backup_latest / backup_report; ключ почтового ящика — только inbox_* / out_*; остальное — ключ робота.
 
 export type KeyScope = 'robot' | 'inbox' | 'backup';
-export const INBOX_ACTIONS = ['inbox_take', 'inbox_done', 'inbox_error', 'inbox_gost_list', 'inbox_gost_done', 'inbox_gost_skip', 'out_take', 'out_done', 'out_error'];
+export const INBOX_ACTIONS = ['inbox_take', 'inbox_done', 'inbox_error', 'inbox_gost_list', 'inbox_gost_done', 'inbox_gost_skip', 'out_take', 'out_done', 'out_error',
+  'onec_vault_take', 'onec_vault_done', 'onec_vault_error'];   // копия пароля «Робота» 1С в хранилище (часть А, 10.12.2026)
 export const BACKUP_ACTIONS = ['backup_latest', 'backup_report'];
 
 // какой вид ключа нужен действию

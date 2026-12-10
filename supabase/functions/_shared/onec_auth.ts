@@ -213,17 +213,58 @@ export async function onecTryGet(url: string, login: string, password: string, p
 // на db.esepx.kz это был бы запрос с паролем к соседним службам. DNS не ответил или адрес частный — отказ.
 // Проверяется при каждом вызове, без кэша (замечание 4 контролёра). Остаётся окно «DNS сменился между проверкой и запросом» (rebinding):
 // fetch резолвит имя заново; полностью закрывается только подключением по проверенному IP — в «Рисках» карточки.
-function ipPrivate(ip: string): boolean {
-  const s = ip.toLowerCase();
-  const m4 = s.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (m4) {
-    const a = Number(m4[1]), b = Number(m4[2]);
-    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0 && Number(m4[3]) === 0) || (a === 198 && (b === 18 || b === 19));
-  }
-  if (!s.includes(':')) return true;   // не похоже на адрес — считаем опасным
-  return s === '::' || s === '::1' || /^f[cd]/.test(s) || /^fe[89ab]/.test(s) || /^ff/.test(s) || /^::ffff:/.test(s) || /^64:ff9b:/.test(s) || /^2001:db8:/.test(s);
+function ip4Private(a: number, b: number, c: number): boolean {
+  return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0 && c === 0) || (a === 198 && (b === 18 || b === 19));
 }
+function ip4Parse(s: string): number[] | null {
+  const m = s.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const o = m.slice(1).map(Number);
+  return o.every((x) => x <= 255) ? o : null;
+}
+// IPv6 → 8 чисел по 16 бит (сжатая «::» и полная запись, хвост a.b.c.d, зона «%eth0», скобки); не адрес — null
+function ip6Parse(ip: string): number[] | null {
+  let s = ip.toLowerCase().trim().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  const tail: number[] = [];
+  const m4 = s.match(/^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (m4) {
+    const o = ip4Parse(m4[2]); if (!o) return null;
+    tail.push((o[0] << 8) | o[1], (o[2] << 8) | o[3]);
+    s = m4[1].endsWith('::') ? m4[1] : m4[1].slice(0, -1);
+  }
+  const hex = (p: string) => (/^[0-9a-f]{1,4}$/.test(p) ? parseInt(p, 16) : NaN);
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':').map(hex) : [];
+  const rest = halves.length === 2 && halves[1] ? halves[1].split(':').map(hex) : [];
+  if ([...head, ...rest].some(Number.isNaN)) return null;
+  const n = head.length + rest.length + tail.length;
+  if (halves.length === 1 ? n !== 8 : n > 7) return null;
+  return [...head, ...Array(8 - n).fill(0), ...rest, ...tail];
+}
+// Встроенный IPv4: ::ffff:a.b.c.d (IPv4-mapped) и 64:ff9b::a.b.c.d (NAT64/DNS64, RFC 6052) — соединение уходит на этот IPv4
+function ip6Embedded4(h: number[]): number[] | null {
+  const v4 = () => [h[6] >> 8, h[6] & 255, h[7] >> 8, h[7] & 255];
+  if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff) return v4();
+  if (h[0] === 0x64 && h[1] === 0xff9b && h.slice(2, 6).every((x) => x === 0)) return v4();
+  return null;
+}
+function ipPrivate(ip: string): boolean {
+  const o4 = ip4Parse(ip.trim());
+  if (o4) return ip4Private(o4[0], o4[1], o4[2]);
+  const h = ip6Parse(ip);
+  if (!h) return true;   // не похоже на адрес — считаем опасным
+  const e4 = ip6Embedded4(h);
+  if (e4) return ip4Private(e4[0], e4[1], e4[2]);
+  return h.slice(0, 6).every((x) => x === 0) ||            // ::, ::1, ::a.b.c.d (устаревший IPv4-compatible)
+    (h[0] & 0xfe00) === 0xfc00 || (h[0] & 0xffc0) === 0xfe80 || (h[0] & 0xff00) === 0xff00 ||   // fc00::/7, fe80::/10, ff00::/8
+    (h[0] === 0x64 && h[1] === 0xff9b) ||                   // 64:ff9b:1::/48 — местный NAT64 (RFC 8215) и прочее в 64:ff9b, кроме ::/96
+    (h[0] === 0x2001 && h[1] === 0x0db8) ||                 // документация
+    h.slice(0, 5).every((x) => x === 0) && h[5] === 0;      // ::/96 целиком
+}
+// Отказ по частному адресу — и при частной AAAA рядом с публичными A: fetch в Deno (hyper, getaddrinfo + happy eyeballs)
+// может пойти по любому адресу из списка, в том числе по IPv6. Адреса NAT64/IPv4-mapped решаются по встроенному IPv4 (ipPrivate).
 export async function onecHostPublic(base: string): Promise<void> {
   const host = new URL(base).hostname;
   const ips: string[] = [];
@@ -235,6 +276,10 @@ export async function onecHostPublic(base: string): Promise<void> {
     }
   }
   if (!ips.length) throw new OnecError('dns', 'Адрес сервера 1С не найден — проверьте адрес 1С');
-  if (ips.some(ipPrivate)) throw new OnecError('private_host', 'Адрес 1С ведёт во внутреннюю сеть — такой адрес не подходит');
+  const bad = ips.filter(ipPrivate);
+  if (bad.length) {
+    console.warn('onecHostPublic: private_host', host, 'ips=', ips.join(', '), 'private=', bad.join(', '));
+    throw new OnecError('private_host', `Адрес 1С ведёт во внутреннюю сеть (${host} → ${bad.join(', ')}) — такой адрес не подходит`);
+  }
 }
-export const _onecTest = { ipPrivate };
+export const _onecTest = { ipPrivate, ip6Parse };

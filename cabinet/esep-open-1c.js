@@ -1,4 +1,4 @@
-// ESEP helper v2: opens a 1C document in the desktop 1C client from esepx.kz cabinet links (esep1c://),
+// ESEP helper v3: opens a 1C document in the desktop 1C client from esepx.kz cabinet links (esep1c://),
 // and runs the built-in data processor "ESEP connect" (esep1c://connect/...) that connects ESEP robots to a 1C base.
 // v3: if a 1C client of this base is already running, the user chooses: connect in the open 1C (the .epf is saved, the code goes
 //   to the clipboard, the open 1C comes to the front with a hint) or a new 1C window (as in v2).
@@ -27,6 +27,14 @@ function procs() {
   } catch (err) {}
   return r;
 }
+// text (lower case) has exactly this base: "://" + host/path, then nothing but an optional "/" and a quote, space, ";" or the end
+// (so host.kz/bp does not match host.kz/bp2 or xhost.kz/bp)
+function hasBase(text, base) {
+  for (var j = text.indexOf(base); j >= 0; j = text.indexOf(base, j + 1)) {
+    if (text.substr(j - 3, 3) === '://' && /^\/?(["'\s;]|$)/.test(text.substr(j + base.length))) return true;
+  }
+  return false;
+}
 // names of the bases in the 1C launcher list that point to this address (the client is often started as /IBName "name")
 function names(base) {
   var out = [];
@@ -37,7 +45,7 @@ function names(base) {
     var lines = st.ReadText().split(/\r?\n/), cur = ''; st.Close();
     for (var i = 0; i < lines.length; i++) {
       var s = lines[i].replace(/^\uFEFF/, ''), h = /^\[(.+)\]\s*$/.exec(s);
-      if (h) cur = h[1]; else if (cur && /^Connect=/i.test(s) && s.toLowerCase().indexOf(base) >= 0) out.push(cur.toLowerCase());
+      if (h) cur = h[1]; else if (cur && /^Connect=/i.test(s) && hasBase(s.toLowerCase(), base)) out.push(cur.toLowerCase());
     }
   } catch (err) {}
   return out;
@@ -61,11 +69,13 @@ function front(base, before) {
     return;
   }
 }
-// running 1C client of this base: only exact matches (whole address in the command line, not a longer one, or the base name from the 1C launcher list)
+// running 1C client of this base in the user mode: exact address in the command line or the base name from the 1C launcher list;
+// an open Designer (1cv8.exe DESIGNER) is not a running client
 function running(base) {
   var nm = names(base), list = procs();
   for (var i = 0; i < list.length; i++) {
-    var c = list[i].cmd, j = c.indexOf(base), ok = j >= 0 && /^\/?(["'\s;]|$)/.test(c.substr(j + base.length));
+    var c = list[i].cmd, ok = hasBase(c, base);
+    if (/(^|[\s"\/])designer([\s"]|$)/.test(c)) continue;
     for (var k = 0; !ok && k < nm.length; k++) ok = c.indexOf('"' + nm[k] + '"') >= 0;
     if (ok) return list[i].pid;
   }

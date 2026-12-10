@@ -8926,7 +8926,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       const w = el('div', 'row'); w.append(b); box.append(w);
     } else line('Ключ ЭЦП загружают владелец, главный бухгалтер или сопровождение фирмы.', 'tiny muted');
     line('🔒 Ключ и пароль шифруются у вас в браузере и хранятся в зашифрованном хранилище ESEP в Казахстане; в кабинете видна только маска пароля. КНП — вход по этому ключу и паролю.', 'tiny muted');
-    await soDraw(f, box).catch(() => {});   // «Потеряли ключ ЭЦП или пароль?» — копия у ESEP только владельцу (10.12.2026)
+    await soDraw(f, box, S, E).catch(() => {});   // «Потеряли ключ ЭЦП или пароль?» — копия у ESEP только владельцу (10.12.2026)
   }
   // окно загрузки: ключ ЭЦП (файл + пароль) или пароль портала (одно поле). extra — логин / почта / телефон портала (несекретное, для записи в хранилище)
   let secCtx = null;
@@ -9034,9 +9034,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   // «Обратный почтовый ящик»: браузер владельца создаёт одноразовую пару ключей RSA-OAEP 4096 (закрытый — неэкспортируемый, в IndexedDB этого
   // браузера), на сервер уходит только открытый. Компьютер ESEP шифрует копию под него; скачать — один раз, только здесь, 24 ч после подтверждения.
   // Пароль на экран не выводится — только «Скопировать» (решения Жанны 08.12 и 10.12.2026). Пароль «Робота» 1С не выдаётся никому.
-  const SO_KINDS = [['ecp', 'Ключ ЭЦП — текущий (файл и пароль)'], ['ecp_old', 'Прежние ключи ЭЦП из архива ESEP (файлы и пароли)'], ['ecp_pass', 'Только пароль ЭЦП'],
-    ['esf', 'Пароль ИС ЭСФ'], ['enbek', 'Пароль Енбек'], ['goszakup', 'Пароль Госзакуп'], ['egov', 'Пароль eGov'], ['stat', 'Пароль Статистика'], ['ofd', 'Пароль ОФД'],
-    ['edo', 'Пароль ЭДО'], ['bank', 'Пароль интернет-банка'], ['mail', 'Пароль почты фирмы'], ['onec_user', 'Логин и пароль 1С фирмы']];
+  // что у ESEP есть по данным кабинета — только это и предлагаем (Жанна 10.12.2026: «просто, как айфон»), группами понятными словами:
+  // ключ ЭЦП — принят из кабинета или прежний ключ ESEP (отчёт хранилища); прежние ключи — была замена; пароли порталов — принятые (с маской);
+  // вход в 1С — у фирмы указана 1С (логин и пароль 1С из хранилища кабинет не видит — если их нет, компьютер ESEP ответит «нет в хранилище»)
+  function soAvail(f, S, E) {
+    S = S || {}; const g = [], e = S.ecp, ok = (r) => r && (r.status === 'ok' || r.status === 'check');
+    if (ok(e) || (E && E.legacy)) g.push(['Ключ ЭЦП', [['ecp', 'Файл ключа и пароль'], ['ecp_pass', 'Только пароль ЭЦП']]]);
+    if (e && (e.replaced_at || (e.prev && e.prev.file))) g.push(['Прежние ключи ЭЦП', [['ecp_old', 'Прежние ключи из архива ESEP (файлы и пароли)']]]);
+    const p = Object.keys(SEC_NAME).filter((k) => k !== 'ecp' && S[k] && S[k].status === 'ok' && S[k].mask).map((k) => [k, 'Пароль ' + SEC_NAME[k]]);
+    if (p.length) g.push(['Пароли порталов', p]);
+    if (f.onec_url) g.push(['Вход в 1С', [['onec_user', 'Логин и пароль 1С фирмы']]]);
+    return g;
+  }
   const soIdb = () => new Promise((ok, no) => { const r = indexedDB.open('esep-out', 1); r.onupgradeneeded = () => r.result.createObjectStore('keys'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
   // закрытый ключ заявки в этом браузере: get / put / del
   async function soKey(op, id, val) {
@@ -9064,7 +9073,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     }
   }
   // блок «Копия у ESEP» внизу блока «ЭЦП»: владельцу — заявки и «Запросить копию»; тем, кто меняет реквизиты, — заявки и серая строка; остальным — ничего
-  async function soDraw(f, box) {
+  async function soDraw(f, box, S, E) {
     const own = can(f.role, 'secret_out'), ed = can(f.role, 'req_edit');
     if (!own && !ed) return;
     const w = el('div', 'stack'); w.id = 'firm-sout'; w.style.cssText = 'gap:6px;border-top:1px solid var(--line);padding-top:8px;margin-top:4px';
@@ -9084,16 +9093,19 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       w.append(r);
     });
     if (own) {
+      const G = soAvail(f, S, E);
+      if (!G.length) { w.append(el('div', 'tiny muted', 'У ESEP пока нет ваших ключей и паролей.')); return; }
       w.append(el('div', 'tiny muted', 'ESEP выдаёт копию ключа ЭЦП и паролей только владельцу фирмы — после звонка вам. Скачать можно один раз, в этом браузере, в течение 24 часов после подтверждения.'));
-      const b = el('button', 'btn ghost small', 'Запросить копию у ESEP'); b.type = 'button'; b.onclick = () => soOpen(f);
+      const b = el('button', 'btn ghost small', 'Запросить копию у ESEP'); b.type = 'button'; b.onclick = () => soOpen(f, G);
       const rw = el('div', 'row'); rw.append(b); w.append(rw);
     } else w.append(el('div', 'tiny muted', 'Копию ключа ЭЦП или пароля может запросить только владелец фирмы.'));
   }
   let soCtx = null;
-  function soOpen(f) {
+  function soOpen(f, G) {
     soCtx = { f };
     $('so-firm').textContent = f.name + (f.bin ? ' · ' + binLbl(f) + ' ' + f.bin : '');
-    $('so-kind').replaceChildren(...SO_KINDS.map(([k, t]) => { const o = el('option', null, t); o.value = k; return o; }));
+    $('so-kind').replaceChildren(...(G || []).map(([gt, items]) => { const og = document.createElement('optgroup'); og.label = gt;
+      items.forEach(([k, t]) => { const o = el('option', null, t); o.value = k; og.append(o); }); return og; }));
     $('so-reason').value = ''; $('so-pass').value = ''; msg($('so-msg'), '', 'ok'); $('so-go').disabled = false;
     $('so-dlg').showModal(); $('so-kind').focus();
   }

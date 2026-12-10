@@ -10649,7 +10649,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-09.25';
+  const APP_VER = '2026-12-10.1';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12784,12 +12784,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     renderFb();
   });
   const FB_ST = { new: 'Принято', in_work: 'В работе', need_info: 'Нужны уточнения', done: 'Сделано', rejected: 'Не будем делать' };
-  const FB_WR = { self: 'нашёл причину сам', mistake: 'отправил по ошибке', other: 'другое' };
-  const fbWrText = (w) => { const m = /^(self|mistake|other)(?::\s*([\s\S]*))?$/.exec(String(w || '')); return m ? FB_WR[m[1]] + (m[2] ? ': ' + m[2] : '') : String(w || ''); };
   ['fb-f-kind', 'fb-f-st', 'fb-f-urg'].forEach((id) => { $(id).onchange = () => renderFb(); });
   // «Управление → Обращения»: основные обращения (присоединённые — списком «+N»), анкета, авто-сведения, вложения (только «Скачать»), ответ и статус, «Объединить с №…»
   async function renderFb() {
-    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,done_ver,withdrawn_at,withdraw_reason,urgency,page,app_ver,meta,votes,sample_done_at,auto,created_at,user_id,company_id,companies(name),feedback_files(id,kind,name,path,mime,size)')
+    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,done_ver,withdrawn_at,urgency,page,app_ver,meta,votes,sample_done_at,auto,created_at,user_id,company_id,companies(name),feedback_files(id,kind,name,path,mime,size)')
       .is('parent_id', null).order('created_at', { ascending: false }).limit(200);
     // отозванные автором — отдельный отбор (решение Жанны 09.12.2026)
     q = fbFilter === 'done' ? q.in('status', ['done', 'rejected']) : fbFilter === 'withdrawn' ? q.eq('status', 'withdrawn') : q.not('status', 'in', '(done,rejected,withdrawn)');
@@ -12819,7 +12817,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       if (r.auto) h.append(el('span', 'small muted', 'запись кабинета, без файла'));
       h.append(el('span', 'muted small', fmt(r.created_at)));
       c.append(h, fbQa(r.answers, r.body));
-      if (r.status === 'withdrawn') c.append(el('div', 'small', 'Отозвано ' + (r.withdrawn_at ? fmt(r.withdrawn_at) : '') + (r.withdraw_reason ? ' — ' + fbWrText(r.withdraw_reason) : '')));
+      if (r.status === 'withdrawn') c.append(el('div', 'small', 'Отозвано автором' + (r.withdrawn_at ? ' ' + fmt(r.withdrawn_at) : '')));
       const p = ppl[r.user_id] || {};
       c.append(el('div', 'small muted', [p.full_name, p.email, p.phone ? '+' + p.phone : null, r.companies ? 'фирма: ' + r.companies.name : null].filter(Boolean).join(' · ')));
       // авто-сведения: страница ссылкой, версия, браузер, ошибки, файл
@@ -13404,7 +13402,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   async function renderAppeals() {
     if (!user) return;
     const tk = ($('ap-list')._q = ($('ap-list')._q || 0) + 1);
-    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,answered_at,done_ver,withdrawn_at,withdraw_reason,created_at,changed_at,user_seen_at,parent_id,feedback_files(id,kind,name,path,mime,size)')
+    let q = sb.from('feedback').select('id,no,kind,body,answers,status,answer,answered_at,done_ver,withdrawn_at,created_at,changed_at,user_seen_at,parent_id,feedback_files(id,kind,name,path,mime,size)')
       .eq('user_id', user.id).order('created_at', { ascending: false }).limit(200);
     q = apFilter === 'closed' ? q.in('status', FB_CLOSED) : q.not('status', 'in', '(done,rejected,withdrawn)');
     const { data: rows, error } = await q;
@@ -13432,7 +13430,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderAppeals(); };
         c.append(t, b);
       }
-      if (r.status === 'withdrawn') c.append(el('div', 'small muted', 'Вы отозвали обращение' + (r.withdrawn_at ? ' ' + fmt(r.withdrawn_at) : '') + (r.withdraw_reason ? ' — ' + fbWrText(r.withdraw_reason) : '') + '.'));
+      if (r.status === 'withdrawn') c.append(el('div', 'small muted', 'Вы отозвали обращение' + (r.withdrawn_at ? ' ' + fmt(r.withdrawn_at) : '') + '.'));
       if (!FB_CLOSED.includes(r.status) && (r.feedback_files || []).length < 8) {
         const inp = el('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/webp'; inp.hidden = true;
         const b = el('button', 'linkbtn small', '🖼 Добавить скриншот'); b.type = 'button'; b.onclick = () => inp.click();
@@ -13441,20 +13439,13 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
           catch (e) { msg(mb, 'Это не картинка или она не открылась.', 'err'); } };
         const w = el('div'); w.append(b, inp); c.append(w);
       }
-      // «Отозвать»: нашёл причину сам или отправил по ошибке — пока не «Сделано» и не «Не будем делать» (решение Жанны 09.12.2026)
+      // «Отозвать» — одной кнопкой с подтверждением, без причины (решение Жанны 10.12.2026); пока не «Сделано» и не «Не будем делать»
       if (!FB_CLOSED.includes(r.status)) {
         const wb = el('button', 'linkbtn small', '↩ Отозвать обращение'); wb.type = 'button';
-        const box2 = el('div', 'stack'); box2.style.gap = '6px'; box2.hidden = true;
-        const rs = el('select'); rs.style.width = 'auto'; [['', '— причина (необязательно) —'], ['self', 'Нашёл причину сам'], ['mistake', 'Отправил по ошибке'], ['other', 'Другое']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; rs.append(o); });
-        const rt = el('input'); rt.type = 'text'; rt.maxLength = 500; rt.placeholder = 'Комментарий (необязательно)';
-        const go = el('button', 'btn ghost small', 'Отозвать'); go.type = 'button'; go.style.justifySelf = 'start';
-        const no = el('button', 'linkbtn small', 'Не отзывать'); no.type = 'button'; no.onclick = () => { box2.hidden = true; wb.hidden = false; };
-        wb.onclick = () => { box2.hidden = false; wb.hidden = true; };
-        go.onclick = async () => { go.disabled = true; const { error: e2 } = await sb.rpc('fb_withdraw', { p_id: r.id, p_reason: rs.value || null, p_text: rt.value || null }); go.disabled = false;
+        wb.onclick = async () => { if (!confirm('Отозвать обращение №' + r.no + '?')) return; wb.disabled = true;
+          const { error: e2 } = await sb.rpc('fb_withdraw', { p_id: r.id }); wb.disabled = false;
           if (e2) { msg(mb, e2.message || errText(e2), 'err'); return; } renderAppeals(); updateBadges(); };
-        const row = el('div', 'row'); row.style.cssText = 'gap:8px;align-items:center'; row.append(go, no);
-        box2.append(el('div', 'small', 'Отозвать обращение №' + r.no + '? Оно закроется со статусом «Отозвано».'), rs, rt, row);
-        const w2 = el('div'); w2.append(wb); c.append(w2, box2);
+        const w2 = el('div'); w2.append(wb); c.append(w2);
       }
       c.append(mb); box.append(c);
     }

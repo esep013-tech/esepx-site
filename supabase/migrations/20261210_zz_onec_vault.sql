@@ -39,10 +39,12 @@ returns text language sql stable security definer set search_path = '' as $$
   where co.archived_at is null and private.onec_base(co.onec_url) = p_base;
 $$;
 
--- положить конверт: kid — только разрешённый ключ компьютера ESEP (inbox_kids); база — с рабочим паролем; новый конверт заменяет незабранный
-create or replace function public.onec_vault_put(p_base text, p_kid text, p_env jsonb)
+-- положить конверт: kid — только разрешённый ключ компьютера ESEP (inbox_kids); база — с рабочим паролем; новый конверт заменяет незабранный.
+-- p_ct_sha (из onec_vault_need, «Отправить копии в хранилище»): конверт сделан из этого шифротекста пароля; пароль базы тем временем сменили
+-- (новое подключение) — отказ stale, чтобы старый пароль не лёг поверх нового (проверка кода части А, мелочь 3). Строка базы блокируется.
+create or replace function public.onec_vault_put_checked(p_base text, p_kid text, p_env jsonb, p_ct_sha text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
-declare v_kids text[];
+declare v_kids text[]; c private.onec_cred;
 begin
   if p_base is null or p_base is distinct from private.onec_base(p_base) then return jsonb_build_object('ok', false, 'error', 'Адрес базы не https или не нормализован'); end if;
   select coalesce(array_agg(btrim(x)), '{}') into v_kids
@@ -55,8 +57,12 @@ begin
      or coalesce(p_env->>'ek', '') = '' or coalesce(p_env->>'iv', '') = '' or coalesce(p_env->>'ct', '') = '' or length(p_env::text) > 20000 then
     return jsonb_build_object('ok', false, 'error', 'Конверт неверного вида');
   end if;
-  if not exists (select 1 from private.onec_cred where base = p_base and status = 'ok' and ct is not null) then
+  select * into c from private.onec_cred where base = p_base for update;
+  if c.base is null or c.status <> 'ok' or c.ct is null then
     return jsonb_build_object('ok', false, 'error', 'У базы нет рабочего пароля «Робота»');
+  end if;
+  if p_ct_sha is not null and p_ct_sha <> encode(sha256(c.ct), 'hex') then
+    return jsonb_build_object('ok', false, 'stale', true, 'error', 'Пароль базы уже сменён — копию нового пароля отправило подключение');
   end if;
   insert into private.onec_vault_inbox as i (base, id, kid, env, firms, status, tries, error_code, error_text, created_at, taken_at, done_at)
   values (p_base, gen_random_uuid(), p_kid, p_env, public.onec_vault_firms(p_base), 'wait', 0, null, null, now(), null, null)
@@ -65,6 +71,11 @@ begin
   update private.onec_cred set vault_err = null where base = p_base;
   return jsonb_build_object('ok', true);
 end $$;
+-- прежний вызов (без проверки гонки) — обёртка над onec_vault_put_checked
+create or replace function public.onec_vault_put(p_base text, p_kid text, p_env jsonb)
+returns jsonb language sql security definer set search_path = '' as $$
+  select public.onec_vault_put_checked(p_base, p_kid, p_env, null);
+$$;
 
 -- копия не ушла (нет ключа, ошибка шифрования) — строка у базы в «Управлении», подключение 1С это не ломает
 create or replace function public.onec_vault_put_error(p_base text, p_text text)
@@ -72,13 +83,22 @@ returns void language sql security definer set search_path = '' as $$
   update private.onec_cred set vault_err = left(coalesce(p_text, 'ошибка'), 300) where base = p_base;
 $$;
 
--- базы с рабочим паролем без принятой копии и без ждущего конверта — для «Отправить копии в хранилище» (шифротекст ONEC_KEY, не пароль)
+-- «нужна копия» (одно правило для onec_vault_need, admin_onec_vault_status.missing и кнопки в «Доступ к 1С»; проверка кода части А, п. 1):
+-- рабочий пароль есть, ждущего конверта нет, и копии нет, или она старше пароля (пароль сменили, новая копия не дошла), или последняя попытка с ошибкой
+create or replace function private.onec_vault_needs(c private.onec_cred)
+returns boolean language sql stable set search_path = '' as $$
+  select c.status = 'ok' and c.ct is not null
+    and (c.vault_at is null or c.vault_at < c.set_at or c.vault_err is not null)
+    and not exists (select 1 from private.onec_vault_inbox i where i.base = c.base and i.status in ('wait','taken'));
+$$;
+
+-- базы, которым нужна копия, — для «Отправить копии в хранилище» (шифротекст ONEC_KEY, не пароль; ct_sha — защита от гонки с новым подключением)
 create or replace function public.onec_vault_need()
 returns jsonb language sql stable security definer set search_path = '' as $$
-  select coalesce(jsonb_agg(jsonb_build_object('base', c.base, 'login', c.login, 'ct', encode(c.ct, 'base64'), 'iv', encode(c.iv, 'base64'), 'kid', c.kid) order by c.base), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_build_object('base', c.base, 'login', c.login, 'ct', encode(c.ct, 'base64'), 'iv', encode(c.iv, 'base64'), 'kid', c.kid,
+      'ct_sha', encode(sha256(c.ct), 'hex')) order by c.base), '[]'::jsonb)
   from private.onec_cred c
-  where c.status = 'ok' and c.ct is not null and c.vault_at is null
-    and not exists (select 1 from private.onec_vault_inbox i where i.base = c.base and i.status in ('wait','taken'));
+  where private.onec_vault_needs(c);
 $$;
 
 -- компьютер ESEP забирает конверты (как inbox_take): повтор через 15 минут без ответа
@@ -111,7 +131,7 @@ begin
   update private.onec_cred set vault_at = now(), vault_err = null where base = r.base;
   insert into public.secret_log(company_id, kind, action, note)
   select co.id, 'onec', 'vault_copy', 'Копия пароля «Робота» 1С принята в хранилище ESEP'
-  from public.companies co where private.onec_base(co.onec_url) = r.base;
+  from public.companies co where private.onec_base(co.onec_url) = r.base and co.archived_at is null;
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -137,6 +157,8 @@ end $$;
 
 revoke all on function public.onec_vault_firms(text) from public, anon, authenticated;
 revoke all on function public.onec_vault_put(text, text, jsonb) from public, anon, authenticated;
+revoke all on function public.onec_vault_put_checked(text, text, jsonb, text) from public, anon, authenticated;
+revoke all on function private.onec_vault_needs(private.onec_cred) from public, anon, authenticated;
 revoke all on function public.onec_vault_put_error(text, text) from public, anon, authenticated;
 revoke all on function public.onec_vault_need() from public, anon, authenticated;
 revoke all on function public.onec_vault_take(int) from public, anon, authenticated;
@@ -144,6 +166,7 @@ revoke all on function public.onec_vault_done(uuid) from public, anon, authentic
 revoke all on function public.onec_vault_error(uuid, text, text) from public, anon, authenticated;
 grant execute on function public.onec_vault_firms(text) to service_role;
 grant execute on function public.onec_vault_put(text, text, jsonb) to service_role;
+grant execute on function public.onec_vault_put_checked(text, text, jsonb, text) to service_role;
 grant execute on function public.onec_vault_put_error(text, text) to service_role;
 grant execute on function public.onec_vault_need() to service_role;
 grant execute on function public.onec_vault_take(int) to service_role;
@@ -163,8 +186,7 @@ begin
     'last_take', (select max(taken_at) from private.onec_vault_inbox),
     'temp_error', (select error_text from private.onec_vault_inbox where status in ('wait','taken') and error_code is not null order by created_at desc limit 1),
     'failed', (select count(*) from private.onec_cred where status = 'ok' and vault_err is not null),
-    'missing', (select count(*) from private.onec_cred c where c.status = 'ok' and c.ct is not null and c.vault_at is null
-                  and not exists (select 1 from private.onec_vault_inbox i where i.base = c.base and i.status in ('wait','taken'))));
+    'missing', (select count(*) from private.onec_cred c where private.onec_vault_needs(c)));
 end $$;
 revoke all on function public.admin_onec_vault_status() from public, anon;
 grant execute on function public.admin_onec_vault_status() to authenticated;
@@ -180,7 +202,7 @@ begin
         'set_at', c.set_at, 'firms', b.firms,
         'enroll', (select jsonb_build_object('step', e.step, 'at', e.created_at, 'error_text', e.error_text)
                      from private.onec_enroll e where e.base = b.base order by e.created_at desc limit 1),
-        'vault', case when c.status = 'ok' then jsonb_build_object('at', c.vault_at, 'error', c.vault_err,
+        'vault', case when c.status = 'ok' then jsonb_build_object('at', c.vault_at, 'error', c.vault_err, 'need', private.onec_vault_needs(c), 'old', c.vault_at < c.set_at,
                    'wait', (select i.created_at from private.onec_vault_inbox i where i.base = b.base and i.status in ('wait','taken')),
                    'wait_error', (select i.error_text from private.onec_vault_inbox i where i.base = b.base and i.status in ('wait','taken') and i.error_code is not null)) end) x
       from (select private.onec_base(co.onec_url) base, bool_or(coalesce((co.onec_check->>'ok')::boolean, false)) common,

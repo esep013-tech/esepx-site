@@ -4315,10 +4315,10 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   }
   // статус фирмы из кабинета налогоплательщика («Дополнительные сведения» → «Глобальные статусы налогоплательщика», текущая строка;
   // робот «Мониторинг КН», снимок kgd_card.status): приостановлена с … / закрывается (ликвидация, прекращение, снятие с учёта) — решение Жанны 06.12.2026
-  // текущие строки «Дополнительных сведений» (статусы, процедура ликвидации): без даты прекращения или с ней позже сегодня — как histPast в robot-api/knp.ts (решение Жанны 08.12.2026)
+  // текущие строки «Дополнительных сведений» (статусы, процедура ликвидации): без даты прекращения или с ней не раньше сегодня (решение Жанны 08.12.2026)
   function knpRows(f) {
     const t = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
-    return ((f.kgd_card && f.kgd_card.status) || f.knp_status || []).filter((x) => x && /статус|ликвидац/i.test(x.name || '') && !(x.to && x.to <= t));
+    return ((f.kgd_card && f.kgd_card.status) || f.knp_status || []).filter((x) => x && /статус|ликвидац/i.test(x.name || '') && !(x.to && x.to < t));
   }
   function knpState(f) {
     const L = knpRows(f);
@@ -9879,7 +9879,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     // статус из кабинета налогоплательщика и рядом отметка «Сдача отчётности приостановлена» (решение Жанны 06.12.2026 13:48):
     // ставит и снимает только человек кнопкой (молча не ставим — решение 06.12 12:04); срок «до» — владелец, как раньше в профиле
     {
-      const L = knpRows(f), ks = knpState(f), act = L.find((x) => /действующ/i.test(x.value || ''));
+      const L = ((K && K.status) || f.knp_status || []).filter((x) => x && /статус/i.test(x.name || '')), ks = knpState(f), act = L.find((x) => /действующ/i.test(x.value || ''));
       const st = ks ? ks.text : act ? '✓ Действующий' + (act.from ? ' с ' + govDmy(act.from) : '') : L.length ? L.map((x) => x.value + (x.from ? ' с ' + govDmy(x.from) : '')).join('; ') : '';
       let row = null;
       if (ed) {

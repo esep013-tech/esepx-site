@@ -226,7 +226,49 @@
 4. Папку `C:\ESEP\ЭЦП\` на сервер не копировать; куда ещё — предложение советника (раздел «Папка ЭЦП»: вложения в хранилище + сверка; флешка — по желанию). Ждёт «да» Жанны вместе с планом.
 
 ## Сделано
-(программист: коммиты, файлы, функции в esep-test, SQL-файл, что проверил сам)
+Программист, 10.12.2026 — **только часть Б** (часть А — после выпуска `dev/parol-robota-1c` и `dev/uteryannye-klyuchi`).
+
+**Порядок выпуска:** ветка `dev/robot-v-vault-i-kopii` начата от `dev/uteryannye-klyuchi` (a26381b влита в неё) — в `main` сначала `dev/uteryannye-klyuchi`,
+потом эта. Если выпускать вместе — вернуть в `version.json` → `notes` строки версии 2026-12-10.8.
+
+Коммиты (ветка): `09a6663` SQL · `215318e` robot-api · `86cb345` сервер · `a08ca25` компьютер ESEP · `0846602` папка ЭЦП (vault-sync) ·
+`f22f92b` кабинет, версия, GUIDE · `f13cf32`, `f4dedff` README, vault.md. На `test` — слияние `a7c6cd8`.
+
+Файлы:
+- SQL `supabase/migrations/20261210_vault_backup.sql` (применён в esep-test): бакет `esep-backup` (закрытый, 1 ГБ, без политик), `private.backup_log`,
+  вид ключа `backup` + `admin_new_backup_key`, `backup_server_put / _prune / _pruned`, `backup_latest`, `backup_pc_report`, `vault_report_nocopy`, `admin_backup_status`.
+- `supabase/functions/robot-api/index.ts`, `backup.ts`, `backup_test.ts`: вид ключа = вид действия (иначе 403); `backup_latest` → путь подписанной ссылки
+  на чтение (10 мин, от корня базы: на своём сервере функции видят базу как kong:8000); `backup_report`; `vault_report.nocopy`.
+- `ops/kz/vault-backup.sh` (новый; ставит `vault.sh` в `/usr/local/bin/vault-backup`), `ops/kz/vault.sh` (+ `backup-pub.pem` из репозитория, `--restore`).
+- `ops/esep-pc/vault-backup.ps1`, `vault-restore.ps1` (новые), `vault-common.ps1` (функции копий, `Sync-EsepEcpAttachments`, `Send-EsepVaultReport -NoCopy`),
+  `vault-sync.ps1` (сверка ключа ЭЦП с вложением), `inbox-keygen.ps1 -Purpose backup`.
+- `cabinet/index.html` («Управление → Ошибки»: строка «Копия хранилища»; «Ключи для роботов»: кнопка «Ключ компьютера ESEP — копии хранилища»),
+  версия 2026-12-10.9 (`APP_VER`, `version.json`, `changelog.json` — строка «(админ)»), `GUIDE` в `assistant`.
+- `ops/esep-pc/README.md` шаг 11 + «Копия хранилища на тесте»; `ops/kz/vault.md` — вторая копия и «Восстановление на новом сервере».
+
+Функции в esep-test (загрузчик с `a7c6cd8`): `robot-api` v40 (verify_jwt false), `assistant` v134 (verify_jwt true). Сигнал версии в esep-test: `app_version = 2026-12-10.9`.
+Флешка `-Usb` — по умолчанию выключена (по желанию Жанны).
+
+Отклонение от плана:
+- Шифрование на сервере — `openssl enc -aes-256-cbc -pbkdf2` вместо `-aes-256-ctr`: в .NET нет режима CTR, а CBC он расшифровывает сам — без своей реализации.
+  HMAC-SHA256 проверяется до расшифровки, поэтому атаки на дополнение CBC не страшны.
+- HMAC на сервере считается по RFC 2104 через `openssl dgst -sha256` (ключ ⊕ ipad/opad в файлах временной папки): у `openssl -hmac` ключ был бы виден в списке процессов.
+  Пароль для `openssl enc` — тоже из файла (`-pass file:`), не из командной строки.
+- Шаг README — 11, а не 10 (10 занят «Выдачей владельцу»).
+- `vault-sync.ps1` для сверки один раз скачивает вложение во временную `C:\ESEP\vault\tmp\` и сразу удаляет (bw отдаёт вложения только файлом;
+  это .p12 под паролем ЭЦП, он и так лежит на этом диске); хэши — `ecp-attach-sha.json` (id вложения и хэш).
+- В SQL одно пересоздание ограничения `robot_keys_scope_chk` (drop + add, шире на `'backup'`) — иначе вид ключа не завести; данные не трогаются (так же в `20261208_ecp_inbox_2.sql`).
+
+Что проверил сам:
+- парсер pwsh — все ps1 без ошибок; `shellcheck` `vault.sh`, `vault-backup.sh` — чисто; `deno check` robot-api, assistant; `deno test` robot-api 22/22; `node --check` кабинета.
+- HMAC = `openssl dgst -hmac` (5 случайных); сервер (`--seal`) → `Open-EsepServerBackup` на Linux — архив побайтно тот же (и 40 МБ); подмена байта → «sha256 не совпал»,
+  при подменённом sha256 → «копия повреждена (HMAC)»; чужой ключ — отказ; `.esepbak`: соль/iv разные, неверный пароль и правка заголовка — «пароль не подходит»; 60 МБ туда-обратно 0,4 с.
+- `vault-backup.ps1` с заглушками API/ключа/HTTP: `-DryRun`, запуск, «уже есть», хранение N, `-Usb`; пароля копии в журнале нет. `vault-restore.ps1` `-Check`/`-Out` — архив совпал; неверный пароль — файла нет.
+- `Sync-EsepEcpAttachments` с заглушкой bw: совпадает / другое вложение (дозагрузка) / загрузка упала (в ошибки); временных файлов не остаётся.
+- `vault-backup.sh` целиком с заглушками docker/curl: ключ service role не в аргументах, кривое имя из базы отброшено, без ключа компьютера — `skip`.
+- SQL на esep-test в откатываемом блоке: чистка бакета оставляет 3, `backup_latest`, `admin_backup_status`, отказ не-администратору, отказ кривому имени.
+- Не проверено: robot-api по сети (прокси сессии не пускает на supabase.co) — проверит тестировщик (README, «Копия хранилища на тесте»).
+  Для этой проверки создавал в esep-test 3 временных ключа «ВРЕМЕННЫЙ тест программиста …» — удаление отклонено системой прав, удаляет координатор с подтверждения Жанны.
 
 ## Проверка кода
 (контролёр: ОК / Доработать — список)

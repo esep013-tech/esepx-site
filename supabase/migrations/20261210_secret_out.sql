@@ -65,6 +65,13 @@ returns text language sql immutable set search_path = '' as $$
     else p_kind end;
 $$;
 
+-- текст из профиля / названия фирмы в задаче — без разметки ссылок: в задачах [текст](#адрес) и https://… кликабельны (замечание контролёра 10.12.2026)
+create or replace function private.secret_out_plain(p text, p_max int default 80)
+returns text language sql immutable set search_path = '' as $$
+  select left(btrim(regexp_replace(regexp_replace(regexp_replace(coalesce(p, ''), '(https?|ftp)://\S*|www\.\S*', '', 'gi'), '[][()<>]', '', 'g'), '\s+', ' ', 'g')), greatest(1, p_max));
+$$;
+revoke all on function private.secret_out_plain(text, int) from public, anon, authenticated;
+
 -- закрыть задачи администраторов «подтвердить или отклонить» (задачи участников «владелец запросил» остаются — их закрывают сами)
 create or replace function private.secret_out_close_tasks(p_id uuid)
 returns void language sql security definer set search_path = '' as $$
@@ -124,7 +131,8 @@ begin
   end;
   insert into public.secret_log(company_id, kind, action, user_id, note) values (p_company, p_kind, 'out_request', auth.uid(), private.secret_out_name(p_kind));
   select coalesce(nullif(btrim(p.full_name), ''), 'владелец') into v_who from public.profiles p where p.id = auth.uid();
-  v_who := coalesce(v_who, 'владелец'); v_name := private.secret_out_name(p_kind);
+  v_who := coalesce(nullif(private.secret_out_plain(v_who), ''), 'владелец'); v_name := private.secret_out_name(p_kind);
+  c.name := private.secret_out_plain(c.name, 120);
   -- остальным участникам, кто меняет реквизиты, и другим владельцам — «если это не он, напишите» (защита от захвата учётки)
   for m in select distinct ms.user_id from public.memberships ms
             where ms.company_id = p_company and ms.user_id <> auth.uid() and public.role_can(ms.role::text, 'req_edit') loop
@@ -153,7 +161,7 @@ begin
   return coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'kind', o.kind, 'name', private.secret_out_name(o.kind), 'status', o.status,
       'mine', o.requested_by = auth.uid(), 'who', p.full_name, 'requested_at', o.requested_at, 'decided_at', o.decided_at,
       'decide_note', case when o.status = 'rejected' then o.decide_note end, 'ready_at', o.ready_at, 'expires_at', o.expires_at,
-      'downloaded_at', o.downloaded_at, 'error_text', o.error_text, 'meta', o.meta) order by o.requested_at desc)
+      'downloaded_at', o.downloaded_at, 'error_text', case when o.status = 'error' then o.error_text end, 'meta', o.meta) order by o.requested_at desc)
     from private.secret_out o left join public.profiles p on p.id = o.requested_by
     where o.company_id = p_company and (o.status in ('wait','approved','taken','ready') or o.requested_at > now() - interval '30 days')), '[]'::jsonb);
 end $$;
@@ -243,7 +251,7 @@ begin
   select * into r from private.secret_out where id = p_id for update;
   if r.id is null then raise exception 'Заявка не найдена'; end if;
   if r.status <> 'wait' then raise exception 'Заявка уже решена'; end if;
-  select id, name, archived_at into c from public.companies where id = r.company_id;
+  select id, private.secret_out_plain(name, 120) as name, archived_at into c from public.companies where id = r.company_id;
   if coalesce(p_ok, false) then
     -- автор всё ещё владелец этой фирмы, фирма не в архиве
     if not exists (select 1 from public.memberships ms where ms.company_id = r.company_id and ms.user_id = r.requested_by and public.role_can(ms.role::text, 'secret_out')) then
@@ -257,7 +265,7 @@ begin
     update private.secret_out set status = 'rejected', decided_by = auth.uid(), decided_at = now(), decide_note = v_note, env = null, closed_at = now() where id = p_id;
     insert into public.secret_log(company_id, kind, action, user_id, note) values (r.company_id, r.kind, 'out_rejected', auth.uid(), left(private.secret_out_name(r.kind) || ': ' || v_note, 400));
     perform private.secret_out_task(r.requested_by, 'ESEP отклонил выдачу копии: ' || private.secret_out_name(r.kind) || ' — ' || c.name,
-      'Причина: ' || v_note || '. Вопросы — в [«Мои обращения»](#appeals). Фирма: [«Настройки фирмы»](#f-' || r.company_id || '/team).',
+      'Причина: ' || private.secret_out_plain(v_note, 300) || '. Вопросы — в [«Мои обращения»](#appeals). Фирма: [«Настройки фирмы»](#f-' || r.company_id || '/team).',
       'secout:' || p_id || ':' || r.requested_by || ':rejected');
   end if;
   perform private.secret_out_close_tasks(p_id);
@@ -309,7 +317,8 @@ begin
   end if;
   select coalesce(nullif(v, '')::int, 24) into v_h from private.settings where k = 'secret_out_hours';
   v_h := greatest(1, least(coalesce(v_h, 24), 168));
-  update private.secret_out set status = 'ready', env = p_env, meta = v_meta, ready_at = now(), expires_at = now() + make_interval(hours => v_h),
+  -- только известные поля конверта (лишнее — например, пароль открытым текстом — не сохраняется)
+  update private.secret_out set status = 'ready', env = jsonb_build_object('v', '1', 'ek', p_env->>'ek', 'iv', p_env->>'iv', 'ct', p_env->>'ct'), meta = v_meta, ready_at = now(), expires_at = now() + make_interval(hours => v_h),
     error_code = null, error_text = null where id = p_id;
   insert into public.secret_log(company_id, kind, action, note) values (r.company_id, r.kind, 'out_ready', private.secret_out_name(r.kind));
   return jsonb_build_object('ok', true, 'company_id', r.company_id, 'kind', r.kind, 'expires_at', now() + make_interval(hours => v_h));
@@ -329,11 +338,11 @@ begin
       when 'not_found_vault' then 'в хранилище ESEP нет: ' || private.secret_out_name(r.kind)
       when 'no_file' then 'в хранилище ESEP нет файла ключа ЭЦП этой фирмы'
       when 'bad_pubkey' then 'ключ браузера не подошёл — отзовите заявку и запросите заново'
-      when 'refused' then coalesce(nullif(left(btrim(coalesce(p_text, '')), 300), ''), 'это ESEP не выдаёт')
+      when 'refused' then 'это ESEP не выдаёт (например, вход «Робота» ESEP в 1С)'   -- общий текст: подробности — в журнале компьютера ESEP
       else 'файлов слишком много для одной выдачи — напишите в «Мои обращения»' end;
     update private.secret_out set status = 'error', env = null, error_code = p_code, error_text = v_msg, closed_at = now() where id = p_id;
     insert into public.secret_log(company_id, kind, action, note) values (r.company_id, r.kind, 'out_error', p_code);
-    select name into c from public.companies where id = r.company_id;
+    select private.secret_out_plain(name, 120) as name into c from public.companies where id = r.company_id;
     perform private.secret_out_task(r.requested_by, 'Копию выдать не удалось: ' || private.secret_out_name(r.kind) || ' — ' || c.name,
       'Причина: ' || v_msg || '. Вопросы — в [«Мои обращения»](#appeals). Фирма: [«Настройки фирмы»](#f-' || r.company_id || '/team).',
       'secout:' || p_id || ':' || r.requested_by || ':error');
@@ -357,13 +366,19 @@ create or replace function private.secret_out_tick()
 returns void language plpgsql security definer set search_path = '' as $$
 declare r record;
 begin
-  for r in select id, company_id, kind from private.secret_out
-            where (status = 'wait' and requested_at < now() - interval '3 days')
-               or (status = 'ready' and expires_at < now())
-               or (status in ('approved','taken') and decided_at < now() - interval '3 days') loop
+  for r in select o.id, o.company_id, o.kind, o.status, o.requested_by, c.name from private.secret_out o join public.companies c on c.id = o.company_id
+            where (o.status = 'wait' and o.requested_at < now() - interval '3 days')
+               or (o.status = 'ready' and o.expires_at < now())
+               or (o.status in ('approved','taken') and o.decided_at < now() - interval '3 days') loop
     update private.secret_out set status = 'expired', env = null, closed_at = now() where id = r.id;
     insert into public.secret_log(company_id, kind, action, note) values (r.company_id, r.kind, 'out_expired', private.secret_out_name(r.kind));
     perform private.secret_out_close_tasks(r.id);
+    -- подтверждено, но компьютер ESEP так и не выдал за 3 дня — владельцу сообщение (замечание контролёра 10.12.2026)
+    if r.status in ('approved','taken') then
+      perform private.secret_out_task(r.requested_by, 'Копию выдать не удалось: ' || private.secret_out_name(r.kind) || ' — ' || private.secret_out_plain(r.name, 120),
+        'ESEP подтвердил заявку, но не смог подготовить копию за 3 дня. Запросите заново или напишите в [«Мои обращения»](#appeals). Фирма: [«Настройки фирмы»](#f-' || r.company_id || '/team).',
+        'secout:' || r.id || ':' || r.requested_by || ':expired');
+    end if;
   end loop;
 end $$;
 revoke all on function private.secret_out_tick() from public, anon, authenticated;

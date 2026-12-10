@@ -10649,7 +10649,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-10.1';
+  const APP_VER = '2026-12-10.2';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11505,7 +11505,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const [{ data: s, error }, { data: subs }] = await Promise.all([sb.rpc('admin_pay_settings'), sb.rpc('admin_pay_subs')]);
     if (error) { msg($('pay-msg'), errText(error), 'err'); return; }
     if (!payFirms) { const { data } = await sb.from('companies').select('id,name,full_name,bin,tax_regime,requisites').is('archived_at', null).order('name'); payFirms = data || []; }
-    const st = s || { auto_off: false, remind_days: 7 };
+    const st = s || { remind_days: 7 };
     const c = el('div', 'card stack'); c.style.gap = '14px';
     const lab = (t, ctl, hint) => { const l = el('label', 'f', t); l.append(ctl); if (hint) l.append(el('span', 'tiny muted', hint)); return l; };
     const sel = el('select'); { const o = el('option', null, '— не выбрана —'); o.value = ''; sel.append(o); }
@@ -11546,22 +11546,20 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       lab('Мало дней до конца месяца — сразу и следующий месяц, если осталось дней не больше', shortD, 'Пример: счёт 28.12 — строки «за декабрь 2026 (с 28.12, пропорционально)» и «за январь 2027». 0 — только остаток месяца.'), lab('КНП в счёте', knp),
       lab('QR Kaspi Pay', qrBox, 'Картинка QR из приложения Kaspi Pay — печатается в каждом счёте. Сумму клиент вводит сам.'), lab('Ссылка на оплату Kaspi Pay (если есть)', link));
     const today = payToday(), past = (subs || []).filter((r) => r.paid_until && r.paid_until < today && r.enabled && !r.gift).length, none = (subs || []).filter((r) => !r.paid_until && !r.gift && r.enabled && !r.is_trial).length;
-    const offL = el('label', 'row small'); offL.style.cssText = 'gap:8px;align-items:center';
-    const off = el('input', 'sw'); off.type = 'checkbox'; off.checked = !!st.auto_off;
-    offL.append(off, el('span', null, 'Выключать роботов на следующий день после конца подписки'));
     // объём по предоплате (ответ Жанны 21): «Разноска выписок», «Счета от поставщиков», «Акты сверки» — загрузка сверх оплаченной ступени месяца не выполняется
     const volL = el('label', 'row small'); volL.style.cssText = 'gap:8px;align-items:center';
     const vol = el('input', 'sw'); vol.type = 'checkbox'; vol.checked = !!st.pay_volume_on;
     volL.append(vol, el('span', null, 'Контроль объёма при загрузке: выписки, счета поставщиков, акты сверки — не больше оплаченной ступени месяца'));
     c.append(volL, el('div', 'tiny muted', 'Выключено — загрузки работают как раньше, кабинет только считает объём по фирме и месяцу. Включено — сверх оплаченного остатка загрузка не выполняется: клиент видит, сколько осталось, и кнопку «Выставить счёт на доплату». Месяц без оплаченной ступени тоже не загружается — включайте, когда фирмы оплатят объём. 1-го числа неиспользованная разница ступеней возвращается на лицевой счёт плательщика (в любом положении выключателя).'));
-    c.append(offL, el('div', 'tiny muted', 'Проверка — каждый день в 09:10. Робот встаёт на паузу на следующий день после «Оплачено до» (и в выходной тоже); отчёты остаются. Роботы без даты не выключаются. Сейчас с прошедшей датой: ' + past + ', без даты (платные): ' + none + '.'));
+    // пауза после конца оплаты — всегда, выключателя нет (решение Жанны 10.12.2026)
+    c.append(el('div', 'small', 'Роботы встают на паузу на следующий день после конца «Оплачено до»; включаются после оплаты счёта или новой даты'),
+      el('div', 'tiny muted', 'Проверка — каждый день в 09:10, и в выходной тоже; отчёты остаются. Роботы без даты не выключаются. Сейчас с прошедшей датой: ' + past + ', без даты (платные): ' + none + '.'));
     const row = el('div', 'row'); row.style.gap = '8px';
     const sv = el('button', 'btn small', 'Сохранить'); sv.type = 'button';
     sv.onclick = async () => {
       if (vol.checked && !st.pay_volume_on && !confirm('Включить контроль объёма?\n\nВыписки, счета поставщиков и акты сверки фирм без оплаченной ступени на этот месяц перестанут загружаться в 1С, пока фирма не оплатит объём на странице «Оплата».')) return;
-      if (off.checked && !st.auto_off && !confirm('Включить выключение роботов после конца подписки?\n\nПри ближайшей проверке встанут на паузу роботы с прошедшей датой «Оплачено до»: ' + past + '. Роботы без даты продолжат работать.')) return;
       sv.disabled = true;
-      const { error: e } = await sb.rpc('admin_pay_settings_save', { p: { seller_company_id: sel.value || null, auto_off: off.checked, remind_days: Number(days.value), due_days: Number(due.value), short_days: Number(shortD.value), pay_volume_on: vol.checked, knp: knp.value.trim(), kaspi_link: link.value.trim(), kaspi_qr: qr || '' } });
+      const { error: e } = await sb.rpc('admin_pay_settings_save', { p: { seller_company_id: sel.value || null, remind_days: Number(days.value), due_days: Number(due.value), short_days: Number(shortD.value), pay_volume_on: vol.checked, knp: knp.value.trim(), kaspi_link: link.value.trim(), kaspi_qr: qr || '' } });
       sv.disabled = false;
       if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; }
       msg($('pay-msg'), 'Настройки оплаты сохранены.', 'ok'); payDrawSettings();

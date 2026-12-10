@@ -14473,7 +14473,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     return out;
   }
   // «Перевести базы 1С на отдельный пароль «Робота»» (задача Жанны 10.12.2026): задача кабинета только администратору ESEP — базы 1С, куда роботы
-  // ещё ходят общим паролем (onec_cred_admin, статус common), по строке на базу с её фирмами и «Подключить» у каждой — то же окно, что
+  // без своего пароля «Робота» (onec_cred_admin: всё, что не ok — общий пароль, сорванное подключение tmp/error, не подключена), по строке на базу с её фирмами и «Подключить» у каждой — то же окно, что
   // «Подключить роботов ESEP» в «Карточке фирмы» (c1rOpen; одна кнопка — одна база). Собирается в браузере, как «Ключи ЭЦП»: id 'onec' — одна задача, без дублей.
   // База, подключённая в этой вкладке, остаётся строкой «✓ Подключён»; все подключены — задача закрыта, после обновления страницы её нет.
   let onecSrc = { list: null, at: 0 }, onecReq = null;
@@ -14489,7 +14489,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function onecTask() {
     if (!isAdmin || !onecSrc.list) return null;
     const by = new Map(onecSrc.list.map((x) => [x.base, x])), items = [];
-    onecSrc.list.forEach((x) => { if (x.status === 'common' && (x.firms || []).length) onecSeen.set(x.base, x.firms); });
+    onecSrc.list.forEach((x) => { if (x.status !== 'ok' && (x.firms || []).length) onecSeen.set(x.base, x.firms); });   // сорванное подключение не пропадает молча
     onecSeen.forEach((firms, base) => { const x = by.get(base); if (!x) return;   // базы больше нет (фирмы в архиве, адрес сменили) — строки нет
       items.push({ base, firms: (x.firms || []).length ? x.firms : firms, name: base.replace(/^https:\/\//i, ''), key: 'onec:' + base, due: null, label: null,
         status: x.status, enroll: x.enroll || null, done: x.status === 'ok' }); });
@@ -14501,10 +14501,11 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   function onecItemRow(it) {
     const l = el('label', 'ecp-row' + (it.done ? ' ecp-up' : '')), tx = el('span', null, it.name), fs = el('small', 'muted');
     fs.style.marginLeft = '8px';
-    it.firms.forEach((f, i) => { if (i) fs.append(', '); const a = el('a', null, f.name); a.href = '#f-' + f.id + '/team'; a.title = 'Карточка фирмы — «Пользователь «Робот» в 1С»'; a.onclick = (e) => e.stopPropagation(); fs.append(a); });
+    it.firms.forEach((f, i) => { if (i) fs.append(', '); const a = el('a', null, f.name); a.href = '#f-' + f.id + '/team/onec'; a.title = 'Карточка фирмы — «Пользователь «Робот» в 1С»'; a.onclick = (e) => e.stopPropagation(); fs.append(a); });
     const e = it.enroll || {};
     const why = it.done ? ['ok-text', '✓ Подключён'] : e.step === 'error' && e.error_text ? ['err-text', '✕ ' + e.error_text]
-      : it.status === 'tmp' ? ['muted', '⏳ подключение начато'] : it.status === 'error' ? ['err-text', '✕ 1С не пускает «Робота»'] : ['muted', 'общий пароль'];
+      : it.status === 'tmp' || ['claimed', 'error'].includes(e.step) ? ['warn-text', '⏳ подключение не завершено — нажмите «Подключить» ещё раз']
+      : it.status === 'error' ? ['err-text', '✕ 1С не пускает «Робота»'] : it.status === 'common' ? ['muted', 'общий пароль'] : ['muted', 'не подключена'];
     const d = el('small', why[0], why[1]); d.style.marginLeft = '8px';
     l.append(tx, fs, d);
     if (!it.done) { const fl = el('span', 'tk-fl'), b = el('button', 'btn small', 'Подключить'); b.type = 'button';
@@ -14843,7 +14844,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       items: items.filter((it) => it.company_id).map((it) => ({ company_id: it.company_id, key: it.key })) });
   }
   function tkAutoHint(kind) {
-    return (kind === 'onec' ? 'Задача администратора ESEP: базы 1С, куда роботы ещё ходят общим паролем «Робота». «Подключить» открывает здесь же окно «Подключить роботов ESEP» (как в «Карточке фирмы»): помощник ESEP откроет 1С этой базы с обработкой «Подключение ESEP», войдите администратором 1С и нажмите «Подключить». Пароль задаётся один на базу — для всех её фирм. Подключённая база становится «✓ Подключён»; когда подключены все, задача закрывается.'
+    return (kind === 'onec' ? 'Задача администратора ESEP: базы 1С без своего пароля «Робота» — на общем пароле, с незавершённым подключением или не подключённые. «Подключить» открывает здесь же окно «Подключить роботов ESEP» (как в «Карточке фирмы»): помощник ESEP откроет 1С этой базы с обработкой «Подключение ESEP», войдите администратором 1С и нажмите «Подключить». Пароль задаётся один на базу — для всех её фирм. Подключённая база становится «✓ Подключён»; когда подключены все, задача закрывается.'
         : kind === 'ls' ? 'Задачу ставит кабинет за 3 дня до дня X — по фирмам с роботом «Мониторинг КН». Подготовьте ноутбук и ключи и запустите робота в ночь на день X. Когда робот возьмёт лицевой счёт, фирма уйдёт из задачи сама; если не взял — задача останется красной.'
         : kind === 'ecp' ? 'В задаче — фирмы, где ключ ЭЦП нужно загрузить в кабинет: ключ не принят, не загружен в кабинет или его нет, а роботам он нужен. «Загрузить» открывает окно загрузки ключа здесь же; загруженная фирма остаётся строкой «✓ загружен, ждёт приёма», не принятый ключ вернётся с причиной.'
         : kind === 'eds-renew' ? 'Срок ключа ЭЦП заканчивается (кабинет ставит задачу за 30 дней) или истёк. Получите новый ключ на сайте НУЦ РК pki.gov.kz — перевыпуск регистрационного свидетельства — и нажмите «Загрузить новый ключ»: окно загрузки откроется здесь же. Задача закроется после загрузки; если ключ не примут — фирма вернётся в «Ключи ЭЦП: загрузить» с причиной.'

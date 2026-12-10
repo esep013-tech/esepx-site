@@ -735,7 +735,8 @@ function Get-EsepVaultSecret($Item, [string]$Kind, [string]$Bin) {
       # (какой к какому ключу — не записано: владелец подбирает, NCALayer скажет «неверный пароль»)
       $dir = Join-Path $script:EsepVault.EcpDir $Bin
       $cur = Get-EsepItemField $Item 'Путь к ЭЦП'
-      $curFull = ''; if ($cur -and (Test-EsepEcpPathOk $cur $Bin)) { $curFull = [IO.Path]::GetFullPath($cur) }
+      # текущий ключ не повторяем, кроме прежнего ключа ESEP (папка «прежний»): для владельца это тоже прежний ключ (решение 10.12.2026)
+      $curFull = ''; if ($cur -and (Test-EsepEcpPathOk $cur $Bin) -and (Split-Path (Split-Path $cur -Parent) -Leaf) -ne $script:EsepLegacyDir) { $curFull = [IO.Path]::GetFullPath($cur) }
       $cand = @()
       foreach ($sub in @('архив', $script:EsepLegacyDir)) {
         $d = Join-Path $dir $sub

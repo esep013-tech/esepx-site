@@ -456,7 +456,9 @@ SQL — в том же файле `20261210_zz_onec_vault.sql` (ещё не в `
 
 Обработка пересобрана с `Module.bsl` из a49951e (Конфигуратор 8.3.23.2040): `cabinet/esep-connect.epf` — 15998 байт,
 sha256 `79582a9f350fd3897e65f4c0e818454cf848663ce8a3c31139f3c7fe3b3573d9`; вшита в `cabinet/esep-open-1c.js` (`ops/1c/embed.mjs`, `EPF_SHA256` тот же), `node --check` — чисто.
-При слиянии с веткой помощника v3 (`dev/parol-robota-1c-c`, 28db647) в `esep-open-1c.js` конфликт: оставить `HELPER_VER = 3`, `EPF` и `EPF_SHA256` — из этой ветки (так сделано в test, 602d8cb).
+В ветку влита свежая `dev/parol-robota-1c` (6d1889a, помощник v3); `dev/uteryannye-klyuchi` — последний коммит a26381b уже был в основе. Помощник в ветке: `HELPER_VER = 3` из parol,
+`EPF` / `EPF_SHA256` — новые (79582a9f…, 15998 байт, проверено раскодированием). Тексты о пароле «Робота» в `changelog.json` и `GUIDE` — наши. При выпуске после этих двух веток конфликта по помощнику нет.
+Проверено после слияния: `node --check` помощника и кабинета, парсер pwsh — 0 ошибок, `deno check` onec-enroll / onec-check / robot-api / assistant, `deno test` `_shared` + `robot-api` — 44/44.
 
 ## Тест
 (тестировщик: критерии ✅/❌ с доказательствами)

@@ -848,6 +848,21 @@ function Set-EsepVaultLogin($Vault, $Item, [string]$User, [string]$Password, [st
   $old = [string]$Item.login.password
   if ($old -ne $Password) { if ($old) { Add-EsepItemHistory $Item $old }; $Item.login.password = $Password; $changed = $true }
   if ($changed -and $NoteLine) { Add-EsepItemNote $Item $NoteLine }
-  if ($changed) { Save-EsepVaultItem $Vault $Item }
+  if ($changed) {
+    Save-EsepVaultItem $Vault $Item
+    # bw при edit может сам дописать прежний пароль в историю — тогда он там дважды; оставляем одну запись (пароли случайные, повторов не бывает)
+    if ($old -and $old -ne $Password) {
+      try {
+        $f = Get-EsepVaultItem $Vault ([string]$Item.id)
+        $h = @(); if ($f -and $f.PSObject.Properties['passwordHistory'] -and $f.passwordHistory) { $h = @($f.passwordHistory) }
+        if (@($h | Where-Object { [string]$_.password -eq $old }).Count -gt 1) {
+          $keep = @(); $seen = $false
+          foreach ($x in $h) { if ([string]$x.password -ne $old) { $keep += $x } elseif (-not $seen) { $seen = $true; $keep += $x } }
+          if ($Item.PSObject.Properties['passwordHistory']) { $Item.passwordHistory = $keep } else { $Item | Add-Member -NotePropertyName passwordHistory -NotePropertyValue $keep -Force }
+          Save-EsepVaultItem $Vault $Item
+        }
+      } catch { }   # пароль уже сохранён; лишняя строка истории — не беда
+    }
+  }
   return $changed
 }

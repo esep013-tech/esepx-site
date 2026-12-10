@@ -12318,7 +12318,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       tb.append(tr); });
     w.append(t); box.append(w);
     // копия пароля «Робота» в хранилище ESEP (компьютер ESEP): базы с паролем, но без принятой копии — одной кнопкой (решение Жанны 10.12.2026)
-    const need = list.filter((x) => x.vault && !x.vault.at && !x.vault.wait).length;
+    const need = list.filter((x) => x.vault && x.vault.need).length;
     const r = el('div', 'row'); r.style.cssText = 'gap:10px;align-items:center;flex-wrap:wrap';
     const b = el('button', 'btn small', 'Отправить копии в хранилище'); b.type = 'button'; b.disabled = !need;
     b.title = 'Базам со своим паролем «Робота», у которых копии в хранилище ESEP ещё нет: сервер зашифрует пароль ключом компьютера ESEP, компьютер положит его в коллекцию «1С Робот»';
@@ -12336,6 +12336,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const dt = (x) => new Date(x).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     if (v.wait) return el('td', 'warn-text', '⏳ ждёт с ' + dt(v.wait) + (v.wait_error ? ' — ' + v.wait_error : ''));
     if (v.error) return el('td', 'err-text', '⚠ ' + v.error);
+    if (v.at && v.old) return el('td', 'warn-text', '⚠ копия от ' + dt(v.at) + ' — старше пароля, «Отправить копии в хранилище»');
     if (v.at) return el('td', 'ok-text', '✓ ' + dt(v.at));
     return el('td', 'muted', 'нет — «Отправить копии в хранилище»');
   }

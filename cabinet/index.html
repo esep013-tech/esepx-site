@@ -10747,7 +10747,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-10.8';
+  const APP_VER = '2026-12-10.10';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11183,7 +11183,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const box = el('div', 'stack'); box.style.gap = '10px'; d.replaceChildren(box);
     const addr = (c1rLast && c1rLast.base_path) || f.onec_url.replace(/^https:\/\//i, '');
     box.append(el('h3', null, 'Подключить роботов ESEP к 1С'),
-      el('div', 'small', 'База 1С: ' + addr + '. В базе появится пользователь «Робот» с профилями «Бухгалтер» и «Робот ESEP». Пароль «Робота» задаёт сервер ESEP — его не знает никто из людей и кабинет его не показывает.'),
+      el('div', 'small', 'База 1С: ' + addr + '. В базе появится пользователь «Робот» с профилями «Бухгалтер» и «Робот ESEP». Пароль «Робота» задаёт сервер ESEP, вам и сотрудникам не показывается; копия — в защищённом хранилище ESEP.'),
       el('div', 'small', 'Нужен администратор 1С этой базы. Один раз в базе должна стоять галочка: ' + ONEC_EXT_FLAG + ' — её ставит администратор 1С.'));
     const tabs = el('div', 'sub'), body = el('div', 'stack'), m = el('div', 'msg'); m.hidden = true; body.style.gap = '8px';
     const ways = [['click', 'В один клик — программа 1С на этом компьютере'], ['file', 'Скачать обработку и открыть в 1С самому'], ['manual', 'Сделать вручную по инструкции']];
@@ -11267,7 +11267,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
         + '1) В 1С: ' + ONEC_EXT_FLAG + ' (если ещё не стоит).\n'
         + '2) Войдите в кабинет ESEP: ' + link + ' → «Подключить роботов ESEP» → «В один клик» (программа 1С на этом компьютере) или «Скачать обработку».\n'
         + '3) Войдите в 1С под администратором и в окне «Подключение ESEP» нажмите «Подключить».\n'
-        + 'Обработка создаст пользователя «Робот» с профилями «Бухгалтер» и «Робот ESEP», пароль задаст сервер ESEP — его не знает никто.\n'
+        + 'Обработка создаст пользователя «Робот» с профилями «Бухгалтер» и «Робот ESEP», пароль задаст сервер ESEP, вам и сотрудникам он не показывается; копия — в защищённом хранилище ESEP.\n'
         + 'Если у вас нет доступа в кабинет ESEP — скажите, я приглашу вас в фирму.';
       try { await navigator.clipboard.writeText(t); cp.textContent = 'Скопировано ✓'; } catch (e) { cp.textContent = 'Буфер недоступен'; }
     };
@@ -12307,15 +12307,37 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     $('onec-cred-sum').textContent = '· баз ' + list.length + ', на общем пароле: ' + list.filter((x) => x.status === 'common').length + ', свой пароль: ' + list.filter((x) => x.status === 'ok').length;
     if (!list.length) { box.append(el('div', 'small muted', 'Нет фирм с адресом 1С.')); return; }
     const w = el('div'); w.style.overflowX = 'auto'; const t = el('table', 't'), hr = el('tr');
-    ['База 1С', 'Фирмы', 'Пароль «Робота»', 'Задан', 'Последнее подключение'].forEach((h) => hr.append(el('th', null, h)));
+    ['База 1С', 'Фирмы', 'Пароль «Робота»', 'Задан', 'Последнее подключение', 'Копия в хранилище'].forEach((h) => hr.append(el('th', null, h)));
     const th = el('thead'); th.append(hr); t.append(th); const tb = el('tbody'); t.append(tb);
     list.forEach((x) => { const tr = el('tr'), fs = el('td');
       (x.firms || []).forEach((f, i) => { if (i) fs.append(', '); const a = el('a', null, f.name); a.href = '#f-' + f.id + '/team'; fs.append(a); });
       const e = x.enroll || {}, ES = { new: 'код выдан', opened: '1С открыта', not_admin: 'не администратор', claimed: 'пароль выдан, ждёт проверки', ok: 'готово', error: 'ошибка', cancelled: 'заменено новым' };
       tr.append(el('td', null, x.base.replace(/^https:\/\//, '')), fs, el('td', null, ST[x.status] || x.status), el('td', null, x.set_at ? new Date(x.set_at).toLocaleDateString('ru-RU') : '—'),
-        el('td', null, e.step ? (ES[e.step] || e.step) + ' · ' + new Date(e.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (e.error_text ? ' — ' + e.error_text : '') : '—'));
+        el('td', null, e.step ? (ES[e.step] || e.step) + ' · ' + new Date(e.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (e.error_text ? ' — ' + e.error_text : '') : '—'),
+        onecVaultCell(x.vault));
       tb.append(tr); });
     w.append(t); box.append(w);
+    // копия пароля «Робота» в хранилище ESEP (компьютер ESEP): базы с паролем, но без принятой копии — одной кнопкой (решение Жанны 10.12.2026)
+    const need = list.filter((x) => x.vault && !x.vault.at && !x.vault.wait).length;
+    const r = el('div', 'row'); r.style.cssText = 'gap:10px;align-items:center;flex-wrap:wrap';
+    const b = el('button', 'btn small', 'Отправить копии в хранилище'); b.type = 'button'; b.disabled = !need;
+    b.title = 'Базам со своим паролем «Робота», у которых копии в хранилище ESEP ещё нет: сервер зашифрует пароль ключом компьютера ESEP, компьютер положит его в коллекцию «1С Робот»';
+    const st = el('span', 'small muted', need ? 'без копии в хранилище: ' + need : 'у всех баз со своим паролем копия есть или ждёт приёма');
+    b.onclick = async () => { b.disabled = true; st.textContent = 'Отправляю…';
+      const { data: d, error: e2 } = await sb.functions.invoke('onec-enroll', { body: { action: 'vault_backfill' } }).catch((x) => ({ error: x }));
+      if (e2 || !d || !d.ok) { st.textContent = '✕ ' + ((d && d.error) || errText(e2)); b.disabled = false; return; }
+      st.textContent = 'Отправлено: ' + d.sent + (d.errors && d.errors.length ? ' · не вышло: ' + d.errors.join('; ') : '') + ' — компьютер ESEP заберёт в течение 5 минут';
+      setTimeout(onecCredDraw, 1500); };
+    r.append(b, st); box.append(r);
+  }
+  // «Копия в хранилище»: ✓ дата / ⏳ ждёт компьютер ESEP / ⚠ ошибка (без паролей)
+  function onecVaultCell(v) {
+    if (!v) return el('td', 'muted', '—');
+    const dt = (x) => new Date(x).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    if (v.wait) return el('td', 'warn-text', '⏳ ждёт с ' + dt(v.wait) + (v.wait_error ? ' — ' + v.wait_error : ''));
+    if (v.error) return el('td', 'err-text', '⚠ ' + v.error);
+    if (v.at) return el('td', 'ok-text', '✓ ' + dt(v.at));
+    return el('td', 'muted', 'нет — «Отправить копии в хранилище»');
   }
   async function renderOnec() {
     const box = fresh('onec-list'); msg($('onec-msg'), '', 'ok'); onecCount(); onecCredDraw();
@@ -12502,7 +12524,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
     const firms = {};
     if (ids.length) { const { data: cs } = await sb.from('companies').select('id,name').in('id', ids); (cs || []).forEach((c) => { firms[c.id] = c.name; }); }
     const box = fresh('err-list');
-    if (errFilter === 'open') { inboxAdminDraw(box); ecpAdminDraw(box); secAdminDraw(box); soutAdminDraw(box); schemaWarnDraw(box); }
+    if (errFilter === 'open') { inboxAdminDraw(box); onecVaultAdminDraw(box); ecpAdminDraw(box); secAdminDraw(box); soutAdminDraw(box); schemaWarnDraw(box); }
     // выбор нескольких ошибок: «Отметить все», «Прочитано» (в «Разобраны» / обратно), «Удалить» — навсегда, с подтверждением
     const bulk = $('err-bulk'), sel = () => [...$('err-list').querySelectorAll('input.err-ck:checked')].map((c) => c.value);
     const upd = () => { const n = sel().length, all = $('err-list').querySelectorAll('input.err-ck').length; $('err-read').disabled = $('err-del').disabled = !n; $('err-n').textContent = n ? 'выбрано: ' + n + ' из ' + all : 'показано: ' + all + (all >= 100 ? ' (первые 100)' : ''); $('err-all').textContent = n && n === all ? 'Снять отметки' : 'Отметить все'; };
@@ -12524,6 +12546,23 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
       row.append(b); box.append(row);
     });
     upd();
+  }
+  // «Пароли «Робота» 1С — копии в хранилище» (только администратор, только чтение; решение Жанны 10.12.2026): ждут дольше 6 ч — компьютер ESEP
+  // выключен или нет связи; копия не ушла или не принята; базы со своим паролем без копии — «Доступ к 1С» → «Отправить копии в хранилище»
+  async function onecVaultAdminDraw(box) {
+    const { data: d, error } = await sb.rpc('admin_onec_vault_status'); if (error || !d) return;
+    const wait = Number(d.wait) || 0, old = Number(d.old) || 0, failed = Number(d.failed) || 0, missing = Number(d.missing) || 0;
+    if (!old && !failed && !missing && !d.temp_error) return;
+    const row = el('div', 'errrow');
+    const parts = [];
+    if (old) parts.push('ждут приёма дольше 6 ч — ' + old + ' (компьютер ESEP выключен или нет связи)');
+    else if (wait) parts.push('ждут приёма — ' + wait);
+    if (failed) parts.push('с ошибкой — ' + failed);
+    if (missing) parts.push('без копии — ' + missing);
+    row.append(el('div', old || failed ? 'err-text' : null, (old || failed ? '⚠ ' : '🔐 ') + 'Пароли «Робота» 1С — копии в хранилище: ' + parts.join(', ') + (d.oldest ? ' · самая старая с ' + fmt(d.oldest) : '')));
+    if (d.temp_error) row.append(el('div', 'small err-text', 'Последняя временная ошибка компьютера ESEP: ' + d.temp_error));
+    const a = el('a', 'small', 'Открыть «Доступ к 1С» → «Пароли «Робота»»'); a.href = '#admin/onec'; row.append(a);
+    box.prepend(row);
   }
   // «Почтовый ящик ЭЦП» (только администратор ESEP, только чтение): сколько ждут приёма, старше 6 ч — ошибка (компьютер ESEP выключен или нет связи),
   // ключ компьютера ESEP: kid и отпечаток из файла сайта — сверить с тем, что напечатал inbox-keygen.ps1 (решение Жанны 08.12.2026: 6 часов)

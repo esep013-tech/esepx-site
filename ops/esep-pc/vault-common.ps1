@@ -813,7 +813,7 @@ $script:EsepOnecBaseField = 'База'
 function Get-EsepVaultCollectionId($Vault, [string]$Name) {
   $col = @(ConvertFrom-EsepJson (Invoke-EsepBw @('list', 'collections', '--organizationid', $Vault.OrgId) -Session $Vault.Session)) |
     Where-Object { $_.name -eq $Name } | Select-Object -First 1
-  if (-not $col) { throw "Служебной учётке не видна коллекция «$Name» (README, шаг 7.4)" }
+  if (-not $col) { throw "Служебной учётке не видна коллекция «$Name» (README, шаг 7, п. 6)" }
   return [string]$col.id
 }
 # запись коллекции с полем $Field = $Value (без корзины) → объект или $null

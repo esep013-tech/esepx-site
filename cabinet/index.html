@@ -191,6 +191,8 @@ a.btn{display:inline-block;text-decoration:none}
 #firm-nav.stuck{border-bottom:1px solid var(--line);box-shadow:0 8px 14px -12px rgba(0,0,0,.45)}#firm-nav.stuck .fn-name{display:inline-block}
 @media(max-width:560px){#firm-nav .fn-name{max-width:100%;flex-basis:100%}}
 #firm-jump{margin-top:-4px}
+/* «← Назад» всегда под рукой (Жанна 11.12.2026): стрелка страницы ушла вверх при прокрутке — маленькая плавающая кнопка слева сверху, под шапкой и липкими строками; ставит скрипт (backFly) */
+#back-fly{position:fixed;z-index:8;top:calc(var(--top-h,64px) + 8px);left:16px;background:var(--bg-2);color:var(--fg);box-shadow:0 6px 16px -8px rgba(0,0,0,.45)}#back-fly:hover{background:var(--bg-2)}#back-fly[hidden]{display:none}
 /* кнопки-переходы «Данных и доступов» закреплены сразу под строкой вкладок фирмы (Жанна 10.12.2026 21:44); --fn-h — высота #firm-nav (ставит скрипт); перенос строк, без бегунка */
 #prof-go{position:sticky;top:calc(var(--top-h,64px) + var(--fn-h,52px));z-index:8;background:var(--bg);padding:6px 0;margin:0;border-bottom:1px solid transparent}
 #prof-go.stuck{border-bottom-color:var(--line);box-shadow:0 8px 14px -12px rgba(0,0,0,.45)}
@@ -1648,6 +1650,7 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
     <div class="card" style="overflow-x:auto"><table class="ak-t" id="bl-table"></table></div>
   </section>
   <!-- задача отдельной страницей #tasks/<id> — когда панель задач не закреплена (решение Жанны 09.12.2026) -->
+  <button type="button" class="btn ghost small" id="back-fly" title="Назад — туда, где были" hidden>← Назад</button>
   <section id="v-task" class="stack" hidden>
     <div class="row tkp-h"><button type="button" class="btn ghost small" id="tkp-back">← Назад</button><h1 style="margin:0">Задача</h1></div>
     <div class="row tkp-view"><button type="button" class="btn small" id="tkp-pin">📌 Закрепить панель задач</button><button type="button" class="btn ghost small" id="tkp-side"></button><span class="tiny muted" id="tkp-note"></span></div>
@@ -11155,7 +11158,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-11.20';
+  const APP_VER = '2026-12-11.21';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -14712,6 +14715,26 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault(); navBack(a.getAttribute('href') || '#home');
   });
+  // «← Назад» всегда видна: стрелка открытой страницы ушла вверх — показываем плавающую копию слева сверху, под шапкой и липкими строками (вкладки фирмы, кнопки «Данных и доступов», действия задачи); нажатие — как по самой стрелке
+  (() => {
+    const fly = $('back-fly'); if (!fly) return;
+    let src = null, raf = 0;
+    const vis = (e) => !!e && !!e.offsetParent;
+    const check = () => { raf = 0;
+      src = [...document.querySelectorAll('main [data-back], #tkp-back')].find((x) => vis(x) && !x.closest('[hidden]')) || null;
+      const th = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top-h')) || 64;
+      let top = th;
+      ['firm-nav', 'prof-go'].map((id) => $(id)).concat([document.querySelector('#tkp-body .tk-act-top')]).forEach((b) => {
+        if (!vis(b) || getComputedStyle(b).position !== 'sticky') return;
+        const r = b.getBoundingClientRect(); if (r.top <= top + 2 && r.bottom > top) top = r.bottom; });
+      const r = src && src.getBoundingClientRect(), on = !!r && r.bottom < top + 2 && !document.querySelector('dialog[open]');
+      fly.hidden = !on; if (!on) return;
+      fly.style.top = (top + 8) + 'px'; fly.style.left = Math.max(8, r.left) + 'px'; };
+    const soon = () => { if (!raf) raf = requestAnimationFrame(check); };
+    addEventListener('scroll', soon, { passive: true }); addEventListener('resize', soon);
+    addEventListener('hashchange', () => { fly.hidden = true; setTimeout(soon, 60); setTimeout(soon, 400); });
+    fly.onclick = () => { fly.hidden = true; if (src) src.click(); };
+  })();
   async function route() {
     if (!user) { show('auth'); return; }
     if (!profile) {

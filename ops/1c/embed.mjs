@@ -13,7 +13,7 @@ const sha = crypto.createHash('sha256').update(bin).digest('hex');
 let s = fs.readFileSync(js, 'utf8');
 const n0 = s.length;
 s = s.replace(/^var EPF_SHA256 = '[0-9a-f]*';$/m, `var EPF_SHA256 = '${sha}';`).replace(/^var EPF = '[A-Za-z0-9+/=]*';$/m, `var EPF = '${bin.toString('base64')}';`);
-if (!s.includes(sha) || s.length === n0) { console.error('В помощнике не найдены строки var EPF_SHA256 / var EPF'); process.exit(1); }
+if (!s.includes(sha)) { console.error('В помощнике не найдены строки var EPF_SHA256 / var EPF'); process.exit(1); }
 fs.writeFileSync(js, s);
 if (path.resolve(epf) !== path.join(root, 'cabinet', 'esep-connect.epf')) fs.copyFileSync(epf, path.join(root, 'cabinet', 'esep-connect.epf'));
 console.log('sha256 ' + sha + '  ' + bin.length + ' байт — вшито в cabinet/esep-open-1c.js, файл — cabinet/esep-connect.epf');

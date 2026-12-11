@@ -106,8 +106,8 @@
 //      Клиентам пароль «Робота» не выдаётся (out_* его не знают); в журнал функции — только id и код.
 // 11.12.2026: «Даты запрета изменения» 1С переключает сайт (решение Жанны 10:01, карточка 2026-12-11-daty-zapreta-sait, логика — _shared/daty_zapreta.ts),
 //      ключ робота, поле robot не нужно; база — адрес 1С действующей фирмы кабинета (onec_url), пароль «Робота» базы — на сервере:
-//      daty_off {onec_url, run?, firm?} -> {ok, changed, was:{use, full}, text} — запомнить исходные (уже выключено сайтом — исходные не трогать)
-//        и выключить «Даты запрета изменения»; ошибка (констант нет в OData, 1С не ответила) -> {ok:false, code, error} — фирма с ошибкой, 1С не открывать;
+//      daty_off {onec_url, run?, firm?} -> {ok, changed, status:'off'|'skip', was:{use, full}, text} — обе галочки включены: запомнить исходные
+//        (уже выключено сайтом — исходные не трогать) и выключить «Применять дату запрета для полных прав»; иначе — skip, ничего не трогать; ошибка (констант нет в OData, 1С не ответила) -> {ok:false, code, error} — фирма с ошибкой, 1С не открывать;
 //      daty_restore {onec_url, run?, firm?} -> {ok, nothing?, text | error} — вернуть исходные и проверить; ошибка — сайт сам пишет в «Управление → Ошибки»
 //        и повторяет. run — отметка запуска робота (страховка daty-watch в onec-enroll не трогает базу идущего запуска).
 //      error от «Диагностики» (ошибка по фирме) — даты запрета, выключенные для последнего запуска, сайт возвращает сразу.
@@ -123,7 +123,7 @@ import { BACKUP_BUCKET, BACKUP_LINK_SEC, backupName, backupReport, keyNeed, keyR
 import { gostAdminText, gostCert, gostCode, gostVerdict } from './gost.ts';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
-import { onecBase } from '../_shared/onec_auth.ts';
+import { onecBase, onecHostPublic } from '../_shared/onec_auth.ts';
 import { datyOff, datyRestore, datyRestoreOpen } from '../_shared/daty_zapreta.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
@@ -573,6 +573,8 @@ Deno.serve(async (req) => {
       if (!(cs ?? []).some((c: any) => { try { return onecBase(String(c.onec_url)) === base; } catch { return false; } })) {
         return json({ ok: false, code: 'unknown_base', error: 'Этой 1С нет у действующих фирм кабинета — даты запрета не трогаю' }, 404);
       }
+      // имя хоста не должно вести во внутреннюю сеть (как кнопка проверки и подключение 1С)
+      try { await onecHostPublic(base); } catch (e) { return json({ ok: false, code: 'bad_url', error: (e as Error).message }, 400); }
       const run = String(p.run ?? '').replace(/[^\w.:-]/g, '').slice(0, 100);
       const host = new URL(base).host;
       const { error: se } = await db.rpc('daty_seen', { p_run: run });

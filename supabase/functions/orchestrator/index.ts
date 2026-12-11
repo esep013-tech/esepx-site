@@ -166,8 +166,14 @@ Deno.serve(async (req) => {
       const x = await orch('/odata/Jobs(' + jid + ')?$select=Id,State,Info,StartTime,EndTime', tk);
       const over = !ACTIVE.includes(x.State);
       if (over) await sb.rpc('sync_request_finish', { p_id: rid, p_note: x.State === 'Successful' ? null : 'робот закончил: ' + x.State + (x.Info ? ' — ' + String(x.Info).slice(0, 200) : '') });
-      // 11.12.2026 (решение Жанны 10:09): задание кончилось (в т. ч. Stopped / Faulted) — даты запрета, выключенные сайтом, вернуть сразу
-      if (over) await datyBack('задание ' + x.State);
+      // 11.12.2026 (решение Жанны 10:09): задание кончилось (в т. ч. Stopped / Faulted) — даты запрета, выключенные сайтом, вернуть сразу.
+      // Только если других заданий «Диагностики» сейчас нет: опрос по старому job_id не должен вернуть базу идущего нового запуска.
+      if (over) {
+        let other = true;
+        try { const rel = await uipathRelease('esf_diagnostics', tk); other = !!rel && (await jobsOf(rel.Name, tk, 10)).some((y: any) => ACTIVE.includes(y.state) && Number(y.id) !== jid); }
+        catch { other = true; }   // не узнали — не трогаем, вернёт сторож-страховка
+        if (!other) await datyBack('задание ' + x.State);
+      }
       return j({ ok: true, state: x.State, over });
     }
     if (p.action === 'diag_stop') {

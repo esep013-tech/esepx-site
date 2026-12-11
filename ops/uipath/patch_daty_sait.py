@@ -4,7 +4,8 @@
 # Берёт Main.xaml, уже правленый patch_daty_zapreta.py (шаги «Даты запрета: запомнить и выключить (OData)» и «Даты запрета: вернуть как было (OData)»),
 # и заменяет оба шага целиком: текст — нынешний ops/uipath/daty_zapreta.vb (robot-api daty_off / daty_restore), аргументы — inMode, inUrl, inName
 # (без inUser / inPwd: пароль 1С для дат запрета роботу больше не нужен). Название, место, ContinueOnError и IdRef шагов — прежние.
-# ЭАВР-файлы не трогает. Неожиданная разметка — остановка без записи; повторный запуск на обновлённом — отказ.
+# ЭАВР-файлы не трогает. Неожиданная разметка — остановка без записи. Шаги уже просят сайт — обновляет их текст до нынешнего daty_zapreta.vb;
+# текст тот же — отказ (менять нечего).
 # Запуск: python3 -I patch_daty_sait.py <Main.xaml> <куда записать Main.xaml>
 import os, sys, xml.etree.ElementTree as ET
 sys.dont_write_bytecode = True  # без __pycache__ в репозитории
@@ -22,8 +23,7 @@ def main(src, dst):
     if 'daty_off' not in code:
         P.stop('daty_zapreta.vb — прежний текст (без robot-api daty_off)')
     s, bom, crlf = P.read(src)
-    if 'x:Key="inPwd"' not in s and 'daty_off' in s:
-        P.stop('Main.xaml уже обновлён (шаги просят сайт)')
+    orig = s
     el = P.elements(s)
     edits = []
     for title, mode, idref, cont in STEPS:
@@ -43,6 +43,8 @@ def main(src, dst):
         n = sum(s[a:a + len(t)].count(w) for a, b, t in edits)
         if n:
             P.stop('после правки в шагах осталось «%s»' % w)
+    if s == orig:
+        P.stop('шаги уже с нынешним daty_zapreta.vb — менять нечего')
     ET.fromstring(s.encode('utf-8'))  # разметка цела
     P.write(dst, s, bom, crlf)
     print('Main.xaml: шаги «%s» и «%s» — через сайт (robot-api daty_off / daty_restore), без пароля 1С' % (P.MARK, P.MARK2))

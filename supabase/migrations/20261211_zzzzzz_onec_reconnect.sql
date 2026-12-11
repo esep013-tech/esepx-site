@@ -78,3 +78,35 @@ begin
 end $$;
 revoke all on function public.my_onec_reconnect() from public, anon;
 grant execute on function public.my_onec_reconnect() to authenticated;
+
+-- «Управление» → «Доступ к 1С» (список по базам): плюс daty — итог последней проверки дат запрета у базы
+create or replace function public.onec_cred_admin()
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.is_admin() then raise exception 'Только для администратора ESEP'; end if;
+  return coalesce((
+    select jsonb_agg(x order by x->>'base') from (
+      select jsonb_build_object('base', b.base, 'status', coalesce(c.status, case when b.common then 'common' else 'none' end),
+        'set_at', c.set_at, 'daty', case when c.daty_at is not null then jsonb_build_object('ok', c.daty_ok, 'at', c.daty_at) end,
+        -- wrong — БИН фирмы нет среди организаций базы (чужой адрес базы у фирмы); unconf — фирма не подтверждена, пароль ей не выдаётся
+        'firms', (select jsonb_agg(f - 'chk' || jsonb_build_object('wrong', private.onec_wrong_base((f->>'id')::uuid, c.org_bins, f->'chk'),
+                                                               'unconf', private.onec_firm_state((f->>'id')::uuid) = 'unconfirmed') order by f->>'name')
+                    from jsonb_array_elements(b.firms) f),
+        'org_bins_at', c.org_bins_at,
+        'enroll', (select jsonb_build_object('step', e.step, 'at', e.created_at, 'error_text', e.error_text,
+                       'done', e.info->'done', 'notes', e.info->'notes', 'platform', e.info->>'platform')
+                     from private.onec_enroll e where e.base = b.base order by e.created_at desc limit 1),
+        'vault', case when c.status = 'ok' then jsonb_build_object('at', c.vault_at, 'error', c.vault_err, 'need', private.onec_vault_needs(c), 'old', c.vault_at < c.set_at,
+                   'wait', (select i.created_at from private.onec_vault_inbox i where i.base = b.base and i.status in ('wait','taken')),
+                   'wait_error', (select i.error_text from private.onec_vault_inbox i where i.base = b.base and i.status in ('wait','taken') and i.error_code is not null)) end,
+        'full', case when c.status = 'ok' then c.full_rights end, 'full_src', case when c.status = 'ok' then c.full_src end,
+        'esf', case when c.status = 'ok' and c.esf is not null then jsonb_build_object('at', c.esf->'at', 'firms',
+                 (select coalesce(jsonb_agg(jsonb_build_object('bin', x->>'bin', 'st', x->>'st',
+                    'name', (select co.name from public.companies co where regexp_replace(coalesce(co.bin, ''), '\D', '', 'g') = x->>'bin'
+                               and co.archived_at is null and private.onec_base(co.onec_url) = b.base limit 1))), '[]'::jsonb)
+                    from jsonb_array_elements(coalesce(c.esf->'firms', '[]'::jsonb)) x)) end) x
+      from (select private.onec_base(co.onec_url) base, bool_or(coalesce((co.onec_check->>'ok')::boolean, false)) common,
+                   jsonb_agg(jsonb_build_object('id', co.id, 'name', co.name, 'chk', co.onec_check) order by co.name) firms
+              from public.companies co where co.archived_at is null and private.onec_base(co.onec_url) is not null group by 1) b
+      left join private.onec_cred c on c.base = b.base) t), '[]'::jsonb);
+end $$;

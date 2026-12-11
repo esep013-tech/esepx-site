@@ -6,7 +6,8 @@
 #   → пароль ИС ЭСФ из хранилища («ЭЦП фирм» → запись фирмы → «Пароль ЭСФ»), пароль «Робота» базы — из коллекции «1С Робот»
 #   → OData 1С «Роботом»: пользователь ИС ЭСФ «Робота» (владелец — пользователь «Робот») с этим ИИН → PATCH ПарольАутентификации → прочитать
 #     и сверить → robot-api esf_pass_report {bin, st} (без пароля).
-# Когда записывать заново: в C:\ESEP\esf-pass\<БИН>.txt — только отпечаток SHA-256 (пароль + БИН + ИИН + элемент 1С), не пароль. Пароль в
+# Когда записывать заново: в C:\ESEP\esf-pass\<БИН>.txt — только отпечаток HMAC-SHA256 (пароль + БИН + ИИН + элемент 1С; ключ — fp-key.dpapi
+# там же, DPAPI CurrentUser), не пароль. Пароль в
 # «Доступах к порталам» сменили (или пользователь ИС ЭСФ пересоздан) — отпечаток другой, пароль пишется снова; совпал — ничего не делаем.
 # Пароли — только в памяти: в журнал, файлы и кабинет не попадают. В журнал — БИН, хост базы и итог, без ИИН.
 # Ничего, кроме пароля пользователя ИС ЭСФ «Робота» этой фирмы, в 1С не меняется. Нет пользователя — no_user (его создаёт обработка).
@@ -28,9 +29,28 @@ $OnecLogin = 'Робот'
 class EsfFail : System.Exception { [string]$Code; EsfFail([string]$c, [string]$m) : base($m) { $this.Code = $c } }
 function Fail([string]$Code, [string]$Text) { throw [EsfFail]::new($Code, $Text) }
 
-function Get-Sha256Hex([string]$Text) {
+# Ключ отпечатков: 32 случайных байта, создаётся один раз в $FpDir\fp-key.dpapi, зашифрован DPAPI (CurrentUser — расшифрует только эта
+# учётная запись Windows на этом компьютере). Без ключа отпечаток из файла не проверить подбором пароля. Ключа нет или он не читается —
+# создаётся новый: старые отпечатки не совпадут, и пароли ИС ЭСФ один раз запишутся заново.
+function Get-EsfFpKey {
+  $kf = Join-Path $FpDir 'fp-key.dpapi'
+  if (Test-Path -LiteralPath $kf) {
+    try {
+      $ss = ConvertTo-SecureString -String ([IO.File]::ReadAllText($kf).Trim())
+      $k = [Convert]::FromBase64String([Net.NetworkCredential]::new('', $ss).Password)
+      if ($k.Length -eq 32) { return ,$k }
+    } catch { }
+    Write-EsepVaultLog $log 'ключ отпечатков не читается — создаю новый (пароли ИС ЭСФ запишутся заново)'
+  }
+  $k = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+  $ss = ConvertTo-SecureString -String ([Convert]::ToBase64String($k)) -AsPlainText -Force
+  [IO.File]::WriteAllText($kf, (ConvertFrom-SecureString -SecureString $ss))
+  return ,$k
+}
+# отпечаток: HMAC-SHA256 с ключом отпечатков (не голый SHA-256 — слабый пароль ИС ЭСФ по файлу не подобрать)
+function Get-EsfFp([string]$Text) {
   $b = [Text.Encoding]::UTF8.GetBytes($Text)
-  try { return ([System.Security.Cryptography.SHA256]::HashData($b) | ForEach-Object { $_.ToString('x2') }) -join '' } finally { [Array]::Clear($b, 0, $b.Length) }
+  try { return ([System.Security.Cryptography.HMACSHA256]::HashData($script:FpKey, $b) | ForEach-Object { $_.ToString('x2') }) -join '' } finally { [Array]::Clear($b, 0, $b.Length) }
 }
 
 # OData базы 1С «Роботом»: путь после /odata/standard.odata/ → {Status, Json}. Адрес — только https и только внутри базы.
@@ -59,6 +79,7 @@ try {
   if (-not (Test-Path -LiteralPath $FpDir)) { New-Item -ItemType Directory -Path $FpDir -Force | Out-Null }
 
   $lock = Enter-EsepVaultLock
+  $script:FpKey = Get-EsfFpKey   # под замком: два запуска сразу не создадут два ключа
   $vault = Open-EsepVault
   $byBin = @{}
   foreach ($it in @(Get-EsepVaultItems $vault)) { $b = Get-EsepItemBin $it; if ($b -and -not $byBin.ContainsKey($b)) { $byBin[$b] = $it } }
@@ -103,12 +124,12 @@ try {
         $u = $users | Where-Object { ([string]$_.'ИмяАутентификации').Trim() -eq $iin } | Select-Object -First 1
         if (-not $u) { Fail 'no_user' 'в 1С нет пользователя ИС ЭСФ «Робот» с ИИН из ключа ЭЦП — «Подключить заново»' }
         $ref = [string]$u.Ref_Key
-        $fp = Get-Sha256Hex ($pass + '|' + $bin + '|' + $iin + '|' + $ref)
+        $fp = Get-EsfFp ($pass + '|' + $bin + '|' + $iin + '|' + $ref)
         $fpFile = Join-Path $FpDir ($bin + '.txt')
         $old = if (Test-Path -LiteralPath $fpFile) { ([IO.File]::ReadAllText($fpFile)).Trim() } else { '' }
         if ($written.ContainsKey($ref)) {
           # тот же пользователь ИС ЭСФ уже записан в этом запуске (другая фирма с тем же руководителем)
-          if ($written[$ref] -ne (Get-Sha256Hex ($pass + '|' + $ref))) { Fail 'error' 'у фирм с одним руководителем в «Доступах к порталам» разные пароли ИС ЭСФ — оставьте один' }
+          if ($written[$ref] -ne (Get-EsfFp ($pass + '|' + $ref))) { Fail 'error' 'у фирм с одним руководителем в «Доступах к порталам» разные пароли ИС ЭСФ — оставьте один' }
           if (-not $DryRun) { [IO.File]::WriteAllText($fpFile, $fp) }
           Write-EsepVaultLog $log ("$bin ($h) — тот же пользователь ИС ЭСФ, пароль уже записан")
         } elseif ($old -eq $fp -and -not $Force) {
@@ -123,7 +144,7 @@ try {
           $back = if ($cr.Json -and $cr.Json.PSObject.Properties['ПарольАутентификации']) { [string]$cr.Json.'ПарольАутентификации' } else { $null }
           $okBack = ($cr.Status -eq 200 -and $back -ceq $pass); $back = $null; $cr = $null
           if (-not $okBack) { Fail 'error' '1С сохранила не тот пароль ИС ЭСФ (проверка после записи не сошлась)' }
-          $written[$ref] = Get-Sha256Hex ($pass + '|' + $ref)
+          $written[$ref] = Get-EsfFp ($pass + '|' + $ref)
           [IO.File]::WriteAllText($fpFile, $fp)
           Write-EsepVaultLog $log ("$bin ($h) — пароль ИС ЭСФ записан в 1С и проверен")
         }

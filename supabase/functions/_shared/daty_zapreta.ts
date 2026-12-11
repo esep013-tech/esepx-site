@@ -14,7 +14,7 @@ export const DATY_USE = 'ИспользоватьДатыЗапретаИзме�
 export const DATY_FULL = 'ПрименятьДатуЗапретаДляПолныхПрав';
 export const DATY_REG = 'InformationRegister_ДатыЗапретаИзменения';
 const LABEL: Record<string, string> = { [DATY_USE]: '«Даты запрета изменения»', [DATY_FULL]: '«Применять дату запрета для полных прав»' };
-const AGAIN = 'подключите 1С заново («Карточка фирмы» → «1С» → «Подключить заново») — обработка откроет его в OData';
+const AGAIN = 'подключите 1С заново («Карточка фирмы» → «1С» → «Подключить заново») — обработка откроет это в OData';
 const ROBOT = 'Робот';
 
 export class DatyError extends Error {
@@ -25,6 +25,7 @@ const yn = (v: boolean) => (v ? 'да' : 'нет');
 const short = (t: string) => { const s = String(t || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); return s.length > 200 ? s.slice(0, 200) : s; };
 const errText = (e: unknown) => String((e as Error)?.message || e);
 
+// what — в родительном падеже («константы …», «регистра …»)
 // запрос в 1С: сеть / тайм-аут — понятным текстом (а не «AbortError»)
 async function call(base: string, path: string) {
   try { return await onecFetch(base, path, { ms: 40000 }); }
@@ -36,17 +37,17 @@ async function call(base: string, path: string) {
 }
 function checkCode(status: number, text: string, what: string) {
   if (status === 401) throw new DatyError('no_odata', '1С не пустила «Робота» в OData (HTTP 401)');
-  if (status === 403) throw new DatyError('no_odata', 'у «Робота» нет прав OData на ' + what + ' (HTTP 403)');
+  if (status === 403) throw new DatyError('no_odata', 'у «Робота» нет прав OData (HTTP 403): ' + what);
   if (status === 404 || status === 400) throw new DatyError('no_odata', what + ' нет в составе OData (HTTP ' + status + ') — ' + AGAIN);
-  if (status < 200 || status >= 300) throw new DatyError('onec', '1С ответила ошибкой ' + status + ' на ' + what + (short(text) ? ': ' + short(text) : ''));
+  if (status < 200 || status >= 300) throw new DatyError('onec', '1С ответила ошибкой ' + status + ' (' + what + ')' + (short(text) ? ': ' + short(text) : ''));
 }
 function parse(text: string, what: string): any {
-  try { return JSON.parse(text); } catch { throw new DatyError('onec', '1С вернула непонятный ответ на ' + what); }
+  try { return JSON.parse(text); } catch { throw new DatyError('onec', 'непонятный ответ 1С (' + what + ')'); }
 }
 
 // значение константы
 export async function datyRead(url: string, name: string): Promise<boolean> {
-  const what = 'константу ' + name;
+  const what = 'константы ' + name;
   const r = await call(url, 'Constant_' + name + '?$format=json');
   checkCode(r.status, r.text, what);
   const j = parse(r.text, what);
@@ -58,7 +59,7 @@ export async function datyRead(url: string, name: string): Promise<boolean> {
 
 // «Робот» в справочнике «Пользователи» (Ref_Key) — пустая строка, если нет
 async function robotRef(url: string): Promise<string> {
-  const what = 'справочник «Пользователи»';
+  const what = 'справочника «Пользователи»';
   const r = await call(url, "Catalog_Пользователи?$format=json&$select=Ref_Key,Description,DeletionMark&$filter=" + encodeURIComponent("Description eq '" + ROBOT + "'"));
   checkCode(r.status, r.text, what);
   const rows = (parse(r.text, what)?.value ?? []) as any[];
@@ -70,7 +71,7 @@ async function robotRef(url: string): Promise<string> {
 // (GUID пользователя или имя значения перечисления «ДляВсехПользователей») и Пользователь_Type.
 type Rec = { date: string; razdel: string; obj: string };
 async function regRead(url: string, robot: string): Promise<{ all: Rec[]; robot: Rec[] }> {
-  const what = 'регистр «Даты запрета изменения»';
+  const what = 'регистра «Даты запрета изменения»';
   const r = await call(url, DATY_REG + '?$format=json&$top=1000');
   checkCode(r.status, r.text, what);
   const rows = (parse(r.text, what)?.value ?? []) as any[];
@@ -101,7 +102,7 @@ export async function datyCheck(url: string) {
     steps.push({ ok: false, text: '2. ' + errText(e) });
     return { ok: !(use && full), steps };
   }
-  steps.push({ ok: true, text: '2. Для всех пользователей: ' + (reg.all.length ? reg.all.length + ' запис. (дата ' + dates(reg.all) + ')' : 'дат запрета нет') });
+  steps.push({ ok: true, text: '2. Для всех пользователей: ' + (reg.all.length ? 'записей — ' + reg.all.length + ', дата ' + dates(reg.all) : 'дат запрета нет') });
   if (!ref) {
     steps.push({ ok: !(use && full), text: '3. Пользователя «' + ROBOT + '» в 1С нет — подключите 1С' });
     return { ok: !(use && full), steps };
@@ -112,8 +113,10 @@ export async function datyCheck(url: string) {
   const miss = reg.all.filter((x) => !have.has(key(x))).length;
   const robotOk = reg.robot.length > 0 && miss === 0;
   const text = reg.robot.length
-    ? 'У «' + ROBOT + '» своя дата: ' + dates(reg.robot) + (miss ? '; не на все записи «для всех пользователей» (без своей даты: ' + miss + ') — подключите 1С заново' : '')
-    : 'У «' + ROBOT + '» своей даты нет' + (reg.all.length ? ' — подключите 1С заново или задайте вручную: Администрирование → Настройки пользователей и прав → Даты запрета изменения → «' + ROBOT + '» — 01.01.2000' : ' (и не нужна: дат запрета в базе нет)');
+    ? 'У «Робота» своя дата: ' + dates(reg.robot) + (miss ? '; не на все записи «для всех пользователей» (без своей даты: ' + miss + ') — подключите 1С заново' : '')
+    : 'У «Робота» своей даты нет' + (!reg.all.length ? ' (и не нужна: дат запрета в базе нет)'
+      : !(use && full) ? ' (сейчас не мешает: даты запрета не применяются к полным правам)'
+      : ' — подключите 1С заново или задайте вручную: Администрирование → Настройки пользователей и прав → Даты запрета изменения → «Для отдельных пользователей» → «Робот» — 01.01.2000');
   steps.push({ ok: robotOk || !reg.all.length || !(use && full), text: '3. ' + text });
   return { ok: !(use && full) || robotOk || !reg.all.length, steps };
 }

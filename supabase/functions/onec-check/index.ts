@@ -6,7 +6,7 @@
 //   и сохранить его зашифрованным для этой базы (этап 1 — без кнопки в кабинете; пароль в ответ и в журнал не попадает).
 // Результат пишется в companies.onec_check = { ok, code, message, detail?, objects?, at }.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { onecBase, onecFetch, onecOwn, onecCredPut, onecTry, onecLoginOk } from '../_shared/onec_auth.ts';
+import { onecBase, onecFetch, onecOwn, onecCredPut, onecTry, onecLoginOk, WRONG_BASE } from '../_shared/onec_auth.ts';
 import { binOf, orgBins, wrongBaseText } from '../_shared/onec_orgs.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
@@ -42,7 +42,7 @@ function netError(e: unknown): Check {
 async function check(url: string): Promise<Check> {
   const at = new Date().toISOString();
   let root: string, r;
-  try { root = onecBase(url); r = await onecFetch(root, '?$format=json', { ms: TIMEOUT }); }
+  try { root = onecBase(url); r = await onecFetch(root, '?$format=json', { ms: TIMEOUT, base: true }); }   // по базе: корень OData, без данных (проверка связи — она же сверяет фирму с базой)
   catch (e) {
     const x = e as Error & { code?: string };
     if (x.name !== 'OnecError') return netError(e);
@@ -94,6 +94,8 @@ Deno.serve(async (req) => {
         const st = await onecTry(f.onec_url, login, pass);   // сначала убедиться, что 1С пускает с этим паролем
         if (st !== 200) return j({ ok: false, error: st === 401 ? '1С не пускает «' + login + '» с этим паролем' : st >= 300 && st < 400 ? 'Сервер перенаправляет запрос — проверьте адрес 1С' : '1С ответила ошибкой ' + st });
         await onecCredPut(f.onec_url, login, pass, u?.user?.id || null);
+        // пароль задал администратор ESEP через эту фирму — фирма подтверждена в этой базе (карточка 2026-12-11-parol-robota-po-firme)
+        { const { error: ce } = await sbSrv.rpc('onec_firm_confirm', { p_company: id, p_on: true, p_by: u?.user?.id || null }); if (ce) console.log('onec-check onec_firm_confirm', ce.message.slice(0, 200)); }
         return j({ ok: true, base: onecBase(f.onec_url) });
       } catch (e) {
         const x = e as Error;
@@ -122,7 +124,7 @@ Deno.serve(async (req) => {
       const b = onecBase(url);
       if (!orgsOf.has(b)) orgsOf.set(b, (async () => {
         try {
-          const r = await onecFetch(b, encodeURI('Catalog_Организации') + '?$format=json', { ms: TIMEOUT });
+          const r = await onecFetch(b, encodeURI('Catalog_Организации') + '?$format=json', { ms: TIMEOUT, base: true });   // по базе: только организации — по ним и подтверждается фирма
           if (r.status !== 200) return null;
           const bins = orgBins(JSON.parse(r.text).value || []);
           if (bins.length) await sbSrv.rpc('onec_cred_bins', { p_base: b, p_bins: bins });
@@ -139,6 +141,12 @@ Deno.serve(async (req) => {
         if (c.ok) {
           const bins = await orgsGet(f.onec_url!), b = binOf(f.bin);
           if (bins && bins.length && /^\d{12}$/.test(b) && !bins.includes(b)) c = { ok: false, code: 'wrong_base', message: wrongBaseText(b), at: c.at };
+          // у базы свой пароль, а фирма в ней не подтверждена (организации базы не прочитаны, сама не подключала, администратор не подтверждал) —
+          // роботы по ней пароль не получат (карточка 2026-12-11-parol-robota-po-firme)
+          if (c.ok) {
+            const { data: st } = await sbSrv.rpc('onec_firm_states', { p_ids: [f.id] });
+            if (((st || []) as any[])[0]?.state === 'unconfirmed') c = { ok: false, code: 'unconfirmed', message: WRONG_BASE, at: c.at };
+          }
         }
         await sbSrv.from('companies').update({ onec_check: c }).eq('id', f.id);
         return { id: f.id, name: f.name, ...c };

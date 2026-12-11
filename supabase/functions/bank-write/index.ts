@@ -13,7 +13,7 @@
 // (последний проведённый документ того же вида с этим контрагентом и видом операции) → POST → GET-проверка → по настройке Post.
 // Чего нет в 1С (контрагента, образца) — не выдумываем: возвращаем причину, строку решает пользователь.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { onecFetch, onecAuthErr } from '../_shared/onec_auth.ts';
+import { onecFetch, onecAuthErr, onecFirm } from '../_shared/onec_auth.ts';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 import { withVolume, vypKey } from '../_shared/pay_volume.ts';
 import { bikByIik } from '../_shared/bank_kz.ts';
@@ -143,7 +143,9 @@ Deno.serve(withVolume('vyp', async (p) => p.action === 'fix_money' ? null : { co
     }
     const { data: f } = await sbSrv.from('companies').select('id,name,full_name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
-    { const ne = await onecAuthErr(f.onec_url); if (ne) return j({ ok: false, error: ne }); }
+    // пароль «Робота» базы — только фирме, подтверждённой в этой базе (_shared/onec_auth.ts onecFirm); адрес fu — с меткой фирмы
+    let fu = ''; try { fu = await onecFirm(id, f.onec_url); } catch (e) { return j({ ok: false, error: (e as Error).message }); }
+    { const ne = await onecAuthErr(fu); if (ne) return j({ ok: false, error: ne }); }
     // счёт денег в документе — по правилу, а не из прошлого документа (решение Жанны 30.11.2026):
     // «депозит» в назначении платежа — 1050, валютный счёт фирмы — 1040, иначе 1030
     const chC: Record<string, string> = {};
@@ -157,7 +159,7 @@ Deno.serve(withVolume('vyp', async (p) => p.action === 'fix_money' ? null : { co
     };
     // исправить счёт денег в уже записанных документах (по просьбе пользователя): ставим по правилу и перепроводим проведённые
     if (p.action === 'fix_money') {
-      const b0 = f.onec_url as string, out: any[] = [];
+      const b0 = fu, out: any[] = [];
       for (const d0 of (Array.isArray(p.docs) ? p.docs : []).slice(0, 20)) {
         const set = (SETS[String(d0 && d0.doc)] || {}).set, k = guid(d0 && d0.key);
         if (!set || !k) { out.push({ key: d0 && d0.key, ok: false, error: 'не указан документ' }); continue; }
@@ -175,7 +177,7 @@ Deno.serve(withVolume('vyp', async (p) => p.action === 'fix_money' ? null : { co
       }
       return j({ ok: true, docs: out, by: who });
     }
-    const base = f.onec_url as string, S = SETS[String(plan.doc || '')], sum = Math.round(Number(row.sum) * 100) / 100, date = String(row.date || ''), account = String(p.account || '').toUpperCase();
+    const base = fu, S = SETS[String(plan.doc || '')], sum = Math.round(Number(row.sum) * 100) / 100, date = String(row.date || ''), account = String(p.account || '').toUpperCase();
     const C = CASH[String(plan.doc || '')];
     const XFER = String(plan.op || '') === 'ПереводНаДругойСчет';
     if (XFER ? plan.doc !== 'ppo' : C ? C.dir !== row.dir : (!S || S.dir !== row.dir)) return j({ ok: false, code: 'bad', error: 'Правило не подходит к строке: документ и направление платежа не совпадают' });

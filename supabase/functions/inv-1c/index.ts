@@ -15,7 +15,7 @@
 //           Каждый POST один раз; не получилось — остановка с причиной и списком того, что уже создано. Документы не проводятся.
 // Ничего из счёта в базе кабинета не хранится — после работы кабинет очищает экран.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { onecFetch, onecAuthErr } from '../_shared/onec_auth.ts';
+import { onecFetch, onecAuthErr, onecFirm } from '../_shared/onec_auth.ts';
 import { llmChat, serverSetting } from '../_shared/llm.ts';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 import { withVolume } from '../_shared/pay_volume.ts';
@@ -173,8 +173,10 @@ Deno.serve(withVolume('inv', (p) => p.action === 'write' ? { company: String(p.c
     if (!can) return j({ ok: false, error: ro ? 'У вашей роли в этой фирме нет доступа к «Счетам от поставщиков»' : 'Записывать в 1С могут владелец, главный бухгалтер и оператор 1С' }, 403);
     const { data: f } = await sbSrv.from('companies').select('id,name,full_name,bin,onec_url,vat_payer').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
-    { const ne = await onecAuthErr(f.onec_url); if (ne) return j({ ok: false, error: ne }); }
-    const base = f.onec_url as string, bin = String(p.bin || '').replace(/\D/g, '');
+    // пароль «Робота» базы — только фирме, подтверждённой в этой базе (_shared/onec_auth.ts onecFirm); адрес fu — с меткой фирмы
+    let fu = ''; try { fu = await onecFirm(id, f.onec_url); } catch (e) { return j({ ok: false, error: (e as Error).message }); }
+    { const ne = await onecAuthErr(fu); if (ne) return j({ ok: false, error: ne }); }
+    const base = fu, bin = String(p.bin || '').replace(/\D/g, '');
     const get = async (path: string) => { const r = await call(base, path); if (r.status !== 200) throw new Error('1С: ' + (r.err || 'ошибка ' + r.status)); return r.js; };
     const list = async (path: string) => ((await get(path)).value || []) as any[];
     const cpByBin = async () => bin.length === 12 ? (await list('Catalog_Контрагенты?$format=json&$select=Ref_Key,Description,НаименованиеПолное,ОсновнойДоговорКонтрагента_Key&$filter=' + q("ИдентификационныйКодЛичности eq '" + bin + "' and DeletionMark eq false")))[0] || null : null;

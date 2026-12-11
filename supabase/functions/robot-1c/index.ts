@@ -7,7 +7,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { robotOn } from '../_shared/robot_on.ts';
 import { origProps, origMark, onecReady, bindPoaToReceipt, bindEavrToSale } from '../_shared/onec_write.ts';
-import { onecFetch } from '../_shared/onec_auth.ts';
+import { onecFetch, onecFirm } from '../_shared/onec_auth.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 // CORS — для действий из кабинета (orig_mark); роботов запускает база по ключу сервера
@@ -180,7 +180,7 @@ async function runInvoices(robot: any, run: any) {
     await Promise.all(list.slice(i, i + 4).map(async (f: any) => {
       try {
         if (!f.onec_url) throw new Error('в профиле фирмы не указан адрес 1С');
-        const r = await invoices(f.onec_url, setOf[f.id] && setOf[f.id].from);
+        const r = await invoices(await onecFirm(f.id, f.onec_url), setOf[f.id] && setOf[f.id].from);
         const n = r.items.length, today = kzToday();
         const sum = r.items.reduce((a, x) => a + x.sum, 0);
         const cnt = new Set(r.items.map((x) => x.contractor)).size;
@@ -322,7 +322,7 @@ async function runPowers(robot: any, run: any) {
     await Promise.all(list.slice(i, i + 4).map(async (f: any) => {
       try {
         if (!f.onec_url) throw new Error('в профиле фирмы не указан адрес 1С');
-        const r = await powers(f.onec_url, setOf[f.id] && setOf[f.id].from);
+        const r = await powers(await onecFirm(f.id, f.onec_url), setOf[f.id] && setOf[f.id].from);
         const n = r.items.length, today = kzToday();
         const over = r.items.filter((x) => x.status === 'Просрочена').length;
         const cnt = new Set(r.items.map((x) => x.contractor)).size;
@@ -690,7 +690,7 @@ async function runDebts(robot: any, run: any, ctx: { key?: string; t0?: number; 
   const errs: string[] = String(run.note || '').split('; ').filter((x) => x && list.some((f: any) => x.startsWith(f.name + ': ')));
   const one = async (f: any) => {
     if (!f.onec_url) throw new Error('в профиле фирмы не указан адрес 1С');
-    const r = await debts(f.onec_url, cd);
+    const r = await debts(await onecFirm(f.id, f.onec_url), cd);
     const tot = (mp: Map<string, number[]>) => r2([...mp.values()].reduce((x, a) => x + r.sumA(a), 0));
     const lines = ['🏢 ' + shortName(f.name) + ': задолженность на ' + r.dateText + ' года'];
     const brief = (t: string, mp: Map<string, number[]>) => {
@@ -807,7 +807,7 @@ async function vatCheck(companyId?: string | string[], only?: string, onBatch?: 
     await Promise.all(list.slice(i, i + 3).map(async (f: any) => {
       const snr = f.tax_regime === 'simplified';   // результат — в поля своего контролёра, не смешивать
       try {
-        const v = await vatTurnover(f.onec_url, snr);
+        const v = await vatTurnover(await onecFirm(f.id, f.onec_url), snr);
         await db.from('companies').update(snr ? { snr_income: v.turnover, snr_income_year: v.year, snr_income_at: new Date().toISOString(), snr_income_err: null }
           : { vat_turnover: v.turnover, vat_turnover_year: v.year, vat_turnover_at: new Date().toISOString(), vat_turnover_err: null }).eq('id', f.id);
         res.push({ id: f.id, name: f.name });
@@ -1077,7 +1077,7 @@ async function runDiagnostics(robot: any, run: any) {
     await Promise.all(list.slice(i, i + 3).map(async (f: any) => {
       try {
         if (!f.onec_url) throw new Error('в профиле фирмы не указан адрес 1С');
-        const r = await diagnostics(f.onec_url, setOf[f.id] && setOf[f.id].from);
+        const r = await diagnostics(await onecFirm(f.id, f.onec_url), setOf[f.id] && setOf[f.id].from);
         // как в UiPath: только то, что требует внимания; ✍️ — что сделать, 📋 — с разбивкой
         const lines: string[] = [];
         r.checks.filter((c) => c.count > 0).forEach((c) => lines.push('✍️ ' + c.title + ': ' + c.count));
@@ -1239,7 +1239,7 @@ async function runMissingDocs(robot: any, run: any) {
       try {
         if (!f.onec_url) throw new Error('в профиле фирмы не указан адрес 1С');
         const st = setOf[f.id] || {};
-        const r = await missingDocs(f.onec_url, st.from, st.mode);
+        const r = await missingDocs(await onecFirm(f.id, f.onec_url), st.from, st.mode);
         const sm = mdSummary(r.from, r.mode, r.items, r.unfilled);
         const { error } = await db.from('events').insert({
           company_id: f.id, robot_id: robot.id, run_id: run.id, title: sm.title, body: sm.body,
@@ -1314,8 +1314,9 @@ async function eventFor(sbUser: any, id: string, kind: string) {
   if (!can) throw new Error('Записывать в 1С из отчёта могут владелец, главный бухгалтер, оператор 1С и сопровождение');
   const { data: f } = await db.from('companies').select('id,onec_url').eq('id', ev.company_id).maybeSingle();
   if (!f || !f.onec_url) throw new Error('У фирмы не указан адрес 1С');
-  const ne = await onecReady(String(f.onec_url)); if (ne) throw new Error(ne);
-  return { ev, base: String(f.onec_url) };
+  const base = await onecFirm(f.id, String(f.onec_url));   // фирма подтверждена в базе — иначе пароль не выдаётся
+  const ne = await onecReady(base); if (ne) throw new Error(ne);
+  return { ev, base };
 }
 async function origMarkAction(req: Request, p: any) {
   const me = await userOf(req); if (!me) return json({ ok: false, error: 'Войдите в кабинет' }, 401);
@@ -1389,7 +1390,7 @@ Deno.serve(async (req) => {
     if (p.probe && p.company_id && typeof p.path === 'string') {
       const { data: f } = await db.from('companies').select('onec_url').eq('id', String(p.company_id)).maybeSingle();
       if (!f || !f.onec_url) return json({ ok: false, error: 'нет адреса 1С' }, 404);
-      let r; try { r = await onecFetch(f.onec_url, p.path); } catch (e) { return json({ ok: false, error: (e as Error).message }); }
+      let r; try { r = await onecFetch(await onecFirm(String(p.company_id), f.onec_url), p.path); } catch (e) { return json({ ok: false, error: (e as Error).message }); }
       const txt = r.text;
       await db.rpc('probe_save', { p_company: String(p.company_id), p_path: p.path, p_status: r.status, p_body: txt });
       return json({ ok: true, status: r.status, len: txt.length });
@@ -1399,7 +1400,7 @@ Deno.serve(async (req) => {
       const { data: f } = await db.from('companies').select('onec_url').eq('id', String(p.company_id)).maybeSingle();
       if (!f || !f.onec_url) return json({ ok: false, error: 'нет адреса 1С' }, 404);
       const t0 = Date.now(), prof: Record<string, number> = {};
-      const r = await debts(f.onec_url, /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')) ? String(p.date) : kzToday(), { noan: !!p.noan, years: Number(p.years) || 3, prof });
+      const r = await debts(await onecFirm(String(p.company_id), f.onec_url), /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')) ? String(p.date) : kzToday(), { noan: !!p.noan, years: Number(p.years) || 3, prof });
       return json({ ok: true, ms: Date.now() - t0, prof, ...(p.brief ? {} : { sections: r.sections }) });
     }
     // журнал оригиналов без записи в кабинет (только по ключу сервера): сводка и первые строки
@@ -1408,7 +1409,7 @@ Deno.serve(async (req) => {
       if (!f || !f.onec_url) return json({ ok: false, error: 'нет адреса 1С' }, 404);
       const t0 = Date.now();
       try {
-        const r = await missingDocs(f.onec_url, p.from ? String(p.from) : undefined, String(p.mode || 'esep'));
+        const r = await missingDocs(await onecFirm(String(p.company_id), f.onec_url), p.from ? String(p.from) : undefined, String(p.mode || 'esep'));
         const cnt = (fn: (x: any) => boolean) => r.items.filter(fn).length;
         return json({ ok: true, ms: Date.now() - t0, mode: r.mode, from: r.from, checked: r.checked, total: r.items.length,
           real: cnt((x) => x.doc === 'Реализация' && !x.blk), rec: cnt((x) => x.doc === 'Поступление' && !x.blk), bank: cnt((x) => x.blk === 'bank'), eavr: cnt((x) => x.blk === 'eavr'),

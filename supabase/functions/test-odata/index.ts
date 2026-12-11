@@ -12,8 +12,8 @@ Deno.serve(async (req) => {
   if (!(Deno.env.get('SUPABASE_URL') || '').includes(TEST_REF)) return new Response('not a test project', { status: 400 });
   const inp = await req.json().catch(() => ({}));
   const trim = inp.trim ?? 1500;
-  // ops_url — шаги из файла в репозитории (только raw.githubusercontent.com/esep013-tech/esepx-site)
-  const ops: any[] = inp.ops_url && /^https:\/\/raw\.githubusercontent\.com\/esep013-tech\/esepx-site\//.test(inp.ops_url) ? await (await fetch(inp.ops_url)).json() : (inp.ops || []);
+  // шаги — только в самом запросе (ops); загрузка шагов по ссылке с GitHub (ops_url) убрана 11.12.2026 — репозиторий закрывается
+  const ops: any[] = Array.isArray(inp.ops) ? inp.ops : [];
   const res: Record<string, any> = {}; const out: any[] = [];
   const sub = (s: string) => s.replace(/\$\{(\w+)\.([^}]+)\}/g, (_m, n, f) => String(res[n]?.[f] ?? ''));
   let meta = '';

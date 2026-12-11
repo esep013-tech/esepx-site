@@ -46,11 +46,13 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# файл из ops/kz: локальная копия, а если её нет (или задан VAULT_REF) — с GitHub (с токеном из .gh-token, если он есть; заголовок через stdin)
+# файл из ops/kz: локальная копия, а если её нет (или задан VAULT_REF) — из зеркала repo.git или с GitHub (с токеном из .gh-token, если он есть; заголовок через stdin)
 getf(){ local n=$1 out=$2 k u
   if [ -z "${VAULT_REF:-}" ] && [ -f "$OPS/$n" ]; then cp "$OPS/$n" "$out"; return; fi
+  # зеркало репозитория, которое держит esep-sync при доступе по ключу (ops/kz/gh-key.sh)
+  if [ -d "$SB/repo.git" ] && git -C "$SB/repo.git" show "refs/heads/${VAULT_REF:-main}:ops/kz/$n" > "$out" 2>/dev/null; then return; fi
   u="https://api.github.com/repos/esep013-tech/esepx-site/contents/ops/kz/$n?ref=${VAULT_REF:-main}"
-  k=$(tr -cd 'A-Za-z0-9_' < "$SB/.gh-token" 2>/dev/null || true)
+  k=$(tr -cd 'A-Za-z0-9_' 2>/dev/null < "$SB/.gh-token" || true)
   if [ -n "$k" ]; then printf 'header = "Authorization: Bearer %s"\n' "$k" | curl -K - -fsSL -H 'Accept: application/vnd.github.raw' -o "$out" "$u"
   else curl -fsSL -H 'Accept: application/vnd.github.raw' -o "$out" "$u"; fi; }
 say(){ printf '\n\033[1;35m== %s\033[0m\n' "$*"; }

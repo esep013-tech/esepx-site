@@ -175,6 +175,7 @@ grant execute on function public.onec_cred_status(uuid) to authenticated;
 -- ---------- «Главная» → «Требует решения»: профиль и пароль ИС ЭСФ — только фирмы с «Диагностикой поступлений и реализаций»
 -- (решение Жанны 11.12.2026), только у тех, кто меняет реквизиты; базы со своим паролем «Робота». Одна строка на фирму — первая причина:
 -- profile — профиль ИС ЭСФ не создан или не проверен (st — итог обработки); no_pass — нет пароля ИС ЭСФ в «Доступах к порталам»;
+-- no_user — в 1С нет пользователя ИС ЭСФ «Робот» (компьютер ESEP: no_user) — нужно «Подключить заново»;
 -- not_written — пароль ИС ЭСФ не записан в 1С (ошибка компьютера ESEP или пароль принят больше суток назад, а записи нет)
 create or replace function public.my_esf_need()
 returns jsonb language sql stable security definer set search_path = '' as $$
@@ -183,6 +184,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
     select co.id, co.name, p->>'st' st,
       case when coalesce(p->>'st', 'unknown') not in ('created', 'updated', 'ok') then 'profile'
            when coalesce(i->>'secret', 'none') not in ('ok', 'wait') then 'no_pass'
+           when i->>'st' = 'no_user' then 'no_user'
            when (i->>'st') is not null and i->>'st' <> 'ok' then 'not_written'
            when i->>'secret' = 'ok' and (i->>'at') is null and (i->>'accepted_at')::timestamptz < now() - interval '1 day' then 'not_written'
       end why

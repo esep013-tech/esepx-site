@@ -6,13 +6,13 @@
 // One step (11.12.2026): the cabinet may put a one-time connect link into PENDING when the file is downloaded ("Download and connect");
 //   then the double-click installs/updates the helper and starts that connect at once (instead of the "Done" window).
 // Documents: validates the link and runs 1cestart.exe /url "https://<base>#e1cib/data/...".
-// Connect: validates the link (no Yes/No question since 11.12.2026: the user confirms in the data processor itself, see connect()),
+// Connect: validates the link, asks the ESEP server whether the code is alive and issued for this base (peek; no Yes/No question since 11.12.2026),
 //   writes the built-in .epf to %LOCALAPPDATA%\ESEP\connect and runs
 //   1cestart.exe ENTERPRISE /WS "https://<base>" /Execute "<epf>" /C "esep:<code>".
-// No logins or passwords are handled here; the helper has no network code. The .epf is built from ops/1c/esep-connect (see ops/1c/README.md).
+// No logins or passwords are handled here; the only network request is peek (hash of the code + base, answer yes/no). The .epf is built from ops/1c/esep-connect (see ops/1c/README.md).
 // EPF_SHA256 below = sha256 of the embedded .epf (cabinet/esep-connect.epf); EPF is set by ops/1c/embed.mjs or ops/1c/build.ps1.
 // version = date of this helper; the same date is HELPER_VER in cabinet/index.html (the cabinet asks to reinstall helpers older than it)
-var HELPER_VER = '2026-12-11';
+var HELPER_VER = '2026-12-11.2';
 var EPF_SHA256 = 'ef922422b4316255a593267b683da5a09e0f4ce6261081e0186d8f8228428c74';
 // PENDING - esep1c://connect/... written by the cabinet on download (checked by connect() like any link); PENDING_EXP - code expiry,
 // ms since 1970. The cabinet replaces exactly the line below; the installed copy always gets it back empty.
@@ -25,7 +25,7 @@ var KEY = 'HKCU\\Software\\Classes\\esep1c\\', HKEY = 'HKCU\\Software\\ESEP\\Hel
 // dlg() returns 6 (yes / OK) or 7 (no / closed); 0 - the window could not be shown (no mshta, blocked, no answer file):
 // then the caller shows the plain sh.Popup as before.
 var LOGO = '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';
-function verText() { var p = String(HELPER_VER).split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : String(HELPER_VER); }
+function verText() { var p = String(HELPER_VER).split('-'); return p.length === 3 ? p[2].split('.')[0] + '.' + p[1] + '.' + p[0] : String(HELPER_VER); }
 // text for HTML: special characters and everything outside ASCII - as &#N; (the page file is plain ASCII), line breaks - <br>
 function hx(s) {
   return String(s == null ? '' : s).replace(/\r/g, '').replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; })
@@ -184,6 +184,59 @@ function running(base) {
 function act(pid) {
   try { if (!sh.AppActivate(pid)) { sh.SendKeys('%'); sh.AppActivate(pid); } } catch (err) {}
 }
+// sha256 of an ASCII string (the code), hex: the server gets only the hash of the code, never the code itself
+function sha256(s) {
+  var K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+  var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  var l = s.length, n = ((l + 8) >> 6) * 16 + 16, w = [], W = [], i, j, k, t1, t2, out = '';
+  function r(x, b) { return (x >>> b) | (x << (32 - b)); }
+  for (i = 0; i < n; i++) w[i] = 0;
+  for (i = 0; i < l; i++) w[i >> 2] |= (s.charCodeAt(i) & 255) << (24 - (i % 4) * 8);
+  w[l >> 2] |= 0x80 << (24 - (l % 4) * 8);
+  w[n - 1] = l * 8;
+  for (i = 0; i < n; i += 16) {
+    var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    for (j = 0; j < 64; j++) {
+      if (j < 16) W[j] = w[i + j];
+      else W[j] = (W[j - 16] + (r(W[j - 15], 7) ^ r(W[j - 15], 18) ^ (W[j - 15] >>> 3)) + W[j - 7] + (r(W[j - 2], 17) ^ r(W[j - 2], 19) ^ (W[j - 2] >>> 10))) | 0;
+      t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[j] + W[j]) | 0;
+      t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+    H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+  }
+  for (k = 0; k < 8; k++) { var x = (H[k] >>> 0).toString(16); out += '00000000'.substr(x.length) + x; }
+  return out;
+}
+// ask the ESEP server (onec-enroll, action peek): is this code alive and issued for this base? 1 - yes, 0 - no, -1 - no connection.
+// Only the hash of the code and the base are sent; the code is not used up. Server by the code prefix: t- test, p- production.
+function peek(code, base) {
+  var url = 'https://' + (code.charAt(0).toLowerCase() === 't' ? 'ovupvwfxkueisrdputys.supabase.co' : 'db.esepx.kz') + '/functions/v1/onec-enroll';
+  // base is checked in connect() (letters, digits, . - _ / :) and the hash is hex: no quotes or backslashes inside
+  var body = '{"action":"peek","hash":"' + sha256(code) + '","base":"' + base + '"}';
+  // ServerXMLHTTP - with timeouts; then XMLHTTP - through the proxy from the Windows settings (offices with a proxy)
+  var ids = ['MSXML2.ServerXMLHTTP.6.0', 'MSXML2.XMLHTTP.6.0'];
+  for (var i = 0; i < ids.length; i++) {
+    try {
+      var x = new ActiveXObject(ids[i]);
+      if (i === 0) x.setTimeouts(5000, 5000, 10000, 10000);
+      x.open('POST', url, false);
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.send(body);
+      // not our answer (proxy page, server error) - as no connection
+      var t = x.status === 200 ? String(x.responseText) : '';
+      if (!/"ok"\s*:/.test(t)) continue;
+      return /"ok"\s*:\s*true/.test(t) ? 1 : 0;
+    } catch (e) {}
+  }
+  return -1;
+}
 // --- connect ESEP robots: esep1c://connect/<host[:port]/path>?c=<code> (code: t- test, p- production; 32 chars)
 function connect(u) {
   var m = /^esep1c:\/\/connect\/([a-z0-9.\-]+)(:[1-9]\d{0,4})?(\/[A-Za-z0-9_\-.\/]*?)?\/?\?c=([pt]-[A-Za-z0-9_\-]{32})$/i.exec(u);
@@ -196,10 +249,14 @@ function connect(u) {
   var x = exe();
   if (!x) { say('\u041f\u0440\u043e\u0433\u0440\u0430\u043c\u043c\u0430 1\u0421:\u041f\u0440\u0435\u0434\u043f\u0440\u0438\u044f\u0442\u0438\u0435 \u043d\u0430 \u044d\u0442\u043e\u043c \u043a\u043e\u043c\u043f\u044c\u044e\u0442\u0435\u0440\u0435 \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u0430 (\u043d\u0435\u0442 \u0444\u0430\u0439\u043b\u0430 1cestart.exe). \u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0432 \u043a\u0430\u0431\u0438\u043d\u0435\u0442\u0435 \u00ab\u0421\u043a\u0430\u0447\u0430\u0442\u044c \u043e\u0431\u0440\u0430\u0431\u043e\u0442\u043a\u0443\u00bb.', 48); return; }
   if (!EPF) { say('\u0412 \u044d\u0442\u043e\u043c \u043f\u043e\u043c\u043e\u0449\u043d\u0438\u043a\u0435 \u043d\u0435\u0442 \u043e\u0431\u0440\u0430\u0431\u043e\u0442\u043a\u0438 \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u044f. \u0421\u043a\u0430\u0447\u0430\u0439\u0442\u0435 \u043f\u043e\u043c\u043e\u0449\u043d\u0438\u043a \u0437\u0430\u043d\u043e\u0432\u043e \u0432 \u043a\u0430\u0431\u0438\u043d\u0435\u0442\u0435 ESEP \u0438 \u043e\u0442\u043a\u0440\u043e\u0439\u0442\u0435 \u0435\u0433\u043e \u2014 \u043e\u043d \u043e\u0431\u043d\u043e\u0432\u0438\u0442\u0441\u044f.', 48); return; }
+  // the ESEP server confirms that the code is alive and was issued for exactly this base (11.12.2026, instead of the Yes/No question):
+  // a link from a foreign site or an old link does not start 1C at all
+  var pk = peek(code, base);
+  if (pk !== 1) { say(pk === 0 ? '\u0421\u0441\u044b\u043b\u043a\u0430 \u043d\u0435 \u0438\u0437 \u043a\u0430\u0431\u0438\u043d\u0435\u0442\u0430 ESEP \u0438\u043b\u0438 \u0443\u0441\u0442\u0430\u0440\u0435\u043b\u0430. \u041e\u0442\u043a\u0440\u043e\u0439\u0442\u0435 \u043a\u0430\u0431\u0438\u043d\u0435\u0442 \u0438 \u043d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u0421\u043a\u0430\u0447\u0430\u0442\u044c \u0438 \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c\u00bb \u0437\u0430\u043d\u043e\u0432\u043e.' : '\u041d\u0435\u0442 \u0441\u0432\u044f\u0437\u0438 \u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u043e\u043c ESEP \u2014 1\u0421 \u043d\u0435 \u0437\u0430\u043f\u0443\u0449\u0435\u043d\u0430. \u041f\u0440\u043e\u0432\u0435\u0440\u044c\u0442\u0435 \u0438\u043d\u0442\u0435\u0440\u043d\u0435\u0442 \u0438 \u043d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u0421\u043a\u0430\u0447\u0430\u0442\u044c \u0438 \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c\u00bb \u0432 \u043a\u0430\u0431\u0438\u043d\u0435\u0442\u0435 \u0435\u0449\u0451 \u0440\u0430\u0437.', 48); return; }
   var more = running(base.replace(/^https:\/\//, '').toLowerCase()) ? '\n\u041e\u0442\u043a\u0440\u043e\u0435\u0442\u0441\u044f \u0435\u0449\u0451 \u043e\u0434\u043d\u043e \u043e\u043a\u043d\u043e 1\u0421 \u2014 \u043f\u043e\u0441\u043b\u0435 \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u044f \u0435\u0433\u043e \u043c\u043e\u0436\u043d\u043e \u0437\u0430\u043a\u0440\u044b\u0442\u044c.' : '';
   // no Yes/No question here (11.12.2026): the cabinet button or the downloaded helper is the user's own step, and the data processor
   // shows its plan and asks for its own "Connect" under a 1C administrator; it also checks this base (ws=) and the code at the ESEP server.
-  // Foreign links: only the strict format above (our code shape, https host, no IP), and the browser asks before opening esep1c://
+  // Foreign links: only the strict format above (our code shape, https host, no IP) and only a live code issued for this base (peek above)
   var dir = sh.ExpandEnvironmentStrings('%LOCALAPPDATA%') + '\\ESEP', file = dir + '\\connect\\esep-connect.epf';
   try {
     if (!fso.FolderExists(dir)) fso.CreateFolder(dir);

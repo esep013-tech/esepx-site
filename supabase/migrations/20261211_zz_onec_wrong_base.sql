@@ -24,6 +24,7 @@ returns boolean language sql stable security definer set search_path = '' as $$
       or (p_bins is not null and cardinality(p_bins) > 0 and b ~ '^\d{12}$' and not (b = any(p_bins)))
     from (select regexp_replace(coalesce(co.bin, ''), '\D', '', 'g') b from public.companies co where co.id = p_company) x;
 $$;
+revoke all on function private.onec_wrong_base(uuid, text[], jsonb) from public, anon, authenticated;
 
 create or replace function public.onec_cred_status(p_company uuid)
 returns jsonb language plpgsql stable security definer set search_path = '' as $$

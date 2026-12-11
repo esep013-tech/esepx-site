@@ -13,6 +13,8 @@
 //   claim  { code, conn }                 — обработка: conn = СтрокаСоединенияИнформационнойБазы(); база должна совпасть с базой кода.
 //                                           Один раз. Ответ: логин и новый пароль; esf — фирмы базы с ИИН владельца ключа ЭЦП
 //                                           (профиль ИС ЭСФ «Робот», карточка 2026-12-11-profil-is-esf; ИИН — только здесь и в claim_manual).
+//   peek   { hash, base }                 — помощник ESEP (esep-open-1c.js) до запуска 1С, без входа: hash = sha256 кода; ответ {ok} —
+//                                           код живой и выдан на этот адрес базы. Код не тратится (11.12.2026, вместо вопроса «Да/Нет»).
 //   finish { code, ok?, text?, info? }    — обработка: пароль поставлен (ok) или нет (text). Сервер сам идёт в OData новым паролем.
 //   recheck { company_id }                — кабинет (вход, req_edit): «Проверить ещё раз» — повторная проверка последнего выданного пароля (до 24 часов).
 //   claim_manual { code }                 — запасной путь «вручную»: кабинет (вход, req_edit) показывает пароль один раз, пользователь вводит его в 1С;
@@ -177,6 +179,18 @@ Deno.serve(async (req) => {
         return j(r);
       } catch (e) { return j({ ok: false, error: String((e as Error).message || e), steps: [] }); }
     }
+    // помощник ESEP до запуска 1С (11.12.2026): код живой и выдан на этот адрес? Присылает sha256 кода, не сам код; ответ — только ok.
+    // Код не тратится; лимиты — в SQL onec_enroll_peek (IP — только как sha256, 20 за 10 минут; 10 проверок на код).
+    if (action === 'peek') {
+      const hash = String(p.hash || '').toLowerCase();
+      let base: string;
+      try { base = onecBase(String(p.base || '')); } catch { return j({ ok: false }); }
+      if (!/^[0-9a-f]{64}$/.test(hash)) return j({ ok: false });
+      const ip = String(req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || '').split(',')[0].trim() || '?';
+      const { data } = await srv.rpc('onec_enroll_peek', { p_hash: hash, p_base: base, p_ip_hash: await sha('peek:' + ip) });
+      return j({ ok: data === true });
+    }
+
     // дальше — по коду (обработка из 1С — без входа в кабинет)
     const code = String(p.code || '');
     if (!CODE_RE.test(code) || !code.startsWith(PREFIX)) return j({ ok: false, error: BAD_CODE });

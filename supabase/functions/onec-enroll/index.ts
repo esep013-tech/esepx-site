@@ -89,6 +89,20 @@ async function esfFirms(hash: string, withIin: boolean) {
     ...(withIin && !f.issue && /^\d{12}$/.test(String(f.iin || '')) ? { iin: String(f.iin), owner: clip(f.owner, 200) } : {}),
   }));
 }
+// IP клиента для лимита peek — только то, что поставил наш прокси, а не то, что прислал клиент:
+//   облако Supabase (тест) — cf-connecting-ip (его перезаписывает Cloudflare);
+//   db.esepx.kz — Caddy заменяет пришедший X-Forwarded-For адресом клиента, Kong дописывает адрес Caddy (внутренний) →
+//   берём самый правый не внутренний адрес X-Forwarded-For (то, что клиент мог дописать слева, не учитывается).
+// Нет адреса — '' (тогда только лимит на код, без общего счётчика).
+const IS_CLOUD = /\.supabase\.co/.test(Deno.env.get('SUPABASE_URL') || '');
+const PRIVATE_IP = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|::ffff:(10|127|192\.168|172\.(1[6-9]|2\d|3[01]))\.|f[cd][0-9a-f]{2}:|fe80:)/i;
+const IP_RE = /^[0-9a-f.:]{3,45}$/i;
+function clientIp(req: Request): string {
+  if (IS_CLOUD) { const cf = String(req.headers.get('cf-connecting-ip') || '').trim(); return IP_RE.test(cf) ? cf : ''; }
+  const xs = String(req.headers.get('x-forwarded-for') || '').split(',').map((x) => x.trim()).filter((x) => IP_RE.test(x));
+  for (let i = xs.length - 1; i >= 0; i--) if (!PRIVATE_IP.test(xs[i])) return xs[i];
+  return '';
+}
 // база из строки соединения 1С: ws="https://…/база"; (файловая или серверная база — null)
 function connBase(conn: string): string | null {
   const m = /(?:^|;)\s*ws\s*=\s*"([^"]*)"/i.exec(String(conn || ''));
@@ -180,14 +194,14 @@ Deno.serve(async (req) => {
       } catch (e) { return j({ ok: false, error: String((e as Error).message || e), steps: [] }); }
     }
     // помощник ESEP до запуска 1С (11.12.2026): код живой и выдан на этот адрес? Присылает sha256 кода, не сам код; ответ — только ok.
-    // Код не тратится; лимиты — в SQL onec_enroll_peek (IP — только как sha256, 20 за 10 минут; 10 проверок на код).
+    // Код не тратится; лимиты — в SQL onec_enroll_peek (IP — только как sha256, 20 за 10 минут; IP не определён — только лимит 10 проверок на код).
     if (action === 'peek') {
       const hash = String(p.hash || '').toLowerCase();
       let base: string;
       try { base = onecBase(String(p.base || '')); } catch { return j({ ok: false }); }
       if (!/^[0-9a-f]{64}$/.test(hash)) return j({ ok: false });
-      const ip = String(req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || '').split(',')[0].trim() || '?';
-      const { data } = await srv.rpc('onec_enroll_peek', { p_hash: hash, p_base: base, p_ip_hash: await sha('peek:' + ip) });
+      const ip = clientIp(req);
+      const { data } = await srv.rpc('onec_enroll_peek', { p_hash: hash, p_base: base, p_ip_hash: ip ? await sha('peek:' + ip) : null });
       return j({ ok: data === true });
     }
 

@@ -48,13 +48,16 @@ create or replace function public.onec_enroll_peek(p_hash text, p_base text, p_i
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare v_n int; v_ok boolean := false;
 begin
-  if p_hash !~ '^[0-9a-f]{64}$' or p_ip_hash !~ '^[0-9a-f]{64}$' or p_base is null then return false; end if;
-  insert into private.onec_peek_rate as r (ip_hash, win_at, n) values (p_ip_hash, now(), 1)
-  on conflict (ip_hash) do update
-     set win_at = case when r.win_at < now() - interval '10 minutes' then now() else r.win_at end,
-         n = case when r.win_at < now() - interval '10 minutes' then 1 else r.n + 1 end
-  returning r.n into v_n;
-  if v_n > 20 then return false; end if;
+  if p_hash !~ '^[0-9a-f]{64}$' or p_base is null or (p_ip_hash is not null and p_ip_hash !~ '^[0-9a-f]{64}$') then return false; end if;
+  -- IP не определён (p_ip_hash null) — без общего счётчика, только лимит на код
+  if p_ip_hash is not null then
+    insert into private.onec_peek_rate as r (ip_hash, win_at, n) values (p_ip_hash, now(), 1)
+    on conflict (ip_hash) do update
+       set win_at = case when r.win_at < now() - interval '10 minutes' then now() else r.win_at end,
+           n = case when r.win_at < now() - interval '10 minutes' then 1 else r.n + 1 end
+    returning r.n into v_n;
+    if v_n > 20 then return false; end if;
+  end if;
   update private.onec_enroll e set peeks = e.peeks + 1
    where e.code_hash = p_hash and e.peeks < 10
      and e.step in ('new','opened','not_admin') and e.claimed_at is null and e.expires_at > now()

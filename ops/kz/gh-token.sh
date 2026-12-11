@@ -49,7 +49,8 @@ echo "Вставьте токен GitHub (на экране он не появи
 read -rs K < /dev/tty; echo
 K=$(printf '%s' "$K" | tr -cd 'A-Za-z0-9_')
 [ -n "$K" ] || { echo "Пусто — ничего не изменено."; exit 1; }
-C=$(probe "$K" main)
+BR=$(cat .sync-branch 2>/dev/null || echo main)
+C=$(probe "$K" "$BR")
 if [ "$C" != 200 ]; then unset K; echo "Токен НЕ работает (HTTP ${C:-нет ответа}) — ничего не записано. Проверьте: доступ к esepx-site, Contents: Read-only, срок."; exit 1; fi
 E=$(until_)
 ( umask 077; printf '%s\n' "$K" > "$F.new" ) && chmod 600 "$F.new" && mv -f "$F.new" "$F"; unset K

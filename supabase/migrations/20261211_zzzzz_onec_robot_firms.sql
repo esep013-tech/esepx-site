@@ -61,6 +61,8 @@ begin
   select pg_get_functiondef(p.oid) into d from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and p.proname = 'sync_take' limit 1;
   if d is null then err := 'функция sync_take не найдена';
+  elsif position('onec_robot_firms' in d) = 0 and d !~ 'v_robot\s+uuid' then
+    err := 'в sync_take нет переменной v_robot uuid — вставку не делаем, функцию не трогаем';
   elsif position('onec_robot_firms' in d) = 0 then
     d2 := regexp_replace(d,
       $q$select\s+coalesce\(jsonb_agg\(jsonb_build_object\('bin',\s*co\.bin,\s*'onec_url',\s*co\.onec_url,\s*'name',\s*co\.name\)\s*order by co\.name\),\s*'\[\]'::jsonb\)\s+into v_firms from public\.companies co where co\.id = any\(s\.company_ids\);$q$,

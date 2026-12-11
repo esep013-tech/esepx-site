@@ -11062,7 +11062,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-11.15';
+  const APP_VER = '2026-12-11.16';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -12874,7 +12874,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     let k = 0;
     for (const x of bs || []) { k++; await onecCredCheck(x, (t) => { st.textContent = 'Проверяю ' + k + ' из ' + bs.length + ': ' + t; }); }
     await renderOnec(); tasksLoad();
-    const { data: nx } = await sb.rpc('onec_cred_admin'), bad = (nx || []).filter((x) => onecCredBad(x).length).length;
+    const { data: nx } = await sb.rpc('my_onec_reconnect'), bad = Array.isArray(nx) ? nx.length : 0;
     b.disabled = false; st.textContent = 'Проверено баз: ' + (bs || []).length + ' · подключить заново: ' + bad + ' (сверху в «Пароли «Робота» и копии в хранилище») · ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
     $('onec-cred-card').open = true;
   };
@@ -12884,9 +12884,11 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   let onecCredRes = {};   // база → итог последней «Проверить» в этой вкладке (строки под базой)
   async function onecCredDraw() {
     const box = $('onec-cred'); if (!box) return;
-    const { data, error } = await sb.rpc('onec_cred_admin');
+    const [{ data, error }, { data: rec }] = await Promise.all([sb.rpc('onec_cred_admin'), sb.rpc('my_onec_reconnect')]);
     box.replaceChildren(); if (error) { box.append(el('div', 'small', errText(error))); return; }
-    const list = (data || []).map((x) => Object.assign(x, { bad: onecCredBad(x) }));
+    // что не так — те же причины и тот же счёт, что в задаче «Подключить 1С заново» (my_onec_reconnect)
+    const rb = new Map((Array.isArray(rec) ? rec : []).map((r) => [r.base, r]));
+    const list = (data || []).map((x) => Object.assign(x, { bad: rb.has(x.base) ? onecWhy(rb.get(x.base)) : [] }));
     const nBad = list.filter((x) => x.bad.length).length;
     $('onec-cred-sum').textContent = '· баз ' + list.length + (nBad ? ', подключить заново: ' + nBad : ', всё в порядке');
     if (!list.length) { box.append(el('div', 'small muted', 'Нет фирм с адресом 1С.')); return; }
@@ -12904,18 +12906,6 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       st.textContent = 'Отправлено: ' + d.sent + (d.stale ? ' · пароль уже сменён, копию отправило подключение: ' + d.stale : '') + (d.errors && d.errors.length ? ' · не вышло: ' + d.errors.join('; ') : '') + ' — компьютер ESEP заберёт в течение 5 минут';
       setTimeout(onecCredDraw, 1500); };
     r.append(b, st); box.append(r);
-  }
-  // что не так у базы — коротко, простыми словами (пусто — всё в порядке); те же причины, что в задаче «Подключить 1С заново»
-  function onecCredBad(x) {
-    const out = [];
-    if (x.status === 'none') out.push('не подключена'); else if (x.status === 'common') out.push('общий пароль'); else if (x.status === 'tmp') out.push('подключение не завершено'); else if (x.status === 'error') out.push('1С не пускает «Робота»');
-    if (x.status === 'ok') {
-      if (x.full !== true) out.push(x.full === false ? 'у «Робота» нет прав администратора' : 'права «Робота» не проверены');
-      if (!x.esf) out.push('профиль ИС ЭСФ не проверен');
-      if (x.daty && x.daty.ok === false) out.push('даты запрета мешают «Роботу»');
-    }
-    (x.firms || []).forEach((f) => { if (f.wrong) out.push(f.name + ': чужой адрес 1С'); else if (f.unconf) out.push(f.name + ': не подтверждена в базе'); });
-    return out;
   }
   // одна база: адрес, фирмы, состояние строками, «Проверить» и «Подключить»
   function onecCredBase(x) {
@@ -14879,10 +14869,12 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); onecTaskOpen(it, b); }; fl.append(b); l.append(fl); }
     return l;
   }
-  // «Подключить»: окно «Подключить роботов ESEP к 1С» по фирме базы (пароль — у базы, сообщение получат все её фирмы). Фирма с чужим или
-  // неподтверждённым адресом — по ней: подключение и подтверждает её в базе. После закрытия окна — список заново (after — ещё что-то)
+  // «Подключить»: окно «Подключить роботов ESEP к 1С» по фирме базы (пароль — у базы, сообщение получат все её фирмы).
+  // После закрытия окна — список заново (after — ещё что-то)
   async function onecTaskOpen(it, b, after) {
-    const fl = it.firms || [], f0 = fl.find((f) => f.state === 'wrong_base' || f.state === 'unconfirmed' || f.wrong || f.unconf) || fl[0], fid = f0 && f0.id; if (!fid) return;
+    // фирма базы: не подтверждённая в базе (подключение её и подтвердит), иначе подтверждённая; с чужим адресом (wrong_base) — нет
+    const fl = it.firms || [], f0 = fl.find((f) => f.state === 'unconfirmed' || f.unconf) || fl.find((f) => f.state === 'ok') || fl.find((f) => f.state !== 'wrong_base' && !f.wrong), fid = f0 && f0.id;
+    if (!fid) { showAlert('У всех фирм этой базы адрес 1С не совпадает с базой — проверьте адрес 1С в «Карточке фирмы» → «1С».'); return; }
     b.disabled = true;
     const [{ data: f }, { data: st }] = await Promise.all([sb.from('companies').select('id,name,onec_url').eq('id', fid).maybeSingle(), sb.rpc('onec_cred_status', { p_company: fid })]);
     b.disabled = false;

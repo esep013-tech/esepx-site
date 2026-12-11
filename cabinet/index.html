@@ -11592,20 +11592,24 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       if (!S.link || !c1rLinkOk(S.link)) { msg(m, 'Для этого адреса 1С способ «в один клик» не подходит — откройте «Другие способы» → «Скачать обработку».', 'err'); return false; }
       return true;
     };
-    // одна главная кнопка: помощник свежий (по данным этого браузера) — «Подключить» сразу открывает 1С; иначе — «Скачать и подключить»
-    // (помощник скачивается с этим кодом: открыл файл — он обновился и сам открыл 1С); рядом маленькая ссылка «Помощник уже установлен — открыть 1С»
+    // две кнопки рядом, выбор явный (решение Жанны 11.12.2026 12:49): «Открыть 1С» — помощник ESEP на этом компьютере уже стоит, ничего не скачивается;
+    // «Скачать и подключить» — первый раз или другой компьютер (помощник скачивается с этим кодом: открыл файл — он обновился и сам открыл 1С).
+    // Помощник здесь уже открывал 1С (отметка в localStorage) — первой и главной идёт «Открыть 1С»; иначе или 1С не открылась — «Скачать и подключить»
     function drawMain(forceDl) {
-      const fresh = !forceDl && c1rHelperFresh();
-      const go = el('button', 'btn small', fresh ? 'Подключить' : 'Скачать и подключить'); go.type = 'button';
-      go.onclick = async () => { go.disabled = true; S.go = true;
+      const known = !forceDl && c1rHelperFresh();
+      const open = el('button', known ? 'btn small' : 'btn ghost small', 'Открыть 1С'); open.type = 'button';
+      open.onclick = async () => { open.disabled = true; S.go = true; S.open = true;
+        try { if (await linkReady()) { location.href = S.link; drawSteps(); } } catch (e) { msg(m, e.message || 'Не получилось', 'err'); } finally { open.disabled = false; } };
+      const dl = el('button', known ? 'btn ghost small' : 'btn small', 'Скачать и подключить'); dl.type = 'button';
+      dl.onclick = async () => { dl.disabled = true; S.go = true;
         try {
           if (!(await linkReady())) return;
-          if (fresh) { location.href = S.link; drawSteps(); return; }
           await c1rHelperDl(S.link, S.exp); S.dl = true;
           msg(m, 'Откройте скачанный файл esep-open-1c.js (внизу окна браузера или в «Загрузках»; если браузер предупредит о файле — «Сохранить»).', 'tip'); drawSteps();
-        } catch (e) { msg(m, e.message || 'Не получилось', 'err'); } finally { go.disabled = false; } };
-      const r = el('div', 'row'); r.style.cssText = 'gap:12px;align-items:center;flex-wrap:wrap'; r.append(go);
-      if (!fresh) { const has = el('a', 'small', 'Помощник уже установлен — открыть 1С'); has.href = '#'; has.onclick = async (ev) => { ev.preventDefault(); S.go = true; if (await linkReady()) { location.href = S.link; drawSteps(); } }; r.append(has); }
+        } catch (e) { msg(m, e.message || 'Не получилось', 'err'); } finally { dl.disabled = false; } };
+      const col = (b, t) => { const c = el('div', 'stack'); c.style.cssText = 'gap:2px;align-items:flex-start'; c.append(b, el('div', 'tiny muted', t)); return c; };
+      const bOpen = col(open, 'помощник ESEP уже установлен на этом компьютере'), bDl = col(dl, 'первый раз или другой компьютер');
+      const r = el('div', 'row'); r.style.cssText = 'gap:16px;align-items:flex-start;flex-wrap:wrap'; r.append(...(known ? [bOpen, bDl] : [bDl, bOpen]));
       main.replaceChildren(el('div', 'small', 'Откроется 1С — войдите администратором и нажмите «Подключить» в окне ESEP.'), r, el('div', 'tiny muted', 'Нужна программа 1С на этом компьютере (Windows).'));
     }
     function draw() {
@@ -11639,9 +11643,9 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       if (mine && e.step === 'error' && e.error_text) steps.append(el('div', 'small', '✕ ' + e.error_text));
       if (mine && c1rNeedCheck(e)) steps.append(c1rRecheckBtn(f, (t) => msg(m, t, /^✓/.test(t) ? 'ok' : 'err')));
       if (mine && e.step === 'not_admin') steps.append(c1rNotAdmin(f, () => pick('manual')));
-      // скачанный отсюда помощник с кодом открыл 1С — значит, он стоит и свежий: дальше «Подключить» сразу открывает 1С
-      if (mine && e.opened_at && S.dl) { try { localStorage.setItem(C1R_HLP, HELPER_VER); } catch (x) { /* без памяти браузера — снова предложим скачать */ } }
-      // 1С не открылась за 3 минуты: главная кнопка — «Скачать и подключить»; здесь же — про галочку внешних обработок
+      // помощник с кодом этого окна открыл 1С — значит, он на этом компьютере стоит: дальше первой идёт «Открыть 1С»
+      if (mine && e.opened_at && (S.dl || S.open)) { try { localStorage.setItem(C1R_HLP, HELPER_VER); } catch (x) { /* без памяти браузера — снова предложим скачать */ } }
+      // 1С не открылась за 3 минуты: первой — «Скачать и подключить»; здесь же — про галочку внешних обработок
       if (S.way !== 'file' && S.way !== 'manual' && !(mine && e.opened_at) && Date.now() - S.t0 > 180000) {
         if (!S.forceDl) { S.forceDl = true; drawMain(true); }
         steps.append(el('div', 'small', 'Не открылась 1С? Нажмите «Скачать и подключить» и откройте скачанный файл. Если 1С пишет, что внешние обработки запрещены, — администратор 1С один раз ставит галочку: ' + ONEC_EXT_FLAG + '.'));

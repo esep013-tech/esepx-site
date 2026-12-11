@@ -8,8 +8,11 @@
 //   start  { company_id }                 — кабинет, вход обязателен; владелец/главбух/сопровождение фирмы (req_edit) или администратор ESEP.
 //                                           Ответ: код (30 минут), ссылка esep1c://connect/<база>?c=<код> для помощника.
 //   report { code, step, text?, info? }   — обработка: 'opened' (открылась), 'not_admin' (вошёл не администратор), 'error'.
+//   esf_plan { code, conn }               — обработка (план до «Подключить», 11.12.2026): фирмы этой базы для профиля ИС ЭСФ «Робот» —
+//                                           БИН, название, вид, причина «не создать» (issue), нет пароля ИС ЭСФ (no_pass). Без ИИН, код не тратится.
 //   claim  { code, conn }                 — обработка: conn = СтрокаСоединенияИнформационнойБазы(); база должна совпасть с базой кода.
-//                                           Один раз. Ответ: логин и новый пароль.
+//                                           Один раз. Ответ: логин и новый пароль; esf — фирмы базы с ИИН владельца ключа ЭЦП
+//                                           (профиль ИС ЭСФ «Робот», карточка 2026-12-11-profil-is-esf; ИИН — только здесь и в claim_manual).
 //   finish { code, ok?, text?, info? }    — обработка: пароль поставлен (ok) или нет (text). Сервер сам идёт в OData новым паролем.
 //   recheck { company_id }                — кабинет (вход, req_edit): «Проверить ещё раз» — повторная проверка последнего выданного пароля (до 24 часов).
 //   claim_manual { code }                 — запасной путь «вручную»: кабинет (вход, req_edit) показывает пароль один раз, пользователь вводит его в 1С;
@@ -61,9 +64,26 @@ function cleanInfo(x: any) {
   // must_change / pwd_days — обработка с 10.12.2026: требует ли 1С у «Робота» смену пароля при входе, срок действия пароля (дней, 0 — нет)
   const days = Number(x.pwd_days);
   // full — обработка с 11.12.2026: дала ли «Роботу» «Администратор» (полные права); esf_profile — нашла ли профиль ИС ЭСФ «Робота» (ok / missing / unknown)
+  // esf — обработка с профилем ИС ЭСФ (11.12.2026): итог по каждой фирме базы [{bin, st}] — только БИН и код, без ИИН; нет поля — старая обработка
+  const esf = Array.isArray(x.esf) ? cleanEsf(x.esf) : undefined;
   return { removed: arr(x.removed), profiles: arr(x.profiles), notes: arr(x.notes), user: clip(x.user, 20), platform: clip(x.platform, 40),
     must_change: x.must_change === true, pwd_days: Number.isFinite(days) && days > 0 ? Math.min(Math.floor(days), 100000) : 0,
-    full: x.full === true, esf_profile: clip(x.esf_profile, 20) };
+    full: x.full === true, esf_profile: clip(x.esf_profile, 20), ...(esf ? { esf } : {}) };
+}
+// итог обработки по профилю ИС ЭСФ «Робот»: что создано, что нет и почему (до 20 фирм)
+const ESF_ST = ['created', 'updated', 'ok', 'no_iin', 'no_key', 'wrong_owner', 'not_director', 'no_director', 'no_org', 'error'];
+function cleanEsf(a: any[]) {
+  return a.slice(0, 20).map((r) => ({ bin: String(r?.bin ?? '').replace(/\D/g, '').slice(0, 12), st: ESF_ST.includes(String(r?.st)) ? String(r.st) : 'error' }))
+    .filter((r) => r.bin.length === 12);
+}
+// фирмы базы кода для профиля ИС ЭСФ (SQL onec_enroll_esf): с ИИН — только обработке в claim / кабинету в claim_manual, иначе без него
+async function esfFirms(hash: string, withIin: boolean) {
+  const { data } = await srv.rpc('onec_enroll_esf', { p_hash: hash });
+  return (Array.isArray(data) ? data : []).map((f: any) => ({
+    bin: String(f.bin || ''), name: clip(f.name, 200), kind: f.kind === 'ip' ? 'ip' : 'too', no_pass: f.no_pass === true,
+    ...(f.issue ? { issue: String(f.issue) } : {}),
+    ...(withIin && !f.issue && /^\d{12}$/.test(String(f.iin || '')) ? { iin: String(f.iin), owner: clip(f.owner, 200) } : {}),
+  }));
 }
 // база из строки соединения 1С: ws="https://…/база"; (файловая или серверная база — null)
 function connBase(conn: string): string | null {
@@ -188,7 +208,8 @@ Deno.serve(async (req) => {
       if (!c?.ok) return j({ ok: false, error: BAD_CODE });
       // способ «вручную»: какие профили отметил пользователь, сервер не видит (OData прав не показывает) — права «Робота» по инструкции (verify)
       await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: 'opened', p_error: null, p_info: { manual: true } });
-      return j({ ok: true, login: LOGIN, password: pass });
+      // профиль ИС ЭСФ «Робот» вручную — шаг инструкции: ИИН владельца ключа (его и так видит req_edit в блоке «ЭЦП»)
+      return j({ ok: true, login: LOGIN, password: pass, esf: await esfFirms(hash, true) });
     }
 
     if (action === 'report') {
@@ -196,6 +217,15 @@ Deno.serve(async (req) => {
       if (!['opened', 'not_admin', 'error'].includes(step)) return j({ ok: false, error: 'Неизвестный шаг' }, 400);
       const { data } = await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: step, p_error: clip(p.text, 500) || null, p_info: cleanInfo(p.info) });
       return j({ ok: !!data?.ok, ...(data?.ok ? {} : { error: BAD_CODE }) });
+    }
+
+    // план обработки до «Подключить»: для каких фирм будет создан профиль ИС ЭСФ «Робот» — без ИИН, код не тратится
+    if (action === 'esf_plan') {
+      const { data: e } = await srv.rpc('onec_enroll_get', { p_hash: hash });
+      if (!e || e.expired || e.claimed_at) return j({ ok: false, error: BAD_CODE });
+      const cb = connBase(String(p.conn || ''));
+      if (!cb || cb.toLowerCase() !== String(e.base).toLowerCase()) return j({ ok: false, error: 'Обработка запущена не в той базе 1С: код выдан для ' + e.base + '.' });
+      return j({ ok: true, firms: await esfFirms(hash, false) });
     }
 
     if (action === 'claim') {
@@ -211,7 +241,7 @@ Deno.serve(async (req) => {
       const s = await onecSeal(e.base, LOGIN, pass);
       const { data: c } = await srv.rpc('onec_enroll_claim', { p_hash: hash, p_base: e.base, p_login: LOGIN, p_ct: s.ct, p_iv: s.iv, p_kid: s.kid });
       if (!c?.ok) return j({ ok: false, error: BAD_CODE });
-      return j({ ok: true, login: LOGIN, password: pass });
+      return j({ ok: true, login: LOGIN, password: pass, esf: await esfFirms(hash, true) });
     }
 
     if (action === 'finish') {
@@ -290,6 +320,8 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
   const { data: d } = await srv.rpc('onec_enroll_finish', { p_hash: hash, p_ok: true, p_error: null });
   if (!d?.ok) return { ok: false, error: BAD_CODE };
   await srv.rpc('onec_cred_full', { p_base: t.base, p_full: full, p_src: src || null });
+  // профиль ИС ЭСФ «Робот» (11.12.2026): итог обработки по БИН; старая обработка и «вручную» — null («не проверен — Подключить заново»)
+  await srv.rpc('onec_cred_esf', { p_base: t.base, p_esf: si && Array.isArray(si.esf) ? cleanEsf(si.esf) : null });
   if (cred) await srv.rpc('onec_cred_warn', { p_base: t.base, p_text: cred });
   // пароль стал рабочим — копия в хранилище ESEP (ошибка копии подключение не ломает: «⚠» в «Управление» → «Доступ к 1С»)
   await onecVaultCopy(String(t.base), String(t.login), pass);

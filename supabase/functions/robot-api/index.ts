@@ -116,7 +116,6 @@ import { BACKUP_BUCKET, BACKUP_LINK_SEC, backupName, backupReport, keyNeed, keyR
 import { gostAdminText, gostCert, gostCode, gostVerdict } from './gost.ts';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
-import { WRONG_BASE as ONEC_WRONG_BASE } from '../_shared/onec_auth.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
@@ -613,27 +612,15 @@ Deno.serve(async (req) => {
       }
       const act = await activeCompanies(robot.id, only);
       const ids = act.map((c: any) => c.company_id);
-      const { data: cs } = ids.length ? await db.from('companies').select('id,name,bin,onec_url').in('id', ids) : { data: [] as any[] };
       const reqOnly = statReqOnly(robotCode, mq);
       // 11.12.2026: пароль «Робота» робот берёт из хранилища по адресу базы — адрес 1С отдаём только фирмам, подтверждённым в этой базе
-      // (то же правило, что onecFirm: SQL private.onec_firm_state; карточка 2026-12-11-parol-robota-po-firme). Не подтверждена —
-      // onec_url пустой (пароля по нему нет — в 1С робот не входит, по фирме ошибка), onec_error — причина, строка у робота фирмы.
-      const bad = new Set<string>();
-      const withUrl = (cs ?? []).filter((c: any) => c.onec_url).map((c: any) => c.id);
-      if (withUrl.length) {
-        const { data: sts, error: se } = await db.rpc('onec_firm_states', { p_ids: withUrl });
-        if (se) return json({ ok: false, error: 'Не удалось проверить фирмы для 1С: ' + se.message }, 500);
-        for (const s of (sts ?? []) as any[]) if (s.state === 'wrong_base' || s.state === 'unconfirmed') bad.add(String(s.id));
-        const at = new Date().toISOString();
-        if (bad.size) {
-          console.warn('robot-api firms: адрес 1С не подтверждён', robotCode, bad.size);
-          await db.from('robot_status').upsert([...bad].map((id) => ({ company_id: id, robot_id: robot.id, key: 'onec_access', label: '✕ ' + ONEC_WRONG_BASE, at })), { onConflict: 'company_id,robot_id,key' });
-        }
-        const good = withUrl.filter((id: string) => !bad.has(id));
-        if (good.length) await db.from('robot_status').delete().eq('robot_id', robot.id).eq('key', 'onec_access').in('company_id', good);
-      }
-      const firms = (cs ?? []).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()),
-        onec_url: bad.has(c.id) ? '' : c.onec_url ?? '', ...(bad.has(c.id) ? { onec_error: ONEC_WRONG_BASE } : {}),
+      // (SQL onec_robot_firms → private.onec_firm_state; то же для sync_take; карточка 2026-12-11-parol-robota-po-firme). Не подтверждена —
+      // onec_url пустой (пароля по нему нет — в 1С робот не входит, по фирме ошибка), onec_error — причина, строка onec_access у робота фирмы
+      // (у остальных фирм списка, в том числе без адреса 1С, строка снимается).
+      const { data: rf, error: re } = ids.length ? await db.rpc('onec_robot_firms', { p_robot: robot.id, p_ids: ids }) : { data: [] as any[], error: null };
+      if (re) return json({ ok: false, error: 'Не удалось проверить фирмы для 1С: ' + re.message }, 500);
+      const firms = ((rf ?? []) as any[]).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()),
+        onec_url: c.onec_url ?? '', ...(c.onec_error ? { onec_error: String(c.onec_error) } : {}),
         only_requisites: reqOnly }))
         .filter((f: any) => f.bin.length === 12);
       return json({ ok: true, robot: robotCode, mode: mq && mq.mode === 'requisites' ? 'requisites' : 'full', count: firms.length, firms });

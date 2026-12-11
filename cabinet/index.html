@@ -3288,11 +3288,13 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     const { data: sout } = await sb.rpc('my_secret_out');
     // у «Робота» в 1С нет прав администратора или они не проверены — у тех, кто меняет реквизиты (решение Жанны 11.12.2026)
     const { data: c1f } = await sb.rpc('my_onec_full_need');
+    // профиль или пароль ИС ЭСФ «Робот» не готовы — фирмы с «Диагностикой поступлений и реализаций», у тех, кто меняет реквизиты (решение Жанны 11.12.2026)
+    const { data: esfN } = await sb.rpc('my_esf_need');
     if (nq !== homeLoadN) return;
     ecpPendSet(ecpP);
     // те же данные — в задачу «Ключи ЭЦП»; изменилась — перерисовать и панель задач (иначе она догонит «Главную» только при следующей загрузке задач)
     { const nx = ecpMerge(autoRaw); if (JSON.stringify(nx) !== JSON.stringify(autoTasks)) { autoTasks = nx; try { tasksDraw(); } catch (e) { /* панель ещё не готова */ } } }
-    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [], secErr: Array.isArray(sce) ? sce : [], ecpMiss: Array.isArray(ecm) ? ecm : [], secOut: Array.isArray(sout) ? sout : [], onecFull: Array.isArray(c1f) ? c1f : [] }; homeDraw(); homeView();
+    homeEv = { crit: cr || [], open: count || 0, list: ol || [], stat: [...sm.values()], trials: (trs || []).filter((t) => t.companies && !t.companies.archived_at), pay: Array.isArray(pay) ? pay : [], statReq: srq || [], secErr: Array.isArray(sce) ? sce : [], ecpMiss: Array.isArray(ecm) ? ecm : [], secOut: Array.isArray(sout) ? sout : [], onecFull: Array.isArray(c1f) ? c1f : [], esfNeed: Array.isArray(esfN) ? esfN : [] }; homeDraw(); homeView();
   }
   function homeDraw() {
     const kb = $('home-kpi'), nb = $('home-need'); if (!kb || !user) return;
@@ -3440,6 +3442,14 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     // у «Робота» в 1С нет прав администратора: сразу к блоку «1С» в «Карточке фирмы» — там «Подключить заново»
     ((homeEv && homeEv.onecFull) || []).filter((x) => !G || G.has(x.company_id)).forEach((x) => {
       row('1С', 'warn', x.name + ': у «Робота» в 1С нет прав администратора — подключите 1С заново', 'без них «Диагностика поступлений и реализаций» не сможет работать', 'Открыть', goEcp(x.company_id, 'onec'), false, [[x.company_id, x.name]]);
+    });
+    // профиль и пароль ИС ЭСФ «Робот»: строка ведёт на страницу «Диагностики поступлений и реализаций» — там что не так и ссылка на место
+    ((homeEv && homeEv.esfNeed) || []).filter((x) => !G || G.has(x.company_id)).forEach((x) => {
+      const w = x.why === 'no_pass' ? ['нет пароля ИС ЭСФ — внесите его в «Доступах к порталам»', 'без него робот не войдёт в ИС ЭСФ']
+        : x.why === 'not_written' ? ['пароль ИС ЭСФ не записан в 1С — ESEP разбирается', 'компьютер ESEP пока не смог записать пароль в пользователя ИС ЭСФ «Робот»']
+        : x.st === 'unknown' || !x.st ? ['профиль ИС ЭСФ «Робот» не проверен — подключите 1С заново', 'без профиля «Диагностика поступлений и реализаций» не загрузит ЭСФ, ЭАВР и СНТ']
+        : ['профиль ИС ЭСФ «Робот» не создан — ' + ((C1R_ESF_WHY[x.st] || C1R_ESF_WHY.error)[0]), 'без профиля «Диагностика поступлений и реализаций» не загрузит ЭСФ, ЭАВР и СНТ'];
+      row('ИС ЭСФ', 'warn', x.name + ': ' + w[0], w[1], 'Открыть', () => { location.hash = '#f-' + x.company_id + '/rb/esf_diagnostics'; }, false, [[x.company_id, x.name]]);
     });
     // копия от ESEP готова — скачать в том же браузере до срока
     ((homeEv && homeEv.secOut) || []).filter((x) => !G || G.has(x.company_id)).forEach((x) => {
@@ -8437,7 +8447,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (!currentFirm || currentFirm.id !== firmId) return;
     // без прыжков (07.12.2026): отпечаток всего, что рисуется; в фоне и без изменений — только обновить «ждёт … мин» у очереди
     const host = $(BOX);
-    let sig = null; try { sig = JSON.stringify([on, acc, ov, marks, newEv, lastEv, trial, ugd, knPts, Object.entries(doneBy).map(([k, v]) => [k, [...v].sort()]), currentFirm, setup, rbPage, robotsEdit, runNotes, kzDay(new Date()), (robotsCatalog || []).length, ecpSt, c1St && [c1St.status, c1St.full_rights]]); } catch (e) { sig = null; }
+    let sig = null; try { sig = JSON.stringify([on, acc, ov, marks, newEv, lastEv, trial, ugd, knPts, Object.entries(doneBy).map(([k, v]) => [k, [...v].sort()]), currentFirm, setup, rbPage, robotsEdit, runNotes, kzDay(new Date()), (robotsCatalog || []).length, ecpSt, c1St && [c1St.status, c1St.full_rights, c1St.esf, c1St.esf_pass]]); } catch (e) { sig = null; }
     if (bg && calmSame(host, sig, BOX + (rbPage ? '/' + rbPage : ''))) {
       host.querySelectorAll('[data-wt]').forEach((x) => { if (x._re) x.textContent = x._re(); });
       if (host._pending && !robotsEdit && !setup) robotsPoll = setTimeout(robotsPollGo, 10000);
@@ -8615,7 +8625,13 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
           if (c1St.can_connect) { const b = el('button', 'linkbtn', 'Подключить 1С заново'); b.type = 'button'; b.onclick = () => c1rOpenId(firmId, b); pb.append(b); }
           else pb.append('Подключить 1С заново могут владелец, главный бухгалтер или сопровождение фирмы — попросите их.');
           box.append(pb);
-        } }
+        }
+        // профиль и пароль ИС ЭСФ «Робот» (11.12.2026): только что не так — одной плашкой; всё в порядке — ничего
+        { const bad = c1rNoFull(c1St) ? [] : c1rEsfLines(c1St, firmId).filter((x) => x.cls === 'err-text' && !(ecpSt && ecpSt.need && /нет ключа ЭЦП/.test(x.text)));   // «нет ключа» — уже плашкой выше
+          if (bad.length) { const pb = el('div', 'prep'); pb.style.marginBottom = '10px';
+            bad.forEach((x, i) => { if (i) pb.append(el('br')); pb.append(x.text + ' '); if (x.href) { const a = el('a', null, x.link); a.href = x.href; pb.append(a); } });
+            if (c1St.can_connect && bad.some((x) => /Подключить заново/.test(x.text))) { pb.append(' '); const b = el('button', 'linkbtn', 'Подключить 1С заново'); b.type = 'button'; b.onclick = () => c1rOpenId(firmId, b); pb.append(b); }
+            box.append(pb); } } }
       else { // ссылка «к роботу» из сводки или сообщений — сразу на страницу этого робота
         const want = conn.find((rb) => robotsOpen.has(rb.id)); robotsOpen.clear(); if (want) { box.cancel(); location.hash = '#f-' + firmId + '/rb/' + want.code; return; } }
     }
@@ -11043,7 +11059,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-11.7';
+  const APP_VER = '2026-12-11.8';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11440,6 +11456,8 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
         row.append(c1rRecheckBtn(f, (t) => { ans.textContent = t; ans.hidden = false; })); box.append(row, ans); }
     }
     if (!row.parentNode) box.append(row);
+    // профиль и пароль ИС ЭСФ «Робот» (11.12.2026): что сделала обработка и записал ли компьютер ESEP пароль — по строке, со ссылкой на место
+    c1rEsfLines(data, f.id).forEach((x) => { const d = el('div', 'small ' + x.cls, x.text); if (x.href) { d.append(' — '); const a = el('a', null, x.link); a.href = x.href; d.append(a); } box.append(d); });
     const n = ((data.enroll || {}).info || {}).notes || [];
     if (data.status === 'ok' && n.length) box.append(el('div', 'tiny muted', 'Что ещё сделать в 1С: ' + n.join(' ')));
   }
@@ -11473,8 +11491,27 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (d.status === 'error') return { cls: 'err', text: '✕ 1С не пускает «Робота»' + (d.error_text ? ' — ' + d.error_text : '') };
     return { cls: '', text: 'Не подключён' };
   }
+  // профиль ИС ЭСФ «Робот» и пароль ИС ЭСФ в 1С (карточка 2026-12-11-profil-is-esf): строки для блока «1С» и страницы «Диагностики».
+  // Только база со своим паролем «Робота» (d.esf есть). ИИН кабинет не получает. → [{cls, text, link?, href?}]
+  const C1R_ESF_WHY = { no_key: ['нет ключа ЭЦП', 'Загрузить ключ ЭЦП', 'ecp'], not_director: ['ключ ЭЦП выписан не на руководителя — проверьте ключ', '«ЭЦП»', 'ecp'],
+    wrong_owner: ['ключ ЭЦП выписан не на эту фирму — проверьте ключ', '«ЭЦП»', 'ecp'], no_iin: ['в ключе ЭЦП не прочитан ИИН владельца — загрузите ключ заново', '«ЭЦП»', 'ecp'],
+    no_director: ['не указан руководитель фирмы — заполните его, потом «Подключить заново»', '«Реквизиты»', 'req'],
+    no_org: ['в 1С нет организации с БИН/ИИН этой фирмы', '', ''], error: ['обработка не смогла создать профиль — ESEP разбирается', '', ''] };
+  function c1rEsfLines(d, fid) {
+    if (!d || d.status !== 'ok' || !d.esf) return [];
+    const e = d.esf, p = d.esf_pass || {}, dt = (x) => x ? new Date(x).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) : '', go = (k) => '#f-' + fid + '/team/' + k, out = [];
+    if (e.st === 'unknown') return [{ cls: 'err-text', text: '⚠ Профиль ИС ЭСФ «Робот» не проверен — нажмите «Подключить заново»' }];
+    if (!['created', 'updated', 'ok'].includes(e.st)) { const w = C1R_ESF_WHY[e.st] || C1R_ESF_WHY.error;
+      return [{ cls: 'err-text', text: '⚠ Профиль ИС ЭСФ «Робот» не создан: ' + w[0], link: w[1], href: w[2] ? go(w[2]) : '' }]; }
+    out.push({ cls: 'ok-text', text: '✓ Профиль ИС ЭСФ «Робот» создан' + (e.at ? ' ' + dt(e.at) : '') });
+    if (!['ok', 'wait'].includes(p.secret)) out.push({ cls: 'err-text', text: '⚠ Нет пароля ИС ЭСФ — без него робот не войдёт в ИС ЭСФ', link: 'Внести пароль', href: go('acc') });
+    else if (p.st === 'ok') out.push({ cls: 'ok-text', text: '✓ Пароль ИС ЭСФ записан в 1С' + (p.at ? ' ' + dt(p.at) : '') });
+    else if ((p.st && p.st !== 'ok') || (p.secret === 'ok' && !p.at && p.accepted_at && Date.now() - new Date(p.accepted_at).getTime() > 864e5)) out.push({ cls: 'err-text', text: '⚠ Пароль ИС ЭСФ не записан в 1С — ESEP разбирается' });
+    else out.push({ cls: 'muted', text: '⏳ Пароль ИС ЭСФ запишет в 1С компьютер ESEP' });
+    return out;
+  }
   // у «Робота» нет прав администратора или они не проверены (подключено до 11.12.2026) — нужен «Подключить заново»
-  const c1rNoFull = (d) => !!d && d.status === 'ok' && d.full_rights !== true;
+  const c1rNoFull =(d) => !!d && d.status === 'ok' && d.full_rights !== true;
   const c1rFullWhy = (d) => d.full_rights === false ? 'у «Робота» нет прав администратора' : 'права администратора у «Робота» не проверены';
   const C1R_FULL = '«Администратор» (полные права — нужны роботу «Диагностика поступлений и реализаций»: если в базе даты запрета применяются и к полным правам, на время загрузки по этой фирме — обычно несколько минут — сайт ESEP выключает «Применять дату запрета для полных прав» и потом возвращает как было (при ошибке или остановке робота — сразу), сотрудников даты запрета ограничивают как прежде; робот загружает ЭСФ, ЭАВР, СНТ из ИС ЭСФ)';
   // окно «Подключить роботов ESEP» по id фирмы (страница робота): статус и адрес базы — этой фирмы
@@ -11608,14 +11645,19 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       const r = el('div', 'row'); r.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap'; r.append(c, cp);
       pw.replaceChildren(r, el('div', 'tiny muted', 'Больше кабинет этот пароль не покажет. Пароль действует, только когда вы нажмёте «Готово — проверить» (в течение 30 минут).'));
       data.password = '';
+      // шаг 06 — профиль ИС ЭСФ «Робот»: ИИН владельца ключа ЭЦП по фирмам этой базы (его и так видят в блоке «ЭЦП» те, кто меняет реквизиты)
+      esfBox.replaceChildren(...(data.esf || []).map((x) => el('div', 'tiny', x.name + ' — ' + (x.iin ? 'имя для входа в ИС ЭСФ: ' + x.iin + ', тип профиля: ' + (x.kind === 'ip' ? '«Индивидуальный предприниматель»' : '«Руководитель»') : 'профиль не создавать: ' + ((C1R_ESF_WHY[x.issue] || C1R_ESF_WHY.error)[0])))));
+      if (!(data.esf || []).length) esfBox.replaceChildren(el('div', 'tiny muted', 'Фирм с этой базой 1С в кабинете не нашлось.'));
     };
     pw.append(show);
+    const esfBox = el('div', 'stack'); esfBox.style.gap = '2px'; esfBox.append(el('div', 'tiny muted', 'ИИН для входа в ИС ЭСФ появится здесь после «Показать пароль для «Робота»» (шаг 03).'));
     const S1 = [
       ['01', 'Профиль «Робот ESEP»', 'Администрирование → Настройки пользователей и прав → Профили групп доступа → группа «Дополнительные профили» → Создать. Наименование — «Робот ESEP». На вкладке «Разрешённые действия (роли)» отметьте одну роль — «Удаленный доступ (OData)». Записать и закрыть.'],
       ['02', 'Новый пользователь', 'Администрирование → Настройки пользователей и прав → Пользователи → Создать (уже есть «Робот» — откройте его). Полное имя и имя для входа — «Робот». «Вход в программу разрешён» — ✔, «Показывать в списке выбора» — снять.'],
       ['03', 'Аутентификация и пароль', '«Аутентификация 1С:Предприятия» — ✔. «Потребовать установку пароля при входе» — снять (иначе 1С при входе попросит сменить пароль, и роботы остановятся). «Пользователю запрещено изменять пароль» — снять. «Показывать в списке выбора» — снять. Аутентификация ОС и OpenID — снять. Пароль и подтверждение — пароль из кабинета:', pw],
       ['04', 'Права доступа', 'Кнопка «Права доступа»: отметьте профили «Бухгалтер», «Робот ESEP» и ' + C1R_FULL + '. Остальные снимите. Записать.'],
-      ['05', 'Состав OData', 'Откройте для роботов нужные данные: ' + ONEC_SOSTAV + '. Обязательно отметьте константы «Использовать даты запрета изменения» и «Применять дату запрета для полных прав» — без них «Диагностика поступлений и реализаций» не начнёт загрузку. Сайт ESEP выключает «Применять дату запрета для полных прав» только если в базе даты запрета применяются и к полным правам, и только на время загрузки по этой фирме — обычно несколько минут; при ошибке или остановке робота сайт ESEP сразу возвращает как было.'],
+      ['05', 'Состав OData', 'Откройте для роботов нужные данные: ' + ONEC_SOSTAV + '. Обязательно отметьте константы «Использовать даты запрета изменения» и «Применять дату запрета для полных прав» — без них «Диагностика поступлений и реализаций» не начнёт загрузку. Сайт ESEP выключает «Применять дату запрета для полных прав» только если в базе даты запрета применяются и к полным правам, и только на время загрузки по этой фирме — обычно несколько минут; при ошибке или остановке робота сайт ESEP сразу возвращает как было. Отметьте и справочники «Пользователи ИС ЭСФ» и «Профили ИС ЭСФ».'],
+      ['06', 'Профиль ИС ЭСФ «Робот»', 'Нужен «Диагностике поступлений и реализаций». В 1С откройте справочник «Пользователи ИС ЭСФ» → Создать: наименование — «Робот», пользователь — «Робот», «Имя для входа в ИС ЭСФ» — ИИН владельца ключа ЭЦП (ниже), «Пароль для входа в ИС ЭСФ» — пароль ИС ЭСФ фирмы. Записать. Затем справочник «Профили ИС ЭСФ» → Создать: наименование — «Робот», «Пользователь ИС ЭСФ» — «Робот», «Структурная единица» — организация, «Тип профиля ИС ЭСФ» — как ниже; «Получать электронные счета-фактуры из ИС ЭСФ» — ✔, «Использовать для автоматической синхронизации» — снять. Записать. Кабинет такой профиль не проверяет — проще нажать «Подключить заново» обработкой: она создаст его сама.', esfBox],
     ];
     const ol = el('ol', 'small'); ol.style.cssText = 'margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px';
     S1.forEach(([n, alt, t, extra]) => { const li = el('li', 'stack'); li.style.gap = '6px'; li.append(el('div', null, t)); if (extra) li.append(extra); li.append(shot(n, alt)); ol.append(li); });
@@ -12784,12 +12826,12 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     $('onec-cred-sum').textContent = '· баз ' + list.length + ', на общем пароле: ' + list.filter((x) => x.status === 'common').length + ', свой пароль: ' + list.filter((x) => x.status === 'ok').length;
     if (!list.length) { box.append(el('div', 'small muted', 'Нет фирм с адресом 1С.')); return; }
     const w = el('div'); w.style.overflowX = 'auto'; const t = el('table', 't'), hr = el('tr'), out = el('div', 'stack'); out.hidden = true;
-    ['База 1С', 'Фирмы', 'Пароль «Робота»', 'Права «Робота»', 'Задан', 'Последнее подключение', 'Копия в хранилище', 'Даты запрета'].forEach((h) => hr.append(el('th', null, h)));
+    ['База 1С', 'Фирмы', 'Пароль «Робота»', 'Права «Робота»', 'Профиль ИС ЭСФ', 'Задан', 'Последнее подключение', 'Копия в хранилище', 'Даты запрета'].forEach((h) => hr.append(el('th', null, h)));
     const th = el('thead'); th.append(hr); t.append(th); const tb = el('tbody'); t.append(tb);
     list.forEach((x) => { const tr = el('tr'), fs = el('td');
       (x.firms || []).forEach((f, i) => { if (i) fs.append(', '); const a = el('a', null, f.name); a.href = '#f-' + f.id + '/team'; fs.append(a); });
       const e = x.enroll || {}, ES = { new: 'код выдан', opened: '1С открыта', not_admin: 'не администратор', claimed: 'пароль выдан, ждёт проверки', ok: 'готово', error: 'ошибка', cancelled: 'заменено новым' };
-      tr.append(el('td', null, x.base.replace(/^https:\/\//, '')), fs, el('td', null, ST[x.status] || x.status), onecFullCell(x), el('td', null, x.set_at ? new Date(x.set_at).toLocaleDateString('ru-RU') : '—'),
+      tr.append(el('td', null, x.base.replace(/^https:\/\//, '')), fs, el('td', null, ST[x.status] || x.status), onecFullCell(x), onecEsfCell(x), el('td', null, x.set_at ? new Date(x.set_at).toLocaleDateString('ru-RU') : '—'),
         el('td', null, e.step ? (ES[e.step] || e.step) + ' · ' + new Date(e.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (e.error_text ? ' — ' + e.error_text : '') : '—'),
         onecVaultCell(x.vault), onecDatyCell(x, out));
       tb.append(tr); });
@@ -12828,6 +12870,17 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (x.status !== 'ok') return el('td', 'muted', '—');
     if (x.full === true) return el('td', 'ok-text', '✓ администратор' + (x.full_src === 'manual' ? ' (вручную)' : ''));
     return el('td', 'err-text', x.full === false ? '⚠ нет — подключить заново' : '⚠ не проверены — подключить заново');
+  }
+  // «Профиль ИС ЭСФ» (11.12.2026): итог обработки по фирмам базы — название и статус, без ИИН; не проверен — подключить заново
+  function onecEsfCell(x) {
+    if (x.status !== 'ok') return el('td', 'muted', '—');
+    if (!x.esf) return el('td', 'err-text', '⚠ не проверен — подключить заново');
+    const W = { created: '✓ создан', updated: '✓ исправлен', ok: '✓ настроен', no_key: '⚠ нет ключа ЭЦП', no_iin: '⚠ в ключе нет ИИН', wrong_owner: '⚠ ключ не на фирму',
+      not_director: '⚠ ключ не на руководителя', no_director: '⚠ не указан руководитель', no_org: 'нет организации в 1С', error: '⚠ ошибка обработки' };
+    const td = el('td'), fs = x.esf.firms || [];
+    if (!fs.length) { td.className = 'muted'; td.textContent = 'фирм нет'; return td; }
+    fs.forEach((f, i) => { if (i) td.append(el('br')); td.append(el('span', /^✓/.test(W[f.st] || '') ? 'ok-text' : /^⚠/.test(W[f.st] || '⚠') ? 'err-text' : 'muted', (f.name || f.bin) + ': ' + (W[f.st] || f.st))); });
+    return td;
   }
   // «Копия в хранилище»: ✓ дата / ⏳ ждёт компьютер ESEP / ⚠ ошибка (без паролей)
   function onecVaultCell(v) {

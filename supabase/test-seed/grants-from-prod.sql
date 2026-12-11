@@ -126,7 +126,7 @@ revoke all on function public.task_set_deadline(p_task uuid, p_deadline date, p_
 revoke all on function public.task_set_co(p_task uuid, p_co uuid[]) from public, anon, authenticated, service_role; grant execute on function public.task_set_co(p_task uuid, p_co uuid[]) to anon, authenticated, service_role;
 revoke all on function public.task_comment_add(p_task uuid, p_body text, p_item text) from public, anon, authenticated, service_role; grant execute on function public.task_comment_add(p_task uuid, p_body text, p_item text) to anon, authenticated, service_role;
 revoke all on function public.task_comment_del(p_id uuid) from public, anon, authenticated, service_role; grant execute on function public.task_comment_del(p_id uuid) to anon, authenticated, service_role;
-revoke all on function private.tasks_repeat() from public, anon, authenticated, service_role;
+revoke all on function private.tasks_repeat(date) from public, anon, authenticated, service_role;
 revoke all on function private.diag_schedule_kick(p_force boolean) from public, anon, authenticated, service_role;
 revoke all on function public.my_work_stats(p_from date, p_companies uuid[]) from public, anon, authenticated, service_role; grant execute on function public.my_work_stats(p_from date, p_companies uuid[]) to authenticated, service_role;
 revoke all on function public.prev_workday(p_date date) from public, anon, authenticated, service_role; grant execute on function public.prev_workday(p_date date) to authenticated, service_role;

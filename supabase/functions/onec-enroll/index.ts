@@ -65,7 +65,9 @@ function cleanInfo(x: any) {
   // full — обработка с 11.12.2026: дала ли «Роботу» «Администратор» (полные права); esf_profile — нашла ли профиль ИС ЭСФ «Робота» (ok / missing / unknown)
   // esf — обработка с профилем ИС ЭСФ (11.12.2026): итог по каждой фирме базы [{bin, st}] — только БИН и код, без ИИН; нет поля — старая обработка
   const esf = Array.isArray(x.esf) ? cleanEsf(x.esf) : undefined;
-  return { removed: arr(x.removed), profiles: arr(x.profiles), notes: arr(x.notes), user: clip(x.user, 20), platform: clip(x.platform, 40),
+  // done — обработка с 11.12.2026 (короткие тексты): что сделано и технические замечания — для администратора ESEP, клиенту не показываются
+  const done = Array.isArray(x.done) ? x.done.slice(0, 40).map((s: unknown) => clip(s, 400)) : undefined;
+  return { ...(done ? { done } : {}), removed: arr(x.removed), profiles: arr(x.profiles), notes: Array.isArray(x.notes) ? x.notes.slice(0, 20).map((s: unknown) => clip(s, 300)) : [], user: clip(x.user, 20), platform: clip(x.platform, 40),
     must_change: x.must_change === true, pwd_days: Number.isFinite(days) && days > 0 ? Math.min(Math.floor(days), 100000) : 0,
     full: x.full === true, esf_profile: clip(x.esf_profile, 20), ...(esf ? { esf } : {}) };
 }

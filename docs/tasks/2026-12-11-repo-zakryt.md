@@ -1,6 +1,6 @@
 # Закрыть репозиторий esepx-site на GitHub (сделать приватным) без поломок
 
-Статус: план
+Статус: на проверке кода (программист, 11.12.2026)
 Размер: обычная (инфраструктура, без изменений кабинета; в бой — только после слова Жанны)
 
 ## Задача
@@ -149,6 +149,33 @@ GitHub → репозиторий → Settings → General → внизу Danger
 3. Историю не переписываем, только закрываем — согласна? В старых коммитах около 23 номеров, похожих на БИН/ИИН, и около 18 названий фирм; ключей и паролей нет.
 
 ## Сделано
+**Отклонение от плана (решение Жанны через координатора, 11.12.2026):** набрать 90-значный токен в консоли сервера она не сможет. Основной доступ сервера к GitHub — **deploy key, который сервер создаёт сам** (`ops/kz/gh-key.sh`); токен (`gh-token.sh`) оставлен запасным. Этапы 3–4 для Жанны меняются: вместо токена — `bash /opt/esep-db/ops/gh-key.sh` → открытый ключ (строкой и QR-кодом, 41 знак в ширину) → GitHub → Settings → Deploy keys → Add deploy key, «Allow write access» не отмечать → `bash /opt/esep-db/ops/gh-key.sh --check`. Критерий «`gh-token.sh --check` → по токену» читать как «`gh-key.sh --check` → по ключу».
+Отклонение 2: выкладку файлами проверил на `pay` (а не `bank-write`): `pay` подключает и `_shared/*`, и `calc-core.js` из корня — проверяется сразу оба случая, а `bank-write` (126 КБ) только `_shared`.
+
+Ветка `dev/repo-zakryt`, коммиты:
+- `sync.sh` — доступ по порядку: ключ `.gh-deploy` (зеркало `/opt/esep-db/repo.git`, `git fetch --depth 1` по ssh через свой конфиг `.gh-ssh-config`, файлы — `git archive`); если ключа нет или GitHub его не принял — через `api.github.com` (токен `.gh-token` через `curl -K -` из stdin, либо анонимно), архив — `api…/tarball/$SHA -L`. Нет доступа — одна строка в журнал раз в час (отдельно «по ключу» и «через API»), выход без поломки. После синхронизации — копии `ops/kz/*.sh` и `*.pem` в `/opt/esep-db/ops/` (700); первый запуск новой версии делает их даже без нового коммита. Самообновление прежнее + `esep-sync.bak`.
+- `gh-key.sh` (новый) — создаёт ed25519 в `/opt/esep-db/.gh-deploy` (600; повторный запуск ключ не меняет, `--new` — замена), пишет `.gh-ssh-config` (Host github-esep, IdentityFile, IdentitiesOnly, StrictHostKeyChecking accept-new, свой known_hosts, BatchMode), печатает только открытую часть и QR; `--check`: доступ (git ls-remote), коммит сервера и GitHub, шаблоны писем 6/6, откуда письма берут шаблоны, последняя строка журнала.
+- `gh-token.sh` (запасной) — токен вслепую (`read -rs` из /dev/tty), проверка до записи, 600, `--check` со сроком токена. Токен нигде не печатается и не попадает в командную строку.
+- `mail.sh` — `E=https://esepx.kz/supabase/email`; сначала проверка всех 6 шаблонов (ответ 200 и в нём `{{ .…}}`), иначе стоп без изменений; потом `.bak-…`, замена адреса GitHub, добавление «Кода подтверждения» (как было), перезапуск auth, печать команды отката.
+- `move.sh` — шаблоны писем с esepx.kz; код — по ключу (`git fetch --depth 1 <ref или sha>` + `git archive`), иначе api tarball (токен/анонимно); запасная загрузка из удалённой ветки `dev/kz-server` убрана.
+- `vault.sh` — `vault-backup.sh` и `backup-pub.pem` из `/opt/esep-db/ops/`, потом из зеркала `repo.git`, потом с GitHub (api, токен/анонимно); `vault.sh`, `onec-key.sh`, `vault.md` — команды `bash /opt/esep-db/ops/<x>.sh`.
+- `.htaccess` — `supabase` убрано из общей строки, отдельно `RedirectMatch 404 ^/supabase(?!/email/[a-z_]+\.html$)(/|$)`.
+- `test-odata` — `ops_url` убран, шаги только в запросе (функция в esep-test не выложена — выкладывать нечего).
+- Инструкции: `programmist.md` (п. 6 и «Доступ»), `testirovshchik.md`, `vypuskayushchiy.md` (шаги 3–5: в облачный esep-cabinet ничего, бой берёт сервер из `main`, сигнал версии — файлом миграции), `docs/dev-process.md` (таблица + «Выкладка функций»). CLAUDE.md не трогал — строки про esepx-site-test.git и порядок выкладки правятся по слову Жанны.
+
+Функции: `pay` выложена в esep-test файлами (версия 10, `entrypoint_path` `supabase/functions/pay/index.ts` + `_shared/addr.ts`, `_shared/text_norm.ts`, `calc-core.js`; содержимое = `main`/`test`), `verify_jwt=false` как было. SQL — нет. Версия кабинета не менялась.
+
+Проверил сам:
+- `bash -n` и `shellcheck -S warning` всех изменённых скриптов — чисто (кроме двух старых предупреждений: SC2043 в sync.sh, SC2209 в move.sh — не мои строки).
+- `sync.sh` в песочнице (docker-заглушка, свой каталог): без ключа и токена — взял `main` анонимно, разложил функции и `_root/calc-core.js`, копии в `ops/`, `.sync-sha`; повтор — тихий выход; нет доступа (подменённый API, 403/404) — одна строка в журнал, повтор в течение часа — без строки, после успеха отметка снимается; ключ + зеркало (удалённый — локальная копия ветки) — fetch, `git archive`, копии `gh-key.sh`/`gh-token.sh` в `ops/`, `.bak` при самообновлении; ключ не принят — строка «по ключу — беру без ключа» и синхронизация через API.
+- `move.sh`: `git fetch --depth 1` по имени ветки и по sha + `git archive FETCH_HEAD` — проверено на локальном репозитории.
+- `gh-key.sh` в песочнице: ключ 600, `.pub` 644, конфиг 600; повтор ключ не меняет; QR 41 знак в ширину; `--check` без доступа к GitHub по ssh — «по ключу — НЕ работает».
+- `.htaccess`: регулярки прогнал на 18 адресах — открыты только `/supabase/email/<имя>.html`; `/supabase`, `/supabase/email/`, `…/index.ts`, `.sql`, `config.toml`, `/docs`, `/ops` — 404.
+- `pay` на esep-test после выкладки файлами: POST без входа → 401 «Войдите в кабинет» (функция поднялась, импорты `_shared` и `calc-core.js` собрались). Расчёт с входом не проверял.
+- Токенов в репозитории нет (`git grep "github_pat_|ghp_"` — пусто).
+
+Не проверить без сервера / сайта: настоящий `git fetch` по ssh к GitHub с ключом (в песочнице порт 22 и ключ в GitHub недоступны); отображение QR в VNC-консоли hoster.kz; `mail.sh` и `--check` против esepx.kz (сайт из песочницы закрыт); `.htaccess` на Apache/nginx Plesk (тестировщик: test.esepx.kz/supabase/email/invite.html → 200, …/functions/assistant/index.ts → 404).
+Заметки: `supabase/migrations/20261121_run_live.md` (старая заметка) и `.claude/agents/sovetnik.md` («SQL — одинаково в esep-test и esep-cabinet») ещё упоминают старый порядок — вне этой карточки.
 
 ## Проверка кода
 

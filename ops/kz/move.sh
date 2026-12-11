@@ -169,7 +169,11 @@ fi
 
 say "7/8 Серверные функции из репозитория ($REPO_SHA)"
 T=$(mktemp -d)
-curl -fsSL "https://codeload.github.com/esep013-tech/esepx-site/tar.gz/$REPO_SHA" | tar -xz -C "$T" || die "не скачался репозиторий"
+# архив через api.github.com: с токеном из .gh-token (ops/kz/gh-token.sh; заголовок через stdin), без него — анонимно
+GK=$(tr -cd 'A-Za-z0-9_' < .gh-token 2>/dev/null || true)
+if [ -n "$GK" ]; then printf 'header = "Authorization: Bearer %s"\n' "$GK" | curl -K - -fsSL "https://api.github.com/repos/esep013-tech/esepx-site/tarball/$REPO_SHA"
+else curl -fsSL "https://api.github.com/repos/esep013-tech/esepx-site/tarball/$REPO_SHA"; fi | tar -xz -C "$T" || die "не скачался репозиторий (закрыт? токен: bash $DIR/ops/gh-token.sh)"
+unset GK
 RR=$(ls -d "$T"/*)
 for f in "$RR"/supabase/functions/*; do n=$(basename "$f"); case "$n" in schema-export|test-bootstrap|test-odata|main|kz-env|_root) continue;; esac
   rm -rf "volumes/functions/$n"; cp -r "$f" "volumes/functions/$n"
@@ -180,8 +184,8 @@ pgq "create table if not exists private.kz_migrations(name text primary key, at 
 for m in "$RR"/supabase/migrations/*.sql; do n=$(basename "$m"); q=${n//\'/\'\'}
   pgq "insert into private.kz_migrations(name) values ('$q') on conflict do nothing" >/dev/null || die "не записался учёт миграции $n"; done
 echo "учтено миграций: $(pgq 'select count(*) from private.kz_migrations')" | tee -a "$LOG"
-if [ -f "$RR/ops/kz/sync.sh" ]; then cp "$RR/ops/kz/sync.sh" /usr/local/bin/esep-sync.new
-else curl -fsSL "https://raw.githubusercontent.com/esep013-tech/esepx-site/dev/kz-server/ops/kz/sync.sh" -o /usr/local/bin/esep-sync.new || die "не скачался esep-sync"; fi
+[ -f "$RR/ops/kz/sync.sh" ] || die "в репозитории нет ops/kz/sync.sh"
+cp "$RR/ops/kz/sync.sh" /usr/local/bin/esep-sync.new
 bash -n /usr/local/bin/esep-sync.new || die "esep-sync с ошибкой"
 chmod 700 /usr/local/bin/esep-sync.new && mv -f /usr/local/bin/esep-sync.new /usr/local/bin/esep-sync
 rm -rf "$T"
@@ -218,7 +222,7 @@ if [ "$WHICH" = prod ]; then
     setenv SMTP_USER info@esepx.kz; setenv SMTP_SENDER_NAME ESEP
     SP=${SMTPPW//\$/\$\$}; unset SMTPPW
     grep -v '^SMTP_PASS=' .env > .env.tmp && printf 'SMTP_PASS=%s\n' "$SP" >> .env.tmp && mv .env.tmp .env && chmod 600 .env; unset SP
-    E="https://raw.githubusercontent.com/esep013-tech/esepx-site/main/supabase/email"
+    E="https://esepx.kz/supabase/email"
     grep -q 'GOTRUE_MAILER_TEMPLATES_INVITE' docker-compose.esep.yml || cat >> docker-compose.esep.yml <<YML
   auth:
     environment:

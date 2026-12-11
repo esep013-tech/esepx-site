@@ -31,6 +31,8 @@
 - `1d4db9b0` — `cabinet/index.html`: `const HELPER_VER = '2026-12-11', HELPER_SINCE = …` (дата в подсказке «В один клик»); `APP_VER`/`version.json` `2026-12-11.6`, строка в `changelog.json`; GUIDE в `supabase/functions/assistant/index.ts` (дата помощника, вид окон); `supabase/migrations/20261211_ver_6.sql` — сигнал версии.
 - Проверил сам: `node --check cabinet/esep-open-1c.js` и встроенного скрипта кабинета — ОК; `version.json`/`changelog.json` — JSON ОК; `deno check` assistant — ОК. В node собрал страницы окон (вопрос, «Готово», ошибка) из кода помощника: только ASCII, адрес базы с `"<>&'` и текст `</script><script>…` экранированы, в странице один `<script>`, путь файла ответа с кириллицей (`C:\Users\Жанна\…`) после `jx()` раскодируется точно; снимки в Chrome — вид как у окон кабинета. В mshta на Windows не проверял (здесь нет Windows) — это проверка Жанны.
 
+- Выкладка на тест: merge-коммит `1c04fa58` в `test` (конфликт только в `cabinet/version.json`: строка помощника сверху + строки, уже бывшие на тесте); функция `assistant` в esep-test — v150 загрузчиком с `1c04fa58`, verify_jwt=true (как было); `app_version` в esep-test = `2026-12-11.6`.
+
 ## Проверка кода
 (контролёр: ОК / Доработать — список)
 

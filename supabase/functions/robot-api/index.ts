@@ -554,6 +554,29 @@ Deno.serve(async (req) => {
       }
       return json(data ?? { ok: false });
     }
+    // 11.12.2026: пароль ИС ЭСФ в 1С пишет компьютер ESEP (ops/esep-pc/esf-pass-sync.ps1, карточка 2026-12-11-profil-is-esf).
+    // esf_pass_list — фирмы, где обработка создала пользователя ИС ЭСФ «Робот»: БИН, база, ИИН (найти пользователя ИС ЭСФ). Паролей сервер не знает.
+    // В журнал — только число и коды, без ИИН.
+    if (p.action === 'esf_pass_list') {
+      const { data, error } = await db.rpc('esf_pass_list');
+      if (error) return json({ ok: false, error: error.message }, 500);
+      const items = Array.isArray(data) ? data : [];
+      console.log('robot-api esf_pass_list', items.length);
+      return json({ ok: true, count: items.length, items });
+    }
+    // итог по фирме: ok / no_pass / no_user / no_robot_pass / error и причина (до 200 знаков). Пароль в запросе — отказ.
+    if (p.action === 'esf_pass_report') {
+      if (Object.keys(p).some((k) => /pass(word)?$|парол/i.test(k) && k !== 'action')) return json({ ok: false, error: 'Пароль серверу не передаётся' }, 400);
+      const bin = String(p.bin ?? '').replace(/\D/g, '');
+      if (bin.length !== 12) return json({ ok: false, error: 'Нужен bin — 12 цифр' }, 400);
+      const st = String(p.st ?? '');
+      if (!['ok', 'no_pass', 'no_user', 'no_robot_pass', 'error'].includes(st)) return json({ ok: false, error: 'st: ok / no_pass / no_user / no_robot_pass / error' }, 400);
+      const { data, error } = await db.rpc('esf_pass_report', { p_bin: bin, p_st: st, p_text: String(p.text ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200) });
+      if (error) return json({ ok: false, error: error.message }, 500);
+      console.log('robot-api esf_pass_report', bin, st, data?.updated ?? '');
+      return json(data ?? { ok: false });
+    }
+
     const robotCode = String(p.robot ?? '');
     const { data: robot } = await db.from('robots').select('id,name,executor,paused_at').eq('code', robotCode).maybeSingle();
     if (!robot) return json({ ok: false, error: 'Неизвестный робот: ' + robotCode }, 400);

@@ -4,6 +4,9 @@
 // action: processes -> список процессов папки (с названием робота в кабинете; переехавшие на сервер — hidden);
 //         jobs {name} -> последние 5 заданий процесса (статус, время, ошибка);
 //         start {release_key, name} -> запустить 1 задание; если этот процесс уже идёт или ждёт робота — не запускаем второй раз
+//         active -> все идущие и ждущие задания папки (любым путём запущенные: «Управление», расписание, очередь, сам UiPath);
+//                   diag: true — задание «Диагностики» (останавливать через diag_stop)
+//         job_stop {job_id, mode:'soft'|'kill'} -> остановить одно задание папки (soft — UiPath SoftStop, kill — немедленно)
 // Для тех, кому администратор разрешил запуск UiPath (profiles.can_run_uipath), и для администратора:
 //         diag_start {request_id} -> запустить «Диагностику» по отмеченным фирмам (список робот заберёт сам, sync_requests);
 //         diag_state {request_id, job_id} -> состояние задания; закончилось — запрос закрывается
@@ -166,6 +169,17 @@ Deno.serve(async (req) => {
       if (/^[0-9a-f-]{36}$/i.test(rid) && (kill || !running)) await sb.rpc('sync_request_finish', { p_id: rid, p_note: kill ? 'прервано пользователем' : 'остановлено пользователем до начала работы' });
       return j({ ok: true, stopped: ids.length, running: kill ? 0 : running });
     }
+    if (p.action === 'active') {
+      const dg = /Диагностик/i;
+      return j({ ok: true, jobs: (await uipathActive(tk)).map((x: any) => ({ ...x, title: titleOf(x.release || '').title, diag: dg.test(x.release || '') })) });
+    }
+    if (p.action === 'job_stop') {
+      const jid = Number(p.job_id || 0), kill = p.mode === 'kill'; if (!jid) return j({ ok: false, error: 'Нет задания' }, 400);
+      const x = await orch('/odata/Jobs(' + jid + ')?$select=Id,State', tk);
+      if (!ACTIVE.includes(x.State)) return j({ ok: true, already: true, state: x.State });
+      await orch('/odata/Jobs/UiPath.Server.Configuration.OData.StopJobs', tk, { method: 'POST', body: JSON.stringify({ jobIds: [jid], strategy: kill || x.State === 'Pending' ? 'Kill' : 'SoftStop' }) });
+      return j({ ok: true, state: x.State });
+    }
     if (p.action === 'processes') {
       const b = await orch("/odata/Releases?$select=Key,Name,ProcessKey,ProcessVersion,Description&$orderby=Name", tk);
       return j({ ok: true, processes: (b.value || []).map((x: any) => ({ key: x.Key, name: x.Name, version: x.ProcessVersion, ...titleOf(x.Name) })) });
@@ -186,7 +200,7 @@ Deno.serve(async (req) => {
       const job = await uipathStartKey(key, {}, tk);
       return j({ ok: true, job_id: job.id, state: job.state });
     }
-    return j({ ok: false, error: 'action: processes, jobs, start, diag_start, diag_state, diag_stop, ls_start или ls_state' }, 400);
+    return j({ ok: false, error: 'action: processes, jobs, start, active, job_stop, diag_start, diag_state, diag_stop, ls_start или ls_state' }, 400);
   } catch (e) {
     const m = String((e as Error).message ?? e);
     if (late) await late(m).catch(() => null);

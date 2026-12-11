@@ -18,10 +18,11 @@
 1. hoster.kz → сервер → **VNC-консоль**, войти под root.
 2. Одна команда:
    ```
-   curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz/vault.sh | bash
+   bash /opt/esep-db/ops/vault.sh
    ```
+   (`/opt/esep-db/ops/` — локальные копии серверных команд из репозитория, их обновляет синхронизация `esep-sync`; с 11.12.2026 скрипты не скачиваются с GitHub командой `curl … | bash`.)
 3. В конце — жёлтая рамка **«ТОКЕН АДМИНКИ — ПОКАЗЫВАЕТСЯ ОДИН РАЗ»**. Переписать токен на бумагу (не фотографировать,
-   не пересылать в мессенджер). На сервере его нет. Потеряли — та же команда с ` | bash -s -- --new-admin-token`.
+   не пересылать в мессенджер). На сервере его нет. Потеряли — `bash /opt/esep-db/ops/vault.sh --new-admin-token`.
 4. Строка «ГОТОВО: https://vault.esepx.kz отвечает» — всё. Если «HTTPS заработает сам, когда…» — ждём DNS (шаг 1).
 5. Что-то красное — прислать Claude снимок экрана (токен на нём закрыть).
 
@@ -52,7 +53,7 @@
 ## Шаг 4. Закрыть страницу админки (1 минута, после шага 3)
 Админка нужна только для приглашений. После настройки — в VNC-консоли:
 ```
-curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz/vault.sh | bash -s -- --close-admin
+bash /opt/esep-db/ops/vault.sh --close-admin
 ```
 Теперь https://vault.esepx.kz/admin отвечает «не найдено» (вход в хранилище и приложения работают как раньше).
 Снова понадобилась (пригласить Азизу и т. п.) — та же команда с `--open-admin`, после — снова `--close-admin`.
@@ -101,7 +102,7 @@ curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz
    После — удалить архив на компьютере: `Remove-Item C:\ESEP\restore\vault-ГГГГ-ММ-ДД.tar.gz`.
 4. VNC-консоль нового сервера под root:
    ```
-   curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz/vault.sh | bash -s -- --restore /root/vault-ГГГГ-ММ-ДД.tar.gz
+   bash /opt/esep-db/ops/vault.sh --restore /root/vault-ГГГГ-ММ-ДД.tar.gz
    ```
    Скрипт проверит базу в архиве (`integrity_check`), остановит контейнер, прежние данные перенесёт в `/opt/vault/data.before-restore-<время>`
    (не удаляет), распакует копию, запустит и проверит `/alive`. Затем удалить архив: `rm -f /root/vault-ГГГГ-ММ-ДД.tar.gz`.

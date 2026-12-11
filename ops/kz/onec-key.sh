@@ -2,7 +2,7 @@
 # Ключ шифрования паролей «Робота» 1С (ONEC_KEY) на сервере db.esepx.kz — карточка docs/tasks/2026-12-09-parol-robota-1c.md, этап 1.
 # Ключ создаётся на самом сервере и остаётся в /opt/esep-db/.env.functions (только root). Никуда его не пересылать и не печатать.
 # Запуск на сервере под root (в VNC-консоли hoster.kz), только после «в бой» по этапу 1:
-#   curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz/onec-key.sh | bash
+#   bash /opt/esep-db/ops/onec-key.sh   (локальная копия, её кладёт синхронизация esep-sync)
 # Повторный запуск ничего не меняет: если ключ уже есть, он остаётся (новый ключ сделал бы сохранённые пароли нечитаемыми).
 # move.sh при повторном запуске ключ сохраняет. Если .env.functions всё же потерян — НЕ запускать этот скрипт (будет новый ключ),
 # а вернуть строку ONEC_KEY=… из Vaultwarden в /opt/esep-db/.env.functions и выполнить: cd /opt/esep-db && sh run.sh recreate functions

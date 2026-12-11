@@ -2,13 +2,14 @@
 # Хранилище паролей ЭЦП (Vaultwarden, совместим с приложениями Bitwarden) на сервере db.esepx.kz — рядом с базой кабинета.
 # Адрес: https://vault.esepx.kz (DNS-запись A делает Жанна). Решение Жанны 06.12.2026, карточка docs/tasks/2026-12-06-hranilishche-ecp.md.
 # Запуск на сервере под root (в VNC-консоли hoster.kz):
-#   curl -fsSL https://raw.githubusercontent.com/esep013-tech/esepx-site/main/ops/kz/vault.sh | bash
+#   bash /opt/esep-db/ops/vault.sh
+# (локальная копия из репозитория — её кладёт синхронизация esep-sync; с 11.12.2026 не curl … | bash с GitHub)
 # Новый токен админки (старый перестанет действовать):
-#   curl -fsSL .../ops/kz/vault.sh | bash -s -- --new-admin-token
+#   bash /opt/esep-db/ops/vault.sh --new-admin-token
 # Закрыть страницу /admin после настройки (открыть снова — --open-admin; выбор запоминается):
-#   curl -fsSL .../ops/kz/vault.sh | bash -s -- --close-admin
+#   bash /opt/esep-db/ops/vault.sh --close-admin
 # Восстановить хранилище из копии (новый сервер после установки этим же скриптом; ops/kz/vault.md, «Восстановление на новом сервере»):
-#   curl -fsSL .../ops/kz/vault.sh | bash -s -- --restore /root/vault-ГГГГ-ММ-ДД.tar.gz
+#   bash /opt/esep-db/ops/vault.sh --restore /root/vault-ГГГГ-ММ-ДД.tar.gz
 #
 # Что делает:
 #  - контейнер vaultwarden/server (версия закреплена), данные — /opt/vault/data; наружу порт не открывается,
@@ -32,7 +33,7 @@ BAK="/opt/vault-backup"
 SB="/opt/esep-db"
 CADDY_DIR="$SB/volumes/proxy/caddy"
 VNET="esep-vault"
-RAW="https://raw.githubusercontent.com/esep013-tech/esepx-site/${VAULT_REF:-main}/ops/kz"
+OPS="$SB/ops"   # локальные копии ops/kz/* (кладёт esep-sync)
 NEW_TOKEN=0; ADMIN_SET=""; RESTORE=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,6 +46,13 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+# файл из ops/kz: локальная копия, а если её нет (или задан VAULT_REF) — с GitHub (с токеном из .gh-token, если он есть; заголовок через stdin)
+getf(){ local n=$1 out=$2 k u
+  if [ -z "${VAULT_REF:-}" ] && [ -f "$OPS/$n" ]; then cp "$OPS/$n" "$out"; return; fi
+  u="https://api.github.com/repos/esep013-tech/esepx-site/contents/ops/kz/$n?ref=${VAULT_REF:-main}"
+  k=$(tr -cd 'A-Za-z0-9_' < "$SB/.gh-token" 2>/dev/null || true)
+  if [ -n "$k" ]; then printf 'header = "Authorization: Bearer %s"\n' "$k" | curl -K - -fsSL -H 'Accept: application/vnd.github.raw' -o "$out" "$u"
+  else curl -fsSL -H 'Accept: application/vnd.github.raw' -o "$out" "$u"; fi; }
 say(){ printf '\n\033[1;35m== %s\033[0m\n' "$*"; }
 die(){ printf '\n\033[1;31mОШИБКА: %s\033[0m\n' "$*"; exit 1; }
 
@@ -245,12 +253,12 @@ $DIR/data/vaultwarden.log {
 LR
 
 say "7/7 Ночная копия хранилища (03:40, хранится 30 дней; зашифрованная — для компьютера ESEP)"
-# скрипт копии — из репозитория (ops/kz/vault-backup.sh), проверяется на синтаксис до замены
-curl -fsSL "$RAW/vault-backup.sh" -o /usr/local/bin/vault-backup.new || die "Не скачал vault-backup.sh из репозитория"
+# скрипт копии — из репозитория (ops/kz/vault-backup.sh, локальная копия в /opt/esep-db/ops), проверяется на синтаксис до замены
+getf vault-backup.sh /usr/local/bin/vault-backup.new || die "Нет vault-backup.sh (ни в $OPS, ни на GitHub)"
 bash -n /usr/local/bin/vault-backup.new || die "vault-backup.sh не прошёл проверку синтаксиса — прежний оставлен"
 chmod 700 /usr/local/bin/vault-backup.new && mv -f /usr/local/bin/vault-backup.new /usr/local/bin/vault-backup
 # открытый ключ компьютера ESEP (не секрет) — ops/kz/backup-pub.pem; пока его нет — копия только на сервере
-if curl -fsSL "$RAW/backup-pub.pem" -o "$DIR/backup-pub.pem.new" 2>/dev/null \
+if getf backup-pub.pem "$DIR/backup-pub.pem.new" 2>/dev/null \
    && head -1 "$DIR/backup-pub.pem.new" | grep -Eq '^# *kid: *[A-Za-z0-9-]{4,40} *$' \
    && openssl pkey -pubin -in "$DIR/backup-pub.pem.new" -noout 2>/dev/null; then
   chmod 600 "$DIR/backup-pub.pem.new" && mv -f "$DIR/backup-pub.pem.new" "$DIR/backup-pub.pem"

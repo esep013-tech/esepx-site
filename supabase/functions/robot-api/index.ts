@@ -591,7 +591,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, run_id: null, check_date: lastDayPrevMonth(), source: 'schedule', count: 0, companies: [], jobs: [], note: 'Робот работает на сервере кабинета — UiPath для него больше не нужен' });
     }
 
-    // 02.12.2026: firms {robot} -> [{bin,name,onec_url}] — фирмы, где робот подключён и готов. Из файла паролей на компьютере
+    // 02.12.2026: firms {robot} -> [{bin,name,onec_url,onec_error?}] — фирмы, где робот подключён и готов. Из файла паролей на компьютере
     // робот берёт только ЭЦП и пароль ЭЦП (по БИН), наименование и адрес 1С — отсюда (решение Жанны 02.12.2026).
     // Chat ID клиента роботу больше не отдаётся: UiPath в Telegram не пишет, уведомления отправляет только сайт — по согласию клиента (решение Жанны 04.12.2026)
     if (p.action === 'firms') {
@@ -612,9 +612,15 @@ Deno.serve(async (req) => {
       }
       const act = await activeCompanies(robot.id, only);
       const ids = act.map((c: any) => c.company_id);
-      const { data: cs } = ids.length ? await db.from('companies').select('id,name,bin,onec_url').in('id', ids) : { data: [] as any[] };
       const reqOnly = statReqOnly(robotCode, mq);
-      const firms = (cs ?? []).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()), onec_url: c.onec_url ?? '',
+      // 11.12.2026: пароль «Робота» робот берёт из хранилища по адресу базы — адрес 1С отдаём только фирмам, подтверждённым в этой базе
+      // (SQL onec_robot_firms → private.onec_firm_state; то же для sync_take; карточка 2026-12-11-parol-robota-po-firme). Не подтверждена —
+      // onec_url пустой (пароля по нему нет — в 1С робот не входит, по фирме ошибка), onec_error — причина, строка onec_access у робота фирмы
+      // (у остальных фирм списка, в том числе без адреса 1С, строка снимается).
+      const { data: rf, error: re } = ids.length ? await db.rpc('onec_robot_firms', { p_robot: robot.id, p_ids: ids }) : { data: [] as any[], error: null };
+      if (re) return json({ ok: false, error: 'Не удалось проверить фирмы для 1С: ' + re.message }, 500);
+      const firms = ((rf ?? []) as any[]).map((c: any) => ({ bin: String(c.bin ?? '').replace(/\D/g, ''), name: shortForms(String(c.name ?? '').trim()),
+        onec_url: c.onec_url ?? '', ...(c.onec_error ? { onec_error: String(c.onec_error) } : {}),
         only_requisites: reqOnly }))
         .filter((f: any) => f.bin.length === 12);
       return json({ ok: true, robot: robotCode, mode: mq && mq.mode === 'requisites' ? 'requisites' : 'full', count: firms.length, firms });

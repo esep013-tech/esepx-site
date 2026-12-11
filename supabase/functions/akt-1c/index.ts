@@ -9,7 +9,7 @@
 //        Шапка и список счетов — из последнего акта в базе. Право записи — как у выписок (bank_can_write).
 //   Сам акт кабинет в базе не хранит.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { onecFetch, onecAuthErr } from '../_shared/onec_auth.ts';
+import { onecFetch, onecAuthErr, onecFirm } from '../_shared/onec_auth.ts';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
 import { volTake, volDone, volRefusal } from '../_shared/pay_volume.ts';
 
@@ -58,8 +58,10 @@ async function handle(req: Request, held: { done?: (ok: boolean) => Promise<unkn
     if (!srv) { const { data: mine } = await sbUser.from('companies').select('id').eq('id', id).maybeSingle(); if (!mine) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403); }
     const { data: f } = await sbSrv.from('companies').select('id,name,full_name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f || !f.onec_url) return j({ ok: false, error: 'У фирмы не указан адрес 1С' });
-    { const ne = await onecAuthErr(f.onec_url); if (ne) return j({ ok: false, error: ne }); }
-    const base = f.onec_url as string;
+    // пароль «Робота» базы — только фирме, подтверждённой в этой базе (_shared/onec_auth.ts onecFirm); адрес fu — с меткой фирмы
+    let fu = ''; try { fu = await onecFirm(id, f.onec_url); } catch (e) { return j({ ok: false, error: (e as Error).message }); }
+    { const ne = await onecAuthErr(fu); if (ne) return j({ ok: false, error: ne }); }
+    const base = fu;
     const get = async (path: string) => { const r = await call(base, path); if (r.status !== 200) throw new Error('1С: ' + (r.err || 'ошибка ' + r.status)); return r.js; };
     const list = async (path: string) => ((await get(path)).value || []) as any[];
 

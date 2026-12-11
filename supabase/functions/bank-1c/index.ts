@@ -8,7 +8,7 @@
 // Сами строки выписки на сервер не передаются и нигде не сохраняются. Логин и пароль 1С — общий модуль _shared/onec_auth.ts.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { featureOff, FEATURE_OFF_TEXT } from '../_shared/feature_off.ts';
-import { onecFetch, onecAuthErr } from '../_shared/onec_auth.ts';
+import { onecFetch, onecAuthErr, onecFirm } from '../_shared/onec_auth.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -112,8 +112,10 @@ Deno.serve(async (req) => {
     const { data: f } = await reader.from('companies').select('id,name,bin,onec_url').eq('id', id).maybeSingle();
     if (!f) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403);
     if (!f.onec_url) return j({ ok: false, code: 'no_1c', error: 'В профиле фирмы не указан адрес 1С — сверить выписку с 1С нельзя' });
-    { const ne = await onecAuthErr(f.onec_url); if (ne) return j({ ok: false, error: ne }); }
-    const base = f.onec_url as string;
+    // пароль «Робота» базы — только фирме, подтверждённой в этой базе (_shared/onec_auth.ts onecFirm); адрес fu — с меткой фирмы
+    let fu = ''; try { fu = await onecFirm(id, f.onec_url); } catch (e) { return j({ ok: false, error: (e as Error).message }); }
+    { const ne = await onecAuthErr(fu); if (ne) return j({ ok: false, error: ne }); }
+    const base = fu;
     if (accsOnly) {
       // организация фирмы в базе — по БИН/ИИН; в базе одна организация — её счета
       // поле с БИН/ИИН у организации в разных базах называется по-разному — ищем БИН среди всех строковых полей

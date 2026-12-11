@@ -129,3 +129,15 @@ Deno.test('link-local fe80 без зоны в AAAA — пропускаем, е�
   eq(code([]), 'dns');
   try { _onecTest.onecIpsCheck('vc07.vci.kz', ['185.146.0.131', 'fe80::1', 'fd00::5']); } catch (e) { eq((e as Error).message.includes('fd00::5') && !(e as Error).message.includes('fe80'), true); }
 });
+
+Deno.test('метка фирмы в адресе 1С: без метки — null, вписанная руками или чужая — отказ', async () => {
+  const { _onecTest } = await import('./onec_auth.ts');
+  const { firmOf } = _onecTest, b = 'https://1c.example.kz/base';
+  eq(firmOf(b, b), null);
+  eq(firmOf(b + '#раздел', b), null);
+  for (const u of [b + '#firm=' + 'A'.repeat(32), b + '#firm=00000000-0000-0000-0000-000000000000', b + '#FIRM=x']) {
+    let code = '';
+    try { firmOf(u, b); } catch (e) { code = (e as any).code; }
+    eq(code + ' ' + u, 'no_firm ' + u);
+  }
+});

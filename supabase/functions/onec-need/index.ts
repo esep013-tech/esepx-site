@@ -9,7 +9,7 @@
 // Сервер (x-server-key): check / robots — так же, без «кто ждёт»; dry: true — только проверить, без заявки и сообщений.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
-import { onecFetch } from '../_shared/onec_auth.ts';
+import { onecFetch, onecFirm } from '../_shared/onec_auth.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-server-key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -72,7 +72,7 @@ Deno.serve(async (req) => {
     const metaOf = async (f: any, fresh = false): Promise<string[] | null> => {
       if (!fresh) { const { data: c } = await db.from('onec_meta').select('sets,at').eq('company_id', f.id).maybeSingle(); if (c && Date.now() - Date.parse(c.at) < 6 * 3600e3 && c.sets.length) return c.sets; }
       try {   // логин и пароль 1С, https, без переадресаций — _shared/onec_auth.ts
-        const r = await onecFetch(String(f.onec_url), '$metadata', { accept: false, ms: 60000 });
+        const r = await onecFetch(await onecFirm(f.id, String(f.onec_url)), '$metadata', { accept: false, ms: 60000 });
         if (r.status !== 200) return null;
         const sets = [...new Set([...r.text.matchAll(/EntitySet Name="([^"]+)"/g)].map((x) => x[1]))];
         await db.from('onec_meta').upsert({ company_id: f.id, sets, at: new Date().toISOString() });
@@ -81,7 +81,7 @@ Deno.serve(async (req) => {
     };
     // журнал оригиналов: кроме публикации — настроена ли сама база (доп. сведения «Оригинал…» / включён учёт оригиналов)
     const od = async (f: any, path: string) => {
-      try { const r = await onecFetch(String(f.onec_url), path, { ms: 40000 }); return r.status >= 200 && r.status < 300 ? JSON.parse(r.text).value || [] : null; }
+      try { const r = await onecFetch(await onecFirm(f.id, String(f.onec_url)), path, { ms: 40000 }); return r.status >= 200 && r.status < 300 ? JSON.parse(r.text).value || [] : null; }
       catch { return null; } };
     const needMiss = async (f: any, ft: string, sets: string[]) => {
       const m = missingOf(sets, NEEDS[ft]);

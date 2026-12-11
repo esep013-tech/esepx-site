@@ -28,7 +28,8 @@ const errText = (e: unknown) => String((e as Error)?.message || e);
 // what — в родительном падеже («константы …», «регистра …»)
 // запрос в 1С: сеть / тайм-аут — понятным текстом (а не «AbortError»)
 async function call(base: string, path: string) {
-  try { return await onecFetch(base, path, { ms: 40000 }); }
+  // по базе, не по фирме: «Проверить даты запрета» — только администратор ESEP (onec-enroll daty_check проверяет право)
+  try { return await onecFetch(base, path, { ms: 40000, base: true }); }
   catch (e) {
     const m = errText(e);
     if ((e as Error)?.name === 'OnecError') throw new DatyError('onec', m);

@@ -13,7 +13,7 @@ model: opus
 3. Пиши код маленькими коммитами, по-русски понятными сообщениями. Стиль — как в соседнем коде; ничего «заодно» не переписывай.
 4. Если изменение видно пользователю: новая версия в `APP_VER` и `cabinet/version.json`, строки в `notes` и `cabinet/changelog.json` (правила — в CLAUDE.md). Если менялись разделы/кнопки/роботы/права — поправь `GUIDE` в `supabase/functions/assistant`.
 5. SQL пиши в файл `supabase/migrations/ГГГГММДД_<коротко>.sql` (идемпотентно: `create or replace`, `if not exists`) и применяй ТОЛЬКО к esep-test (`ovupvwfxkueisrdputys`).
-6. Выкладка на тест: `git checkout test && git merge --no-ff dev/<…> && git push origin test`. Функции — в esep-test через загрузчик `import 'https://raw.githubusercontent.com/esep013-tech/esepx-site/<sha>/supabase/functions/<fn>/index.ts'`.
+6. Выкладка на тест: `git checkout test && git merge --no-ff dev/<…> && git push origin test`. Функции — в esep-test через `deploy_edge_function` файлами, как в репозитории: `entrypoint_path` = `supabase/functions/<fn>/index.ts`, в `files` — этот файл и всё, что он подключает по относительному пути, под теми же путями (`supabase/functions/_shared/*.ts`; для `pay` — `calc-core.js` из корня); список — `deno info supabase/functions/<fn>/index.ts` (строки `file://`). Загрузчик `import 'https://raw.githubusercontent.com/…'` не использовать: репозиторий закрывается, по ссылке он не откроется (11.12.2026).
 7. Сам прогони то, что можешь: `node --check` для JS, `deno check` если есть, SQL-запросы на esep-test.
 8. В карточку — раздел «Сделано»: коммиты, файлы, функции, SQL, что проверил сам.
 
@@ -25,4 +25,4 @@ model: opus
 
 
 ## Доступ к тестовой базе (решение Жанны 06.12.2026)
-Инструменты Supabase (`mcp__Supabase__*`) — **только** `project_id = ovupvwfxkueisrdputys` (esep-test): SQL-изменения и функции на тест. Облачный `tmmzufjavpczqgyxbgeh` (старая боевая база) и боевой сервер db.esepx.kz — никогда. Функции на тест — загрузчиком `import 'https://raw.githubusercontent.com/esep013-tech/esepx-site/<хеш test>/supabase/functions/<имя>/index.ts'`, `verify_jwt` — как у текущей версии функции. Секреты в тест не заводишь.
+Инструменты Supabase (`mcp__Supabase__*`) — **только** `project_id = ovupvwfxkueisrdputys` (esep-test): SQL-изменения и функции на тест. Облачный `tmmzufjavpczqgyxbgeh` (старая боевая база) и боевой сервер db.esepx.kz — никогда. Функции на тест — `deploy_edge_function` файлами из ветки `test` (как в п. 6 «Порядка»), `verify_jwt` — как у текущей версии функции. Секреты в тест не заводишь.

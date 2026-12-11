@@ -154,7 +154,7 @@ GitHub → репозиторий → Settings → General → внизу Danger
 
 Ветка `dev/repo-zakryt`, коммиты:
 - `sync.sh` — доступ по порядку: ключ `.gh-deploy` (зеркало `/opt/esep-db/repo.git`, `git fetch --depth 1` по ssh через свой конфиг `.gh-ssh-config`, файлы — `git archive`); если ключа нет или GitHub его не принял — через `api.github.com` (токен `.gh-token` через `curl -K -` из stdin, либо анонимно), архив — `api…/tarball/$SHA -L`. Нет доступа — одна строка в журнал раз в час (отдельно «по ключу» и «через API»), выход без поломки. После синхронизации — копии `ops/kz/*.sh` и `*.pem` в `/opt/esep-db/ops/` (700); первый запуск новой версии делает их даже без нового коммита. Самообновление прежнее + `esep-sync.bak`.
-- `gh-key.sh` (новый) — создаёт ed25519 в `/opt/esep-db/.gh-deploy` (600; повторный запуск ключ не меняет, `--new` — замена), пишет `.gh-ssh-config` (Host github-esep, IdentityFile, IdentitiesOnly, StrictHostKeyChecking accept-new, свой known_hosts, BatchMode), печатает только открытую часть и QR; `--check`: доступ (git ls-remote), коммит сервера и GitHub, шаблоны писем 6/6, откуда письма берут шаблоны, последняя строка журнала.
+- `gh-key.sh` (новый) — создаёт ed25519 в `/opt/esep-db/.gh-deploy` (600; повторный запуск ключ не меняет, `--new` — замена), пишет `.gh-ssh-config` (Host github-esep, IdentityFile, IdentitiesOnly, StrictHostKeyChecking yes, свой `.gh-known_hosts` с заранее записанными опубликованными ключами github.com, BatchMode), печатает только открытую часть и QR; `--check`: доступ (git ls-remote), коммит сервера и GitHub, шаблоны писем 6/6, откуда письма берут шаблоны, последняя строка журнала.
 - `gh-token.sh` (запасной) — токен вслепую (`read -rs` из /dev/tty), проверка до записи, 600, `--check` со сроком токена. Токен нигде не печатается и не попадает в командную строку.
 - `mail.sh` — `E=https://esepx.kz/supabase/email`; сначала проверка всех 6 шаблонов (ответ 200 и в нём `{{ .…}}`), иначе стоп без изменений; потом `.bak-…`, замена адреса GitHub, добавление «Кода подтверждения» (как было), перезапуск auth, печать команды отката.
 - `move.sh` — шаблоны писем с esepx.kz; код — по ключу (`git fetch --depth 1 <ref или sha>` + `git archive`), иначе api tarball (токен/анонимно); запасная загрузка из удалённой ветки `dev/kz-server` убрана.
@@ -179,6 +179,10 @@ GitHub → репозиторий → Settings → General → внизу Danger
 Заметки: `supabase/migrations/20261121_run_live.md` (старая заметка) и `.claude/agents/sovetnik.md` («SQL — одинаково в esep-test и esep-cabinet») ещё упоминают старый порядок — вне этой карточки.
 
 ## Проверка кода
+Контролёр (11.12.2026): **ОК**, три мелочи — исправлены программистом:
+1. `gh-key.sh`: вместо `accept-new` — опубликованные ключи github.com (ED25519, ECDSA, RSA) заранее в `.gh-known_hosts`, `StrictHostKeyChecking yes`. Отпечатки сверены `ssh-keygen -lf` с опубликованными GitHub: `+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU`, `p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM`, `uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s`.
+2. `sync.sh`: зеркало `repo.git` создаётся с `umask 077`, `chmod 700`.
+3. `gh-token.sh`: новый токен проверяется на ветке из `.sync-branch` (по умолчанию `main`).
 
 ## Тест
 

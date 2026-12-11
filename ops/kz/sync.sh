@@ -29,7 +29,7 @@ warn1h(){ [ -n "$(find "$1" -mmin -60 2>/dev/null)" ] || { touch "$1"; echo "$(d
 SHA=""
 if [ -s .gh-deploy ] && [ -s .gh-ssh-config ]; then
   export GIT_SSH_COMMAND="ssh -F /opt/esep-db/.gh-ssh-config"
-  [ -d repo.git ] || git init -q --bare repo.git || exit 1
+  [ -d repo.git ] || ( umask 077; git init -q --bare repo.git ) || exit 1; chmod 700 repo.git
   if timeout 120 git -C repo.git fetch -q --depth 1 github-esep:esep013-tech/esepx-site.git "+refs/heads/$BR:refs/heads/$BR" 2>"$T/err"; then
     rm -f .sync-noaccess-key; SHA=$(git -C repo.git rev-parse --verify -q "refs/heads/$BR") || exit 0
   else

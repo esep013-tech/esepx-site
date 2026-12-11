@@ -11552,17 +11552,17 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     const d = c1rDlg, S = { f, code: null, link: null, exp: null, way: '', t0: 0 };
     const box = el('div', 'stack'); box.style.gap = '10px'; d.replaceChildren(box);
     const addr = (c1rLast && c1rLast.base_path) || f.onec_url.replace(/^https:\/\//i, '');
-    box.append(el('h3', null, 'Подключить роботов ESEP к 1С'),
-      el('div', 'small', 'База 1С: ' + addr + '. В базе появится пользователь «Робот» — его пароль знает только сервер ESEP. Ваши пользователи и данные не меняются.'),
-      el('div', 'small', 'Нужен администратор 1С этой базы. Один раз в базе должна стоять галочка: ' + ONEC_EXT_FLAG + ' — её ставит администратор 1С.'));
-    const tabs = el('div', 'sub'), body = el('div', 'stack'), m = el('div', 'msg'); m.hidden = true; body.style.gap = '8px';
-    const ways = [['click', 'В один клик — программа 1С на этом компьютере'], ['file', 'Скачать обработку и открыть в 1С самому'], ['manual', 'Сделать вручную по инструкции']];
-    const pick = (w) => { S.way = w; tabs.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.w === w)); draw(); };
-    ways.forEach(([w, t]) => { const b = el('button', null, t); b.type = 'button'; b.dataset.w = w; b.onclick = () => pick(w); tabs.append(b); });
+    // главный вид — один путь (11.12.2026): строка, одна кнопка, серая подпись; «Скачать обработку» и «Вручную» — в «Другие способы ▾»
+    const main = el('div', 'stack'), m = el('div', 'msg'); m.hidden = true; main.style.gap = '6px';
     const steps = el('div', 'stack small'); steps.style.gap = '2px';
-    const offer = el('div', 'stack'); offer.style.gap = '6px'; offer.hidden = true;   // «Скачать и подключить» — помощника нет или он старше HELPER_VER
+    const more = el('details'), sum = el('summary', 'small', 'Другие способы ▾'); sum.style.cursor = 'pointer'; more.append(sum);
+    const tabs = el('div', 'sub'), body = el('div', 'stack'); body.style.gap = '8px';
+    const ways = [['file', 'Скачать обработку и открыть в 1С самому'], ['manual', 'Сделать вручную по инструкции']];
+    const pick = (w) => { S.way = w; more.open = true; tabs.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.w === w)); draw(); };
+    ways.forEach(([w, t]) => { const b = el('button', null, t); b.type = 'button'; b.dataset.w = w; b.onclick = () => pick(w); tabs.append(b); });
+    more.append(el('div', 'small', 'Подходит для 1С в браузере, Mac или другого компьютера. Один раз в базе должна стоять галочка: ' + ONEC_EXT_FLAG + ' — её ставит администратор 1С.'), tabs, body);
     const close = el('button', 'btn ghost small', 'Закрыть'); close.type = 'button'; close.onclick = () => d.close();
-    box.append(tabs, body, steps, m, el('div', 'row', null)); box.lastChild.append(close);
+    box.append(el('h3', null, 'Подключить роботов ESEP к 1С'), el('div', 'tiny muted', 'База 1С: ' + addr), main, m, steps, more, el('div', 'row', null)); box.lastChild.append(close);
     const start = async (force) => {
       if (!force && S.code && S.exp && new Date(S.exp) - Date.now() > 60000) return true;
       msg(m, 'Готовлю код подключения…', 'tip');
@@ -11571,18 +11571,31 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       Object.assign(S, { code: data.code, link: data.link, exp: data.expires_at, t0: Date.now() }); msg(m, '', 'ok'); poll(); return true;
     };
     const copy = async (text, b) => { try { await navigator.clipboard.writeText(text); b.textContent = 'Скопировано ✓'; } catch (e) { b.textContent = 'Выделите и скопируйте вручную'; } };
+    // код для «в один клик»: ссылка должна пройти проверку помощника; для скачиваемого файла код должен прожить ещё хотя бы 10 минут
+    const linkReady = async (forFile) => {
+      if (!(await start(forFile && (!S.exp || new Date(S.exp) - Date.now() < 600000)))) return false;
+      if (!S.link || !c1rLinkOk(S.link)) { msg(m, 'Для этого адреса 1С способ «в один клик» не подходит — откройте «Другие способы» → «Скачать обработку».', 'err'); return false; }
+      return true;
+    };
+    // одна главная кнопка: помощник свежий (по данным этого браузера) — «Подключить» сразу открывает 1С; иначе — «Скачать и подключить»
+    // (помощник скачивается с этим кодом: открыл файл — он обновился и сам открыл 1С); рядом маленькая ссылка «Помощник уже установлен — открыть 1С»
+    function drawMain(forceDl) {
+      const fresh = !forceDl && c1rHelperFresh();
+      const go = el('button', 'btn small', fresh ? 'Подключить' : 'Скачать и подключить'); go.type = 'button';
+      go.onclick = async () => { go.disabled = true; S.go = true;
+        try {
+          if (!(await linkReady(!fresh))) return;
+          if (fresh) { location.href = S.link; drawSteps(); return; }
+          await c1rHelperDl(S.link, S.exp); S.dl = true;
+          msg(m, 'Откройте скачанный файл esep-open-1c.js (внизу окна браузера или в «Загрузках»; если браузер предупредит о файле — «Сохранить»).', 'tip'); drawSteps();
+        } catch (e) { msg(m, e.message || 'Не получилось', 'err'); } finally { go.disabled = false; } };
+      const r = el('div', 'row'); r.style.cssText = 'gap:12px;align-items:center;flex-wrap:wrap'; r.append(go);
+      if (!fresh) { const has = el('a', 'small', 'Помощник уже установлен — открыть 1С'); has.href = '#'; has.onclick = async (ev) => { ev.preventDefault(); S.go = true; if (await linkReady(false)) { location.href = S.link; drawSteps(); } }; r.append(has); }
+      main.replaceChildren(el('div', 'small', 'Откроется 1С — войдите администратором и нажмите «Подключить» в окне ESEP.'), r, el('div', 'tiny muted', 'Нужна программа 1С на этом компьютере (Windows).'));
+    }
     function draw() {
-      body.replaceChildren(); steps.replaceChildren();
-      if (S.way === 'click') {
-        const go = el('button', 'btn small', 'Подключить'); go.type = 'button';
-        go.onclick = async () => { go.disabled = true; const ok = await start(); go.disabled = false; if (!ok) return;
-          if (!S.link || !c1rLinkOk(S.link)) { msg(m, 'Для этого адреса 1С способ «в один клик» не подходит — выберите «Скачать обработку».', 'err'); return; }
-          if (c1rHelperFresh()) { location.href = S.link; drawSteps(); return; }
-          offerHelper(); };
-        const r = el('div', 'row'); r.append(go);
-        body.append(el('div', 'small', 'Нажмите «Подключить» → откроется 1С → войдите администратором → в окне ESEP нажмите «Подключить».'), r,
-          el('div', 'tiny muted', 'Нужна программа 1С на этом компьютере (Windows).'), offer);
-      } else if (S.way === 'file') {
+      body.replaceChildren();
+      if (S.way === 'file') {
         const a = el('a', null, 'Скачать обработку «Подключение ESEP» (esep-connect.epf)'); a.href = 'esep-connect.epf'; a.download = 'esep-connect.epf';
         const ol = el('ol', 'small'); ol.style.cssText = 'margin:0;padding-left:20px';
         ['Откройте 1С этой базы под администратором.', 'Файл → Открыть → выберите скачанный esep-connect.epf (1С спросит про защиту от опасных действий — «Да»).', 'Вставьте код подключения в поле «Код подключения из кабинета ESEP».', 'Нажмите «Подключить».'].forEach((t) => ol.append(el('li', null, t)));
@@ -11593,32 +11606,16 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
           const cp = el('button', 'btn ghost small', 'Скопировать'); cp.type = 'button'; cp.onclick = () => copy(S.code, cp);
           const r = el('div', 'row'); r.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap'; r.append(c, cp);
           codeBox.append(r, el('div', 'tiny muted', 'Код действует до ' + new Date(S.exp).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + ' и только для этой базы 1С. Пароля в нём нет.')); };
-        get.onclick = async () => { get.disabled = true; const ok = await start(); get.disabled = false; if (ok) { showCode(); drawSteps(); } };
-        body.append(el('div', 'small', 'Подходит для 1С в браузере, Mac или другого компьютера.'), a, ol, codeBox); showCode();
+        get.onclick = async () => { get.disabled = true; S.go = true; const ok = await start(); get.disabled = false; if (ok) { showCode(); drawSteps(); } };
+        body.append(a, ol, codeBox); showCode();
       } else if (S.way === 'manual') {
         body.append(c1rManual(S, start, m, () => { c1Robot(); }));
       }
-      if (S.code && S.way !== 'manual') drawSteps();
-    }
-    // помощника нет или он старше HELPER_VER (по данным этого браузера): одна кнопка — скачать помощник с этим кодом; открыл файл — 1С откроется сама
-    function offerHelper() {
-      offer.replaceChildren(); offer.hidden = false;
-      const dl = el('button', 'btn small', 'Скачать и подключить'); dl.type = 'button';
-      const has = el('button', 'btn ghost small', 'Помощник уже обновлён — открыть 1С'); has.type = 'button';
-      dl.onclick = async () => { dl.disabled = true;
-        try {
-          if (!S.exp || new Date(S.exp) - Date.now() < 600000) { if (!(await start(true))) return; }   // в файле код должен прожить ещё хотя бы 10 минут
-          await c1rHelperDl(S.link, S.exp); S.dl = true;
-          msg(m, 'Откройте скачанный файл esep-open-1c.js (внизу окна браузера или в «Загрузках»; если браузер предупредит о файле — «Сохранить»). Помощник обновится и сам откроет 1С.', 'tip'); drawSteps();
-        } catch (e) { msg(m, e.message || 'Не получилось', 'err'); } finally { dl.disabled = false; } };
-      has.onclick = () => { if (S.link) location.href = S.link; drawSteps(); };
-      const r = el('div', 'row'); r.style.cssText = 'gap:8px;flex-wrap:wrap'; r.append(dl, has);
-      offer.append(el('div', 'small', 'Нужен помощник ESEP от ' + HELPER_SINCE + ' или новее. Нажмите «Скачать и подключить» и откройте скачанный файл — помощник обновится и сам откроет 1С.'), r);
     }
     function drawSteps() {
       steps.replaceChildren();
       const d0 = c1rLast || {}, e = (d0.enroll || {}), mine = S.t0 && e.created_at && new Date(e.created_at).getTime() >= S.t0 - 60000;
-      if (!S.code || S.way === 'manual') return;
+      if (!S.code || !S.go) return;   // прогресс — только после нажатия
       const ok = mine && e.step === 'ok', line = (done, t) => steps.append(el('div', done ? null : 'muted', (done ? '✓ ' : '○ ') + t));
       line(mine && !!e.opened_at, '1С открыта, обработка запущена');
       line(mine && (!!e.claimed_at || ok), 'пароль «Робота» поставлен');
@@ -11629,9 +11626,10 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       if (mine && e.step === 'not_admin') steps.append(c1rNotAdmin(f, () => pick('manual')));
       // скачанный отсюда помощник с кодом открыл 1С — значит, он стоит и свежий: дальше «Подключить» сразу открывает 1С
       if (mine && e.opened_at && S.dl) { try { localStorage.setItem(C1R_HLP, HELPER_VER); } catch (x) { /* без памяти браузера — снова предложим скачать */ } }
-      if (S.way === 'click' && !(mine && e.opened_at) && Date.now() - S.t0 > 180000) {
-        if (offer.hidden) offerHelper();
-        steps.append(el('div', 'small', 'Не открылась 1С? Нажмите «Скачать и подключить» и откройте скачанный файл, или выберите «Скачать обработку».'));
+      // 1С не открылась за 3 минуты: главная кнопка — «Скачать и подключить»; здесь же — про галочку внешних обработок
+      if (S.way !== 'file' && S.way !== 'manual' && !(mine && e.opened_at) && Date.now() - S.t0 > 180000) {
+        if (!S.forceDl) { S.forceDl = true; drawMain(true); }
+        steps.append(el('div', 'small', 'Не открылась 1С? Нажмите «Скачать и подключить» и откройте скачанный файл. Если 1С пишет, что внешние обработки запрещены, — администратор 1С один раз ставит галочку: ' + ONEC_EXT_FLAG + '.'));
       }
     }
     function poll() {
@@ -11642,7 +11640,8 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
         drawSteps(); if (data && data.enroll && data.enroll.step === 'ok') { clearInterval(c1rPoll); c1rPoll = null; }
       }, 5000);
     }
-    pick(/Windows/i.test(navigator.userAgent) ? 'click' : 'file');
+    drawMain(false);
+    if (!/Windows/i.test(navigator.userAgent)) pick('file');   // не Windows — «в один клик» не подойдёт: сразу открыты «Другие способы» → «Скачать обработку»
     d.showModal();
   }
   // «не администратор»: кабинет предлагает передать инструкцию администратору 1С

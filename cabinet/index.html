@@ -1559,7 +1559,7 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
     <div id="admin-onec" class="stack" hidden>
       <p class="muted" style="margin:0">Автоматизации не нашли в OData базы фирмы нужные объекты 1С — пользователь ждёт. Откройте их в 1С: Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав», отметьте и сохраните. Потом нажмите «✓ Отработано»: кабинет ещё раз проверит базу, и фирме придёт сообщение «Доступ к 1С открыт».</p>
       <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><div class="sub" id="onec-filter"><button type="button" data-f="open" aria-pressed="true">Ждут</button><button type="button" data-f="done" aria-pressed="false">Отработаны</button></div>
-        <button type="button" class="btn small" id="onec-scan" title="По очереди каждая база 1С фирм: связь «Робота», организации базы, что закрыто в OData для выписок, счетов, доверенностей, актов и роботов, даты запрета. В 1С ничего не меняется">Проверить все фирмы</button><span class="tiny muted" id="onec-scan-st"></span></div>
+        <button type="button" class="btn small" id="onec-scan" disabled title="По очереди каждая база 1С фирм: связь «Робота», организации базы, что закрыто в OData для выписок, счетов, доверенностей, актов и роботов, даты запрета. В 1С ничего не меняется">Проверить все фирмы</button><span class="tiny muted" id="onec-scan-st"></span></div>
       <div id="onec-msg" class="msg" hidden></div>
       <details class="card" id="onec-cred-card" open><summary><b>Пароли «Робота» и копии в хранилище</b> <span class="small muted" id="onec-cred-sum"></span></summary><div id="onec-cred" class="stack" style="gap:6px;margin-top:8px"></div></details>
       <div id="onec-list" class="stack"></div>
@@ -4481,7 +4481,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   }
   function c1Show(c) {
     const st = $('fp-1c-st'), det = $('fp-1c-det');
-    if (!c) { st.className = 'c1-st'; st.textContent = currentFirm.onec_url ? 'Связь ещё не проверялась' : ''; det.textContent = ''; return; }
+    if (!c) { st.className = 'c1-st'; st.textContent = currentFirm && currentFirm.onec_url ? 'Связь ещё не проверялась' : ''; det.textContent = ''; return; }
     st.className = 'c1-st ' + (c.ok ? 'ok' : 'err');
     st.textContent = (c.ok ? '✓ ' : '✕ ') + c.message;
     det.textContent = 'Проверено ' + fmt(c.at) + (!c.ok && c.detail ? ' · ' + c.detail : '');
@@ -11426,7 +11426,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   $('fp-1c').addEventListener('change', c1Toggle);
   $('fp-susp').addEventListener('change', c1Toggle);
   $('fp-1c-check').onclick = async () => {
-    const b = $('fp-1c-check');
+    const b = $('fp-1c-check'); if (!currentFirm) return;
     if (($('fp-1curl').value.trim().replace(/\/+$/, '') || null) !== (currentFirm.onec_url || null)) { msg($('fp-msg'), 'Сначала сохраните адрес 1С, потом проверяйте связь.', 'err'); return; }
     if (!currentFirm.onec_url) { msg($('fp-msg'), 'Укажите адрес облачной 1С и сохраните профиль.', 'err'); return; }
     b.disabled = true; $('fp-1c-st').className = 'c1-st'; $('fp-1c-st').textContent = 'Проверяю…'; $('fp-1c-det').textContent = '';
@@ -12868,16 +12868,22 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   let onecFilter = 'open';
   document.querySelectorAll('#onec-filter button').forEach((b) => { b.onclick = () => { onecFilter = b.dataset.f; document.querySelectorAll('#onec-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderOnec(); }; });
   // «Проверить все фирмы»: по очереди каждая база — то же, что «Проверить» у базы (связь и организации, OData, даты запрета); после — сколько подключить заново
+  // кнопка доступна, когда список баз загрузился (onecCredDraw); ошибка по ходу — текстом рядом, кнопка снова доступна (замечание тестировщика 11.12.2026)
+  let onecScanBusy = false;
   $('onec-scan').onclick = async () => {
-    const b = $('onec-scan'), st = $('onec-scan-st'); b.disabled = true;
-    const { data: bs, error } = await sb.rpc('onec_cred_admin');
-    if (error) { b.disabled = false; st.textContent = '✕ ' + errText(error); return; }
-    let k = 0;
-    for (const x of bs || []) { k++; await onecCredCheck(x, (t) => { st.textContent = 'Проверяю ' + k + ' из ' + bs.length + ': ' + t; }); }
-    await renderOnec(); tasksLoad();
-    const { data: nx } = await sb.rpc('my_onec_reconnect'), bad = Array.isArray(nx) ? nx.length : 0;
-    b.disabled = false; st.textContent = 'Проверено баз: ' + (bs || []).length + ' · подключить заново: ' + bad + ' (сверху в «Пароли «Робота» и копии в хранилище») · ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-    $('onec-cred-card').open = true;
+    const b = $('onec-scan'), st = $('onec-scan-st'); if (onecScanBusy) return; onecScanBusy = true; b.disabled = true;
+    try {
+      const { data, error } = await sb.rpc('onec_cred_admin');
+      if (error) { st.textContent = '✕ ' + errText(error); return; }
+      const bs = (Array.isArray(data) ? data : []).filter((x) => x && x.base);
+      let k = 0;
+      for (const x of bs) { k++; await onecCredCheck(x, (t) => { st.textContent = 'Проверяю ' + k + ' из ' + bs.length + ': ' + t; }); }
+      await renderOnec(); tasksLoad();
+      const { data: nx } = await sb.rpc('my_onec_reconnect'), bad = Array.isArray(nx) ? nx.length : 0;
+      st.textContent = 'Проверено баз: ' + bs.length + ' · подключить заново: ' + bad + ' (сверху в «Пароли «Робота» и копии в хранилище») · ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      $('onec-cred-card').open = true;
+    } catch (e) { st.textContent = '✕ Проверка прервалась: ' + errText(e) + ' — нажмите ещё раз.'; }
+    finally { onecScanBusy = false; b.disabled = false; }
   };
   async function onecCount() { const { count } = await sb.from('onec_issues').select('id', { count: 'exact', head: true }).eq('status', 'open'); $('onec-count').textContent = count ? '(' + count + ')' : ''; }
   // «Пароли «Робота» и копии в хранилище» (только администратор; без паролей). Решение Жанны 11.12.2026 12:48: не широкая таблица, а список по базам —
@@ -12887,9 +12893,10 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     const box = $('onec-cred'); if (!box) return;
     const [{ data, error }, { data: rec }] = await Promise.all([sb.rpc('onec_cred_admin'), sb.rpc('my_onec_reconnect')]);
     box.replaceChildren(); if (error) { box.append(el('div', 'small', errText(error))); return; }
+    if (!onecScanBusy) $('onec-scan').disabled = false;   // список баз загрузился — «Проверить все фирмы» можно нажимать
     // что не так — те же причины и тот же счёт, что в задаче «Подключить 1С заново» (my_onec_reconnect)
     const rb = new Map((Array.isArray(rec) ? rec : []).map((r) => [r.base, r]));
-    const list = (data || []).map((x) => Object.assign(x, { bad: rb.has(x.base) ? onecWhy(rb.get(x.base)) : [] }));
+    const list = (Array.isArray(data) ? data : []).filter((x) => x && x.base).map((x) => Object.assign(x, { bad: rb.has(x.base) ? onecWhy(rb.get(x.base)) : [] }));
     const nBad = list.filter((x) => x.bad.length).length;
     $('onec-cred-sum').textContent = '· баз ' + list.length + (nBad ? ', подключить заново: ' + nBad : ', всё в порядке');
     if (!list.length) { box.append(el('div', 'small muted', 'Нет фирм с адресом 1С.')); return; }
@@ -12952,7 +12959,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   // «Проверить» у базы — только эта база: onec-check по каждой её фирме (связь, организации, подтверждение), onec-need scan (что закрыто в OData),
   // даты запрета (если «Робот» входит своим или общим паролем). Итог — строками под базой. Только чтение 1С.
   async function onecCredCheck(x, st) {
-    const host = x.base.replace(/^https?:\/\//i, ''), res = [], fs = x.firms || [];
+    const host = x.base.replace(/^https?:\/\//i, ''), res = [], fs = (x.firms || []).filter((f) => f && f.id);
     for (const f of fs) {
       st(host + ': проверяю ' + f.name + '…');
       const { data: c } = await sb.functions.invoke('onec-check', { body: { company_id: f.id } }).catch(() => ({}));

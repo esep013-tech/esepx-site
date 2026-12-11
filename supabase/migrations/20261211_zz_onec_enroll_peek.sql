@@ -3,7 +3,7 @@
 --    Администратора ESEP (platform_admins) лимиты не касаются. Остальная логика — как в 20261211_zz_onec_enroll_parallel_limit.sql.
 -- 2) peek — помощник ESEP (esep-open-1c.js) до запуска 1С спрашивает сервер: код живой (new/opened/not_admin, не истёк, пароль не выдан)
 --    и выдан именно на этот адрес базы? Ответ только да/нет, код не тратится. Без входа в кабинет, поэтому лимиты:
---    не больше 20 проверок за 10 минут с одного IP (в базе — только sha256 IP) и не больше 10 проверок на один код.
+--    не больше 20 проверок за 10 минут с одного IP (в базе — только sha256 IP, одна строка на IP) и не больше 10 проверок на один код.
 -- Имя файла идёт после 20261211_zz_onec_enroll_parallel_limit.sql (LC_ALL=C). Идемпотентно: create or replace, if not exists.
 
 create or replace function public.onec_enroll_start(p_company uuid, p_user uuid, p_hash text, p_base text)
@@ -34,14 +34,14 @@ end $$;
 -- сколько раз помощник проверял код (лимит 10 на код)
 alter table private.onec_enroll add column if not exists peeks int not null default 0;
 
--- проверки помощника по IP: только sha256 IP и время; старше суток удаляются при следующей проверке
-create table if not exists private.onec_peek (
-  ip_hash text not null,
-  at timestamptz not null default now()
+-- проверки помощника по IP: одна строка на IP (только sha256 IP) — начало окна 10 минут и сколько проверок в нём
+create table if not exists private.onec_peek_rate (
+  ip_hash text primary key,
+  win_at timestamptz not null default now(),
+  n int not null default 0
 );
-create index if not exists onec_peek_ip on private.onec_peek (ip_hash, at desc);
-alter table private.onec_peek enable row level security;
-revoke all on private.onec_peek from public, anon, authenticated;
+alter table private.onec_peek_rate enable row level security;
+revoke all on private.onec_peek_rate from public, anon, authenticated;
 
 -- ok = true только если код живой и выдан на этот адрес; иначе false (без причины). Лимит превышен — тоже false.
 create or replace function public.onec_enroll_peek(p_hash text, p_base text, p_ip_hash text)
@@ -49,10 +49,12 @@ returns boolean language plpgsql security definer set search_path = '' as $$
 declare v_n int; v_ok boolean := false;
 begin
   if p_hash !~ '^[0-9a-f]{64}$' or p_ip_hash !~ '^[0-9a-f]{64}$' or p_base is null then return false; end if;
-  delete from private.onec_peek where at < now() - interval '1 day';
-  select count(*) into v_n from private.onec_peek where ip_hash = p_ip_hash and at > now() - interval '10 minutes';
-  insert into private.onec_peek (ip_hash) values (p_ip_hash);
-  if v_n >= 20 then return false; end if;
+  insert into private.onec_peek_rate as r (ip_hash, win_at, n) values (p_ip_hash, now(), 1)
+  on conflict (ip_hash) do update
+     set win_at = case when r.win_at < now() - interval '10 minutes' then now() else r.win_at end,
+         n = case when r.win_at < now() - interval '10 minutes' then 1 else r.n + 1 end
+  returning r.n into v_n;
+  if v_n > 20 then return false; end if;
   update private.onec_enroll e set peeks = e.peeks + 1
    where e.code_hash = p_hash and e.peeks < 10
      and e.step in ('new','opened','not_admin') and e.claimed_at is null and e.expires_at > now()

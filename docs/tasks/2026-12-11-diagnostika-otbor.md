@@ -12,7 +12,7 @@
 - По неготовой — строка `robot_status` `not_ready` у робота фирмы: «✕ Не проверено: <причина> — <что сделать>»; у готовой строка снимается. Другие роботы — как раньше.
 - robot-sync: заявка из кабинета (request_id) — только её фирмы; пустой список больше не превращается в «все фирмы» («Запуск из фирмы — только эта фирма»).
 - Робот (второй рубеж): `ops/uipath/patch_otbor.py` → `ops/uipath/diagnostika/Main.xaml`.
-- Кабинет: строка `robot_status`, начинающаяся с «✕», — с красным ✕ вместо зелёной ✓; версия 2026-12-11.23; GUIDE.
+- Кабинет: строка `robot_status`, начинающаяся с «✕», — с красным ✕ вместо зелёной ✓; версия 2026-12-11.24; GUIDE.
 
 ## Критерии приёмки
 - [ ] Фирма без ключа ЭЦП / без адреса 1С / с неподключённой базой / с чужим адресом / без прав «Робота» / с просроченным ключом: в ответе robot-sync `sync_take` её нет; на странице «Диагностики» фирмы (#f-<id>/rb/esf_diagnostics) — строка «✕ … Не проверено: …» с причиной.
@@ -31,7 +31,7 @@
 ## Сделано
 Ветка `dev/diagnostika-otbor` (от main c8210066).
 - `299744a1` — `supabase/migrations/20261212_diagnostika_otbor.sql`: `private.diag_not_ready`, `public.onec_robot_firms` (ветка `esf_diagnostics`); проверка опор → `schema_warn:diag_otbor` / `schema_warn:diag_otbor_sync_take`, файл не падает. `supabase/functions/robot-sync/index.ts`: «все фирмы» — только без заявки; в SQL уходят и фирмы без адреса 1С и БИН (чтобы получили строку).
-- `a2cb247d` — `cabinet/index.html` (markLine: «✕» красным), версия 2026-12-11.23 в `APP_VER`, `cabinet/version.json`, строка в `cabinet/changelog.json`; GUIDE в `supabase/functions/assistant/index.ts`.
+- `a2cb247d` — `cabinet/index.html` (markLine: «✕» красным), версия 2026-12-11.24 в `APP_VER`, `cabinet/version.json`, строка в `cabinet/changelog.json`; GUIDE в `supabase/functions/assistant/index.ts`.
 - `f6140003` — `ops/uipath/patch_otbor.py`, `ops/uipath/diagnostika/Main.xaml` (результат патча), README робота.
 - robot-api не менялся: `firms` уже зовёт `onec_robot_firms`.
 

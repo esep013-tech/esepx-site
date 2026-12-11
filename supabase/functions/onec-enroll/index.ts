@@ -8,18 +8,12 @@
 //   start  { company_id }                 — кабинет, вход обязателен; владелец/главбух/сопровождение фирмы (req_edit) или администратор ESEP.
 //                                           Ответ: код (30 минут), ссылка esep1c://connect/<база>?c=<код> для помощника.
 //   report { code, step, text?, info? }   — обработка: 'opened' (открылась), 'not_admin' (вошёл не администратор), 'error'.
-//                                           Ответ на 'opened' — ещё и full (см. plan): обработка сразу рисует план с правами «Робота».
-//   plan   { code }                       — обработка: план до «Подключить» — full: нужны ли «Роботу» полные права (профиль «Администратор»).
-//                                           Правило одно — SQL private.onec_base_needs_full: у любой действующей фирмы этой базы включена
-//                                           «Диагностика поступлений и реализаций» (решение Жанны 11.12.2026). Код не гасится.
-//   claim  { code, conn, full? }          — обработка: conn = СтрокаСоединенияИнформационнойБазы(); база должна совпасть с базой кода.
-//                                           full — что показал план; не совпал с правилом сейчас — отказ changed без выдачи пароля (код не гаснет),
-//                                           обработка перерисует план. Старая обработка full не шлёт — без сверки.
-//                                           Один раз. Ответ: логин, новый пароль и full.
+//   claim  { code, conn }                 — обработка: conn = СтрокаСоединенияИнформационнойБазы(); база должна совпасть с базой кода.
+//                                           Один раз. Ответ: логин и новый пароль.
 //   finish { code, ok?, text?, info? }    — обработка: пароль поставлен (ok) или нет (text). Сервер сам идёт в OData новым паролем.
 //   recheck { company_id }                — кабинет (вход, req_edit): «Проверить ещё раз» — повторная проверка последнего выданного пароля (до 24 часов).
 //   claim_manual { code }                 — запасной путь «вручную»: кабинет (вход, req_edit) показывает пароль один раз, пользователь вводит его в 1С;
-//                                           потом кабинет вызывает finish тем же кодом. Ответ — ещё и full (какие профили отметить).
+//                                           потом кабинет вызывает finish тем же кодом.
 //   vault_backfill {}                     — только администратор ESEP («Управление» → «Доступ к 1С» → «Отправить копии в хранилище»): базы с рабочим
 //                                           паролем без принятой копии → копия в хранилище ESEP (onecVaultCopy). Ответ: сколько отправлено, ошибки без паролей.
 // Ошибки по коду одинаковые («код не подходит или устарел») — не раскрывают, есть ли такой код.
@@ -60,7 +54,7 @@ function cleanInfo(x: any) {
   const arr = (v: any) => Array.isArray(v) ? v.slice(0, 20).map((s) => clip(s, 120)) : [];
   // must_change / pwd_days — обработка с 10.12.2026: требует ли 1С у «Робота» смену пароля при входе, срок действия пароля (дней, 0 — нет)
   const days = Number(x.pwd_days);
-  // full — обработка с 11.12.2026: дала ли «Роботу» «Администратор» (полные права); esf_profile — нашла ли «Профиль ИС ЭСФ» «Робота» (ok / missing / unknown)
+  // full — обработка с 11.12.2026: дала ли «Роботу» «Администратор» (полные права); esf_profile — нашла ли профиль ИС ЭСФ «Робота» (ok / missing / unknown)
   return { removed: arr(x.removed), profiles: arr(x.profiles), notes: arr(x.notes), user: clip(x.user, 20), platform: clip(x.platform, 40),
     must_change: x.must_change === true, pwd_days: Number.isFinite(days) && days > 0 ? Math.min(Math.floor(days), 100000) : 0,
     full: x.full === true, esf_profile: clip(x.esf_profile, 20) };
@@ -96,8 +90,7 @@ Deno.serve(async (req) => {
       if (error) return j({ ok: false, error: 'Не удалось начать подключение: ' + error.message });
       if (!r?.ok) return j({ ok: false, error: r?.error || 'Не удалось начать подключение' });
       const addr = base.slice('https://'.length);
-      const { data: nf } = await srv.rpc('onec_enroll_need_full', { p_hash: await sha(code) });
-      return j({ ok: true, code, expires_at: r.expires_at, base, full: !!nf?.need, link: HELPER_RE.test(addr) ? 'esep1c://connect/' + addr + '?c=' + code : null });
+      return j({ ok: true, code, expires_at: r.expires_at, base, link: HELPER_RE.test(addr) ? 'esep1c://connect/' + addr + '?c=' + code : null });
     }
 
     // «Проверить ещё раз» из кабинета: пароль в 1С уже сменён, а проверка сервером не прошла (сеть, тайм-аут) — без кода, по фирме
@@ -157,27 +150,16 @@ Deno.serve(async (req) => {
       const s = await onecSeal(e.base, LOGIN, pass);
       const { data: c } = await srv.rpc('onec_enroll_claim', { p_hash: hash, p_base: e.base, p_login: LOGIN, p_ct: s.ct, p_iv: s.iv, p_kid: s.kid });
       if (!c?.ok) return j({ ok: false, error: BAD_CODE });
-      // способ «вручную»: какие профили отметил пользователь, сервер не видит (OData прав не показывает) — права «Робота» считаются по инструкции (verify)
-      const { data: nf } = await srv.rpc('onec_enroll_need_full', { p_hash: hash });
+      // способ «вручную»: какие профили отметил пользователь, сервер не видит (OData прав не показывает) — права «Робота» по инструкции (verify)
       await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: 'opened', p_error: null, p_info: { manual: true } });
-      return j({ ok: true, login: LOGIN, password: pass, full: !!nf?.need });
-    }
-
-    // план обработки до «Подключить»: нужны ли «Роботу» полные права (решение Жанны 11.12.2026). Только живой, ещё не забранный код.
-    if (action === 'plan') {
-      const { data: nf } = await srv.rpc('onec_enroll_need_full', { p_hash: hash });
-      if (!nf || !nf.live) return j({ ok: false, error: BAD_CODE });
-      return j({ ok: true, full: !!nf.need });
+      return j({ ok: true, login: LOGIN, password: pass });
     }
 
     if (action === 'report') {
       const step = String(p.step || '');
       if (!['opened', 'not_admin', 'error'].includes(step)) return j({ ok: false, error: 'Неизвестный шаг' }, 400);
       const { data } = await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: step, p_error: clip(p.text, 500) || null, p_info: cleanInfo(p.info) });
-      if (!data?.ok) return j({ ok: false, error: BAD_CODE });
-      if (step !== 'opened') return j({ ok: true });
-      const { data: nf } = await srv.rpc('onec_enroll_need_full', { p_hash: hash });
-      return j({ ok: true, full: !!nf?.need });
+      return j({ ok: !!data?.ok, ...(data?.ok ? {} : { error: BAD_CODE }) });
     }
 
     if (action === 'claim') {
@@ -189,16 +171,11 @@ Deno.serve(async (req) => {
         return j({ ok: false, error: 'Обработка запущена не в той базе 1С: код выдан для ' + e.base + '. Откройте эту базу и запустите обработку в ней.' });
       }
       try { await onecHostPublic(e.base); } catch (x) { return j({ ok: false, error: (x as Error).message }); }
-      // сверка с планом: «Диагностику» включили или выключили, пока окно обработки было открыто — пароль не выдаём, код не гасим
-      const { data: nf } = await srv.rpc('onec_enroll_need_full', { p_hash: hash });
-      const full = !!nf?.need;
-      if (typeof p.full === 'boolean' && p.full !== full)
-        return j({ ok: false, changed: true, full, error: 'Подключённые роботы фирмы изменились — в базе ничего не изменено. Проверьте новый план и нажмите «Подключить» ещё раз.' });
       const pass = newPassword();
       const s = await onecSeal(e.base, LOGIN, pass);
       const { data: c } = await srv.rpc('onec_enroll_claim', { p_hash: hash, p_base: e.base, p_login: LOGIN, p_ct: s.ct, p_iv: s.iv, p_kid: s.kid });
       if (!c?.ok) return j({ ok: false, error: BAD_CODE });
-      return j({ ok: true, login: LOGIN, password: pass, full });
+      return j({ ok: true, login: LOGIN, password: pass });
     }
 
     if (action === 'finish') {
@@ -256,16 +233,17 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
       } catch { /* необязательная проверка */ }
     }
   }
-  // права «Робота» (решение Жанны 11.12.2026): нужны полные — у фирмы базы «Диагностика поступлений и реализаций». Чего нет — замечание, не отказ:
-  // пароль уже стоит, терять его нельзя (старая обработка «Администратор» не даёт). В кабинете — строка «без полных прав» и «Подключить заново»
-  // (по onec_cred.full_rights), поэтому в «Что ещё сделать» (notes) не пишется — только в ответ обработке и кабинету.
-  const { data: nf } = await srv.rpc('onec_enroll_need_full', { p_hash: hash });
-  const need = !!nf?.need, si: any = info || nf?.info || null;
+  // права администратора «Робота» (решение Жанны 11.12.2026 — во всех базах). По OData их не проверить (нет надёжного признака, карточка
+  // 2026-12-11-prava-robota-diagnostika) — права берутся из отчёта обработки (её список профилей), «вручную» — по инструкции (шаг 04).
+  // «Проверить ещё раз» (info нет) — из сохранённого отчёта. Нет прав — замечание, не отказ: пароль уже стоит, терять его нельзя
+  // (старая обработка «Администратор» не даёт). В кабинете — строка «без прав администратора» и «Подключить заново» (onec_cred.full_rights),
+  // поэтому в «Что ещё сделать» (notes) не пишется — только в ответ обработке и кабинету.
+  const si: any = info || (await srv.rpc('onec_enroll_info', { p_hash: hash })).data || null;
   let full: boolean | null = null, src = '';
-  if (si && si.manual) { full = need; src = 'manual'; }   // «вручную»: отмечено по инструкции (шаг 04 говорит про «Администратор», только если нужен)
+  if (si && si.manual) { full = true; src = 'manual'; }
   else if (si && Array.isArray(si.profiles) && si.profiles.length) { full = si.profiles.includes('Администратор'); src = 'epf'; }
   const warnOnly: string[] = [];
-  if (need && full !== true) warnOnly.push('У «Робота» нет полных прав — «Диагностика поступлений и реализаций» не сможет загрузить ЭСФ. Дайте «Роботу» профиль «Администратор» или нажмите в кабинете ESEP «Подключить заново».');
+  if (full !== true) warnOnly.push('У «Робота» нет прав администратора — «Диагностика поступлений и реализаций» не сможет работать. Дайте «Роботу» профиль «Администратор» или нажмите в кабинете ESEP «Подключить заново».');
   if (warn.length) await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: 'opened', p_error: null, p_info: { ...(si || {}), notes: [...((si && si.notes) || []), ...warn] } });
   const { data: d } = await srv.rpc('onec_enroll_finish', { p_hash: hash, p_ok: true, p_error: null });
   if (!d?.ok) return { ok: false, error: BAD_CODE };
@@ -273,5 +251,5 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
   if (cred) await srv.rpc('onec_cred_warn', { p_base: t.base, p_text: cred });
   // пароль стал рабочим — копия в хранилище ESEP (ошибка копии подключение не ломает: «⚠» в «Управление» → «Доступ к 1С»)
   await onecVaultCopy(String(t.base), String(t.login), pass);
-  return { ok: true, warn: [...warn, ...warnOnly], full: need };
+  return { ok: true, warn: [...warn, ...warnOnly] };
 }

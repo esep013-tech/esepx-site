@@ -169,11 +169,17 @@ fi
 
 say "7/8 Серверные функции из репозитория ($REPO_SHA)"
 T=$(mktemp -d)
-# архив через api.github.com: с токеном из .gh-token (ops/kz/gh-token.sh; заголовок через stdin), без него — анонимно
-GK=$(tr -cd 'A-Za-z0-9_' < .gh-token 2>/dev/null || true)
-if [ -n "$GK" ]; then printf 'header = "Authorization: Bearer %s"\n' "$GK" | curl -K - -fsSL "https://api.github.com/repos/esep013-tech/esepx-site/tarball/$REPO_SHA"
-else curl -fsSL "https://api.github.com/repos/esep013-tech/esepx-site/tarball/$REPO_SHA"; fi | tar -xz -C "$T" || die "не скачался репозиторий (закрыт? токен: bash $DIR/ops/gh-token.sh)"
-unset GK
+# код: по ключу сервера (ops/kz/gh-key.sh; git по ssh), иначе через api.github.com — с токеном из .gh-token (заголовок через stdin) или анонимно
+if [ -s .gh-deploy ] && [ -s .gh-ssh-config ] && git init -q --bare "$T/r.git" \
+   && GIT_SSH_COMMAND="ssh -F $DIR/.gh-ssh-config" timeout 300 git -C "$T/r.git" fetch -q --depth 1 github-esep:esep013-tech/esepx-site.git "$REPO_SHA" 2>>"$LOG"; then
+  mkdir "$T/esepx-site"; git -C "$T/r.git" archive FETCH_HEAD | tar -x -C "$T/esepx-site" || die "не распаковался репозиторий"; rm -rf "$T/r.git"
+else
+  rm -rf "$T/r.git"
+  GK=$(tr -cd 'A-Za-z0-9_' 2>/dev/null < .gh-token || true)
+  if [ -n "$GK" ]; then printf 'header = "Authorization: Bearer %s"\n' "$GK" | curl -K - -fsSL "https://api.github.com/repos/esep013-tech/esepx-site/tarball/$REPO_SHA"
+  else curl -fsSL "https://api.github.com/repos/esep013-tech/esepx-site/tarball/$REPO_SHA"; fi | tar -xz -C "$T" || die "не скачался репозиторий (закрыт? ключ: bash $DIR/ops/gh-key.sh --check)"
+  unset GK
+fi
 RR=$(ls -d "$T"/*)
 for f in "$RR"/supabase/functions/*; do n=$(basename "$f"); case "$n" in schema-export|test-bootstrap|test-odata|main|kz-env|_root) continue;; esac
   rm -rf "volumes/functions/$n"; cp -r "$f" "volumes/functions/$n"

@@ -5,8 +5,11 @@
 #  2) серверные функции: supabase/functions/* -> /opt/esep-db/volumes/functions;
 #  3) локальные копии серверных команд: ops/kz/*.sh и *.pem -> /opt/esep-db/ops/ (запуск: bash /opt/esep-db/ops/<x>.sh);
 #  4) сам этот скрипт обновляется из репозитория (атомарно, со следующего запуска; прежний — в <скрипт>.bak).
-# Доступ к GitHub: если есть /opt/esep-db/.gh-token (токен «только чтение», 600, кладёт ops/kz/gh-token.sh) — по токену,
-# иначе анонимно (пока репозиторий публичный). Токен передаётся curl через stdin (-K -), в командной строке его нет.
+# Доступ к GitHub (по порядку):
+#  - ключ /opt/esep-db/.gh-deploy (deploy key «только чтение», создаёт ops/kz/gh-key.sh) — git по ssh в зеркало /opt/esep-db/repo.git,
+#    файлы — git archive из него;
+#  - запасной: токен /opt/esep-db/.gh-token (ops/kz/gh-token.sh) — api.github.com, токен передаётся curl через stdin (-K -);
+#  - ни того ни другого — анонимно через api.github.com (пока репозиторий публичный).
 # Учёт миграций заполняет move.sh при переносе базы (данные уже со всеми миграциями).
 set -uo pipefail
 cd /opt/esep-db || exit 1
@@ -17,21 +20,39 @@ P=$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2-)
 pgq(){ docker exec -e PGPASSWORD="$P" supabase-db psql -h 127.0.0.1 -U supabase_admin -d postgres -At -v ON_ERROR_STOP=1 -c "$1"; }
 API=https://api.github.com/repos/esep013-tech/esepx-site
 # curl к GitHub: с токеном из файла (заголовок через stdin), без файла — анонимно
-ghc(){ local k; k=$(tr -cd 'A-Za-z0-9_' < .gh-token 2>/dev/null)
+ghc(){ local k; k=$(tr -cd 'A-Za-z0-9_' 2>/dev/null < .gh-token)
   if [ -n "$k" ]; then printf 'header = "Authorization: Bearer %s"\n' "$k" | curl -K - "$@"; else curl "$@"; fi; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-H=$(ghc -sS -m 20 -o "$T/sha" -w '%{http_code}' "$API/commits/$BR" -H 'Accept: application/vnd.github.sha') || exit 0
-case "$H" in
-  200) rm -f .sync-noaccess ;;
-  401|403|404)   # нет доступа (токен не тот, истёк, репозиторий закрыт без токена) — одна строка в журнал, не чаще раза в час
-    [ -n "$(find .sync-noaccess -mmin -60 2>/dev/null)" ] || { touch .sync-noaccess; echo "$(date -Is) нет доступа к GitHub (HTTP $H) — проверьте токен: bash /opt/esep-db/ops/gh-token.sh --check"; }
-    exit 0 ;;
-  *) exit 0 ;;
-esac
-SHA=$(tr -cd '0-9a-f' < "$T/sha"); [ ${#SHA} = 40 ] || exit 0
-[ "$SHA" = "$(cat .sync-sha 2>/dev/null)" ] && [ -d ops ] && exit 0
-# архив — через api.github.com (с токеном); -L уводит на codeload, туда curl заголовок не передаёт (у ссылки свой временный ключ)
-mkdir "$T/src"; ghc -fsSL -m 120 "$API/tarball/$SHA" | tar -xz -C "$T/src" || exit 1
+mkdir "$T/src"
+# нет доступа (ключ не добавлен в GitHub, токен истёк, репозиторий закрыт) — одна строка в журнал на каждый файл-отметку, не чаще раза в час
+warn1h(){ [ -n "$(find "$1" -mmin -60 2>/dev/null)" ] || { touch "$1"; echo "$(date -Is) $2 — проверьте: bash /opt/esep-db/ops/gh-key.sh --check"; }; }
+SHA=""
+if [ -s .gh-deploy ] && [ -s .gh-ssh-config ]; then
+  export GIT_SSH_COMMAND="ssh -F /opt/esep-db/.gh-ssh-config"
+  [ -d repo.git ] || git init -q --bare repo.git || exit 1
+  if timeout 120 git -C repo.git fetch -q --depth 1 github-esep:esep013-tech/esepx-site.git "+refs/heads/$BR:refs/heads/$BR" 2>"$T/err"; then
+    rm -f .sync-noaccess-key; SHA=$(git -C repo.git rev-parse --verify -q "refs/heads/$BR") || exit 0
+  else
+    # ключ ещё не добавлен в GitHub или нет связи — пробуем без ключа (пока репозиторий публичный, это работает)
+    grep -qiE 'denied|not found|could not read' "$T/err" && warn1h .sync-noaccess-key "нет доступа к GitHub по ключу (git fetch) — беру без ключа"
+  fi
+fi
+if [ -n "$SHA" ]; then
+  [ "$SHA" = "$(cat .sync-sha 2>/dev/null)" ] && [ -d ops ] && exit 0
+  mkdir "$T/src/esepx-site"; git -C repo.git archive "$SHA" | tar -x -C "$T/src/esepx-site" || exit 1
+  git -C repo.git gc --auto -q 2>/dev/null
+else
+  H=$(ghc -sS -m 20 -o "$T/sha" -w '%{http_code}' "$API/commits/$BR" -H 'Accept: application/vnd.github.sha') || exit 0
+  case "$H" in
+    200) rm -f .sync-noaccess ;;
+    401|403|404) warn1h .sync-noaccess "нет доступа к GitHub (HTTP $H)"; exit 0 ;;
+    *) exit 0 ;;
+  esac
+  SHA=$(tr -cd '0-9a-f' < "$T/sha"); [ ${#SHA} = 40 ] || exit 0
+  [ "$SHA" = "$(cat .sync-sha 2>/dev/null)" ] && [ -d ops ] && exit 0
+  # архив — через api.github.com (с токеном); -L уводит на codeload, туда curl заголовок не передаёт (у ссылки свой временный ключ)
+  ghc -fsSL -m 120 "$API/tarball/$SHA" | tar -xz -C "$T/src" || exit 1
+fi
 R=$(ls -d "$T"/src/*)
 # 1) миграции
 [ "$(pgq "select to_regclass('private.kz_migrations') is not null")" = t ] || { echo "$(date -Is) нет private.kz_migrations — учёт миграций не заполнен, синхронизация остановлена"; exit 1; }

@@ -22,7 +22,7 @@ until_(){ grep -i '^github-authentication-token-expiration:' "$T/h" 2>/dev/null 
 
 if [ "${1:-}" = --check ]; then
   BR=$(cat .sync-branch 2>/dev/null || echo main)
-  K=$(tr -cd 'A-Za-z0-9_' < "$F" 2>/dev/null || true)
+  K=$(tr -cd 'A-Za-z0-9_' 2>/dev/null < "$F" || true)
   if [ -n "$K" ]; then
     C=$(probe "$K" "$BR"); unset K
     if [ "$C" = 200 ]; then E=$(until_); echo "доступ: по токену — работает${E:+, действует до $E}"

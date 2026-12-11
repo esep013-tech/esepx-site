@@ -1,7 +1,8 @@
 // Робот UiPath «Диагностика» в начале работы спрашивает кабинет: какие фирмы отмечены для синхронизации с ИС ЭСФ.
 // Заголовок x-robot-key (тот же ключ, что у robot-api). Тело: {"action":"sync_take","robot":"esf_diagnostics"}.
-// Ответ: {"ok":true,"request_id":"…"|null,"firms":[{"id","bin","onec_url","name","onec_error"?}]}. 11.12.2026: фирма не подтверждена в базе 1С —
-// onec_url '' и onec_error (SQL onec_robot_firms; в заявке — внутри sync_take).
+// Ответ: {"ok":true,"request_id":"…"|null,"firms":[{"id","bin","onec_url","name"}]}. 12.12.2026: «Диагностике» — только готовые фирмы
+// (SQL onec_robot_firms → private.diag_not_ready: ключ ЭЦП, адрес 1С, своя база, права «Робота»); по неготовой — строка robot_status not_ready.
+// Заявка из кабинета (request_id) — только её фирмы: нет готовых — пустой список, «все фирмы» не подставляются («Запуск из фирмы — только эта фирма»).
 // 07.12.2026 (решение Жанны): Access больше не источник фирм — если отмеченных нет, кабинет сам отдаёт все фирмы,
 // у которых робот подключён (enabled, status active) и заполнен адрес 1С («all»:true). Из Access робот берёт только ЭЦП и пароль.
 // {"action":"stop_check","robot":"…"} -> {"ok":true,"stop":true|false} — просили ли в кабинете остановиться после текущей фирмы.
@@ -21,14 +22,14 @@ Deno.serve(async (req) => {
     const code = String(p.robot || 'esf_diagnostics');
     const { data, error } = await db.rpc(p.action === 'stop_check' ? 'robot_stop_check' : 'sync_take', { p_robot_code: code });
     if (error) return json({ ok: false, error: error.message }, 500);
-    if (p.action === 'sync_take' && data && (data as any).ok !== false && !((data as any).firms || []).length) {
+    if (p.action === 'sync_take' && data && (data as any).ok !== false && !(data as any).request_id && !((data as any).firms || []).length) {
       const { data: rs, error: e2 } = await db.from('company_robots')
         .select('company_id,robot_id,enabled,status,robots!inner(code),companies!inner(bin,onec_url,name,archived_at)')
         .eq('robots.code', code).eq('enabled', true).eq('status', 'active').is('companies.archived_at', null);
       if (e2) return json({ ok: false, error: e2.message }, 500);
-      const ok = (rs || []).filter((x: any) => x.companies && String(x.companies.onec_url || '').trim() && String(x.companies.bin || '').replace(/\D/g, '').length === 12);
-      // 11.12.2026: адрес 1С — только фирмам, подтверждённым в базе (SQL onec_robot_firms, как robot-api firms и sync_take):
-      // не подтверждена — onec_url '', onec_error и строка onec_access у робота фирмы (карточка 2026-12-11-parol-robota-po-firme)
+      // 12.12.2026: отбор готовых фирм — только в SQL onec_robot_firms (как robot-api firms и sync_take): фирмы без адреса 1С и без БИН
+      // тоже уходят туда — им ставится строка «✕ Не проверено: …» у робота фирмы (карточка 2026-12-11-diagnostika-otbor)
+      const ok = (rs || []).filter((x: any) => x.companies);
       let firms: any[] = [];
       if (ok.length) {
         const { data: rf, error: e3 } = await db.rpc('onec_robot_firms', { p_robot: ok[0].robot_id, p_ids: ok.map((x: any) => x.company_id) });

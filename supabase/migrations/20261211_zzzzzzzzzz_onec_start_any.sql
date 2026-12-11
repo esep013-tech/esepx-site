@@ -19,9 +19,12 @@ begin
      where company_id = p_company and created_at > now() - interval '1 hour';
     if v_n >= 10 or v_all >= 30 then return jsonb_build_object('ok', false, 'error', 'Слишком много попыток подключения за час — попробуйте позже'); end if;
   end if;
-  -- выданные, но не использованные коды остаются живыми (их мог унести скачанный помощник или открытая ссылка)
+  -- выданные, но не использованные коды остаются живыми (их мог унести скачанный помощник или открытая ссылка).
+  -- Начатые (claimed) и ошибочные попытки гасятся только свои — того же пользователя или той же фирмы — и чужие старше 24 часов
+  -- (временный пароль живёт 24 часа): «Подключить» владельца другой фирмы базы не обрывает чужое подключение на середине (контролёр, круг 2).
   update private.onec_enroll set step = 'cancelled'
-   where base = p_base and step in ('claimed','error');
+   where base = p_base and step in ('claimed','error')
+     and (created_by is not distinct from p_user or company_id = p_company or created_at < now() - interval '24 hours');
   insert into private.onec_enroll (code_hash, company_id, base, created_by, expires_at) values (p_hash, p_company, p_base, p_user, v_exp);
   return jsonb_build_object('ok', true, 'expires_at', v_exp);
 end $$;
@@ -84,12 +87,24 @@ end $$;
 revoke all on function public.my_onec_reconnect() from public, anon;
 grant execute on function public.my_onec_reconnect() to authenticated;
 
--- 3) Замечание контролёра 1: ИИН и ФИО владельцев ключей ЭЦП — только по фирмам, где у выдавшего код (created_by) есть req_edit
---    или он администратор ESEP. Остальные фирмы базы — без iin/owner, issue 'not_mine' («профиль ИС ЭСФ создаст владелец этой фирмы
---    при своём подключении»); обработка при любом issue профиль не создаёт. Одно место — здесь (esf_firm не трогаем: им пользуется esf_pass_list).
+-- 3) Замечания контролёра (круги 1 и 2): по фирмам базы, где у выдавшего код (created_by) нет req_edit и он не администратор ESEP,
+--    обработке и кабинету уходит только {bin, issue:'not_mine'} — без названия, ИИН, ФИО и «нет пароля ИС ЭСФ».
+--    Обработка при любом issue профиль не создаёт. Одно место — здесь (esf_firm не трогаем: им пользуется esf_pass_list).
+-- БИН фирм базы кода, которые выдавший код менять не может (кода нет — пусто; onec_cred_esf тогда считает чужими все фирмы базы).
+create or replace function private.onec_enroll_not_mine(p_hash text)
+returns text[] language sql stable security definer set search_path = '' as $$
+  select coalesce(array_agg(regexp_replace(coalesce(co.bin, ''), '\D', '', 'g')), '{}')
+    from private.onec_enroll e
+    join public.companies co on co.archived_at is null and co.onec_url is not null and private.onec_base(co.onec_url) = e.base
+   where e.code_hash = p_hash
+     and not (e.created_by is not null and (exists (select 1 from public.platform_admins a where a.user_id = e.created_by)
+              or exists (select 1 from public.memberships m where m.company_id = co.id and m.user_id = e.created_by and public.role_can(m.role::text, 'req_edit'))));
+$$;
+revoke all on function private.onec_enroll_not_mine(text) from public, anon, authenticated;
+
 create or replace function public.onec_enroll_esf(p_hash text)
 returns jsonb language sql stable security definer set search_path = '' as $$
-  select coalesce(jsonb_agg(case when t.mine then t.f else (t.f - 'iin' - 'owner') || jsonb_build_object('issue', 'not_mine') end order by t.name), '[]'::jsonb)
+  select coalesce(jsonb_agg(case when t.mine then t.f else jsonb_build_object('bin', t.f->>'bin', 'issue', 'not_mine') end order by t.mine desc, t.name), '[]'::jsonb)
   from (
     select co.name, private.esf_firm(co.id) f,
            e.created_by is not null and (exists (select 1 from public.platform_admins a where a.user_id = e.created_by)
@@ -101,17 +116,36 @@ $$;
 revoke all on function public.onec_enroll_esf(text) from public, anon, authenticated;
 grant execute on function public.onec_enroll_esf(text) to service_role;
 
--- итог обработки по профилю ИС ЭСФ: фирма с st 'not_mine' (подключал не её пользователь) сохраняет прежний итог из onec_cred.esf,
--- прежнего нет — строки нет («не проверен — Подключить заново» у её владельца). Остальное — как в 20261211_profil_is_esf.sql.
+-- Итог обработки по профилю ИС ЭСФ (verify): «чужие» фирмы определяет сервер по коду (onec_enroll_not_mine), st от клиента по ним
+-- не принимается — их прежний итог из onec_cred.esf сохраняется. По своим фирмам — итог клиента (st 'not_mine' от клиента — не итог:
+-- строки нет, «не проверен»). p_esf null (старая обработка, «вручную»): свои фирмы — «не проверен», итоги чужих сохраняются.
+create or replace function public.onec_cred_esf(p_base text, p_esf jsonb, p_hash text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_not text[] := private.onec_enroll_not_mine(p_hash); v_firms jsonb;
+begin
+  -- кода нет (или он другой базы) — итог клиента не принимается ни по одной фирме, прежние итоги остаются
+  if not exists (select 1 from private.onec_enroll e where e.code_hash = p_hash and e.base = p_base) then
+    select coalesce(array_agg(regexp_replace(coalesce(co.bin, ''), '\D', '', 'g')), '{}') into v_not
+      from public.companies co where co.archived_at is null and co.onec_url is not null and private.onec_base(co.onec_url) = p_base;
+  end if;
+  select coalesce(jsonb_agg(x.v), '[]'::jsonb) into v_firms from (
+    select o.v from private.onec_cred c, jsonb_array_elements(coalesce(c.esf->'firms', '[]'::jsonb)) o(v)
+     where c.base = p_base and o.v->>'bin' = any(v_not)
+    union all
+    select n.v from jsonb_array_elements(coalesce(p_esf, '[]'::jsonb)) n(v)
+     where coalesce(n.v->>'st', '') <> 'not_mine' and not (n.v->>'bin' = any(v_not))) x;
+  update private.onec_cred c
+     set esf = case when p_esf is null and jsonb_array_length(v_firms) = 0 then null
+                    else jsonb_build_object('at', case when p_esf is null then c.esf->'at' else to_jsonb(now()) end, 'firms', v_firms) end
+   where c.base = p_base and c.status = 'ok';
+end $$;
+revoke all on function public.onec_cred_esf(text, jsonb, text) from public, anon, authenticated;
+grant execute on function public.onec_cred_esf(text, jsonb, text) to service_role;
+-- прежний вызов (без кода) — функция до выкладки новой onec-enroll: итоги чужих фирм не знает, поэтому всё как в 20261211_profil_is_esf.sql
 create or replace function public.onec_cred_esf(p_base text, p_esf jsonb)
 returns void language sql security definer set search_path = '' as $$
-  update private.onec_cred c set esf = case when p_esf is null then null else jsonb_build_object('at', now(), 'firms', (
-      select coalesce(jsonb_agg(x.v), '[]'::jsonb) from (
-        select n.v from jsonb_array_elements(p_esf) n(v) where coalesce(n.v->>'st', '') <> 'not_mine'
-        union all
-        select o.v from jsonb_array_elements(coalesce(c.esf->'firms', '[]'::jsonb)) o(v)
-         where o.v->>'bin' in (select n.v->>'bin' from jsonb_array_elements(p_esf) n(v) where n.v->>'st' = 'not_mine')) x)) end
-   where c.base = p_base and c.status = 'ok';
+  update private.onec_cred set esf = case when p_esf is null then null else jsonb_build_object('at', now(), 'firms', p_esf) end
+   where base = p_base and status = 'ok';
 $$;
 revoke all on function public.onec_cred_esf(text, jsonb) from public, anon, authenticated;
 grant execute on function public.onec_cred_esf(text, jsonb) to service_role;

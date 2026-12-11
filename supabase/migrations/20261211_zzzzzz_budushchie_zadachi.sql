@@ -4,6 +4,8 @@
 --   Ежедневные и еженедельные повторы — как раньше (решение по вопросу карточки: «да», по умолчанию).
 --   Перенос срока будущей (и любой созданной повтором) задачи — разовый: repeat_next / repeat_day / deadline_day не меняются,
 --   show_from пересчитывается от нового срока (trigger task_show_follow). Дубль по периоду не создаётся (rep_date — период серии).
+--   «Повторы и шаблоны» → «Изменить» — перенос постоянный, как раньше (task_series_reset). Удалили будущую задачу — повтор не
+--   прекращается, этот период пропускается (task_delete). «Оплате налогов» комментарии — в день появления, не при создании заранее.
 --   Приостановленные фирмы — сверка ещё раз в день появления (rep_sync). Отчёт робота фирму в будущей задаче не отмечает.
 --   tasks_year_end: декабрьская задача уже создана заранее — ей дописываются правила конца года, вторая не создаётся.
 -- Тела функций есть только в базе. Маленькие правки — вставкой по опоре (точный текст); tasks_repeat и tasks_year_end — целиком,
@@ -47,7 +49,11 @@ create or replace function private.dtkt_task_follow()
 as $function$
 begin
   if new.auto_key is null and new.title ~* '^Разноска выписок банка за ' and (new.due_date is distinct from old.due_date or new.show_from is distinct from old.show_from) then
-    update public.user_tasks set due_date = new.due_date, show_from = new.show_from, updated_at = now() where auto_key = 'robot:dtkt:' || new.id and status <> 'done';
+    -- крайний срок спутника: срок разноски сдвинули позже — сдвигается на столько же; срок никогда не позже крайнего
+    update public.user_tasks set due_date = new.due_date, show_from = new.show_from,
+           deadline = case when deadline is null or new.due_date is null then deadline
+                           else greatest(private.next_workday(deadline + case when old.due_date is not null and new.due_date > old.due_date then new.due_date - old.due_date else 0 end), new.due_date) end,
+           updated_at = now() where auto_key = 'robot:dtkt:' || new.id and status <> 'done';
   end if;
   return null;
 exception when others then return null;
@@ -86,7 +92,7 @@ end $f$;
 select pg_temp.bz_patch('public.my_tasks()', 'my_tasks', '''show_from'', t.show_from', array[
   '''reg'', t.reg,', '''reg'', t.reg, ''show_from'', t.show_from,']);
 select pg_temp.bz_patch('public.my_task_series()', 'my_task_series', '''show_from'', t.show_from', array[
-  '''next'', t.repeat_next,', '''next'', t.repeat_next, ''show_from'', t.show_from,']);
+  '''next'', t.repeat_next,', '''next'', t.repeat_next, ''rday'', t.repeat_day, ''show_from'', t.show_from,']);
 -- утренняя сводка: будущие задачи не называем
 select pg_temp.bz_patch('public.notify_digest_data(uuid,text)', 'notify_digest_data', 'u.show_from <= now()', array[
   'u.status <> ''done'' and greatest(u.due_date, u.deadline) <= d', 'u.status <> ''done'' and greatest(u.due_date, u.deadline) <= d and (u.show_from is null or u.show_from <= now())']);
@@ -115,6 +121,41 @@ select pg_temp.bz_patch('public.task_set_opts(uuid,jsonb)', 'task_set_opts', 't.
   || E'    if pf is not null then update public.user_tasks set plan_min = nullif(least(pf * (select count(*) from public.user_task_firms f where f.task_id = p_task), 6000), 0) where id = p_task; end if;\n'
   || E'    return;\n  end if;\n']);
 
+-- удалили будущую задачу повтора — повтор серии не прекращается: переходит к прошлой задаче серии, этот период пропускается
+select pg_temp.bz_patch('public.task_delete(uuid)', 'task_delete', 'этот период пропускается', array[
+  E'  delete from public.user_tasks where id = p_task and created_by = (select auth.uid());\n',
+  E'  -- будущая задача повтора: повтор переходит к прошлой задаче серии (repeat_next — уже следующий период), этот период пропускается (11.12.2026)\n'
+  || E'  update public.user_tasks z set repeat_kind = d.repeat_kind, repeat_every = d.repeat_every, repeat_day = d.repeat_day, repeat_next = d.repeat_next, updated_at = now()\n'
+  || E'    from public.user_tasks d\n'
+  || E'   where d.id = p_task and d.created_by = (select auth.uid()) and d.repeat_kind is not null and d.rep_date is not null and d.show_from > now()\n'
+  || E'     and z.id = (select p.id from public.user_tasks p where p.series_id = d.series_id and p.id <> d.id order by coalesce(p.rep_date, p.due_date, p.deadline) desc nulls last, p.created_at desc limit 1);\n'
+  || E'  delete from public.user_tasks where id = p_task and created_by = (select auth.uid());\n']);
+
+-- «Повторы и шаблоны» → «Изменить»: перенос срока постоянный — меняет число повтора, как было до будущих задач
+-- (окно самой задачи — разовый перенос). Кабинет вызывает после task_save / task_set_deadline / task_set_opts.
+create or replace function public.task_series_reset(p_task uuid, p_due date, p_deadline date)
+ returns void language plpgsql security definer set search_path to ''
+as $function$
+declare me uuid := (select auth.uid()); t record; rd int;
+begin
+  select * into t from public.user_tasks where id = p_task;
+  if t.id is null or me is null or t.created_by <> me then raise exception 'Изменить задачу может только тот, кто её поставил'; end if;
+  -- задача не из повтора (rep_date нет) — task_save уже пересчитал график; задача конца года — даты задаёт кабинет
+  if t.repeat_kind is null or t.rep_date is null or p_due is null or (t.opts->>'ye') = '1' then return; end if;
+  rd := case when t.repeat_kind = 'month' then extract(day from p_due)::int end;
+  update public.user_tasks set repeat_day = rd, repeat_next = private.task_next(p_due, t.repeat_kind, t.repeat_every, rd),
+         deadline_day = case when p_deadline is not null then extract(day from p_deadline)::int end, updated_at = now()
+   where id = p_task;
+  -- правила задачи (число месяца, с выходного назад, последний рабочий день) — пересчёт как раньше в task_set_opts
+  if t.opts is not null then
+    update public.user_tasks set rep_date = null where id = p_task;
+    perform public.task_set_opts(p_task, t.opts);
+    update public.user_tasks set rep_date = t.rep_date where id = p_task;
+  end if;
+end $function$;
+revoke all on function public.task_series_reset(uuid, date, date) from public, anon, authenticated, service_role;
+grant execute on function public.task_series_reset(uuid, date, date) to authenticated, service_role;
+
 -- tasks_repeat целиком (новый параметр p_today — для проверки на тесте: select private.tasks_repeat('2026-12-26'))
 do $$
 declare err text; d text; old_md5 constant text := 'db5c5173a53c9e05107b3eab91bcce34';
@@ -141,14 +182,23 @@ begin
        where c.archived_at is null and c.id::text in (select jsonb_array_elements_text(coalesce(t.rep_sync->'susp', '[]'::jsonb)))
          and not (coalesce(c.reports_suspended, false) and (c.reports_suspended_until is null or c.reports_suspended_until >= today))
       on conflict do nothing;
-    -- «Оплата налогов»: фирме без комментария — последний из прошлых задач серии (к моменту создания он мог ещё не появиться)
+    -- «Оплата налогов»: при создании заранее комментарии не копировались — фирме без комментария сейчас:
+    -- из «Начисления зарплаты» за тот же месяц, нет — последний из прошлых задач серии
     if private.task_kind(t.title) = 'tax' then
+      per := private.task_period(t.title, t.due_date, t.deadline);
       insert into public.user_task_comments(task_id, author_id, item, body, src)
-      select t.id, k.author_id, k.item, k.body, gen_random_uuid()
+      select t.id, k.author_id, k.item, k.body, k.src
         from public.user_task_firms f
-        cross join lateral (select c.author_id, c.item, c.body from public.user_task_comments c join public.user_tasks z on z.id = c.task_id
-                             where z.series_id = t.series_id and z.id <> t.id and z.created_at < t.created_at and c.item = 'f:' || f.company_id::text
-                             order by z.created_at desc, c.created_at desc limit 1) k
+        cross join lateral (
+          select * from (
+            select c.author_id, c.item, c.body, c.id as src, 1 as pr, c.created_at
+              from public.user_task_comments c join public.user_tasks z on z.id = c.task_id
+             where c.item = 'f:' || f.company_id::text and c.src is null and private.task_kind(z.title) = 'zp' and private.task_period(z.title, z.due_date, z.deadline, z.opts) = per
+            union all
+            select c.author_id, c.item, c.body, gen_random_uuid(), 2, c.created_at
+              from public.user_task_comments c join public.user_tasks z on z.id = c.task_id
+             where z.series_id = t.series_id and z.id <> t.id and z.created_at < t.created_at and c.item = 'f:' || f.company_id::text
+          ) q order by q.pr, q.created_at desc limit 1) k
        where f.task_id = t.id and not exists (select 1 from public.user_task_comments c2 where c2.task_id = t.id and c2.item = 'f:' || f.company_id::text);
     end if;
     if (t.opts->>'pf') is not null then
@@ -203,8 +253,9 @@ begin
     if (t.opts->>'pf') is not null then
       update public.user_tasks set plan_min = nullif(least((t.opts->>'pf')::int * (select count(*) from public.user_task_firms f where f.task_id = nid), 6000), 0) where id = nid;
     end if;
-    -- «Оплата налогов»: комментарий к фирме — из «Начисления зарплаты» за тот же месяц; нет — последний из прошлой задачи
-    if private.task_kind(t.title) = 'tax' then
+    -- «Оплата налогов»: комментарий к фирме — из «Начисления зарплаты» за тот же месяц; нет — последний из прошлой задачи.
+    -- Будущей задаче (появится позже) не копируем: их добавит сверка в день появления (rep_sync) — к тому времени будут свежие
+    if private.task_kind(t.title) = 'tax' and coalesce(sf <= now(), true) then
       per := private.task_period(t.title, due, dl);
       insert into public.user_task_comments(task_id, author_id, item, body, src)
       select nid, k.author_id, k.item, k.body, k.src

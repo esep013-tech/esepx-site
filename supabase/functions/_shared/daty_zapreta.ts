@@ -1,7 +1,7 @@
 // Общий модуль: «Даты запрета изменения» в 1С клиента — переключает САЙТ, а не робот (решение Жанны 11.12.2026 10:01,
 // карточка docs/tasks/2026-12-11-daty-zapreta-sait.md; одно действие в 1С — одна функция для всех, решение Жанны 01.12.2026).
 // Подключают robot-api (daty_off / daty_restore от робота «Диагностика поступлений и реализаций») и onec-enroll
-// (daty_check — кнопка администратора ESEP «Проверить даты запрета», daty_watch — сторож по расписанию).
+// (daty_check — кнопка администратора ESEP «Проверить даты запрета», daty_watch — сторож-страховка) и orchestrator (остановка «Диагностики»).
 //
 // Константы 1С (БП для Казахстана 3.0): ИспользоватьДатыЗапретаИзменения (галочка «Даты запрета изменения») и
 // ПрименятьДатуЗапретаДляПолныхПрав («Применять дату запрета для полных прав»). Ходим через onecFetch — пароль «Робота» этой базы.
@@ -112,7 +112,7 @@ export async function datyRestore(db: Db, url: string): Promise<{ ok: boolean; n
       text: 'даты запрета изменения возвращены как были (' + DATY_USE + '=' + want[DATY_USE] + ', ' + DATY_FULL + '=' + want[DATY_FULL] + ')' };
   } catch (e) {
     const text = '«Даты запрета изменения» в 1С не вернулись как были: ' + errText(e)
-      + '. Сайт повторит сам (через 30 минут после выключения, дальше — раз в 10 минут); срочно — проверьте в 1С: ' + WHERE + '.';
+      + '. Сайт повторит сам; срочно — проверьте в 1С: ' + WHERE + '.';
     try {
       const d = await rpc(db, 'daty_done', { p_base: base, p_ok: false, p_error: errText(e) });
       if (d?.first) await rpc(db, 'daty_error_log', { p_base: base, p_text: text });
@@ -121,10 +121,27 @@ export async function datyRestore(db: Db, url: string): Promise<{ ok: boolean; n
   }
 }
 
-// Сторож (расписание daty-watch, раз в минуту — запрос, только когда есть что возвращать): базы выключены дольше 30 минут (возврат не удался —
-// повтор раз в 10 минут) и «Диагностика» по ним не идёт — вернуть.
-// «Идёт» = запись принадлежит последнему запуску робота (daty_seen), и этот запуск ещё жив: UiPath говорит, что задание «Диагностики» активно;
-// UiPath не спросить (тест, нет доступа) — последний запрос робота был не раньше 3 часов назад.
+// Вернуть сразу (решение Жанны 11.12.2026 10:09): сервер узнал об ошибке по фирме (robot-api error от «Диагностики») — базы последнего запуска
+// робота (who = 'run': робот работает с одной фирмой за раз, выключенная база этого запуска — та, где ошибка); узнал об остановке
+// («Остановить» с прерыванием, задание UiPath ушло в Stopped / Faulted) — все выключенные базы (who = 'all'). Выключено не было — ничего.
+export async function datyRestoreOpen(db: Db, who: 'run' | 'all', why: string) {
+  const o = await rpc(db, 'daty_open', {});
+  const lastRun = String(o?.last?.run || '');
+  const items = ((Array.isArray(o?.items) ? o.items : []) as any[]).filter((it) => who === 'all' || (!!lastRun && it.run === lastRun));
+  let restored = 0; const errors: string[] = [];
+  for (const it of items) {
+    const r = await datyRestore(db, String(it.base));
+    let host = '?'; try { host = new URL(String(it.base)).host; } catch { /* без хоста */ }
+    if (r.ok) restored++; else errors.push(host + ': ' + (r.error || 'ошибка'));
+    console.log('daty restore (' + why + ')', host, r.ok ? (r.nothing ? 'nothing' : 'restored') : 'error');
+  }
+  return { ok: !errors.length, restored, errors };
+}
+
+// Сторож-страховка (расписание daty-watch, раз в 2 минуты; запрос уходит, только когда есть выключенные базы): сервер не узнал о конце —
+// база выключена, а идущего запуска «Диагностики» по ней нет — вернуть. Возврат не удался — повтор не чаще раза в 10 минут.
+// «Идёт» = запись принадлежит последнему запуску робота (daty_seen) и задание «Диагностики» в UiPath активно; UiPath не спросить
+// (тест, нет доступа) — последний запрос робота был меньше 30 минут назад.
 export async function datyWatch(db: Db) {
   const due = await rpc(db, 'daty_due', {});
   const items: any[] = Array.isArray(due?.items) ? due.items : [];
@@ -135,7 +152,7 @@ export async function datyWatch(db: Db) {
     catch (e) { console.log('daty watch: UiPath не ответил —', errText(e)); diag = null; }
   }
   const last = due?.last || null, lastRun = String(last?.run || ''), lastAt = Date.parse(String(last?.at || '')) || 0;
-  const alive = diag === null ? Date.now() - lastAt < 3 * 3600e3 : diag;
+  const alive = diag === null ? Date.now() - lastAt < 30 * 60e3 : diag;
   let restored = 0, busy = 0; const errors: string[] = [];
   for (const it of items) {
     if (it.run && lastRun && it.run === lastRun && alive) { busy++; continue; }

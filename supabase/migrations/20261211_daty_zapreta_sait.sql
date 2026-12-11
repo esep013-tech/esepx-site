@@ -1,8 +1,9 @@
 -- Даты запрета изменения 1С переключает сайт (решение Жанны 11.12.2026 10:01, карточка docs/tasks/2026-12-11-daty-zapreta-sait.md).
 -- Робот «Диагностика поступлений и реализаций» просит robot-api: daty_off (запомнить исходные и выключить) / daty_restore (вернуть).
--- Здесь — память об исходных значениях по базе 1С и сторож: база выключена дольше 30 минут, а «Диагностика» по ней уже не идёт, —
--- сайт возвращает как было (функция onec-enroll, действие daty_watch; расписание daty-watch раз в минуту — запрос уходит, только когда есть что
--- возвращать: значит, не позже ~31 минуты после выключения). Возврат не удался (error) — повтор раз в 10 минут.
+-- Здесь — память об исходных значениях по базе 1С. Возврат: робот сам в конце фирмы (daty_restore); сразу, как сервер узнал об ошибке
+-- по фирме (robot-api error от «Диагностики») или об остановке («Остановить» с прерыванием, задание ушло в Stopped/Faulted — orchestrator);
+-- страховка — сторож daty-watch раз в 2 минуты: база выключена, а идущего запуска «Диагностики» по ней нет (onec-enroll, действие daty_watch).
+-- Возврат не удался (error) — повтор не чаще раза в 10 минут, первая ошибка случая — в «Управление → Ошибки».
 -- Таблица и функции — только для сервера (service_role); в кабинет и ИИ ничего из этого не уходит.
 
 create table if not exists private.daty_zapreta (
@@ -80,13 +81,22 @@ create or replace function public.daty_seen(p_run text)
   on conflict (k) do update set v = excluded.v
 $function$;
 
--- сторожу: базы, выключенные дольше 30 минут, с ошибкой возврата — не чаще раза в 10 минут; и последний запуск робота
+-- открытые базы (выключены сайтом или возврат не удался) и последний запуск робота.
+-- daty_due — сторожу: выключена не меньше 2 минут (UiPath не сразу показывает новое задание); daty_open — при ошибке и остановке: все сразу.
+-- Возврат не удался (error) — снова не раньше чем через 10 минут.
+create or replace function public.daty_open()
+ returns jsonb language sql stable security definer set search_path = '' as $function$
+  select jsonb_build_object(
+    'last', (select v::jsonb from private.settings where k = 'daty_run'),
+    'items', coalesce((select jsonb_agg(jsonb_build_object('base', d.base, 'run', d.run, 'status', d.status, 'off_at', d.off_at) order by d.off_at)
+      from private.daty_zapreta d where d.status = 'off' or (d.status = 'error' and d.touched_at < now() - interval '10 minutes')), '[]'::jsonb))
+$function$;
 create or replace function public.daty_due()
  returns jsonb language sql stable security definer set search_path = '' as $function$
   select jsonb_build_object(
     'last', (select v::jsonb from private.settings where k = 'daty_run'),
     'items', coalesce((select jsonb_agg(jsonb_build_object('base', d.base, 'run', d.run, 'status', d.status, 'off_at', d.off_at) order by d.off_at)
-      from private.daty_zapreta d where (d.status = 'off' and d.off_at < now() - interval '30 minutes')
+      from private.daty_zapreta d where (d.status = 'off' and d.off_at <= now() - interval '2 minutes')
          or (d.status = 'error' and d.touched_at < now() - interval '10 minutes')), '[]'::jsonb))
 $function$;
 
@@ -96,19 +106,21 @@ revoke all on function public.daty_done(text, boolean, text) from public, anon, 
 revoke all on function public.daty_error_log(text, text) from public, anon, authenticated;
 revoke all on function public.daty_seen(text) from public, anon, authenticated;
 revoke all on function public.daty_due() from public, anon, authenticated;
+revoke all on function public.daty_open() from public, anon, authenticated;
 grant execute on function public.daty_get(text) to service_role;
 grant execute on function public.daty_begin(text, boolean, boolean, text) to service_role;
 grant execute on function public.daty_done(text, boolean, text) to service_role;
 grant execute on function public.daty_error_log(text, text) to service_role;
 grant execute on function public.daty_seen(text) to service_role;
 grant execute on function public.daty_due() to service_role;
+grant execute on function public.daty_open() to service_role;
 
--- сторож: есть что возвращать — зовём onec-enroll (daty_watch) с ключом сервера; нечего — запрос не уходит
+-- сторож (страховка): есть что возвращать — зовём onec-enroll (daty_watch) с ключом сервера; нечего — запрос не уходит
 create or replace function private.daty_watch_kick()
  returns bigint language plpgsql security definer set search_path = '' as $function$
 declare v_key text; v_url text;
 begin
-  if not exists (select 1 from private.daty_zapreta where (status = 'off' and off_at < now() - interval '30 minutes')
+  if not exists (select 1 from private.daty_zapreta where (status = 'off' and off_at <= now() - interval '2 minutes')
                    or (status = 'error' and touched_at < now() - interval '10 minutes')) then return null; end if;
   select v into v_key from private.settings where k = 'server_robot_key';
   select nullif(v, '') into v_url from private.settings where k = 'functions_url';
@@ -122,13 +134,13 @@ revoke all on function private.daty_watch_kick() from public, anon, authenticate
 do $$ declare v_id bigint; begin
   select jobid into v_id from cron.job where jobname = 'daty-watch';
   if v_id is null then
-    perform cron.schedule('daty-watch', '* * * * *', 'select private.daty_watch_kick()');
+    perform cron.schedule('daty-watch', '*/2 * * * *', 'select private.daty_watch_kick()');
   else
-    perform cron.alter_job(v_id, schedule := '* * * * *');
+    perform cron.alter_job(v_id, schedule := '*/2 * * * *');
   end if;
 end $$;
 
 -- проверка:
 --   select * from private.daty_zapreta;                         -- базы, исходные значения, статус
---   select public.daty_due();                                    -- что вернёт сторож
+--   select public.daty_due();                                    -- что проверит сторож
 --   select jobname, schedule from cron.job where jobname = 'daty-watch';

@@ -13,6 +13,9 @@
 #        «Закрыть 1С после ошибки» в Catch): возвращает ИСХОДНЫЕ значения из файла, ошибку не выбрасывает (журнал + администратору в кабинет).
 #   ЭАВР полученные / ЭАВР выданные — удалены клики «Администрирование», «Настройки пользователей и прав», «Даты запрета изменения» и
 #   Check/Uncheck флажков «Даты запрета изменения», «Применять дату запрета для полных прав». Остальное (в т. ч. Esc в конце «ЭАВР выданные») — как было.
+# 11.12.2026 10:01 (решение Жанны, карточка docs/tasks/2026-12-11-daty-zapreta-sait.md): переключает САЙТ — текст шагов (daty_zapreta.vb) просит
+#   robot-api daty_off / daty_restore; аргументы шагов — только inMode, inUrl, inName (пароль 1С и файл C:\ESEP\daty-zapreta больше не нужны).
+#   Уже правленый Main.xaml (шаги с прежним текстом) — обновить шаги: ops/uipath/patch_daty_sait.py.
 # Запуск: python3 -I patch_daty_zapreta.py <папка робота> <папка для результата>
 # В папке робота: Main.xaml (уже с «Пароль 1С.xaml» — patch_parol_1c.py), «ЭАВР полученные.xaml», «ЭАВР выданные.xaml». Исходники не меняются.
 # Правка текстовая (BOM, переводы строк и экранирование файлов сохраняются). Неожиданная разметка — остановка без записи.
@@ -119,8 +122,6 @@ def invoke(code, mode, title, idref, cont, ind, pwd):
         '  <ui:InvokeCode.Arguments>',
         '    <InArgument x:TypeArguments="x:String" x:Key="inMode">[&quot;%s&quot;]</InArgument>' % mode,
         '    <InArgument x:TypeArguments="x:String" x:Key="inUrl">[АдресБазы]</InArgument>',
-        '    <InArgument x:TypeArguments="x:String" x:Key="inUser">[UserName1c]</InArgument>',
-        '    <InArgument x:TypeArguments="x:String" x:Key="inPwd">[%s]</InArgument>' % xesc(pwd),
         '    <InArgument x:TypeArguments="x:String" x:Key="inName">[НаименованиеКомпании]</InArgument>',
         '  </ui:InvokeCode.Arguments>',
         '</ui:InvokeCode>',

@@ -109,7 +109,8 @@
 //      daty_off {onec_url, run?, firm?} -> {ok, changed, was:{use, full}, text} — запомнить исходные (уже выключено сайтом — исходные не трогать)
 //        и выключить «Даты запрета изменения»; ошибка (констант нет в OData, 1С не ответила) -> {ok:false, code, error} — фирма с ошибкой, 1С не открывать;
 //      daty_restore {onec_url, run?, firm?} -> {ok, nothing?, text | error} — вернуть исходные и проверить; ошибка — сайт сам пишет в «Управление → Ошибки»
-//        и повторяет (сторож daty-watch в onec-enroll). run — отметка запуска робота (сторож не трогает базу идущего запуска).
+//        и повторяет. run — отметка запуска робота (страховка daty-watch в onec-enroll не трогает базу идущего запуска).
+//      error от «Диагностики» (ошибка по фирме) — даты запрета, выключенные для последнего запуска, сайт возвращает сразу.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -123,7 +124,7 @@ import { gostAdminText, gostCert, gostCode, gostVerdict } from './gost.ts';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
 import { onecBase } from '../_shared/onec_auth.ts';
-import { datyOff, datyRestore } from '../_shared/daty_zapreta.ts';
+import { datyOff, datyRestore, datyRestoreOpen } from '../_shared/daty_zapreta.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
@@ -841,7 +842,12 @@ Deno.serve(async (req) => {
         status: 'error', started_at: now, finished_at: now, note: ((firm ? firm + ': ' : '') + text).slice(0, 2000),
       }).select('id').single();
       if (error) return json({ ok: false, error: error.message }, 500);
-      return json({ ok: true, error_id: r.id, firms: ids.length });
+      // 11.12.2026 (решение Жанны 10:09): ошибка по фирме у «Диагностики» — даты запрета, выключенные сайтом для этого запуска, вернуть сразу
+      let daty: unknown = undefined;
+      if (robotCode === 'esf_diagnostics') {
+        try { daty = await datyRestoreOpen(db, 'run', 'ошибка фирмы'); } catch (e) { console.log('robot-api error daty', String((e as Error).message).slice(0, 200)); }
+      }
+      return json({ ok: true, error_id: r.id, firms: ids.length, ...(daty ? { daty } : {}) });
     }
 
     // v22: UiPath синхронизировал фирму с ИС ЭСФ → сразу серверная проверка через OData (esf_diagnostics)

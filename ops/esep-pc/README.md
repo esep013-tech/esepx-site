@@ -25,7 +25,7 @@
 
 ## Шаг 1. Папки и файлы
 1. Создать `C:\ESEP\vault` и `C:\ESEP\bw`.
-2. Скопировать в `C:\ESEP\vault` все файлы `*.ps1` и `gost-check.html` из этой папки репозитория (Claude может прислать архивом).
+2. Скопировать в `C:\ESEP\vault` все файлы `*.ps1`, `run-hidden.vbs` и `gost-check.html` из этой папки репозитория (Claude может прислать архивом).
 3. Ключи ЭЦП: папка `C:\ESEP\ЭЦП\<БИН>\` (**не** внутри Яндекс.Диска, OneDrive и других синхронизируемых папок).
    Полный путь к файлу ключа — в поле «Путь к ЭЦП» записи фирмы; сам файл ключа — ещё и вложением в ту же запись (копия).
 4. Закрыть папки от других пользователей Windows (иначе чужой может подменить `vault-read.ps1` и получить все пароли).
@@ -81,9 +81,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\ESEP\vault\vault-import.p
 - Access и ключи на Яндекс.Диске **не удалять неделю** (запасной путь). Потом — удалить, очистить корзину и историю версий.
 
 ## Шаг 6. Задание «каждые 15 минут»
-PowerShell **под пользователем User**:
+Задания запускаются **без окна** через `C:\ESEP\vault\run-hidden.vbs` (с 11.12.2026): с `-WindowStyle Hidden` окно PowerShell всё равно
+мелькало и забирало фокус — мешало вводить пароль в 1С. `run-hidden.vbs` и `fix-hidden-tasks.ps1` — в `C:\ESEP\vault` (шаг 1).
+Задания, созданные раньше по старой записи (`-WindowStyle Hidden`), переводятся без окна разом, один раз:
+`pwsh -NoProfile -ExecutionPolicy Bypass -File C:\ESEP\vault\fix-hidden-tasks.ps1` — все задания «ESEP …»; прежние сохраняются
+в `C:\ESEP\vault\old\tasks-1112\`, повторный запуск ничего не ломает.
+
+PowerShell 7 (шаг 7, п. 1) **под пользователем User**:
 ```
-$a = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\ESEP\vault\vault-sync.ps1'
+$a = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '//B //Nologo "C:\ESEP\vault\run-hidden.vbs" "pwsh.exe" "-NoProfile -File C:\ESEP\vault\vault-sync.ps1"'
 $t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 15)
 $s = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -StartWhenAvailable
 Register-ScheduledTask -TaskName 'ESEP Хранилище - новые фирмы' -Action $a -Trigger $t -Settings $s -User $env:USERNAME -RunLevel Limited
@@ -134,7 +140,7 @@ Register-ScheduledTask -TaskName 'ESEP Хранилище - новые фирм�
    конверты вернутся в очередь через 15 минут.
 5. **Задание «каждые 5 минут»** (PowerShell, под пользователем User):
    ```
-   $a = New-ScheduledTaskAction -Execute 'pwsh.exe' -Argument '-NoProfile -WindowStyle Hidden -File C:\ESEP\vault\vault-inbox.ps1'
+   $a = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '//B //Nologo "C:\ESEP\vault\run-hidden.vbs" "pwsh.exe" "-NoProfile -File C:\ESEP\vault\vault-inbox.ps1"'
    $t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 5)
    $s = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -StartWhenAvailable
    Register-ScheduledTask -TaskName 'ESEP Хранилище - почтовый ящик' -Action $a -Trigger $t -Settings $s -User $env:USERNAME -RunLevel Limited
@@ -318,7 +324,7 @@ Register-ScheduledTask -TaskName 'ESEP Хранилище - новые фирм�
    к выдаче, файлов N». Кабинету не отвечает, заявки вернутся в очередь через 15 минут.
 4. Задание «каждые 5 минут» (под пользователем User):
    ```
-   $a = New-ScheduledTaskAction -Execute 'pwsh.exe' -Argument '-NoProfile -WindowStyle Hidden -File C:\ESEP\vault\vault-outbox.ps1'
+   $a = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '//B //Nologo "C:\ESEP\vault\run-hidden.vbs" "pwsh.exe" "-NoProfile -File C:\ESEP\vault\vault-outbox.ps1"'
    $t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(3) -RepetitionInterval (New-TimeSpan -Minutes 5)
    $s = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -StartWhenAvailable
    Register-ScheduledTask -TaskName 'ESEP Хранилище - выдача владельцу' -Action $a -Trigger $t -Settings $s -User $env:USERNAME -RunLevel Limited
@@ -365,7 +371,7 @@ bw отдаёт их только файлом на диск, а временн�
    `vault-<дата>.esepbak`; повторный запуск в ту же ночь — «уже есть».
 7. Задание «каждую ночь в 04:30» (после серверной копии в 03:40; компьютер был выключен — запустится при включении):
    ```
-   $a = New-ScheduledTaskAction -Execute 'pwsh.exe' -Argument '-NoProfile -WindowStyle Hidden -File C:\ESEP\vault\vault-backup.ps1'
+   $a = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '//B //Nologo "C:\ESEP\vault\run-hidden.vbs" "pwsh.exe" "-NoProfile -File C:\ESEP\vault\vault-backup.ps1"'
    $t = New-ScheduledTaskTrigger -Daily -At 04:30
    $s = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -StartWhenAvailable
    Register-ScheduledTask -TaskName 'ESEP Хранилище - копия' -Action $a -Trigger $t -Settings $s -User $env:USERNAME -RunLevel Limited
@@ -423,7 +429,7 @@ Catalog_ПользователиИСЭСФ`), сразу читается обр
    ИС ЭСФ был бы записан» или «не записан: <код> — <причина>». В 1С ничего не пишется, кабинету не отвечает.
 3. Задание «каждые 15 минут» (под пользователем User):
    ```
-   $a = New-ScheduledTaskAction -Execute 'pwsh.exe' -Argument '-NoProfile -WindowStyle Hidden -File C:\ESEP\vault\esf-pass-sync.ps1'
+   $a = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument '//B //Nologo "C:\ESEP\vault\run-hidden.vbs" "pwsh.exe" "-NoProfile -File C:\ESEP\vault\esf-pass-sync.ps1"'
    $t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(4) -RepetitionInterval (New-TimeSpan -Minutes 15)
    $s = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -StartWhenAvailable
    Register-ScheduledTask -TaskName 'ESEP ИС ЭСФ - пароль в 1С' -Action $a -Trigger $t -Settings $s -User $env:USERNAME -RunLevel Limited

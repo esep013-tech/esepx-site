@@ -1051,7 +1051,7 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
     <div id="home-ok" class="home-okw" hidden></div>
     <div id="home-hint" class="small muted" hidden>Нажмите на блок — откроется страница с фирмами. Блоки и свои группы фирм можно перетаскивать (на телефоне — долгим нажатием): порядок запомнится на всех ваших устройствах. </div>
     <!-- страница блока -->
-    <div id="hd-head" class="hd-head" hidden><a class="btn ghost small" href="#home">← Главная</a><h2 id="hd-title"></h2></div>
+    <div id="hd-head" class="hd-head" hidden><a class="btn ghost small" href="#home" data-back title="Назад — туда, где были">← Назад</a><h2 id="hd-title"></h2></div>
     <div id="hd-list" class="card stack" hidden style="gap:0"></div>
     <div id="vat-box" class="card stack" hidden style="gap:0"></div>
     <div id="todo" class="card stack" hidden></div>
@@ -1147,11 +1147,11 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
 
   <!-- ФИРМА -->
   <section id="v-firm" class="stack" hidden>
-    <a href="#firms" class="small" id="firm-back">← Фирмы</a>
-    <div id="rb-page-head" class="stack" style="gap:2px" hidden><a class="small" id="rb-back">← к фирме</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0" id="rb-page-title">Робот</h1><a id="rb-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="small muted" id="rb-page-firm"></span><div class="msg tip" id="rb-knp-hint" hidden></div></div>
-    <div id="bank-page-head" class="stack" style="gap:2px" hidden><a class="small" id="bank-back">← к фирме</a><h1 style="margin:0">Выписки банка</h1><span class="small muted" id="bank-page-firm"></span></div>
-    <div id="inv-page-head" class="stack" style="gap:2px" hidden><a class="small" id="inv-back">← к фирме</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0">Счета от поставщиков</h1><a id="inv-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="muted small" id="inv-page-firm"></span></div>
-    <div id="akt-page-head" class="stack" style="gap:2px" hidden><a class="small" id="akt-back">← к фирме</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0">Акты сверки</h1><a id="akt-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="muted small" id="akt-page-firm"></span></div>
+    <a href="#firms" class="small" id="firm-back" data-back title="Назад — туда, где были">← Назад</a>
+    <div id="rb-page-head" class="stack" style="gap:2px" hidden><a class="small" id="rb-back" data-back title="Назад — туда, где были">← Назад</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0" id="rb-page-title">Робот</h1><a id="rb-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="small muted" id="rb-page-firm"></span><div class="msg tip" id="rb-knp-hint" hidden></div></div>
+    <div id="bank-page-head" class="stack" style="gap:2px" hidden><a class="small" id="bank-back" data-back title="Назад — туда, где были">← Назад</a><h1 style="margin:0">Выписки банка</h1><span class="small muted" id="bank-page-firm"></span></div>
+    <div id="inv-page-head" class="stack" style="gap:2px" hidden><a class="small" id="inv-back" data-back title="Назад — туда, где были">← Назад</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0">Счета от поставщиков</h1><a id="inv-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="muted small" id="inv-page-firm"></span></div>
+    <div id="akt-page-head" class="stack" style="gap:2px" hidden><a class="small" id="akt-back" data-back title="Назад — туда, где были">← Назад</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0">Акты сверки</h1><a id="akt-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="muted small" id="akt-page-firm"></span></div>
     <div class="stack" style="gap:4px">
       <h1 id="firm-title">—</h1>
       <span class="muted small" id="firm-meta"></span>
@@ -2608,7 +2608,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     $('email-send').disabled = true;
     const { error } = await sb.auth.signInWithPassword({ email, password: pass });
     $('email-send').disabled = false;
-    if (!error && !deepHash && location.hash !== '#home') { try { history.replaceState(null, '', location.pathname + location.search + '#home'); } catch (e) { location.hash = '#home'; } }
+    if (!error && !deepHash && location.hash !== '#home') { try { history.replaceState(history.state, '', location.pathname + location.search + '#home'); } catch (e) { location.hash = '#home'; } }
     if (error && /banned/i.test(error.message)) { msg($('email-msg'), '', 'err'); await checkStopped(email); return; }
     if (error) msg($('email-msg'), /invalid login/i.test(error.message) ? 'Почта или пароль не подходят. Если пароль не задан или забыт — нажмите «Забыли пароль?».' : /not confirmed/i.test(error.message) ? 'Почта ещё не подтверждена. Откройте письмо, которое мы прислали при регистрации.' : errText(error), 'err');
   });
@@ -2667,7 +2667,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     $('sp-send').disabled = false;
     if (error) { msg($('sp-msg'), passError(error), 'err'); return; }
     $('f-setpass').reset();
-    if (/[?&]newpass=1/.test(location.search)) { newpassDone = true; history.replaceState(null, '', location.pathname + '#firms'); route(); }
+    if (/[?&]newpass=1/.test(location.search)) { newpassDone = true; history.replaceState(history.state, '', location.pathname + '#firms'); route(); }
   });
   $('f-pass').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -4439,7 +4439,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     $('ft-team').setAttribute('aria-pressed', which === 'team');
     $('firm-bank').hidden = !bankOn(currentFirm); $('firm-inv').hidden = !invOn(currentFirm); $('firm-akt').hidden = !aktOn(currentFirm);
     $('firm-sub').hidden = true;
-    $('firm-back').textContent = '← Фирмы'; $('firm-back').href = '#firms';
+    $('firm-back').href = '#firms';   // «← Назад» — туда, где были (navBack); #firms — если пришли извне
     $('firm-feed').hidden = which !== 'feed';
     $('firm-robots').hidden = which !== 'robots';
     $('firm-team').hidden = which !== 'team';
@@ -9272,7 +9272,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     let mine = put();
     [250, 700, 1500].forEach((ms) => setTimeout(() => { if (calmUserAt === mine && here()) mine = put(); }, ms));
     t.classList.add('ecp-flash'); setTimeout(() => { (find() || t).classList.remove('ecp-flash'); t.classList.remove('ecp-flash'); }, 1800);
-    if (location.hash.indexOf('#f-' + fid + '/') === 0 && /\/(tax|team\/[a-z0-9_]+)$/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search + '#f-' + fid + '/team');
+    if (location.hash.indexOf('#f-' + fid + '/') === 0 && /\/(tax|team\/[a-z0-9_]+)$/.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search + '#f-' + fid + '/team');
     return true;
   }
   // роботы фирмы, которым нужен ключ ЭЦП, и есть ли ключ у ESEP (firm_ecp_state: без секретов — да/нет, дата отчёта хранилища, названия роботов)
@@ -11156,7 +11156,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-11.16';
+  const APP_VER = '2026-12-11.20';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -14683,6 +14683,36 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   function testRoleMenuSync() { if (!IS_TEST) return; const dd = $('t-as'); if (!dd) return; const me = String((user && user.email) || '').toLowerCase(); dd.querySelectorAll('button').forEach((x) => { x.disabled = x.dataset.em === me; }); }
 
   // ---------- маршруты ----------
+  // «← Назад» во всём кабинете (Жанна 11.12.2026): возвращает туда, где был, а не на заранее заданную страницу.
+  // У каждой записи истории кабинета — глубина history.state.d: больше 0 — перед ней в истории тоже кабинет, тогда history.back();
+  // иначе (открыли по ссылке, закладке) — запасной адрес (href стрелки). Прокрутка прежней страницы восстанавливается.
+  let histDepth = history.state && typeof history.state.d === 'number' ? history.state.d : 0, histReplace = false, histY = window.scrollY;
+  const histYs = {};
+  const histMark = () => { try { history.replaceState(Object.assign({}, history.state, { d: histDepth }), ''); } catch (e) { /* без истории — запасной адрес */ } };
+  histMark();
+  window.addEventListener('scroll', () => { histY = window.scrollY; }, { passive: true });
+  function histRestore(y) {
+    let n = 0, stop = false; const evs = ['wheel', 'touchstart', 'keydown', 'mousedown'], quit = () => { stop = true; };
+    evs.forEach((t) => window.addEventListener(t, quit, { passive: true }));
+    const go = () => {   // страница дорисовывается не сразу — пробуем 1,5 секунды, пока человек сам не начал листать
+      if (!stop && n++ < 15) { if (document.documentElement.scrollHeight - window.innerHeight >= y - 2 && Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y); setTimeout(go, 100); }
+      else evs.forEach((t) => window.removeEventListener(t, quit));
+    };
+    setTimeout(go, 0);
+  }
+  window.addEventListener('hashchange', () => {   // раньше route: route может заменить адрес (replaceState сохраняет history.state)
+    histYs[histDepth] = histY;
+    const s = history.state, known = !!s && typeof s.d === 'number';
+    if (known) histDepth = s.d; else { if (!histReplace) histDepth += 1; histReplace = false; histMark(); }
+    if (known && histYs[histDepth] > 0) histRestore(histYs[histDepth]);
+  });
+  function navBack(fallback) { if (histDepth > 0) history.back(); else location.hash = fallback || '#home'; }
+  // стрелки «← Назад» с data-back: href — куда идти, если до этого в кабинете ничего не открывали
+  document.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('[data-back]') : null;
+    if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault(); navBack(a.getAttribute('href') || '#home');
+  });
   async function route() {
     if (!user) { show('auth'); return; }
     if (!profile) {
@@ -14723,14 +14753,14 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     // #tasks/<id> — задача отдельной страницей; панель закреплена рядом — задача открывается в ней, страница не нужна
     { const mt = h.match(/^tasks\/(.+)$/); if (mt) { let id = ''; try { id = decodeURIComponent(mt[1]); } catch (e) { id = ''; }   // битый адрес (#tasks/%) — «задача не найдена», а не ошибка
         tkLayout();
-        if (tkDocked() && id) { history.replaceState(null, '', location.pathname + location.search + (tkPageFrom || '#home')); await route(); tkReveal(id); return; }
+        if (tkDocked() && id) { history.replaceState(history.state, '', location.pathname + location.search + (tkPageFrom || '#home')); await route(); tkReveal(id); return; }
         tkPageId = id || '-'; show('task'); tkPageDraw(); return; } }
     if (h === 'billing' && isAdmin) { show('billing'); renderBilling(); return; }
     if (h === 'pay') { show('pay'); renderPayPage(); return; }
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }
     if (h === 'useful') { show('useful'); if (!$('useful-frame').src) $('useful-frame').src = '/polezno.html?embed=1&v=' + APP_VER; return; }
     { const ma = h.match(/^admin\/([a-z-]+)\/([a-z0-9_]+)$/);
-      if (ma && isAdmin && Object.prototype.hasOwnProperty.call(ADMIN_ANCHOR, ma[2])) { history.replaceState(null, '', location.pathname + location.search + '#admin/' + ma[1]); await route(); adminReveal(ADMIN_ANCHOR[ma[2]]); return; } }
+      if (ma && isAdmin && Object.prototype.hasOwnProperty.call(ADMIN_ANCHOR, ma[2])) { history.replaceState(history.state, '', location.pathname + location.search + '#admin/' + ma[1]); await route(); adminReveal(ADMIN_ANCHOR[ma[2]]); return; } }
     if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/secret-out' || h === 'admin/promo' || h === 'admin/ai' || h === 'admin/pay') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/secret-out' ? 'sout' : h === 'admin/promo' ? 'promo' : h === 'admin/ai' ? 'ai' : h === 'admin/pay' ? 'pay' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
     // #f-<id>/ev/<id события> — переход к конкретному сообщению (09.12.2026): см. evOpen
     { const me = h.match(/^f-([0-9a-f-]{36})\/ev\/([0-9a-f-]{36})$/); if (me) { evOpen(me[1], me[2]); return; } }
@@ -14772,8 +14802,10 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     // открыл сообщение — прочитано (как «Прочитано» в ленте): уходит из «Требует решения» и счётчика «Сообщения»
     if (e) sb.rpc('mark_event_seen', { p_event: eid }).then(() => { updateBadges(); refreshFirmFeedBadge(); });
     if (location.hash !== '#f-' + cid + '/ev/' + eid) return;   // пока искали — ушли в другое место
-    if (rb) { rbFocus(eid); location.replace('#f-' + cid + '/rb/' + rb); }
-    else { feedOnlyNext = e ? eid : ''; location.replace('#f-' + cid + '/feed'); }
+    const to = rb ? '#f-' + cid + '/rb/' + rb : '#f-' + cid + '/feed';
+    histReplace = location.hash !== to;   // адрес заменяется — глубина истории та же (navBack)
+    if (rb) rbFocus(eid); else feedOnlyNext = e ? eid : '';
+    location.replace(to);
   }
   // страница робота: прокрутить к сообщению и подсветить его (блоки отчётов помечены data-ev); страница собирается не сразу — ждём до 8 с
   function rbFocus(eid) {
@@ -15075,7 +15107,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (location.hash === '#tasks/' + encodeURIComponent(id)) tkPageDraw(); else location.hash = '#tasks/' + encodeURIComponent(id);
     return true;
   }
-  const tkPageBack = () => { if (history.length > 1 && tkPageFrom) history.back(); else location.hash = tkPageFrom || '#home'; };
+  const tkPageBack = () => navBack(tkPageFrom || '#home');
   // задача на странице — та же, что в окне «во весь экран» (tkBuild), плюс настройка панели: закрепить / справа-слева
   function tkPageDraw() {
     if ($('v-task').hidden || !tkPageId) return;
@@ -16263,7 +16295,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       const expired = /expired|invalid/i.test(h.get('error_code') + ' ' + h.get('error_description'));
       setTimeout(() => msg($('email-msg'), (expired ? 'Ссылка из письма устарела или уже использована. ' : 'Не получилось войти по ссылке. ')
         + (q.get('invite') ? 'Если пароль ещё не задан — нажмите «Забыли пароль?»: придёт новая ссылка, по ней вы зададите пароль.' : 'Войдите с паролем или нажмите «Забыли пароль?».'), 'err'), 300);
-      history.replaceState(null, '', location.pathname + location.search);
+      history.replaceState(history.state, '', location.pathname + location.search);
     }
   })();
   // ссылка из письма-приглашения ведёт сюда с token_hash (?th=…&t=invite): подтверждаем сами, на странице —
@@ -16274,7 +16306,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (!th) return;
     const type = ['invite', 'signup', 'recovery', 'magiclink', 'email_change', 'email'].includes(q.get('t')) ? q.get('t') : 'invite';
     q.delete('th'); q.delete('t');
-    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+    history.replaceState(history.state, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
     const { error } = await sb.auth.verifyOtp({ token_hash: th, type });
     if (error) {
       const { data: s0 } = await sb.auth.getSession();

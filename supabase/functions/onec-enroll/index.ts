@@ -16,11 +16,17 @@
 //                                           потом кабинет вызывает finish тем же кодом.
 //   vault_backfill {}                     — только администратор ESEP («Управление» → «Доступ к 1С» → «Отправить копии в хранилище»): базы с рабочим
 //                                           паролем без принятой копии → копия в хранилище ESEP (onecVaultCopy). Ответ: сколько отправлено, ошибки без паролей.
+//   daty_check { base }                   — только администратор ESEP («Управление» → «Доступ к 1С» → «Проверить даты запрета», 11.12.2026): прочитать
+//                                           «Даты запрета изменения» и «Применять дату запрета для полных прав», выключить первую и сразу вернуть как было.
+//                                           Ответ: {ok, steps:[{ok, text}]} — что было, что записалось, что вернулось (логика — _shared/daty_zapreta.ts).
+//   daty_watch {}                         — сторож по расписанию daty-watch (private.daty_watch_kick, заголовок x-server-key): базы, где сайт выключил
+//                                           даты запрета больше 30 минут назад (или возврат не удался), а «Диагностика» по ним не идёт, — вернуть как было.
 // Ошибки по коду одинаковые («код не подходит или устарел») — не раскрывают, есть ли такой код.
 // Сверка ws= в claim защищает только от запуска «не в той базе» по ошибке: строку соединения присылает сам держатель кода.
 // Защита держится на секретности одноразового кода (192 бита, 30 минут, в базе только хеш) и на правиле onec_enroll_start (база других фирм — только администратор).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { onecBase, onecGenPassword, onecSeal, onecOpen, onecTryGet, onecHostPublic, onecVaultCopy, ONEC_VAULT_STALE } from '../_shared/onec_auth.ts';
+import { datyCheck, datyWatch } from '../_shared/daty_zapreta.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -128,6 +134,36 @@ Deno.serve(async (req) => {
         if (t === ONEC_VAULT_STALE) stale++; else if (t) errors.push(host + ': ' + t); else sent++;
       }
       return j({ ok: true, sent, stale, errors });
+    }
+
+    // «Проверить даты запрета» (решение Жанны 11.12.2026): выключить и сразу вернуть — проверка, принимает ли 1С запись константы
+    if (action === 'daty_check') {
+      const sbUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
+      const { data: u } = await sbUser.auth.getUser();
+      if (!u?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
+      const { data: adm } = await sbUser.rpc('am_i_admin');
+      if (!adm) return j({ ok: false, error: 'Только для администратора ESEP' }, 403);
+      let base: string;
+      try { base = onecBase(String(p.base || '')); } catch (e) { return j({ ok: false, error: (e as Error).message }); }
+      const { data: cs, error: ce } = await srv.from('companies').select('onec_url').not('onec_url', 'is', null).range(0, 9999);
+      if (ce) return j({ ok: false, error: ce.message });
+      if (!(cs ?? []).some((c: any) => { try { return onecBase(String(c.onec_url)) === base; } catch { return false; } })) return j({ ok: false, error: 'Этой 1С нет у фирм кабинета' });
+      try { await onecHostPublic(base); } catch (e) { return j({ ok: false, error: (e as Error).message }); }
+      try {
+        const r = await datyCheck(srv, base, u.user.id);
+        console.log('onec-enroll daty_check', new URL(base).host, r.ok ? 'ok' : 'error');
+        return j(r);
+      } catch (e) { return j({ ok: false, error: String((e as Error).message || e), steps: [] }); }
+    }
+    // сторож дат запрета — только расписание сервера (ключ сервера, как fb-clean)
+    if (action === 'daty_watch') {
+      const skey = req.headers.get('x-server-key') || '';
+      if (!skey) return j({ ok: false, error: 'Нет доступа' }, 401);
+      const { data: okk } = await srv.rpc('server_robot_key_ok', { p_key: skey });
+      if (!okk) return j({ ok: false, error: 'Нет доступа' }, 401);
+      const r = await datyWatch(srv);
+      console.log('onec-enroll daty_watch', r.due, r.restored, r.busy, r.errors.length);
+      return j(r);
     }
 
     // дальше — по коду (обработка из 1С — без входа в кабинет)

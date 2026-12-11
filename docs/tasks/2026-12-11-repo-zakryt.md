@@ -175,6 +175,7 @@ GitHub → репозиторий → Settings → General → внизу Danger
 - Токенов в репозитории нет (`git grep "github_pat_|ghp_"` — пусто).
 
 Не проверить без сервера / сайта: настоящий `git fetch` по ssh к GitHub с ключом (в песочнице порт 22 и ключ в GitHub недоступны); отображение QR в VNC-консоли hoster.kz; `mail.sh` и `--check` против esepx.kz (сайт из песочницы закрыт); `.htaccess` на Apache/nginx Plesk (тестировщик: test.esepx.kz/supabase/email/invite.html → 200, …/functions/assistant/index.ts → 404).
+В `test`: не `merge --no-ff`, а cherry-pick 11 коммитов ветки (test 5219f1d9) — слияние ветки тянуло в `test` чужие изменения `main` с 19 конфликтами (cabinet/*, карточки, onec-enroll…), которые test ещё не принял; файлы этой карточки в `test` и `main` совпадали. В `main` — как обычно, слиянием `dev/repo-zakryt`.
 Заметки: `supabase/migrations/20261121_run_live.md` (старая заметка) и `.claude/agents/sovetnik.md` («SQL — одинаково в esep-test и esep-cabinet») ещё упоминают старый порядок — вне этой карточки.
 
 ## Проверка кода

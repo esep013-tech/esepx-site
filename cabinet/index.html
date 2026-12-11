@@ -1430,6 +1430,11 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
     </div>
 
     <div id="admin-run" class="stack" hidden>
+      <div class="card stack" id="now-card" hidden>
+        <h2>Сейчас работает</h2>
+        <p class="small muted" style="margin:0">Запуски роботов на компьютере ESEP, которые идут или ждут начала. Остановить можно здесь, не переходя в «Запуск и отчёты».</p>
+        <div id="now-list" class="stack"></div>
+      </div>
       <details class="card fold" id="c1-card">
         <summary><h2>Связь с 1С</h2><span class="small muted" id="c1-sum"></span></summary>
         <div class="stack" style="margin-top:12px">
@@ -4534,17 +4539,22 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     else if (!live && box._live) { mpLoad(); updateBadges(); }
     box._live = live;
   }
-  async function mrStop(mode) {
+  // остановка синхронизации диагностики: подтверждение → orchestrator diag_stop; общая для «Запуск и отчёты» и «Управление → Запуски»
+  // btns — кнопки на время команды, out — куда написать итог; false — пользователь передумал
+  async function diagStop(mode, id, btns, out) {
     const q = mode === 'kill'
       ? 'Прервать робота сейчас?\n\nЗадание оборвётся немедленно: 1С может остаться открытой, фирма, на которой стоит робот, останется без отчёта — её нужно будет запустить заново.'
       : 'Остановить после текущей фирмы?\n\nРобот закончит фирму, на которой стоит, и дальше не пойдёт. Остальные отмеченные фирмы останутся без синхронизации.';
-    if (!(await askConfirm({ text: q, ok: mode === 'kill' ? 'Прервать' : 'Остановить', danger: true }))) return;
-    $('mr-stop-soft').disabled = $('mr-stop-kill').disabled = true; $('mr-stop-msg').textContent = 'Отправляю команду…';
-    const { data, error } = await sb.functions.invoke('orchestrator', { body: { action: 'diag_stop', mode, request_id: $('mr-stop')._id } });
-    $('mr-stop-soft').disabled = $('mr-stop-kill').disabled = false;
-    $('mr-stop-msg').textContent = error || !data || !data.ok ? 'Не получилось: ' + ((data && data.error) || (error && error.message) || 'робот не ответил')
+    if (!(await askConfirm({ text: q, ok: mode === 'kill' ? 'Прервать' : 'Остановить', danger: true }))) return false;
+    btns.forEach((b) => { b.disabled = true; }); out.textContent = 'Отправляю команду…';
+    const { data, error } = await sb.functions.invoke('orchestrator', { body: { action: 'diag_stop', mode, request_id: id } });
+    btns.forEach((b) => { b.disabled = false; });
+    out.textContent = error || !data || !data.ok ? 'Не получилось: ' + ((data && data.error) || (error && error.message) || 'робот не ответил')
       : mode === 'kill' ? 'Задание прервано.' : data.running ? 'Команда принята — робот остановится после текущей фирмы.' : 'Робот ещё не начинал — запуск снят.';
-    mrSync();
+    return true;
+  }
+  async function mrStop(mode) {
+    if (await diagStop(mode, $('mr-stop')._id, [$('mr-stop-soft'), $('mr-stop-kill')], $('mr-stop-msg'))) mrSync();
   }
   $('mr-stop-soft').onclick = () => mrStop('soft');
   $('mr-stop-kill').onclick = () => mrStop('kill');
@@ -4606,11 +4616,11 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (live && p.can) {
       const row = el('div', 'row'); row.style.gap = '8px'; const st = el('span', 'small muted');
       const go = (label, rpc, q) => { const btn = el('button', 'linkbtn small', label); btn.type = 'button';
-        btn.onclick = async () => { if (q && !(await askConfirm({ text: q, ok: 'Остановить', danger: true }))) return; btn.disabled = true; const { data, error } = await sb.rpc(rpc, { p_id: p.id }); btn.disabled = false;
+        btn.onclick = async () => { if (q && !(await askConfirm({ text: q, ok: (opt && opt.stopOk) || 'Остановить', danger: true }))) return; btn.disabled = true; const { data, error } = await sb.rpc(rpc, { p_id: p.id }); btn.disabled = false;
           st.textContent = error ? errText(error) : data && data.ok === false ? data.error : rpc === 'run_cancel' ? 'Остановлено.' : 'Робот продолжает.'; if (opt && opt.after) opt.after(); };
         row.append(btn); };
       if (p.stale && p.executor === 'server') go('↻ Продолжить', 'run_resume');
-      go('⏹ Остановить', 'run_cancel', 'Остановить «' + p.robot + '»?\n\nФирмы, по которым отчёт уже готов, останутся с отчётом. Остальные останутся без новой проверки — их можно запустить заново.');
+      go((opt && opt.stop) || '⏹ Остановить', 'run_cancel', (opt && opt.stopQ) || 'Остановить «' + p.robot + '»?\n\nФирмы, по которым отчёт уже готов, останутся с отчётом. Остальные останутся без новой проверки — их можно запустить заново.');
       row.append(st); w.append(row);
     }
     return w;
@@ -11017,7 +11027,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-11.2';
+  const APP_VER = '2026-12-11.3';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -13186,11 +13196,93 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       $('run-date').value = lastDayPrevMonth();
     }
     renderRunFirms();
+    renderNow();
     renderRunList();
     renderOrch();
     renderUq();
     renderC1();
     renderTech();
+  }
+  // ---------- «Управление» → «Запуски»: «Сейчас работает» — идущие запуски на компьютере ESEP и их остановка (11.12.2026) ----------
+  // синхронизация диагностики (sync_requests) — кнопки diagStop; обычные запуски — runBar с «⏹ Остановить» (run_cancel)
+  let nowT = null;
+  async function renderNow(depth) {
+    clearTimeout(nowT); const card = $('now-card'), box = $('now-list'); if (!card || !isAdmin) return;
+    const items = [], old = [], rbName = (code) => ((runRobots || []).find((r) => r.code === code) || {}).name;
+    // 1) задания на компьютере ESEP — все, каким бы путём ни запустили («Управление», «Запуск и отчёты», расписание, очередь)
+    const { data: oj } = await sb.functions.invoke('orchestrator', { body: { action: 'active' } });
+    const jobs = oj && oj.ok ? oj.jobs || [] : [];
+    // 2) запрос синхронизации «Диагностики» (sync_requests): задание в UiPath уже закончилось — закроем запрос и перечитаем
+    const { data: s0 } = await sb.rpc('sync_request_last');
+    const s = s0 && s0.id && !s0.finished_at ? s0 : null;
+    if (s && s.job_id && !depth && !jobs.some((x) => x.id === s.job_id)) {
+      const { data: st } = await sb.functions.invoke('orchestrator', { body: { action: 'diag_state', request_id: s.id, job_id: s.job_id } });
+      if (st && st.over) return renderNow(1);
+    }
+    // 3) запуски кабинета, которые идут или ждут; ждущие дольше суток — отдельно, «Убрать из очереди»
+    const { data: act } = await sb.from('robot_runs').select('id').in('status', ['queued', 'running']).order('created_at', { ascending: false }).limit(50);
+    let runs = [];
+    if (act && act.length) { const { data: pg } = await sb.rpc('run_progress', { p_ids: act.map((r) => r.id) }); runs = Array.isArray(pg) ? pg : []; }
+    const dayAgo = Date.now() - 864e5;
+    runs.filter((p) => p.status === 'queued' && new Date(p.created_at).getTime() < dayAgo).forEach((p) => old.push(p));
+    runs = runs.filter((p) => !old.includes(p) && p.executor === 'uipath');
+    const stopRow = (soft, kill) => {   // две кнопки остановки и строка итога
+      const row = el('div', 'row'); row.style.gap = '8px'; row.style.flexWrap = 'wrap'; const out = el('span', 'small muted');
+      const b1 = el('button', 'linkbtn small', '⏹ Остановить после текущей фирмы'), b2 = el('button', 'linkbtn small', '✕ Прервать сейчас');
+      b1.type = b2.type = 'button'; b2.style.color = 'var(--bad,#e5484d)';
+      b1.onclick = async () => { if (await soft([b1, b2], out)) setTimeout(renderNow, 1500); };
+      b2.onclick = async () => { if (await kill([b1, b2], out)) setTimeout(renderNow, 1500); };
+      row.append(b1, b2, out); return { row, b1 };
+    };
+    const since = (x) => x.start ? ' · с ' + fmt(x.start) : x.created ? ' · с ' + fmt(x.created) : '';
+    // «Диагностика»: запрос синхронизации и/или задание на компьютере — одной строкой, остановка через diagStop
+    const dj = jobs.find((x) => x.diag);
+    if (s || dj) {
+      const nm = rbName('esf_diagnostics') || 'Диагностика поступлений и реализаций';
+      let w;
+      if (s && s.taken_at) w = barEl('▶ «' + nm + '» · синхронизация с ИС ЭСФ: готово ' + s.done + ' из ' + s.total + ' · ' + Math.round(s.done / Math.max(1, s.total) * 100) + '%', s.done / Math.max(1, s.total) * 100, '');
+      else if (s && (!dj || dj.state === 'Pending')) w = barEl('⏳ «' + nm + '» · синхронизация с ИС ЭСФ ждёт робота · фирм: ' + s.total + ' · с ' + fmt(s.created_at), null, 'wait');
+      else w = barEl((dj.state === 'Pending' ? '⏳ «' : '▶ «') + nm + '» · синхронизация с ИС ЭСФ ' + (dj.state === 'Pending' ? 'ждёт робота' : 'идёт') + since(dj), null, dj.state === 'Pending' ? 'wait' : '');
+      if (s && s.taken_at && (s.left || []).length) w.append(el('div', 'small muted', 'Сейчас: ' + s.left[0] + (s.left.length > 1 ? ' · дальше: ' + s.left.slice(1).join(', ') : '')));   // фирмы робот берёт по алфавиту
+      else if (dj && dj.state !== 'Pending') {   // запуск без списка фирм в кабинете — показываем последнюю фирму, по которой робот отчитался
+        const did = ((runRobots || []).find((r) => r.code === 'esf_diagnostics') || {}).id;
+        const { data: lr } = did ? await sb.from('robot_runs').select('created_at,company_ids').eq('robot_id', did).gte('created_at', dj.start || dj.created).order('created_at', { ascending: false }).limit(1) : { data: null };
+        const cid = lr && lr[0] && (lr[0].company_ids || [])[0];
+        const { data: co } = cid ? await sb.from('companies').select('name').eq('id', cid).maybeSingle() : { data: null };
+        w.append(el('div', 'small muted', co ? 'Последняя готовая фирма: ' + co.name + ' · ' + fmt(lr[0].created_at) : 'Список фирм робот взял сам — по ходу работы здесь появится последняя готовая фирма.'));
+      }
+      if (s && s.stop) w.append(el('div', 'small muted', 'Остановка запрошена — робот закончит текущую фирму и дальше не пойдёт.'));
+      const rid = s ? s.id : null, r = stopRow((b, o) => diagStop('soft', rid, b, o), (b, o) => diagStop('kill', rid, b, o));
+      r.b1.hidden = !!(s && s.stop); w.append(r.row); items.push(w);
+    }
+    // остальные задания на компьютере ESEP: остановка самого задания (job_stop); запуск кабинета этого робота — рядом, с «Сейчас: фирма»
+    jobs.filter((x) => !x.diag).forEach((x) => {
+      const run = runs.find((p) => p.robot && (x.title || '').startsWith(p.robot)); if (run) runs = runs.filter((p) => p !== run);
+      const w = barEl((x.state === 'Pending' ? '⏳ «' : '▶ «') + x.title + '» · ' + (x.state === 'Pending' ? 'ждёт робота' : 'работает') + since(x), null, x.state === 'Pending' ? 'wait' : '');
+      if (run && run.now) w.append(el('div', 'small muted', 'Сейчас: ' + run.now));
+      const stop = (mode) => async (btns, out) => {
+        const q = mode === 'kill' ? 'Прервать «' + x.title + '» сейчас?\n\nЗадание оборвётся немедленно: 1С может остаться открытой, фирма, на которой стоит робот, останется без отчёта — её нужно будет запустить заново.'
+          : 'Остановить «' + x.title + '» после текущей фирмы?\n\nРобот закончит фирму, на которой стоит, и дальше не пойдёт.';
+        if (!(await askConfirm({ text: q, ok: mode === 'kill' ? 'Прервать' : 'Остановить', danger: true }))) return false;
+        btns.forEach((b) => { b.disabled = true; }); out.textContent = 'Отправляю команду…';
+        const { data, error } = await sb.functions.invoke('orchestrator', { body: { action: 'job_stop', job_id: x.id, mode } });
+        if (!error && data && data.ok && run && mode === 'kill') await sb.rpc('run_cancel', { p_id: run.id });
+        btns.forEach((b) => { b.disabled = false; });
+        out.textContent = error || !data || !data.ok ? 'Не получилось: ' + ((data && data.error) || (error && error.message) || 'робот не ответил')
+          : data.already ? 'Задание уже закончилось.' : mode === 'kill' || data.state === 'Pending' ? 'Задание прервано.' : 'Команда принята — робот остановится после текущей фирмы.';
+        return true;
+      };
+      w.append(stopRow(stop('soft'), stop('kill')).row); items.push(w);
+    });
+    // запуски кабинета роботов компьютера ESEP, которых нет среди заданий (ждут очереди) — обычная шкала с «⏹ Остановить»
+    runs.forEach((p) => items.push(runBar(p, { name: true, after: () => { renderNow(); renderRunList(); } })));
+    if (oj && !oj.ok && !oj.need_setup) items.unshift(el('div', 'small err-text', 'Нет связи с компьютером ESEP: видны только запуски, о которых знает кабинет.'));
+    if (old.length) {
+      items.push(el('div', 'small muted', 'Ждут в очереди больше суток — скорее всего зависли:'));
+      old.forEach((p) => items.push(runBar(p, { name: true, stop: 'Убрать из очереди', stopOk: 'Убрать', stopQ: 'Убрать из очереди «' + p.robot + '» (ждёт с ' + fmt(p.created_at) + ')?\n\nРобот по нему работать не будет; при необходимости запустите заново.', after: () => { renderNow(); renderRunList(); } })));
+    }
+    card.hidden = !items.length; box.replaceChildren(...items);
+    if ((jobs.length || s || runs.length) && location.hash.startsWith('#admin/runs')) nowT = setTimeout(renderNow, 20000);
   }
   // ---------- «Управление» → «Запуски»: техническая информация из отчётов роботов (только администратор ESEP, 05.12.2026) ----------
   async function renderTech() {

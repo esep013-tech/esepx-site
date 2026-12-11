@@ -562,6 +562,7 @@ input[type=text],input[type=email],input[type=tel],input[type=password],input[ty
 .hist .hrow .tm{font-variant-numeric:tabular-nums;color:var(--muted)}
 .hist .hrow .who{font-weight:600}
 .hist .hrow .fm{color:var(--muted)}
+.hist .hgrp{margin-top:4px;text-align:left}.hist .hgrp>summary{list-style:none;cursor:pointer;display:inline-block;font-size:13px;font-weight:600;color:var(--muted)}.hist .hgrp>summary::-webkit-details-marker{display:none}.hist .hgrp>summary:hover{color:var(--fg)}.hist .hgrp:not([open]) .c,.hist .hgrp[open] .o{display:none}.hist .hgrp ol{margin:6px 0 0;padding-left:22px;text-align:left}.hist .hgrp li{padding:1px 0}
 .debt-sum{white-space:pre-line;font-size:14px;line-height:1.55;padding:10px 12px;border-radius:12px;background:var(--bg-3);border:1px solid var(--line)}
 .tgwrap{position:relative;display:inline-flex}
 .tgmenu{position:absolute;top:100%;left:0;z-index:5;display:grid;gap:4px;margin-top:4px;padding:6px;background:var(--bg-2);border:1px solid var(--line);border-radius:10px;min-width:220px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
@@ -11060,7 +11061,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-11.11';
+  const APP_VER = '2026-12-11.12';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -14394,10 +14395,35 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     drawHistory(live);
   }
   let histShow = 50;   // показываем по 50 действий, дальше — «Показать ещё»
+  // Подряд идущие одиночные галочки «отработано» / «Прочитано» одного человека по одной фирме за одну минуту — одной строкой
+  // (старые записи и быстрые клики; данные в базе не меняются). «Отметить все» сервер пишет сам одной строкой: n документов + items
+  // (docs/tasks/2026-12-11-originaly-istoriya-pachkoy.md).
+  const H_GLUE = { mark: ['Отметил(а) отработанными', 'строку', 'строки', 'строк'], unmark: ['Снял(а) отметку «отработано»', 'строку', 'строки', 'строк'], seen: ['Просмотрел(а) отчёты', 'отчёт', 'отчёта', 'отчётов'] };
+  function histGlue(rows) {
+    const out = [];
+    rows.forEach((r) => {
+      const p = out[out.length - 1], min = Math.floor(Date.parse(r.at) / 60000), one = !!H_GLUE[r.kind] && !(r.n > 1);
+      if (one && p && p._rows && p.kind === r.kind && p.actor === r.actor && p.company_id === r.company_id && p._min === min) { p._rows.push(r); return; }
+      out.push(one ? { ...r, _min: min, _rows: [r] } : r);
+    });
+    return out.map((g) => {
+      if (!g._rows) return g;
+      const n = g._rows.length, w = H_GLUE[g.kind];
+      return n === 1 ? g._rows[0] : { ...g, text: w[0] + ': ' + n + ' ' + plural(n, w[1], w[2], w[3]), sub: g._rows.map((x) => String(x.text || '').replace(/^[^:]*:\s*/, '')) };
+    });
+  }
+  // «Показать ▸» под строкой: список раскрывается на самой странице (без своей прокрутки), рисуется при первом раскрытии
+  function histMore(label, lines, k) {
+    const d = el('details', 'hgrp'); d.dataset.k = k;
+    const s = el('summary'); s.append(el('span', 'o', label + ' ▸'), el('span', 'c', 'Свернуть ▾')); d.append(s);
+    d.addEventListener('toggle', () => { if (!d.open || d.querySelector('ol')) return; const ol = el('ol'); lines().forEach((x) => ol.append(el('li', null, x))); d.append(ol); });
+    return d;
+  }
+  const histItem = (it) => it.key || [it.num && '№ ' + it.num, it.date && dRu(it.date), it.who].filter(Boolean).join(' · ') || '—';
   function drawHistory(more) {
     if (!more) histShow = 50;
     const actor = $('h-actor').value, kinds = H_KIND[$('h-kind').value];
-    const vis = histRows.filter((r) => (!actor || r.actor === actor) && (!kinds || kinds.includes(r.kind)));
+    const vis = histGlue(histRows.filter((r) => (!actor || r.actor === actor) && (!kinds || kinds.includes(r.kind))));
     $('h-sum').textContent = vis.length ? 'Действий: ' + vis.length + (histRows.length >= 1000 ? ' (показаны последние 1000 — сузьте период)' : '') : '';
     const hc = calm('h-list', { key: 'h', name: 'h-list' }), box = hc.root;
     if (!vis.length) { box.append(el('span', 'small muted', 'Действий за этот период нет.')); hc.done(); return; }
@@ -14409,6 +14435,9 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       row.append(el('span', 'tm', new Date(r.at).toLocaleTimeString('ru-RU', { timeZone: 'Asia/Qyzylorda', hour: '2-digit', minute: '2-digit' })));
       const t = el('div'); t.append(el('span', 'who', r.me ? 'Вы' : r.who), ' — ' + r.text);
       if (r.company) { const f = el('div', 'small fm'); const a = el('a', null, r.company); a.href = '#f-' + r.company_id; f.append(a); t.append(f); }
+      const hk = r.at + '|' + (r.actor || '') + '|' + r.kind;
+      if (r.n > 1 && Array.isArray(r.items) && r.items.length) t.append(histMore('Показать документы', () => r.items.map(histItem), hk));
+      else if (r.sub) t.append(histMore('Показать', () => r.sub, hk));
       row.append(t); box.append(row);
     });
     if (vis.length > histShow) {

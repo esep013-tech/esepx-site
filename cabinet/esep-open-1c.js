@@ -12,7 +12,7 @@
 // No logins or passwords are handled here; the only network request is peek (hash of the code + base, answer yes/no). The .epf is built from ops/1c/esep-connect (see ops/1c/README.md).
 // EPF_SHA256 below = sha256 of the embedded .epf (cabinet/esep-connect.epf); EPF is set by ops/1c/embed.mjs or ops/1c/build.ps1.
 // version = date of this helper; the same date is HELPER_VER in cabinet/index.html (the cabinet asks to reinstall helpers older than it)
-var HELPER_VER = '2026-12-11.2';
+var HELPER_VER = '2026-12-11.3';
 var EPF_SHA256 = 'ef922422b4316255a593267b683da5a09e0f4ce6261081e0186d8f8228428c74';
 // PENDING - esep1c://connect/... written by the cabinet on download (checked by connect() like any link); PENDING_EXP - code expiry,
 // ms since 1970. The cabinet replaces exactly the line below; the installed copy always gets it back empty.
@@ -104,7 +104,7 @@ function dlg(kind, o) {
     }
     // wait for the window to close (at most 10 minutes); bring it to the front once it is up
     for (var i = 0; p.Status === 0 && i < 6000; i++) {
-      if (i === 4) act(p.ProcessID); else if (i === 12) { try { sh.AppActivate(p.ProcessID); } catch (e) {} }
+      if (i === 4) act(p.ProcessID);   // once, when the window is up
       WScript.Sleep(100);
     }
     if (p.Status === 0) { try { p.Terminate(); } catch (e) {} }
@@ -164,8 +164,9 @@ function front(base, before) {
     }
     var pid = hitNew.length ? hitNew[0] : hit.length ? hit[0] : fresh.length ? fresh[0] : list.length === 1 ? list[0].pid : 0;
     if (!pid) continue;
-    // 1C opens a report a few seconds after the link (it only blinks in the taskbar) - keep bringing it forward for ~8 s
-    for (var n = 0; n < 8; n++) { act(pid); WScript.Sleep(1000); }
+    // bring 1C forward ONCE, when its window is up (AppActivate true); no repeats after that - the person types the 1C password
+    // (11.12.2026: repeated activation + Alt pulled the 1C window and broke typing). The window is not up yet - wait and try again (~8 s)
+    for (var n = 0; n < 8; n++) { if (act(pid)) return; WScript.Sleep(1000); }
     return;
   }
 }
@@ -181,8 +182,9 @@ function running(base) {
   }
   return 0;
 }
+// one activation, no keys sent (Alt in the 1C login window broke typing the password); true - the window was found and activated
 function act(pid) {
-  try { if (!sh.AppActivate(pid)) { sh.SendKeys('%'); sh.AppActivate(pid); } } catch (err) {}
+  try { return !!sh.AppActivate(pid); } catch (err) { return false; }
 }
 // sha256 of an ASCII string (the code), hex: the server gets only the hash of the code, never the code itself
 function sha256(s) {

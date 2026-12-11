@@ -19,9 +19,21 @@
 // Сам UiPath (токен, задания, запуск) — в _shared/uipath.ts; UIPATH_FAKE=1 (esep-test) — в cloud.uipath.com не ходим.
 // По расписанию (база, заголовок x-server-key): diag_start {request_id} — «Диагностика» каждый рабочий день в 07:00
 //         (private.diag_schedule_kick). Робот не принял запуск — запрос закрывается с пометкой, отчёты по старым данным не строятся.
+// 11.12.2026: diag_stop с прерыванием (или без работающих заданий) и diag_state, когда задание кончилось, — «Даты запрета изменения»,
+//         выключенные сайтом для «Диагностики», возвращаются сразу (datyBack, _shared/daty_zapreta.ts).
 // Пользователям названия инструментов не показываем: «робот на компьютере ESEP».
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { ACTIVE, busyUser, jobsOf, orch, titleOf, uipathActive, uipathFake, uipathJob, uipathOnline, uipathReady, uipathRelease, uipathStart, uipathStartKey, uipathToken } from '../_shared/uipath.ts';
+import { datyRestoreOpen } from '../_shared/daty_zapreta.ts';
+
+// «Диагностика поступлений и реализаций» остановлена или её задание кончилось — «Даты запрета изменения», выключенные сайтом, вернуть сразу
+// (решение Жанны 11.12.2026 10:09, _shared/daty_zapreta.ts). Ошибка не мешает ответу кнопке — она уходит в «Управление → Ошибки».
+async function datyBack(why: string) {
+  try {
+    const adm = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+    await datyRestoreOpen(adm, 'all', why);
+  } catch (e) { console.log('orchestrator daty', String((e as Error).message || e).slice(0, 200)); }
+}
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -154,6 +166,8 @@ Deno.serve(async (req) => {
       const x = await orch('/odata/Jobs(' + jid + ')?$select=Id,State,Info,StartTime,EndTime', tk);
       const over = !ACTIVE.includes(x.State);
       if (over) await sb.rpc('sync_request_finish', { p_id: rid, p_note: x.State === 'Successful' ? null : 'робот закончил: ' + x.State + (x.Info ? ' — ' + String(x.Info).slice(0, 200) : '') });
+      // 11.12.2026 (решение Жанны 10:09): задание кончилось (в т. ч. Stopped / Faulted) — даты запрета, выключенные сайтом, вернуть сразу
+      if (over) await datyBack('задание ' + x.State);
       return j({ ok: true, state: x.State, over });
     }
     if (p.action === 'diag_stop') {
@@ -166,6 +180,8 @@ Deno.serve(async (req) => {
       const ids = act.filter((x: any) => kill || x.state === 'Pending').map((x: any) => x.id);
       if (ids.length) await orch('/odata/Jobs/UiPath.Server.Configuration.OData.StopJobs', tk, { method: 'POST', body: JSON.stringify({ jobIds: ids, strategy: kill ? 'Kill' : 'SoftStop' }) });
       const running = act.filter((x: any) => x.state !== 'Pending').length;
+      // прервано (Kill) или работающих не было — робот уже не вернёт даты запрета сам: вернуть сразу (мягкая остановка — робот вернёт в конце фирмы)
+      if (kill || !running) await datyBack(kill ? 'прервано' : 'остановлено');
       if (/^[0-9a-f-]{36}$/i.test(rid) && (kill || !running)) await sb.rpc('sync_request_finish', { p_id: rid, p_note: kill ? 'прервано пользователем' : 'остановлено пользователем до начала работы' });
       return j({ ok: true, stopped: ids.length, running: kill ? 0 : running });
     }

@@ -1553,7 +1553,7 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
     <!-- Управление → «Оплаты» (04.12.2026, этап 1): «Оплачено до» по подключениям, фирма-продавец, выключение после конца подписки, журнал -->
     <div id="admin-pay" class="stack" hidden>
       <p class="muted" style="margin:0">Счета клиентов и подписки на роботов. «Ждут подтверждения» — выставленные счета (сверху — с платёжкой): проверьте поступление и подтвердите оплату — «Оплачено до» продлится до конца оплаченного периода, роботы включатся. «Оплачено до» — последний оплаченный день; пустой даты не бывает: новый робот ждёт оплаты, старые подключения без даты — в списке «Без даты» в «Подписках».</p>
-      <div class="sub" id="pay-filter"><button type="button" data-f="wait" aria-pressed="true">Ждут подтверждения</button><button type="button" data-f="inv" aria-pressed="false">Все счета</button><button type="button" data-f="bal" aria-pressed="false">Лицевые счета</button><button type="button" data-f="subs" aria-pressed="false">Подписки</button><button type="button" data-f="set" aria-pressed="false">Настройки</button><button type="button" data-f="log" aria-pressed="false">Журнал</button></div>
+      <div class="sub" id="pay-filter"><button type="button" data-f="wait" aria-pressed="true">Ждут подтверждения</button><button type="button" data-f="inv" aria-pressed="false">Все счета</button><button type="button" data-f="bal" aria-pressed="false">Лицевые счета</button><button type="button" data-f="subs" aria-pressed="false">Подписки</button><button type="button" data-f="gifts" aria-pressed="false">Подарки</button><button type="button" data-f="set" aria-pressed="false">Настройки</button><button type="button" data-f="log" aria-pressed="false">Журнал</button></div>
       <div id="pay-msg" class="msg" hidden></div>
       <div id="pay-box" class="stack"></div>
     </div>
@@ -8348,7 +8348,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (!robotsCatalog) { const { data } = await sb.from('robots').select('*').eq('is_active', true).order('sort_order'); robotsCatalog = data || []; }
     if (!ecpCodes) { const { data } = await sb.rpc('ecp_robot_codes'); ecpCodes = new Set(Array.isArray(data) ? data : []); }
     const firmId = currentFirm.id;
-    const [{ data: on }, { data: acc }, { data: ov }, { data: marks }, { data: newEv }, { data: lastEv }, { data: trial }, , { data: ugd }] = await Promise.all([
+    const [{ data: on }, { data: acc }, { data: ov }, { data: marks }, { data: newEv }, { data: lastEv }, { data: trial }, , { data: ugd }, { data: ugr }] = await Promise.all([
       sb.from('company_robots').select('robot_id,enabled,status,is_trial,trial_until,settings,gift,paid_until,paid_off_at').eq('company_id', firmId),
       sb.from('company_accesses').select('kind').eq('company_id', firmId),
       sb.rpc('firm_robot_overview', { p_company: firmId }),
@@ -8358,6 +8358,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       setup ? Promise.resolve({ data: null }) : sb.rpc('firm_trial_info', { p_company: firmId }),   // пробный период фирмы: отсчёт и кнопка «Попробовать N дней»
       trialOfferLoad(),
       setup ? Promise.resolve({ data: null }) : sb.rpc('kn_ugd', { p_company: firmId }),   // коды УГД из последней принятой ФНО — строка у «Мониторинга КН»
+      sb.rpc('my_gift_robots', { p_company: firmId }),   // «Подарок ESEP до …» — только владельцу фирмы (решение Жанны 11.12.2026)
     ]);
     // «Мониторинг КН»: что прочитано сегодня — по каждому пункту (только у фирм, где робот подключён)
     let knPts = null;
@@ -8541,7 +8542,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (!currentFirm || currentFirm.id !== firmId) return;
     // без прыжков (07.12.2026): отпечаток всего, что рисуется; в фоне и без изменений — только обновить «ждёт … мин» у очереди
     const host = $(BOX);
-    let sig = null; try { sig = JSON.stringify([on, acc, ov, marks, newEv, lastEv, trial, ugd, knPts, Object.entries(doneBy).map(([k, v]) => [k, [...v].sort()]), currentFirm, setup, rbPage, robotsEdit, runNotes, kzDay(new Date()), blkOrd('rb'), (robotsCatalog || []).length, ecpSt, c1St && [c1St.status, c1St.full_rights, c1St.esf, c1St.esf_pass]]); } catch (e) { sig = null; }
+    let sig = null; try { sig = JSON.stringify([on, acc, ov, marks, newEv, lastEv, trial, ugd, ugr, knPts, Object.entries(doneBy).map(([k, v]) => [k, [...v].sort()]), currentFirm, setup, rbPage, robotsEdit, runNotes, kzDay(new Date()), blkOrd('rb'), (robotsCatalog || []).length, ecpSt, c1St && [c1St.status, c1St.full_rights, c1St.esf, c1St.esf_pass]]); } catch (e) { sig = null; }
     if (bg && calmSame(host, sig, BOX + (rbPage ? '/' + rbPage : ''))) {
       host.querySelectorAll('[data-wt]').forEach((x) => { if (x._re) x.textContent = x._re(); });
       if (host._pending && !robotsEdit && !setup) robotsPoll = setTimeout(robotsPollGo, 10000);
@@ -8576,8 +8577,9 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       if (!i.gift && i.paid_until && i.status === 'active' && (i.enabled || i.paid_off_at)) {
         const td = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' }), wk = new Date(Date.parse(td + 'T00:00:00Z') + 7 * 864e5).toISOString().slice(0, 10);
         const p = el('span', 'tag ' + (i.paid_off_at || i.paid_until < td || i.paid_until <= wk ? 'wait' : 'ok'));
-        p.textContent = i.paid_off_at || i.paid_until < td ? 'Подписка закончилась ' + dRu(i.paid_until) : 'Оплачено до ' + dRu(i.paid_until) + (i.paid_until <= wk ? ' · скоро конец' : '');
-        p.title = i.paid_off_at ? 'Робот на паузе: подписка закончилась. Включится сразу после оплаты.' : 'Последний оплаченный день подписки на робота';
+        const ug = (ugr || []).some((x) => x.robot_id === rb.id && x.paid_until === i.paid_until);   // подарок пользователю — видит только владелец
+        p.textContent = i.paid_off_at || i.paid_until < td ? 'Подписка закончилась ' + dRu(i.paid_until) : (ug ? '🎁 Подарок ESEP до ' : 'Оплачено до ') + dRu(i.paid_until) + (i.paid_until <= wk ? ' · скоро конец' : '');
+        p.title = i.paid_off_at ? 'Робот на паузе: подписка закончилась. Включится сразу после оплаты.' : ug ? 'Подарок ESEP: робот работает бесплатно до этого дня включительно. Дальше — оплата в разделе «Оплата».' : 'Последний оплаченный день подписки на робота';
         return p;
       }
       // на вкладке «Роботы» у работающего робота метку не показываем — только «Ждёт настройки» и «Пробный»; в «Карточке фирмы» — всегда
@@ -11159,7 +11161,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-11.22';
+  const APP_VER = '2026-12-11.23';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11960,12 +11962,12 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const payToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' });
   const payAddDays = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   const PAY_ACT = { tier_set: 'Ступень объёма изменена', balance_topup: 'Лицевой счёт: пополнение', balance_manual: 'Лицевой счёт: исправление', settings_edit: 'Настройки изменены', paid_until_edit: '«Оплачено до» изменена', remind7: 'Напоминание фирме за 7 дней', remind1: 'Напоминание фирме за 1 рабочий день', robot_off: 'Роботы на паузе — подписка закончилась',
-    invoice_create: 'Счёт выставлен', renew_error: 'Автосчёт: ошибка', invoice_renew: 'Автосчёт на продление', invoice_cancel: 'Счёт отменён', proof_upload: 'Прикреплена платёжка', confirm: 'Оплата подтверждена', reject: 'Платёжка отклонена', robot_on: 'Роботы оплачены', autorenew: '«Продлевать автоматически» изменено', invoice_upgrade: 'Счёт на доплату объёма', refund_diff: 'Возврат разницы по объёму', user_gift: 'Подарок пользователю: «Оплачено до» всем его фирмам', wait_pay: '«Готов к работе» без оплаты — робот ждёт оплаты' };
+    invoice_create: 'Счёт выставлен', renew_error: 'Автосчёт: ошибка', invoice_renew: 'Автосчёт на продление', invoice_cancel: 'Счёт отменён', proof_upload: 'Прикреплена платёжка', confirm: 'Оплата подтверждена', reject: 'Платёжка отклонена', robot_on: 'Роботы оплачены', autorenew: '«Продлевать автоматически» изменено', invoice_upgrade: 'Счёт на доплату объёма', refund_diff: 'Возврат разницы по объёму', user_gift: 'Подарок пользователю', wait_pay: '«Готов к работе» без оплаты — робот ждёт оплаты' };
   const PAY_FN = { vyp: 'Разноска выписок', inv: 'Счета от поставщиков', akt: 'Акты сверки' };
   document.querySelectorAll('#pay-filter button').forEach((b) => b.onclick = () => {
     payTab = b.dataset.f; document.querySelectorAll('#pay-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); msg($('pay-msg'), '', 'ok'); renderPay();
   });
-  function renderPay() { if (payTab === 'set') payDrawSettings(); else if (payTab === 'log') payDrawLog(); else if (payTab === 'wait') payDrawInv('wait'); else if (payTab === 'inv') payDrawInv('all'); else if (payTab === 'bal') payDrawBal(); else payDrawSubs(); }
+  function renderPay() { if (payTab === 'set') payDrawSettings(); else if (payTab === 'log') payDrawLog(); else if (payTab === 'wait') payDrawInv('wait'); else if (payTab === 'inv') payDrawInv('all'); else if (payTab === 'bal') payDrawBal(); else if (payTab === 'gifts') payDrawGifts(); else payDrawSubs(); }
   async function payDrawSubs() {
     const box = fresh('pay-box');
     const [{ data, error }, { data: users }] = await Promise.all([sb.rpc('admin_pay_subs'), sb.rpc('admin_pay_users')]);
@@ -11980,38 +11982,14 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (payU && !U.some((u) => u.id === payU)) payU = '';
     uSel.value = payU;
     const giftBox = el('div');
+    // подарок пользователю — во вкладке «Подарки» (решение Жанны 11.12.2026): здесь только напоминание и переход
     const drawGift = () => {
       giftBox.replaceChildren();
       const u = U.find((x) => x.id === payU); if (!u) return;
-      const c = el('div', 'card stack'); c.style.gap = '8px';
-      const n = (u.firms || []).length, who = u.name || u.email || 'пользователь';
-      c.append(el('b', null, 'Подарок пользователю: «Оплачено до» всем его фирмам'),
-        el('div', 'small muted', who + ' — владелец ' + n + ' ' + plural(n, 'фирмы', 'фирм', 'фирм') + '. Дата ставится роботам этих фирм, у которых даты нет или она раньше; более поздняя дата не уменьшается, пробный период не меняется. Фирмы получают сообщение «Роботы оплачены до …». Роботы, которых пользователь подключит позже (к этим или к новым своим фирмам), получат ту же дату.'));
-      if (u.gift) c.append(el('div', 'small', 'Сейчас действует: до ' + payD(u.gift.paid_until) + (u.gift.note ? ' («' + u.gift.note + '»)' : '') + ' · поставил' + (u.gift.set_by ? ' ' + u.gift.set_by : '') + ' ' + fmt(u.gift.set_at)));
-      const row = el('div', 'row'); row.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
-      const d = el('input'); d.type = 'date'; d.min = today; d.value = u.gift ? u.gift.paid_until : payAddDays(today, 365); d.style.cssText = 'width:auto;padding:5px 8px';
-      const note = el('input'); note.value = (u.gift && u.gift.note) || 'подарок'; note.placeholder = 'Комментарий'; note.maxLength = 120; note.style.maxWidth = '200px';
-      const go = el('button', 'btn small', 'Оплачено до — всем фирмам пользователя'); go.type = 'button';
-      go.onclick = async () => {
-        if (!d.value) { msg($('pay-msg'), 'Выберите дату «Оплачено до».', 'err'); return; }
-        go.disabled = true;
-        const { data: pv, error: pe } = await sb.rpc('admin_user_gift_preview', { p_user: u.id, p_date: d.value });
-        if (pe) { go.disabled = false; msg($('pay-msg'), pe.message || errText(pe), 'err'); return; }
-        if (!(await askConfirm({ text: '«Оплачено до» ' + payD(d.value) + ' — фирмы пользователя ' + who + ' (' + pv.firms + ' ' + plural(pv.firms, 'фирма', 'фирмы', 'фирм') + ').\n\nПолучат дату: ' + pv.set + ' ' + plural(pv.set, 'подключение', 'подключения', 'подключений') + ' (без даты или с датой раньше).'
-          + (pv.later ? '\nНе меняются — уже оплачены дольше: ' + pv.later + '.' : '') + (pv.trial ? '\nНе меняются — пробный период: ' + pv.trial + '.' : '')
-          + '\n\nРоботы, подключённые позже, получат ту же дату. Продолжить?', ok: 'Продолжить' }))) { go.disabled = false; return; }
-        const { data: r, error: e } = await sb.rpc('admin_user_gift_set', { p_user: u.id, p_date: d.value, p_note: note.value.trim() || null });
-        go.disabled = false;
-        if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; }
-        msg($('pay-msg'), who + ': «Оплачено до» ' + payD(d.value) + ' — фирм ' + r.firms + ', изменено подключений роботов ' + r.robots + '. Новые роботы его фирм получат ту же дату.', 'ok');
-        payDrawSubs();
-      };
-      row.append(el('span', 'small', 'Оплачено до'), d, note, go);
-      if (u.gift) { const rm = el('button', 'btn ghost small', 'Снять правило'); rm.type = 'button'; rm.title = 'Новые роботы перестанут получать дату. Даты, уже поставленные роботам, останутся.';
-        rm.onclick = async () => { if (!(await askConfirm({ text: 'Снять правило подарка у ' + who + '? Даты, уже поставленные роботам, останутся; новые роботы его фирм будут приходить без даты.', ok: 'Снять правило', danger: true }))) return;
-          const { error: e } = await sb.rpc('admin_user_gift_set', { p_user: u.id, p_date: null, p_note: null }); if (e) { msg($('pay-msg'), e.message || errText(e), 'err'); return; } msg($('pay-msg'), who + ': правило подарка снято.', 'ok'); payDrawSubs(); };
-        row.append(rm); }
-      c.append(row); giftBox.append(c);
+      const c = el('div', 'small'), a = el('a', null, '«Подарки» →'); a.href = '#admin/pay';
+      a.onclick = (ev) => { ev.preventDefault(); payGiftQ = u.email || ''; const b = document.querySelector('#pay-filter button[data-f="gifts"]'); if (b) b.click(); };
+      c.append((u.gift ? '🎁 Подарок до ' + payD(u.gift.paid_until) + (u.gift.note ? ' («' + u.gift.note + '»)' : '') + '. ' : '') + 'Подарить роботов пользователю, продлить, изменить роботов или отменить — во вкладке ', a);
+      giftBox.append(c);
     };
     // отборы: состояние, «Кончается за N дней», «Мои / Чужие», «Откуда дата», робот (решение Жанны 09.12.2026)
     const mkSel = (opts, val) => { const s = el('select'); s.style.width = 'auto'; opts.forEach(([v, t]) => { const o = el('option', null, t); o.value = v; s.append(o); }); s.value = val; return s; };
@@ -12335,7 +12313,14 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       const A = l.after || {}, B = l.before || {};
       let d = '';
       if (l.action === 'settings_edit' && !('calc_key' in A)) d = Object.keys(A).map((k) => (KN[k] || k) + ': ' + val(k, B[k], l.seller_before) + ' → ' + val(k, A[k], l.seller_after)).join('; ');
-      else if (l.action === 'user_gift') d = (A.user || '') + ': ' + (A.paid_until ? 'до ' + payD(A.paid_until) + (A.note ? ' («' + A.note + '»)' : '') + (A.firms != null ? ', фирм ' + A.firms + ', подключений ' + A.robots : '') + (B.paid_until ? ' (было до ' + payD(B.paid_until) + ')' : '') : 'правило снято (было до ' + payD(B.paid_until) + ')');
+      else if (l.action === 'user_gift') {
+        // подарок пользователю (11.12.2026): выдан / продлён / роботы изменены / отменён / применён при регистрации; ожидающий — по почте
+        const rbs = (x) => x.robot_ids ? (x.robot_names || 'выбранные роботы') : 'все роботы, в том числе будущие';
+        d = (A.pending ? 'почта ' + A.email + ' (ждёт регистрации)' : (A.user || '') + (A.kind === 'claimed' && A.email ? ' (' + A.email + ')' : '')) + ': '
+          + (A.paid_until ? ({ set: 'выдан', extend: 'продлён', robots: 'роботы изменены', change: 'изменён', claimed: 'применён при регистрации' }[A.kind] || 'выдан') + ' — до ' + payD(A.paid_until)
+              + ('robot_ids' in A ? ', ' + rbs(A) : '') + (A.note ? ' («' + A.note + '»)' : '') + (A.firms != null ? ', фирм ' + A.firms + ', подключений ' + A.robots : '') + (B.paid_until ? ' (было до ' + payD(B.paid_until) + ')' : '')
+            : (A.kind === 'cancel' ? 'отменён' : 'правило снято') + ' (было до ' + payD(B.paid_until) + '; поставленные роботам даты остаются)');
+      }
       else if (l.action === 'paid_until_edit' && 'paid_until' in A) d = (payD(B.paid_until) || 'нет даты') + ' → ' + (payD(A.paid_until) || 'нет даты') + (A.resumed ? ', робот снова работает' : '') + (A.ready ? ' — «Готов к работе»: ' + ({ gift: 'по подарку владельца', firm: 'по оплаченному периоду фирмы', trial: 'по пробному периоду фирмы' }[A.basis] || A.basis || '') : '') + (A.fill ? ' — «Проставить даты отмеченным»' : '') + (A.trial_paid ? ' — «Сделать платным»: до конца пробного периода' : '') + (A.gift_keep_off ? ' — робот подключён снова, подарок уже не действует: возвращена только оплаченная дата' : '') + (A.gift_off ? ' — подарок снят при передаче фирмы' + (A.kept ? ' (робот отключён, дата сохранена)' : '') + (A.user_gift ? '; поставлен подарок нового владельца' : '') : A.user_gift ? ' — подарок пользователю (робот подключён позже)' : '') + (A.gift ? ' — 🎁 подарок ESEP' + (A.note ? ' («' + A.note + '»)' : '') + (A.mark ? ', дата не менялась' : '') : '');
       else if (l.action === 'remind7' || l.action === 'remind1') d = 'оплачено до ' + payD(A.paid_until) + ', оплатить до ' + payD(A.pay_by);
       else if (l.action === 'robot_off') d = 'оплачено до ' + payD(A.paid_until) + (A.robots ? ': ' + A.robots : '');
@@ -12348,6 +12333,145 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       c.append(el('div', 'small', fmt(l.at) + ' · ' + (l.who || 'кабинет (ежедневная проверка)') + ' · ' + (PAY_ACT[l.action] || l.action) + (l.firm ? ' — «' + l.firm + '»' : '') + (l.robot ? ', ' + l.robot : '') + (d ? ': ' + d : '')));
     });
     box.append(c);
+  }
+  // ---------- «Оплаты» → «Подарки» (решение Жанны 11.12.2026): подарить роботов пользователю по почте или телефону, выбрать роботов, дата ----------
+  // Подарок действует на фирмы, где пользователь — владелец, нынешние и будущие. Незарегистрированному — только по почте: подарок ждёт его
+  // первого входа с подтверждённой почтой. «Отменить» — уже поставленные роботам даты остаются, подарок перестаёт действовать на новых.
+  let payGiftQ = '', payGiftF = 'open', payGiftS = '';
+  async function payDrawGifts() {
+    const box = fresh('pay-box');
+    const { data, error } = await sb.rpc('admin_gifts');
+    if (error) { msg($('pay-msg'), errText(error), 'err'); return; }
+    const today = payToday(), RB = (data && data.robots) || [], ITEMS = (data && data.items) || [];
+    const rbName = new Map(RB.map((r) => [r.id, r.name]));
+    const rbText = (ids) => ids && ids.length ? ids.map((id) => rbName.get(id) || 'робот').join(', ') : 'все роботы, в том числе будущие';
+    // ---- форма «Подарить роботов»
+    const f = el('div', 'card stack'); f.style.gap = '10px';
+    f.append(el('b', null, 'Подарить роботов'),
+      el('div', 'small muted', 'Подарок действует на все фирмы, где пользователь — владелец, нынешние и будущие. Дата ставится роботам, у которых даты нет или она раньше; более поздняя оплаченная дата и пробный период не меняются. Фирмы получают сообщение «Роботы оплачены до …». Тому, кого ещё нет в кабинете, — только по почте: подарок начнёт действовать, когда он зарегистрируется этой почтой и войдёт.'));
+    const qRow = el('div', 'row'); qRow.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
+    const q = el('input'); q.type = 'search'; q.placeholder = 'Почта или телефон'; q.value = payGiftQ; q.style.maxWidth = '300px';
+    const find = el('button', 'btn ghost small', 'Найти'); find.type = 'button';
+    qRow.append(q, find);
+    const who = el('div', 'stack small'); who.style.gap = '4px';
+    let target = null;   // { user } — найден; { email } — ещё нет в кабинете
+    const setTarget = (t) => { target = t; go.disabled = !t; };
+    const doFind = async () => {
+      const v = q.value.trim(); payGiftQ = v; who.replaceChildren(); setTarget(null);
+      if (v.length < 3) { who.append(el('span', 'muted', 'Введите почту или телефон.')); return; }
+      find.disabled = true; const { data: us, error: e } = await sb.rpc('admin_user_find', { p_query: v }); find.disabled = false;
+      if (e) { who.append(el('span', 'msg err', errText(e))); return; }
+      if (!us || !us.length) {
+        if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { who.append(el('span', null, 'Пользователя ещё нет — подарок сохранится и начнёт действовать, когда он зарегистрируется почтой ' + v.toLowerCase() + ' и войдёт.')); setTarget({ email: v.toLowerCase() }); }
+        else who.append(el('span', 'muted', v.includes('@') ? 'Проверьте почту.' : 'По этому телефону никого нет. Тому, кого ещё нет в кабинете, подарок выдаётся только по почте.'));
+        return;
+      }
+      us.forEach((u, i) => {
+        const l = el('label', 'row'); l.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap;cursor:pointer';
+        const r = el('input'); r.type = 'radio'; r.name = 'gift-who'; r.checked = i === 0; r.onchange = () => { if (r.checked) setTarget({ user: u }); };
+        l.append(r, el('b', null, u.name || 'Без имени'), el('span', 'muted', (u.email || '') + ' · владелец ' + u.firms + ' ' + plural(u.firms, 'фирмы', 'фирм', 'фирм')
+          + (u.gift ? ' · 🎁 подарок до ' + payD(u.gift.paid_until) + ': ' + rbText(u.gift.robot_ids) : '')));
+        who.append(l);
+      });
+      setTarget({ user: us[0] });
+    };
+    find.onclick = doFind; q.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); doFind(); } };
+    // роботы: все (в том числе будущие) или выбрать
+    const mode = el('div', 'sub');
+    let pickAll = true;
+    const picks = el('div', 'row'); picks.style.cssText = 'gap:6px 14px;flex-wrap:wrap'; picks.hidden = true;
+    const cbs = RB.map((r) => { const l = el('label', 'row small'); l.style.cssText = 'gap:6px;align-items:center;flex-wrap:nowrap;cursor:pointer'; const c = el('input'); c.type = 'checkbox'; c.value = r.id; l.append(c, el('span', null, r.name)); picks.append(l); return c; });
+    const setMode = (all) => { pickAll = all; [...mode.children].forEach((x, i) => x.setAttribute('aria-pressed', (i === 0) === all)); picks.hidden = all; };
+    [['Все роботы, в том числе будущие', true], ['Выбрать роботов', false]].forEach(([t, v]) => { const b = el('button', null, t); b.type = 'button'; b.onclick = () => setMode(v); mode.append(b); });
+    setMode(true);
+    const dRow = el('div', 'row'); dRow.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
+    const d = el('input'); d.type = 'date'; d.min = today; d.max = payAddDays(today, 1100); d.value = payAddDays(today, 365); d.style.cssText = 'width:auto;padding:5px 8px';
+    const note = el('input'); note.value = 'подарок'; note.placeholder = 'Комментарий'; note.maxLength = 120; note.style.maxWidth = '220px';
+    const go = el('button', 'btn small', 'Подарить…'); go.type = 'button'; go.disabled = true;
+    dRow.append(el('span', 'small', 'Подарок до'), d, note, go);
+    go.onclick = async () => {
+      if (!target) return;
+      if (!d.value || d.value < today) { msg($('pay-msg'), 'Выберите дату «Подарок до» — не раньше сегодня.', 'err'); return; }
+      const robots = pickAll ? null : cbs.filter((c) => c.checked).map((c) => c.value);
+      if (robots && !robots.length) { msg($('pay-msg'), 'Отметьте роботов, которых дарите.', 'err'); return; }
+      const what = robots ? rbText(robots) : 'все роботы, в том числе будущие';
+      go.disabled = true;
+      try {
+        if (target.user) {
+          const u = target.user, nm = u.name || u.email || 'пользователь';
+          const { data: pv, error: pe } = await sb.rpc('admin_user_gift_preview', { p_user: u.id, p_date: d.value, p_robots: robots });
+          if (pe) { msg($('pay-msg'), errText(pe), 'err'); return; }
+          if (!(await askConfirm({ text: 'Подарок ' + nm + ' до ' + payD(d.value) + ': ' + what + '.\nФирм, где он владелец: ' + pv.firms + '.\n\nПолучат дату: ' + pv.set + ' ' + plural(pv.set, 'подключение', 'подключения', 'подключений') + ' (без даты или с датой раньше).'
+            + (pv.later ? '\nНе меняются — уже оплачены дольше: ' + pv.later + '.' : '') + (pv.trial ? '\nНе меняются — пробный период: ' + pv.trial + '.' : '')
+            + '\n\nРоботы из подарка, подключённые позже, получат ту же дату. Подарить?', ok: 'Подарить' }))) return;
+          const { data: r, error: e } = await sb.rpc('admin_user_gift_set', { p_user: u.id, p_date: d.value, p_note: note.value.trim() || null, p_robots: robots });
+          if (e) { msg($('pay-msg'), errText(e), 'err'); return; }
+          msg($('pay-msg'), nm + ': подарок до ' + payD(d.value) + ' — фирм ' + r.firms + ', получили дату подключений ' + r.robots + '.', 'ok');
+        } else {
+          if (!(await askConfirm({ text: 'Подарок для ' + target.email + ' до ' + payD(d.value) + ': ' + what + '.\n\nПользователя ещё нет в кабинете. Подарок начнёт действовать, когда он зарегистрируется этой почтой, подтвердит её и войдёт. Сохранить?', ok: 'Сохранить подарок' }))) return;
+          const { error: e } = await sb.rpc('admin_gift_pending_set', { p_email: target.email, p_date: d.value, p_note: note.value.trim() || null, p_robots: robots });
+          if (e) { msg($('pay-msg'), errText(e), 'err'); return; }
+          msg($('pay-msg'), target.email + ': подарок до ' + payD(d.value) + ' ждёт регистрации.', 'ok');
+        }
+        payDrawGifts();
+      } finally { go.disabled = !target; }
+    };
+    f.append(el('div', 'small', 'Кому'), qRow, who, el('div', 'small', 'Роботы'), mode, picks, dRow);
+    // заполнить форму из строки списка: «Продлить», «Изменить роботов», «Подарить снова»
+    const fill = (it, focus) => {
+      q.value = it.email || ''; payGiftQ = q.value; who.replaceChildren();
+      if (it.kind === 'user') { const u = { id: it.user_id, name: it.name, email: it.email, firms: it.firms }; who.append(el('b', null, (it.name || 'Без имени') + (it.email ? ' · ' + it.email : ''))); setTarget({ user: u }); }
+      else { who.append(el('span', null, 'Пользователя ещё нет — подарок ждёт регистрации почтой ' + it.email + '.')); setTarget({ email: it.email }); }
+      const ids = it.robot_ids && it.robot_ids.length ? it.robot_ids : null; setMode(!ids); cbs.forEach((c) => { c.checked = !!ids && ids.includes(c.value); });
+      d.value = focus === 'date' ? payAddDays(it.paid_until && it.paid_until > today ? it.paid_until : today, 365) : (it.paid_until && it.paid_until >= today ? it.paid_until : payAddDays(today, 365));
+      note.value = it.note || 'подарок';
+      f.scrollIntoView({ behavior: 'smooth', block: 'start' }); (focus === 'date' ? d : mode.children[1]).focus();
+      msg($('pay-msg'), focus === 'date' ? 'Выберите новую дату и нажмите «Подарить…».' : focus === 'robots' ? 'Отметьте роботов и нажмите «Подарить…». Роботы, убранные из подарка, дорабатывают до уже поставленной даты.' : 'Проверьте и нажмите «Подарить…».', 'ok');
+    };
+    // ---- список выданных подарков
+    const ST = { active: 'действует', pending: 'ждёт регистрации', ended: 'закончился', cancelled: 'отменён' };
+    const lst = el('div', 'stack'); lst.style.gap = '8px';
+    const flt = el('div', 'row'); flt.style.cssText = 'gap:8px;flex-wrap:wrap;align-items:center';
+    const sSel = el('select'); sSel.style.width = 'auto';
+    [['open', 'Действуют и ждут регистрации'], ['all', 'Все'], ['active', 'Действуют'], ['pending', 'Ждут регистрации'], ['ended', 'Закончились'], ['cancelled', 'Отменены']].forEach(([v, t]) => { const o = el('option', null, t); o.value = v; sSel.append(o); });
+    sSel.value = payGiftF;
+    const sq = el('input'); sq.type = 'search'; sq.placeholder = 'Имя или почта'; sq.value = payGiftS; sq.style.maxWidth = '240px';
+    flt.append(el('b', null, 'Выданные подарки'), sSel, sq);
+    const wrap = el('div', 'bulk-wrap'), t = el('table', 'bulk-tbl'), tb = el('tbody');
+    t.innerHTML = '<thead><tr><th>Кому</th><th>Роботы</th><th>До</th><th>Комментарий</th><th>Состояние</th><th>Выдал</th><th></th></tr></thead>'; t.append(tb); wrap.append(t);
+    const draw = () => {
+      tb.replaceChildren();
+      const s = sq.value.trim().toLowerCase();
+      const rows = ITEMS.filter((it) => (payGiftF === 'all' || (payGiftF === 'open' ? ['active', 'pending'].includes(it.state) : it.state === payGiftF))
+        && (!s || ((it.name || '') + ' ' + (it.email || '')).toLowerCase().includes(s)));
+      if (!rows.length) { const tr = el('tr'), td = el('td', 'muted', 'Подарков нет.'); td.colSpan = 7; tr.append(td); tb.append(tr); return; }
+      rows.forEach((it) => {
+        const tr = el('tr');
+        const c1 = el('td'); c1.append(el('div', null, it.name || (it.kind === 'pending' ? 'ещё не зарегистрирован' : 'Без имени')), el('div', 'tiny muted', (it.email || '') + (it.kind === 'user' && it.firms != null ? ' · владелец ' + it.firms + ' ' + plural(Number(it.firms), 'фирмы', 'фирм', 'фирм') : '')));
+        const c5 = el('td', 'small', ST[it.state] || it.state); if (it.state === 'cancelled' && it.cancelled_at) c5.append(el('div', 'tiny muted', fmt(it.cancelled_at) + (it.cancelled_by ? ' · ' + it.cancelled_by : '')));
+        const c6 = el('td', 'small', it.set_at ? (it.set_by || '—') : '—'); if (it.set_at) c6.append(el('div', 'tiny muted', fmt(it.set_at)));
+        const c7 = el('td'); const acts = el('div', 'row'); acts.style.cssText = 'gap:6px;flex-wrap:wrap'; c7.append(acts);
+        const btn = (tx, fn, cls) => { const b = el('button', 'btn ' + (cls || 'ghost') + ' small', tx); b.type = 'button'; b.onclick = fn; acts.append(b); };
+        if (it.state === 'cancelled') btn('Подарить снова', () => fill(it, 'again'));
+        else {
+          btn('Продлить', () => fill(it, 'date'));
+          btn('Изменить роботов', () => fill(it, 'robots'));
+          if (it.state !== 'ended') btn('Отменить', async () => {
+            const nm = it.name || it.email;
+            if (!(await askConfirm({ text: 'Отменить подарок ' + nm + '?\n\n' + (it.kind === 'pending' ? 'Подарок не применится при регистрации.' : 'Даты, уже поставленные роботам, остаются до конца. Новые роботы и новые фирмы подарок больше не получат.'), ok: 'Отменить подарок', danger: true }))) return;
+            const { error: e } = it.kind === 'pending' ? await sb.rpc('admin_gift_pending_cancel', { p_id: it.id }) : await sb.rpc('admin_user_gift_cancel', { p_user: it.user_id });
+            if (e) { msg($('pay-msg'), errText(e), 'err'); return; }
+            msg($('pay-msg'), nm + ': подарок отменён.', 'ok'); payDrawGifts();
+          });
+        }
+        tr.append(c1, el('td', 'small', rbText(it.robot_ids)), el('td', 'small', payD(it.paid_until)), el('td', 'small', it.note || ''), c5, c6, c7);
+        tb.append(tr);
+      });
+    };
+    sSel.onchange = () => { payGiftF = sSel.value; draw(); }; sq.oninput = () => { payGiftS = sq.value; draw(); };
+    lst.append(flt, wrap); draw();
+    box.append(f, lst);
+    if (payGiftQ) doFind();
   }
   // ---------- «Оплата» (#pay, 04.12.2026, этап 2): фирма × робот с галочками, срок, итог по ценам «Калькулятора» (функция pay), счёт, платёжка ----------
   // Сумму считает сервер тем же расчётом, что «Калькулятор» (/calc-core.js); здесь — только показ. Платёжки и счета в ИИ и Telegram не уходят.
@@ -12367,8 +12491,11 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   }
   async function renderPayPage() {
     const box = fresh('pay-page'); msg($('pp-msg'), '', 'ok');
-    const [{ data, error }, { data: vols }] = await Promise.all([sb.rpc('my_pay_rows'), sb.rpc('my_pay_vol')]);
+    const [{ data, error }, { data: vols }, { data: ugr }] = await Promise.all([sb.rpc('my_pay_rows'), sb.rpc('my_pay_vol'), sb.rpc('my_gift_robots')]);
     if (error) { msg($('pp-msg'), errText(error), 'err'); return; }
+    // «Подарок ESEP до …» — только владельцу фирмы, получателю подарка (решение Жанны 11.12.2026); остальным — «Оплачено до …»
+    const ugSet = new Set((ugr || []).map((x) => x.company_id + ':' + x.robot_id + ':' + x.paid_until));
+    const isUg = (r) => !r.vol && !r.gift && r.paid_until && ugSet.has(r.company_id + ':' + r.robot_id + ':' + r.paid_until);
     // «Разноска выписок», «Счета от поставщиков», «Акты сверки» — подписка фирмы со ступенью объёма (ответ Жанны 21): строки под роботами фирмы
     payRows = [...(data || []), ...(vols || []).map((v) => ({ ...v, robot: v.name, calc_key: v.fn, calc_tier: v.tier, status: 'active', gift: false, vol: true }))];
     payRows.sort((a, b) => String(a.firm).localeCompare(String(b.firm), 'ru') || (a.vol ? 1 : 0) - (b.vol ? 1 : 0));
@@ -12376,7 +12503,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     // по умолчанию отмечено неоплаченное и что кончается в ближайшие 7 дней; подарочные и уже выставленные — без галочки
     const payable = (r) => !r.gift && !!r.calc_key && !r.open_invoice;
     // объём без подписки сам не отмечается — только если подписка есть и кончается
-    if (!paySel) { paySel = new Set(); payRows.forEach((r) => { if (payable(r) && (r.vol ? r.paid_until && r.paid_until <= soon : !r.paid_until || r.paid_until <= soon)) paySel.add(payKey(r)); }); }
+    if (!paySel) { paySel = new Set(); payRows.forEach((r) => { if (payable(r) && !isUg(r) && (r.vol ? r.paid_until && r.paid_until <= soon : !r.paid_until || r.paid_until <= soon)) paySel.add(payKey(r)); }); }
     [...paySel].forEach((k) => { if (!payRows.some((r) => payKey(r) === k && payable(r))) paySel.delete(k); });
     if (!payRows.length) {
       const c = el('div', 'card empty'); c.append('Фирм для оплаты нет. Подключите роботов во вкладке фирмы «Роботы и отчёты» — ', Object.assign(el('a', null, '«Фирмы»'), { href: '#firms' }), '.');
@@ -12407,7 +12534,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
         c0.append(cb);
         const now = el('td', 'small');
         if (r.gift) now.append(el('span', 'tag ok', 'в подарок к роботам 1С'));
-        else if (r.paid_until) { const sp = el('span', null, (r.paid_until < today ? 'Подписка закончилась ' : 'Оплачено до ') + payD(r.paid_until)); if (r.paid_until <= soon) { sp.style.color = r.paid_until < today ? 'var(--bad)' : 'var(--warn)'; sp.style.fontWeight = '600'; } now.append(sp); }
+        else if (r.paid_until) { const sp = el('span', null, (r.paid_until < today ? 'Подписка закончилась ' : isUg(r) ? '🎁 Подарок ESEP до ' : 'Оплачено до ') + payD(r.paid_until)); if (r.paid_until <= soon) { sp.style.color = r.paid_until < today ? 'var(--bad)' : 'var(--warn)'; sp.style.fontWeight = '600'; } now.append(sp); }
         else now.append(el('span', null, r.is_trial ? 'Пробный' + (r.trial_until ? ' до ' + dDate(r.trial_until) : '') : 'Не оплачен'));
         if (r.status !== 'active' && !r.gift) now.append(el('div', 'tiny muted', 'ждёт настройки ESEP'));
         else if (!r.gift && !r.is_trial && !r.paid_until && r.paid_off_at) now.append(el('div', 'tiny muted', 'настроен, ждёт оплаты — включится сразу после оплаты'));
@@ -14739,7 +14866,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   async function route() {
     if (!user) { show('auth'); return; }
     if (!profile) {
-      await sb.rpc('accept_my_invites'); await loadProfile();
+      await sb.rpc('accept_my_invites'); try { await sb.rpc('claim_my_gifts'); } catch (e) { /* подарок по почте — не мешает входу */ } await loadProfile();
       if (profile && (profile.archived_at || profile.blocked_at)) { profile = null; show('auth'); return; }
       const { data: adm } = await sb.rpc('am_i_admin'); isAdmin = !!adm; await Promise.all([loadRights(), featLoad()]); { const { data: cu } = await sb.rpc('can_run_uipath'); canUipath = !!cu; } aiInit(); $('nav-admin').hidden = !isAdmin; $('nav-bill').hidden = !isAdmin; $('nav-calc').hidden = !isAdmin; $('nav-pay').hidden = !Object.values(myRoles).some((r) => can(r, 'pay'));
       if (IS_TEST) testRoleBar();

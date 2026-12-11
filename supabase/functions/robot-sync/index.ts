@@ -1,6 +1,7 @@
 // Робот UiPath «Диагностика» в начале работы спрашивает кабинет: какие фирмы отмечены для синхронизации с ИС ЭСФ.
 // Заголовок x-robot-key (тот же ключ, что у robot-api). Тело: {"action":"sync_take","robot":"esf_diagnostics"}.
-// Ответ: {"ok":true,"request_id":"…"|null,"firms":[{"bin","onec_url","name"}]}.
+// Ответ: {"ok":true,"request_id":"…"|null,"firms":[{"id","bin","onec_url","name","onec_error"?}]}. 11.12.2026: фирма не подтверждена в базе 1С —
+// onec_url '' и onec_error (SQL onec_robot_firms; в заявке — внутри sync_take).
 // 07.12.2026 (решение Жанны): Access больше не источник фирм — если отмеченных нет, кабинет сам отдаёт все фирмы,
 // у которых робот подключён (enabled, status active) и заполнен адрес 1С («all»:true). Из Access робот берёт только ЭЦП и пароль.
 // {"action":"stop_check","robot":"…"} -> {"ok":true,"stop":true|false} — просили ли в кабинете остановиться после текущей фирмы.
@@ -22,11 +23,18 @@ Deno.serve(async (req) => {
     if (error) return json({ ok: false, error: error.message }, 500);
     if (p.action === 'sync_take' && data && (data as any).ok !== false && !((data as any).firms || []).length) {
       const { data: rs, error: e2 } = await db.from('company_robots')
-        .select('enabled,status,robots!inner(code),companies!inner(bin,onec_url,name,archived_at)')
+        .select('company_id,robot_id,enabled,status,robots!inner(code),companies!inner(bin,onec_url,name,archived_at)')
         .eq('robots.code', code).eq('enabled', true).eq('status', 'active').is('companies.archived_at', null);
       if (e2) return json({ ok: false, error: e2.message }, 500);
-      const firms = (rs || []).map((x: any) => x.companies).filter((c: any) => c && String(c.onec_url || '').trim() && String(c.bin || '').replace(/\D/g, '').length === 12)
-        .map((c: any) => ({ bin: c.bin, onec_url: String(c.onec_url).trim(), name: c.name }));
+      const ok = (rs || []).filter((x: any) => x.companies && String(x.companies.onec_url || '').trim() && String(x.companies.bin || '').replace(/\D/g, '').length === 12);
+      // 11.12.2026: адрес 1С — только фирмам, подтверждённым в базе (SQL onec_robot_firms, как robot-api firms и sync_take):
+      // не подтверждена — onec_url '', onec_error и строка onec_access у робота фирмы (карточка 2026-12-11-parol-robota-po-firme)
+      let firms: any[] = [];
+      if (ok.length) {
+        const { data: rf, error: e3 } = await db.rpc('onec_robot_firms', { p_robot: ok[0].robot_id, p_ids: ok.map((x: any) => x.company_id) });
+        if (e3) return json({ ok: false, error: e3.message }, 500);
+        firms = ((rf || []) as any[]).map((c: any) => ({ id: c.id, bin: c.bin, onec_url: String(c.onec_url ?? '').trim(), name: c.name, ...(c.onec_error ? { onec_error: c.onec_error } : {}) }));
+      }
       return json({ ...(data as Record<string, unknown>), ok: true, request_id: (data as any).request_id ?? null, firms, all: true });
     }
     return json(data);

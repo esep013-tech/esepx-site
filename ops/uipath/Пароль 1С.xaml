@@ -41,40 +41,22 @@
       <AssemblyReference>System.Collections</AssemblyReference>
       <AssemblyReference>UiPath.System.Activities</AssemblyReference>
       <AssemblyReference>UiPath.Studio.Constants</AssemblyReference>
+      <AssemblyReference>System.Diagnostics.Process</AssemblyReference>
+      <AssemblyReference>System.ComponentModel.Primitives</AssemblyReference>
     </sco:Collection>
   </TextExpression.ReferencesForImplementation>
-  <!-- Общий шаг роботов, которые входят в 1С пользователем «Робот» (окно 1cv8c.exe или OData), 11.12.2026.
+  <!-- Общий шаг роботов, которые входят в 1С пользователем «Робот», 11.12.2026.
        С 10.12.2026 у каждой базы 1С свой пароль «Робота»; зашитого и запасного общего пароля в роботах нет (решения Жанны 11.12.2026).
        Всю работу делает C:\ESEP\vault\vault-1c.ps1 (ops/esep-pc): разблокировать служебной учёткой, прочитать коллекцию «1С Робот», заблокировать.
-       out_ТаблицаПаролей1С: «База» (адрес без https://, нижний регистр, без «/» в конце), «Пароль». Запасного общего пароля нет.
-       Вызывается из Main.xaml один раз за запуск (ops/uipath/patch_parol_1c.py). Пароли не логировать: в журнал — только число баз;
-       у действия с паролями — Private (UiPath не пишет значения в журнал). -->
+       Запуск — внешним PowerShell 7 через Invoke Code, как «Хранилище ЭЦП»: встроенный Invoke PowerShell в Studio 27 не загружается.
+       out_ТаблицаПаролей1С: «База» (адрес без https://, нижний регистр, без «/» в конце), «Пароль».
+       Пароли не логировать: в журнал — только число баз. -->
   <Sequence DisplayName="Пароль 1С" sap2010:WorkflowViewState.IdRef="Sequence_1">
-    <Sequence.Variables>
-      <Variable x:TypeArguments="x:String" Default="C:\ESEP\vault" Name="папкаСкриптов" />
-      <Variable x:TypeArguments="sco:Collection(sd:DataTable)" Name="результат" />
-    </Sequence.Variables>
-    <ui:InvokePowerShell x:TypeArguments="sd:DataTable" CommandText="[&quot;Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; &amp; '&quot; + папкаСкриптов + &quot;\vault-1c.ps1'&quot;]" DisplayName="Прочитать пароли «Робота» 1С" IsScript="True" Output="[результат]" Private="True" sap2010:WorkflowViewState.IdRef="InvokePowerShell`1_1">
-      <ui:InvokePowerShell.Parameters>
-        <scg:List x:TypeArguments="InArgument" Capacity="0" />
-      </ui:InvokePowerShell.Parameters>
-      <ui:InvokePowerShell.PowerShellVariables>
-        <scg:List x:TypeArguments="InArgument" Capacity="0" />
-      </ui:InvokePowerShell.PowerShellVariables>
-    </ui:InvokePowerShell>
-    <If Condition="[результат Is Nothing OrElse результат.Count = 0 OrElse результат(0) Is Nothing]" DisplayName="Таблица пришла?" sap2010:WorkflowViewState.IdRef="If_1">
-      <If.Then>
-        <Throw DisplayName="Нет таблицы" Exception="[New Exception(&quot;Хранилище не вернуло пароли «Робота» 1С&quot;)]" sap2010:WorkflowViewState.IdRef="Throw_1" />
-      </If.Then>
-    </If>
-    <Assign DisplayName="out_ТаблицаПаролей1С" sap2010:WorkflowViewState.IdRef="Assign_1">
-      <Assign.To>
-        <OutArgument x:TypeArguments="sd:DataTable">[out_ТаблицаПаролей1С]</OutArgument>
-      </Assign.To>
-      <Assign.Value>
-        <InArgument x:TypeArguments="sd:DataTable">[результат(0)]</InArgument>
-      </Assign.Value>
-    </Assign>
+    <ui:InvokeCode ContinueOnError="{x:Null}" Code="' Внешний PowerShell 7 вместо встроенного Invoke PowerShell (в Studio 27 он падает) — как в «Хранилище ЭЦП».&#xA;' vault-1c.ps1 отдаёт таблицу «База», «Пароль»; каждое значение — Base64 (UTF-8), чтобы пароль с любыми знаками не ломал разбор.&#xA;' Пароли — только в памяти (вывод процесса), в журнал не пишутся.&#xA;Dim cols As String() = {&quot;База&quot;, &quot;Пароль&quot;}&#xA;Dim cmd As String = &quot;try { $r = &amp; 'C:\ESEP\vault\vault-1c.ps1'&quot;&#xA;cmd &amp;= &quot;; $cols = @('База','Пароль')&quot;&#xA;cmd &amp;= &quot;; $rows = @($r | ForEach-Object { if ($_ -is [Data.DataTable]) { $_.Rows } else { $_ } } | Where-Object { $_ -is [Data.DataRow] })&quot;&#xA;cmd &amp;= &quot;; foreach ($x in $rows) { 'ROW|' + (($cols | ForEach-Object { $v = ''; if ($x.Table.Columns.Contains($_)) { $v = [string]$x[$_] }; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($v)) }) -join '|') }&quot;&#xA;cmd &amp;= &quot;; 'DONE|' + $rows.Count&quot;&#xA;' ошибка скрипта — одной строкой ERR|; у ошибок bw — только какая команда bw, без её вывода&#xA;cmd &amp;= &quot; } catch { $m = [string]$_.Exception.Message; if ($m -match '^(bw [^:]+):' -and $m -notmatch 'нет ответа') { $m = $Matches[1] + ': ошибка bw' }&quot;&#xA;cmd &amp;= &quot;; $m = ($m -replace '\s+', ' ').Trim(); if ($m.Length -gt 300) { $m = $m.Substring(0, 300) }; 'ERR|' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($m)) }&quot;&#xA;Dim psi As New System.Diagnostics.ProcessStartInfo(&quot;C:\Program Files\PowerShell\7\pwsh.exe&quot;)&#xA;psi.Arguments = &quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand &quot; &amp; Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(&quot;[Console]::OutputEncoding = [Text.Encoding]::UTF8; $ErrorActionPreference = 'Stop'; &quot; &amp; cmd))&#xA;psi.UseShellExecute = False : psi.RedirectStandardOutput = True : psi.RedirectStandardError = True : psi.CreateNoWindow = True&#xA;psi.StandardOutputEncoding = System.Text.Encoding.UTF8 : psi.StandardErrorEncoding = System.Text.Encoding.UTF8&#xA;Dim outText As String = &quot;&quot;, errText As String = &quot;&quot;&#xA;' Тайм-аут 600 с, как у «Хранилища ЭЦП»: не уложился — процесс со всеми дочерними (bw) снимается.&#xA;Using proc As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)&#xA;  Dim tOut = proc.StandardOutput.ReadToEndAsync()&#xA;  Dim tErr = proc.StandardError.ReadToEndAsync()&#xA;  If Not proc.WaitForExit(600000) Then&#xA;    Try&#xA;      proc.Kill(True)&#xA;    Catch&#xA;    End Try&#xA;    Throw New Exception(&quot;Пароль 1С: vault-1c.ps1 не ответил за 10 минут — остановлен. Проверьте компьютер ESEP (хранилище, замок vault-sync).&quot;)&#xA;  End If&#xA;  proc.WaitForExit()&#xA;  outText = tOut.Result&#xA;  errText = tErr.Result&#xA;End Using&#xA;errText = System.Text.RegularExpressions.Regex.Replace(errText, ChrW(27) &amp; &quot;\[[0-9;]*m&quot;, &quot;&quot;)&#xA;Dim tab As New System.Data.DataTable(&quot;Пароли 1С&quot;)&#xA;For Each c As String In cols&#xA;  tab.Columns.Add(c, GetType(String))&#xA;Next&#xA;Dim done As Boolean = False&#xA;Dim errMsg As String = &quot;&quot;&#xA;For Each l As String In outText.Split({vbLf}, StringSplitOptions.RemoveEmptyEntries)&#xA;  Dim s As String = l.Trim()&#xA;  If s.StartsWith(&quot;ROW|&quot;) Then&#xA;    Dim parts As String() = s.Substring(4).Split(&quot;|&quot;c)&#xA;    If parts.Length = cols.Length Then&#xA;      Dim r As System.Data.DataRow = tab.NewRow()&#xA;      For i As Integer = 0 To cols.Length - 1&#xA;        r(i) = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(parts(i)))&#xA;      Next&#xA;      tab.Rows.Add(r)&#xA;    End If&#xA;  ElseIf s.StartsWith(&quot;DONE|&quot;) Then&#xA;    done = True&#xA;  ElseIf s.StartsWith(&quot;ERR|&quot;) Then&#xA;    errMsg = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(s.Substring(4)))&#xA;  End If&#xA;Next&#xA;If errMsg &lt;&gt; &quot;&quot; Then Throw New Exception(&quot;Хранилище не вернуло пароли «Робота» 1С: &quot; &amp; errMsg)&#xA;If Not done Then Throw New Exception(&quot;Хранилище не вернуло пароли «Робота» 1С (C:\ESEP\vault\vault-1c.ps1)&quot; &amp; If(errText.Trim() &lt;&gt; &quot;&quot;, &quot;: &quot; &amp; Left(errText.Trim(), 300), &quot;&quot;))&#xA;If errText.Trim() &lt;&gt; &quot;&quot; Then Console.WriteLine(&quot;vault-1c: &quot; &amp; Left(errText.Trim(), 300))&#xA;outT = tab" DisplayName="Прочитать пароли «Робота» 1С (vault-1c.ps1)" sap2010:WorkflowViewState.IdRef="InvokeCode_1">
+      <ui:InvokeCode.Arguments>
+        <OutArgument x:TypeArguments="sd:DataTable" x:Key="outT">[out_ТаблицаПаролей1С]</OutArgument>
+      </ui:InvokeCode.Arguments>
+    </ui:InvokeCode>
     <ui:LogMessage DisplayName="Сколько баз" Level="Info" Message="[&quot;Пароль 1С: баз в хранилище &quot; + out_ТаблицаПаролей1С.Rows.Count.ToString]" sap2010:WorkflowViewState.IdRef="LogMessage_1" />
   </Sequence>
 </Activity>

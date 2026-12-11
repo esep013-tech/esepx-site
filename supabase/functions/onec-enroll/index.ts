@@ -8,19 +8,30 @@
 //   start  { company_id }                 — кабинет, вход обязателен; владелец/главбух/сопровождение фирмы (req_edit) или администратор ESEP.
 //                                           Ответ: код (30 минут), ссылка esep1c://connect/<база>?c=<код> для помощника.
 //   report { code, step, text?, info? }   — обработка: 'opened' (открылась), 'not_admin' (вошёл не администратор), 'error'.
+//   esf_plan { code, conn }               — обработка (план до «Подключить», 11.12.2026): фирмы этой базы для профиля ИС ЭСФ «Робот» —
+//                                           БИН, название, вид, причина «не создать» (issue), нет пароля ИС ЭСФ (no_pass). Без ИИН, код не тратится.
 //   claim  { code, conn }                 — обработка: conn = СтрокаСоединенияИнформационнойБазы(); база должна совпасть с базой кода.
-//                                           Один раз. Ответ: логин и новый пароль.
+//                                           Один раз. Ответ: логин и новый пароль; esf — фирмы базы с ИИН владельца ключа ЭЦП
+//                                           (профиль ИС ЭСФ «Робот», карточка 2026-12-11-profil-is-esf; ИИН — только здесь и в claim_manual).
+//   peek   { hash, base }                 — помощник ESEP (esep-open-1c.js) до запуска 1С, без входа: hash = sha256 кода; ответ {ok} —
+//                                           код живой и выдан на этот адрес базы. Код не тратится (11.12.2026, вместо вопроса «Да/Нет»).
 //   finish { code, ok?, text?, info? }    — обработка: пароль поставлен (ok) или нет (text). Сервер сам идёт в OData новым паролем.
 //   recheck { company_id }                — кабинет (вход, req_edit): «Проверить ещё раз» — повторная проверка последнего выданного пароля (до 24 часов).
 //   claim_manual { code }                 — запасной путь «вручную»: кабинет (вход, req_edit) показывает пароль один раз, пользователь вводит его в 1С;
 //                                           потом кабинет вызывает finish тем же кодом.
 //   vault_backfill {}                     — только администратор ESEP («Управление» → «Доступ к 1С» → «Отправить копии в хранилище»): базы с рабочим
 //                                           паролем без принятой копии → копия в хранилище ESEP (onecVaultCopy). Ответ: сколько отправлено, ошибки без паролей.
+//   daty_check { base }                   — только администратор ESEP («Управление» → «Доступ к 1С» → «Проверить даты запрета», 11.12.2026): только ЧТЕНИЕ
+//                                           «Даты запрета изменения», «Применять дату запрета для полных прав» и записей регистра ДатыЗапретаИзменения
+//                                           («для всех пользователей» и личных «Робота»). Ответ: {ok, steps:[{ok, text}]}. Галочки клиента не трогаем
+//                                           (решение Жанны 11.12.2026 10:27; логика — _shared/daty_zapreta.ts).
 // Ошибки по коду одинаковые («код не подходит или устарел») — не раскрывают, есть ли такой код.
 // Сверка ws= в claim защищает только от запуска «не в той базе» по ошибке: строку соединения присылает сам держатель кода.
 // Защита держится на секретности одноразового кода (192 бита, 30 минут, в базе только хеш) и на правиле onec_enroll_start (база других фирм — только администратор).
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { onecBase, onecGenPassword, onecSeal, onecOpen, onecTryGet, onecHostPublic, onecVaultCopy, ONEC_VAULT_STALE } from '../_shared/onec_auth.ts';
+import { datyCheck } from '../_shared/daty_zapreta.ts';
+import { binOf, cleanBins, orgBins, wrongBaseText } from '../_shared/onec_orgs.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -54,8 +65,43 @@ function cleanInfo(x: any) {
   const arr = (v: any) => Array.isArray(v) ? v.slice(0, 20).map((s) => clip(s, 120)) : [];
   // must_change / pwd_days — обработка с 10.12.2026: требует ли 1С у «Робота» смену пароля при входе, срок действия пароля (дней, 0 — нет)
   const days = Number(x.pwd_days);
-  return { removed: arr(x.removed), profiles: arr(x.profiles), notes: arr(x.notes), user: clip(x.user, 20), platform: clip(x.platform, 40),
-    must_change: x.must_change === true, pwd_days: Number.isFinite(days) && days > 0 ? Math.min(Math.floor(days), 100000) : 0 };
+  // full — обработка с 11.12.2026: дала ли «Роботу» «Администратор» (полные права); esf_profile — нашла ли профиль ИС ЭСФ «Робота» (ok / missing / unknown)
+  // esf — обработка с профилем ИС ЭСФ (11.12.2026): итог по каждой фирме базы [{bin, st}] — только БИН и код, без ИИН; нет поля — старая обработка
+  const esf = Array.isArray(x.esf) ? cleanEsf(x.esf) : undefined;
+  // done — обработка с 11.12.2026 (короткие тексты): что сделано и технические замечания — для администратора ESEP, клиенту не показываются
+  const done = Array.isArray(x.done) ? x.done.slice(0, 40).map((s: unknown) => clip(s, 400)) : undefined;
+  return { ...(done ? { done } : {}), removed: arr(x.removed), profiles: arr(x.profiles), notes: Array.isArray(x.notes) ? x.notes.slice(0, 20).map((s: unknown) => clip(s, 300)) : [], user: clip(x.user, 20), platform: clip(x.platform, 40),
+    must_change: x.must_change === true, pwd_days: Number.isFinite(days) && days > 0 ? Math.min(Math.floor(days), 100000) : 0,
+    full: x.full === true, esf_profile: clip(x.esf_profile, 20), ...(esf ? { esf } : {}) };
+}
+// итог обработки по профилю ИС ЭСФ «Робот»: что создано, что нет и почему (до 20 фирм)
+const ESF_ST = ['created', 'updated', 'ok', 'no_iin', 'no_key', 'wrong_owner', 'not_director', 'no_director', 'no_org', 'error'];
+function cleanEsf(a: any[]) {
+  return a.slice(0, 20).map((r) => ({ bin: String(r?.bin ?? '').replace(/\D/g, '').slice(0, 12), st: ESF_ST.includes(String(r?.st)) ? String(r.st) : 'error' }))
+    .filter((r) => r.bin.length === 12);
+}
+// фирмы базы кода для профиля ИС ЭСФ (SQL onec_enroll_esf): с ИИН — только обработке в claim / кабинету в claim_manual, иначе без него
+async function esfFirms(hash: string, withIin: boolean) {
+  const { data } = await srv.rpc('onec_enroll_esf', { p_hash: hash });
+  return (Array.isArray(data) ? data : []).map((f: any) => ({
+    bin: String(f.bin || ''), name: clip(f.name, 200), kind: f.kind === 'ip' ? 'ip' : 'too', no_pass: f.no_pass === true,
+    ...(f.issue ? { issue: String(f.issue) } : {}),
+    ...(withIin && !f.issue && /^\d{12}$/.test(String(f.iin || '')) ? { iin: String(f.iin), owner: clip(f.owner, 200) } : {}),
+  }));
+}
+// IP клиента для лимита peek — только то, что поставил наш прокси, а не то, что прислал клиент:
+//   облако Supabase (тест) — cf-connecting-ip (его перезаписывает Cloudflare);
+//   db.esepx.kz — Caddy заменяет пришедший X-Forwarded-For адресом клиента, Kong дописывает адрес Caddy (внутренний) →
+//   берём самый правый не внутренний адрес X-Forwarded-For (то, что клиент мог дописать слева, не учитывается).
+// Нет адреса — '' (тогда только лимит на код, без общего счётчика).
+const IS_CLOUD = /\.supabase\.co/.test(Deno.env.get('SUPABASE_URL') || '');
+const PRIVATE_IP = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|::ffff:(10|127|192\.168|172\.(1[6-9]|2\d|3[01]))\.|f[cd][0-9a-f]{2}:|fe80:)/i;
+const IP_RE = /^[0-9a-f.:]{3,45}$/i;
+function clientIp(req: Request): string {
+  if (IS_CLOUD) { const cf = String(req.headers.get('cf-connecting-ip') || '').trim(); return IP_RE.test(cf) ? cf : ''; }
+  const xs = String(req.headers.get('x-forwarded-for') || '').split(',').map((x) => x.trim()).filter((x) => IP_RE.test(x));
+  for (let i = xs.length - 1; i >= 0; i--) if (!PRIVATE_IP.test(xs[i])) return xs[i];
+  return '';
 }
 // база из строки соединения 1С: ws="https://…/база"; (файловая или серверная база — null)
 function connBase(conn: string): string | null {
@@ -128,6 +174,37 @@ Deno.serve(async (req) => {
       return j({ ok: true, sent, stale, errors });
     }
 
+    // «Проверить даты запрета» (решение Жанны 11.12.2026 10:27): только чтение — применяются ли даты к полным правам, есть ли у «Робота» своя дата
+    if (action === 'daty_check') {
+      const sbUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false } });
+      const { data: u } = await sbUser.auth.getUser();
+      if (!u?.user) return j({ ok: false, error: 'Войдите в кабинет' }, 401);
+      const { data: adm } = await sbUser.rpc('am_i_admin');
+      if (!adm) return j({ ok: false, error: 'Только для администратора ESEP' }, 403);
+      let base: string;
+      try { base = onecBase(String(p.base || '')); } catch (e) { return j({ ok: false, error: (e as Error).message }); }
+      const { data: cs, error: ce } = await srv.from('companies').select('onec_url').not('onec_url', 'is', null).range(0, 9999);
+      if (ce) return j({ ok: false, error: ce.message });
+      if (!(cs ?? []).some((c: any) => { try { return onecBase(String(c.onec_url)) === base; } catch { return false; } })) return j({ ok: false, error: 'Этой 1С нет у фирм кабинета' });
+      try { await onecHostPublic(base); } catch (e) { return j({ ok: false, error: (e as Error).message }); }
+      try {
+        const r = await datyCheck(base);
+        console.log('onec-enroll daty_check', new URL(base).host, r.ok ? 'ok' : 'error');
+        return j(r);
+      } catch (e) { return j({ ok: false, error: String((e as Error).message || e), steps: [] }); }
+    }
+    // помощник ESEP до запуска 1С (11.12.2026): код живой и выдан на этот адрес? Присылает sha256 кода, не сам код; ответ — только ok.
+    // Код не тратится; лимиты — в SQL onec_enroll_peek (IP — только как sha256, 20 за 10 минут; IP не определён — только лимит 10 проверок на код).
+    if (action === 'peek') {
+      const hash = String(p.hash || '').toLowerCase();
+      let base: string;
+      try { base = onecBase(String(p.base || '')); } catch { return j({ ok: false }); }
+      if (!/^[0-9a-f]{64}$/.test(hash)) return j({ ok: false });
+      const ip = clientIp(req);
+      const { data } = await srv.rpc('onec_enroll_peek', { p_hash: hash, p_base: base, p_ip_hash: ip ? await sha('peek:' + ip) : null });
+      return j({ ok: data === true });
+    }
+
     // дальше — по коду (обработка из 1С — без входа в кабинет)
     const code = String(p.code || '');
     if (!CODE_RE.test(code) || !code.startsWith(PREFIX)) return j({ ok: false, error: BAD_CODE });
@@ -148,7 +225,10 @@ Deno.serve(async (req) => {
       const s = await onecSeal(e.base, LOGIN, pass);
       const { data: c } = await srv.rpc('onec_enroll_claim', { p_hash: hash, p_base: e.base, p_login: LOGIN, p_ct: s.ct, p_iv: s.iv, p_kid: s.kid });
       if (!c?.ok) return j({ ok: false, error: BAD_CODE });
-      return j({ ok: true, login: LOGIN, password: pass });
+      // способ «вручную»: какие профили отметил пользователь, сервер не видит (OData прав не показывает) — права «Робота» по инструкции (verify)
+      await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: 'opened', p_error: null, p_info: { manual: true } });
+      // профиль ИС ЭСФ «Робот» вручную — шаг инструкции: ИИН владельца ключа (его и так видит req_edit в блоке «ЭЦП»)
+      return j({ ok: true, login: LOGIN, password: pass, esf: await esfFirms(hash, true) });
     }
 
     if (action === 'report') {
@@ -156,6 +236,15 @@ Deno.serve(async (req) => {
       if (!['opened', 'not_admin', 'error'].includes(step)) return j({ ok: false, error: 'Неизвестный шаг' }, 400);
       const { data } = await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: step, p_error: clip(p.text, 500) || null, p_info: cleanInfo(p.info) });
       return j({ ok: !!data?.ok, ...(data?.ok ? {} : { error: BAD_CODE }) });
+    }
+
+    // план обработки до «Подключить»: для каких фирм будет создан профиль ИС ЭСФ «Робот» — без ИИН, код не тратится
+    if (action === 'esf_plan') {
+      const { data: e } = await srv.rpc('onec_enroll_get', { p_hash: hash });
+      if (!e || e.expired || e.claimed_at) return j({ ok: false, error: BAD_CODE });
+      const cb = connBase(String(p.conn || ''));
+      if (!cb || cb.toLowerCase() !== String(e.base).toLowerCase()) return j({ ok: false, error: 'Обработка запущена не в той базе 1С: код выдан для ' + e.base + '.' });
+      return j({ ok: true, firms: await esfFirms(hash, false) });
     }
 
     if (action === 'claim') {
@@ -167,11 +256,24 @@ Deno.serve(async (req) => {
         return j({ ok: false, error: 'Обработка запущена не в той базе 1С: код выдан для ' + e.base + '. Откройте эту базу и запустите обработку в ней.' });
       }
       try { await onecHostPublic(e.base); } catch (x) { return j({ ok: false, error: (x as Error).message }); }
+      // фирма кода должна быть среди организаций этой базы (решение Жанны 11.12.2026 11:10) — сверка ДО выдачи пароля.
+      // bins — БИН/ИИН организаций базы от обработки (с 11.12.2026); старая обработка их не шлёт — сверка по OData в verify
+      const bins = cleanBins(p.bins);
+      if (bins && bins.length) {
+        const { data: co } = await srv.from('companies').select('bin').eq('id', e.company_id).maybeSingle();
+        const b = binOf(co?.bin);
+        if (/^\d{12}$/.test(b) && !bins.includes(b)) {
+          const t = wrongBaseText(b);
+          await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: 'error', p_error: t, p_info: null });
+          return j({ ok: false, error: t + ' Пароль «Робота» не выдан, в базе ничего не изменено.' });
+        }
+      }
       const pass = newPassword();
       const s = await onecSeal(e.base, LOGIN, pass);
       const { data: c } = await srv.rpc('onec_enroll_claim', { p_hash: hash, p_base: e.base, p_login: LOGIN, p_ct: s.ct, p_iv: s.iv, p_kid: s.kid });
       if (!c?.ok) return j({ ok: false, error: BAD_CODE });
-      return j({ ok: true, login: LOGIN, password: pass });
+      if (bins && bins.length) await srv.rpc('onec_cred_bins', { p_base: e.base, p_bins: bins });
+      return j({ ok: true, login: LOGIN, password: pass, esf: await esfFirms(hash, true) });
     }
 
     if (action === 'finish') {
@@ -209,7 +311,7 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
   if (r.status === 403 && !/"odata\.error"|<m:error/i.test(r.text)) return fail('Сервер 1С отказал в доступе (403) не от имени 1С — возможно, адрес сервера ESEP закрыт у хостера 1С.' + AGAIN);
   if (r.status !== 200 && r.status !== 403) return fail('OData 1С ответила ошибкой ' + r.status + ' — проверьте, что в публикации базы включена OData.' + AGAIN);
   const warn: string[] = [];
-  let cred = '';
+  let cred = '', orgs: string[] | null = null;
   // находка 10.12.2026 (trever): OData пускает, а обычный вход «Робота» (так входит UiPath) 1С останавливает окном «Смена пароля».
   // Обработка снимает это требование сама; если не смогла — не «подключён», а понятная ошибка. Пароль остаётся во временных (24 часа).
   if (info && info.must_change) return fail('1С требует у «Робота» сменить пароль при входе — роботы на этом остановятся. Снимите у «Робота» галочку «Потребовать установку пароля при входе» (1С: Администрирование → Настройки пользователей и прав → Пользователи → «Робот») и нажмите в кабинете ESEP «Проверить ещё раз».');
@@ -223,17 +325,50 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
     if (n < 0) return fail('По адресу OData отвечает не 1С — проверьте адрес 1С.' + AGAIN);
     if (n === 0) warn.push('В 1С не выбран состав OData: Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» (в старых версиях — «Настройка стандартного интерфейса OData») → «Состав».');
     else {
+      // организации базы: фирма кода должна быть среди них (решение Жанны 11.12.2026 11:10); БИН всех организаций — в onec_cred.org_bins
+      let o: { status: number; text: string } | null = null;
+      try { o = await onecTryGet(t.base, t.login, pass, 'Catalog_%D0%9E%D1%80%D0%B3%D0%B0%D0%BD%D0%B8%D0%B7%D0%B0%D1%86%D0%B8%D0%B8?$format=json', true); } catch { /* сеть — без сверки */ }
+      if (o && o.status !== 200) warn.push('Справочник «Организации» не открыт в OData (ответ ' + o.status + ') — откройте его в «Составе» OData.');
+      if (o && o.status === 200) {
+        try { orgs = orgBins(JSON.parse(o.text).value || []); } catch { /* не JSON */ }
+        if (orgs && orgs.length) {
+          const { data: eg } = await srv.rpc('onec_enroll_get', { p_hash: hash });
+          const { data: co } = eg?.company_id ? await srv.from('companies').select('bin').eq('id', eg.company_id).maybeSingle() : { data: null };
+          const b = binOf(co?.bin);
+          if (/^\d{12}$/.test(b) && !orgs.includes(b)) {
+            await srv.rpc('onec_cred_bins', { p_base: t.base, p_bins: orgs });
+            return fail(wrongBaseText(b) + ' Подключение этой фирмы не засчитано.');
+          }
+        }
+      }
+      // константы дат запрета изменения (11.12.2026): «Диагностика поступлений и реализаций» выключает их через OData на время загрузки
+      // и возвращает как было; без них робот фирму не начинает. Обработка с 11.12.2026 открывает их сама — замечание для старой и «вручную»
       try {
-        const o = await onecTryGet(t.base, t.login, pass, 'Catalog_%D0%9E%D1%80%D0%B3%D0%B0%D0%BD%D0%B8%D0%B7%D0%B0%D1%86%D0%B8%D0%B8?$top=1&$select=Ref_Key&$format=json', false);
-        if (o.status !== 200) warn.push('Справочник «Организации» не открыт в OData (ответ ' + o.status + ') — откройте его в «Составе» OData.');
+        const dz = await onecTryGet(t.base, t.login, pass, encodeURI('Constant_ИспользоватьДатыЗапретаИзменения') + '?$format=json', false);
+        if (dz.status !== 200) warn.push('Константы дат запрета изменения не открыты в OData (ответ ' + dz.status + ') — без них «Диагностика поступлений и реализаций» не начнёт загрузку. Откройте в «Составе» OData константы «Использовать даты запрета изменения» и «Применять дату запрета для полных прав» или нажмите в кабинете ESEP «Подключить заново».');
       } catch { /* необязательная проверка */ }
     }
   }
-  if (warn.length) await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: 'opened', p_error: null, p_info: { ...(info || {}), notes: [...((info && info.notes) || []), ...warn] } });
+  // права администратора «Робота» (решение Жанны 11.12.2026 — во всех базах). По OData их не проверить (нет надёжного признака, карточка
+  // 2026-12-11-prava-robota-diagnostika) — права берутся из отчёта обработки (её список профилей), «вручную» — по инструкции (шаг 04).
+  // «Проверить ещё раз» (info нет) — из сохранённого отчёта. Нет прав — замечание, не отказ: пароль уже стоит, терять его нельзя
+  // (старая обработка «Администратор» не даёт). В кабинете — строка «без прав администратора» и «Подключить заново» (onec_cred.full_rights),
+  // поэтому в «Что ещё сделать» (notes) не пишется — только в ответ обработке и кабинету.
+  const si: any = info || (await srv.rpc('onec_enroll_info', { p_hash: hash })).data || null;
+  let full: boolean | null = null, src = '';
+  if (si && si.manual) { full = true; src = 'manual'; }
+  else if (si && Array.isArray(si.profiles) && si.profiles.length) { full = si.profiles.includes('Администратор'); src = 'epf'; }
+  const warnOnly: string[] = [];
+  if (full !== true) warnOnly.push('У «Робота» нет прав администратора — «Диагностика поступлений и реализаций» не сможет работать. Дайте «Роботу» профиль «Администратор» или нажмите в кабинете ESEP «Подключить заново».');
+  if (warn.length) await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: 'opened', p_error: null, p_info: { ...(si || {}), notes: [...((si && si.notes) || []), ...warn] } });
   const { data: d } = await srv.rpc('onec_enroll_finish', { p_hash: hash, p_ok: true, p_error: null });
   if (!d?.ok) return { ok: false, error: BAD_CODE };
+  await srv.rpc('onec_cred_full', { p_base: t.base, p_full: full, p_src: src || null });
+  if (orgs && orgs.length) await srv.rpc('onec_cred_bins', { p_base: t.base, p_bins: orgs });
+  // профиль ИС ЭСФ «Робот» (11.12.2026): итог обработки по БИН; старая обработка и «вручную» — null («не проверен — Подключить заново»)
+  await srv.rpc('onec_cred_esf', { p_base: t.base, p_esf: si && Array.isArray(si.esf) ? cleanEsf(si.esf) : null });
   if (cred) await srv.rpc('onec_cred_warn', { p_base: t.base, p_text: cred });
   // пароль стал рабочим — копия в хранилище ESEP (ошибка копии подключение не ломает: «⚠» в «Управление» → «Доступ к 1С»)
   await onecVaultCopy(String(t.base), String(t.login), pass);
-  return { ok: true, warn };
+  return { ok: true, warn: [...warn, ...warnOnly] };
 }

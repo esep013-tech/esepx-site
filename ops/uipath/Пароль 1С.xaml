@@ -1,0 +1,80 @@
+<Activity mc:Ignorable="sap sap2010" x:Class="Пароль_1С" xmlns="http://schemas.microsoft.com/netfx/2009/xaml/activities" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:sap="http://schemas.microsoft.com/netfx/2009/xaml/activities/presentation" xmlns:sap2010="http://schemas.microsoft.com/netfx/2010/xaml/activities/presentation" xmlns:scg="clr-namespace:System.Collections.Generic;assembly=System.Private.CoreLib" xmlns:sco="clr-namespace:System.Collections.ObjectModel;assembly=System.Private.CoreLib" xmlns:sd="clr-namespace:System.Data;assembly=System.Data.Common" xmlns:ui="http://schemas.uipath.com/workflow/activities" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <x:Members>
+    <x:Property Name="out_ТаблицаПаролей1С" Type="OutArgument(sd:DataTable)" />
+  </x:Members>
+  <VisualBasic.Settings>
+    <x:Null />
+  </VisualBasic.Settings>
+  <sap2010:WorkflowViewState.IdRef>Пароль_1С_1</sap2010:WorkflowViewState.IdRef>
+  <TextExpression.NamespacesForImplementation>
+    <sco:Collection x:TypeArguments="x:String">
+      <x:String>System.Activities</x:String>
+      <x:String>System.Activities.Statements</x:String>
+      <x:String>System.Activities.Expressions</x:String>
+      <x:String>Microsoft.VisualBasic</x:String>
+      <x:String>Microsoft.VisualBasic.Activities</x:String>
+      <x:String>System</x:String>
+      <x:String>System.Collections</x:String>
+      <x:String>System.Collections.Generic</x:String>
+      <x:String>System.Collections.ObjectModel</x:String>
+      <x:String>System.Data</x:String>
+      <x:String>System.Linq</x:String>
+      <x:String>UiPath.Core</x:String>
+      <x:String>UiPath.Core.Activities</x:String>
+    </sco:Collection>
+  </TextExpression.NamespacesForImplementation>
+  <TextExpression.ReferencesForImplementation>
+    <sco:Collection x:TypeArguments="AssemblyReference">
+      <AssemblyReference>Microsoft.VisualBasic</AssemblyReference>
+      <AssemblyReference>mscorlib</AssemblyReference>
+      <AssemblyReference>System</AssemblyReference>
+      <AssemblyReference>System.Activities</AssemblyReference>
+      <AssemblyReference>System.ComponentModel.TypeConverter</AssemblyReference>
+      <AssemblyReference>System.Core</AssemblyReference>
+      <AssemblyReference>System.Data</AssemblyReference>
+      <AssemblyReference>System.Data.Common</AssemblyReference>
+      <AssemblyReference>System.Data.DataSetExtensions</AssemblyReference>
+      <AssemblyReference>System.Linq</AssemblyReference>
+      <AssemblyReference>System.ObjectModel</AssemblyReference>
+      <AssemblyReference>System.Private.CoreLib</AssemblyReference>
+      <AssemblyReference>System.Xaml</AssemblyReference>
+      <AssemblyReference>System.Collections</AssemblyReference>
+      <AssemblyReference>UiPath.System.Activities</AssemblyReference>
+      <AssemblyReference>UiPath.Studio.Constants</AssemblyReference>
+    </sco:Collection>
+  </TextExpression.ReferencesForImplementation>
+  <!-- Общий шаг роботов, которые входят в 1С пользователем «Робот» (окно 1cv8c.exe или OData), 11.12.2026.
+       С 10.12.2026 у каждой базы 1С свой пароль «Робота»; зашитого и запасного общего пароля в роботах нет (решения Жанны 11.12.2026).
+       Всю работу делает C:\ESEP\vault\vault-1c.ps1 (ops/esep-pc): разблокировать служебной учёткой, прочитать коллекцию «1С Робот», заблокировать.
+       out_ТаблицаПаролей1С: «База» (адрес без https://, нижний регистр, без «/» в конце), «Пароль». Запасного общего пароля нет.
+       Вызывается из Main.xaml один раз за запуск (ops/uipath/patch_parol_1c.py). Пароли не логировать: в журнал — только число баз;
+       у действия с паролями — Private (UiPath не пишет значения в журнал). -->
+  <Sequence DisplayName="Пароль 1С" sap2010:WorkflowViewState.IdRef="Sequence_1">
+    <Sequence.Variables>
+      <Variable x:TypeArguments="x:String" Default="C:\ESEP\vault" Name="папкаСкриптов" />
+      <Variable x:TypeArguments="sco:Collection(sd:DataTable)" Name="результат" />
+    </Sequence.Variables>
+    <ui:InvokePowerShell x:TypeArguments="sd:DataTable" CommandText="[&quot;Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; &amp; '&quot; + папкаСкриптов + &quot;\vault-1c.ps1'&quot;]" DisplayName="Прочитать пароли «Робота» 1С" IsScript="True" Output="[результат]" Private="True" sap2010:WorkflowViewState.IdRef="InvokePowerShell`1_1">
+      <ui:InvokePowerShell.Parameters>
+        <scg:List x:TypeArguments="InArgument" Capacity="0" />
+      </ui:InvokePowerShell.Parameters>
+      <ui:InvokePowerShell.PowerShellVariables>
+        <scg:List x:TypeArguments="InArgument" Capacity="0" />
+      </ui:InvokePowerShell.PowerShellVariables>
+    </ui:InvokePowerShell>
+    <If Condition="[результат Is Nothing OrElse результат.Count = 0 OrElse результат(0) Is Nothing]" DisplayName="Таблица пришла?" sap2010:WorkflowViewState.IdRef="If_1">
+      <If.Then>
+        <Throw DisplayName="Нет таблицы" Exception="[New Exception(&quot;Хранилище не вернуло пароли «Робота» 1С&quot;)]" sap2010:WorkflowViewState.IdRef="Throw_1" />
+      </If.Then>
+    </If>
+    <Assign DisplayName="out_ТаблицаПаролей1С" sap2010:WorkflowViewState.IdRef="Assign_1">
+      <Assign.To>
+        <OutArgument x:TypeArguments="sd:DataTable">[out_ТаблицаПаролей1С]</OutArgument>
+      </Assign.To>
+      <Assign.Value>
+        <InArgument x:TypeArguments="sd:DataTable">[результат(0)]</InArgument>
+      </Assign.Value>
+    </Assign>
+    <ui:LogMessage DisplayName="Сколько баз" Level="Info" Message="[&quot;Пароль 1С: баз в хранилище &quot; + out_ТаблицаПаролей1С.Rows.Count.ToString]" sap2010:WorkflowViewState.IdRef="LogMessage_1" />
+  </Sequence>
+</Activity>

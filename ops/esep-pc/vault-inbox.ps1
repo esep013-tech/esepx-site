@@ -135,6 +135,7 @@ function Get-SafeFileName([string]$Name) {
 }
 
 $lock = $null; $vault = $null; $code = 0; $done = 0; $bad = 0; $later = 0; $switched = 0; $onecDone = 0; $onecBad = 0; $onecLater = 0
+$esfBins = @()   # принят пароль «ИС ЭСФ» — после приёма сразу записать его в 1С (esf-pass-sync.ps1, 11.12.2026)
 try {
   $r = Invoke-EsepRobotApi @{ action = 'inbox_take'; limit = $Limit } -Cred $script:EsepVault.CredInboxKey
   $items = @($r.items)
@@ -273,6 +274,7 @@ try {
       Invoke-EsepRobotApi @{ action = 'inbox_done'; id = [string]$it.id; file = $file } -Cred $script:EsepVault.CredInboxKey | Out-Null
       Write-EsepVaultLog $log ("принято: $bin $kind")
       $done++
+      if ($kind -eq 'esf') { $esfBins += $bin }
     } catch {
       $ex = $_.Exception; $c = if ($ex -is [InboxFail]) { $ex.Code } else { 'vault_down' }
       $t = $ex.Message; if ($t.Length -gt 300) { $t = $t.Substring(0, 300) }
@@ -374,5 +376,10 @@ try {
   if ($vault) { Close-EsepVault $vault }
   Exit-EsepVaultLock $lock
   [GC]::Collect()
+}
+# пароль ИС ЭСФ принят — сразу в 1С этих фирм (после снятия блокировки хранилища; сбой не влияет на итог почтового ящика)
+if ($esfBins.Count -and -not $DryRun) {
+  try { & (Join-Path $PSScriptRoot 'esf-pass-sync.ps1') -Bins $esfBins -ErrorRobot $ErrorRobot | Out-Null }
+  catch { Write-EsepVaultLog $log ('пароль ИС ЭСФ в 1С: ' + $_.Exception.Message) }
 }
 exit $code

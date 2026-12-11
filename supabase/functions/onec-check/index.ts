@@ -7,6 +7,7 @@
 // Результат пишется в companies.onec_check = { ok, code, message, detail?, objects?, at }.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { onecBase, onecFetch, onecOwn, onecCredPut, onecTry, onecLoginOk } from '../_shared/onec_auth.ts';
+import { binOf, orgBins, wrongBaseText } from '../_shared/onec_orgs.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
@@ -99,26 +100,46 @@ Deno.serve(async (req) => {
         return j({ ok: false, error: x.name === 'OnecError' ? x.message : x.name === 'AbortError' ? '1С не ответила за 20 секунд' : '1С недоступна: ' + x.message });
       }
     }
-    let firms: { id: string; name: string; onec_url: string | null }[] = [];
+    let firms: { id: string; name: string; onec_url: string | null; bin?: string | null }[] = [];
     if (p.all) {
       const { data: adm } = await sbUser.rpc('am_i_admin');
       if (!adm) return j({ ok: false, error: 'Только для администратора ESEP' }, 403);
-      const { data } = await sbSrv.from('companies').select('id,name,onec_url').not('onec_url', 'is', null).order('name');
+      const { data } = await sbSrv.from('companies').select('id,name,onec_url,bin').not('onec_url', 'is', null).order('name');
       firms = data || [];
     } else {
       const id = String(p.company_id || '');
       if (!/^[0-9a-f-]{36}$/i.test(id)) return j({ ok: false, error: 'Не указана фирма' }, 400);
       // RLS: фирму видит только её участник или администратор
-      const { data } = await sbUser.from('companies').select('id,name,onec_url').eq('id', id).maybeSingle();
+      const { data } = await sbUser.from('companies').select('id,name,onec_url,bin').eq('id', id).maybeSingle();
       if (!data) return j({ ok: false, error: 'Фирма не найдена или нет доступа' }, 403);
       if (!data.onec_url) return j({ ok: false, error: 'В профиле фирмы не указан адрес 1С' });
       firms = [data];
     }
     const results: any[] = [];
+    // организации базы — один раз на базу за вызов (в одной 1С несколько фирм — нормально; проверяем «БИН фирмы есть в базе»)
+    const orgsOf = new Map<string, Promise<string[] | null>>();
+    const orgsGet = (url: string) => {
+      const b = onecBase(url);
+      if (!orgsOf.has(b)) orgsOf.set(b, (async () => {
+        try {
+          const r = await onecFetch(b, encodeURI('Catalog_Организации') + '?$format=json', { ms: TIMEOUT });
+          if (r.status !== 200) return null;
+          const bins = orgBins(JSON.parse(r.text).value || []);
+          if (bins.length) await sbSrv.rpc('onec_cred_bins', { p_base: b, p_bins: bins });
+          return bins;
+        } catch { return null; }   // не открыт в OData, сеть — без сверки
+      })());
+      return orgsOf.get(b)!;
+    };
     for (let i = 0; i < firms.length; i += 5) {
       const part = firms.slice(i, i + 5);
       const res = await Promise.all(part.map(async (f) => {
-        const c = await check(f.onec_url!);
+        let c = await check(f.onec_url!);
+        // связь есть — БИН фирмы должен быть среди организаций базы (решение Жанны 11.12.2026 11:10: чужой адрес базы у фирмы)
+        if (c.ok) {
+          const bins = await orgsGet(f.onec_url!), b = binOf(f.bin);
+          if (bins && bins.length && /^\d{12}$/.test(b) && !bins.includes(b)) c = { ok: false, code: 'wrong_base', message: wrongBaseText(b), at: c.at };
+        }
         await sbSrv.from('companies').update({ onec_check: c }).eq('id', f.id);
         return { id: f.id, name: f.name, ...c };
       }));

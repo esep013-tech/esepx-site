@@ -11157,7 +11157,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-11.18';
+  const APP_VER = '2026-12-11.19';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -15031,7 +15031,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   // человек сам ушёл (мышью, пальцем, Tab или стрелками на другой элемент) — фокус больше не возвращаем
   document.addEventListener('pointerdown', (e) => { if (ecpFocusNext && !(e.target && e.target.closest && e.target.closest('#sec-dlg'))) ecpFocusNext = false; }, true);
   document.addEventListener('focusin', (e) => { const t = e.target; if (ecpFocusNext && t && t.closest && !t.closest('#sec-dlg') && !(t.dataset && t.dataset.ecpNext)) ecpFocusNext = false; }, true);
-  let tasks = [], tkTab = 'mine', tkShowDone = false, tkFirmOnly = true, tkPeople = [], tkMyFirms = [], tkEdit = null, tkT = null;
+  let tasks = [], tkTab = 'mine', tkShowDone = false, tkFirmOnly = true, tkPeople = [], tkMyFirms = [], tkEdit = null, tkSerEdit = false, tkT = null;
   const tkOpen = new Set();
   const TK_ST = { work: 'в работе', review: 'ждёт проверки' };
   const tkToday = () => new Date().toLocaleDateString('sv-SE');
@@ -15596,7 +15596,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       if (t.status === 'new' || t.status === 'work') btn(t.need_review && !creator ? 'Сдать на проверку' : 'Завершить', 'main', () => ck.onclick());
       if (t.status === 'review' && creator) { btn('Принять', 'main', () => tkDo('task_action', { p_task: t.id, p_action: 'accept' })); btn('Вернуть в работу', null, () => tkDo('task_action', { p_task: t.id, p_action: 'return' })); }
       if (t.status === 'done') btn('Возобновить', null, () => tkDo('task_action', { p_task: t.id, p_action: 'reopen' }));
-      if (creator) { btn('Изменить', null, () => taskDialog(t)); btn('Удалить', 'del', async () => { if ((await askConfirm({ text: 'Удалить задачу «' + t.title + '»?', ok: 'Удалить', danger: true }))) tkDo('task_delete', { p_task: t.id }); }); }
+      if (creator) { btn('Изменить', null, () => taskDialog(t)); btn('Удалить', 'del', async () => { if ((await askConfirm({ text: 'Удалить задачу «' + t.title + '»?' + (tkFut(t) && t.repeat ? ' Повтор не прекратится: задача за этот период просто не появится, следующая — по графику. Остановить повтор — «Повторы и шаблоны» → «Остановить повтор».' : ''), ok: 'Удалить', danger: true }))) tkDo('task_delete', { p_task: t.id }); }); }
       // кнопки управления — вверху задачи (в большом окне закреплены и видны при прокрутке), чтобы не спускаться к ним через список фирм
       a.classList.add('tk-act-top'); x.prepend(a);
       x.append(el('div', 'tiny muted', 'Поставлена ' + fmt(t.created_at) + (t.need_review ? ' · с проверкой после выполнения' : '') + (t.repeat ? ' · повтор: ' + tkRepText(t.repeat + ':' + (t.every || 1), t.due0 || t.due).trim() : '') + (t.done_at ? ' · выполнена ' + fmt(t.done_at) : '')));
@@ -15921,8 +15921,9 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   }
   const tkShared = () => !tkEdit && $('tk-share').querySelector('[data-m="one"]').getAttribute('aria-pressed') === 'true';
   $('tk-share').querySelectorAll('button').forEach((b) => { b.onclick = () => { $('tk-share').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === b)); tkFirmsDraw(); }; });
-  async function taskDialog(t, fr) {
-    tkEdit = t || null; tkFrom = (!t && fr) || null; msg($('tk-msg'), '', 'ok');
+  // ser — «Изменить» из «Повторы и шаблоны»: перенос срока меняет график повтора; в окне самой задачи — разовый
+  async function taskDialog(t, fr, ser) {
+    tkEdit = t || null; tkFrom = (!t && fr) || null; tkSerEdit = !!(t && ser); msg($('tk-msg'), '', 'ok');
     const [{ data: pp }, { data: ff }] = await Promise.all([sb.rpc('task_people'), sb.from('companies').select('id,name,full_name,bin,tax_regime,vat_payer,onec_url,has_employees,reports_suspended,reports_suspended_until,tags,memberships!inner(user_id)').eq('memberships.user_id', user.id).is('archived_at', null).order('name')]);
     tkPeople = pp || []; tkMyFirms = ff || [];
     // поручение из задачи кабинета: только фирмы этой задачи и люди, состоящие хотя бы в одной из них
@@ -15933,7 +15934,8 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     $('tk-d-title').textContent = t ? 'Изменить задачу' : tkFrom ? 'Поручить задачу кабинета' : 'Новая задача'; $('tk-save').textContent = t ? 'Сохранить' : 'Поставить задачу';
     $('tk-title').value = t ? t.title : ''; $('tk-body').value = t ? t.body || '' : ''; $('tk-due').value = t ? t.due0 || '' : ''; $('tk-dl').value = t ? t.deadline || '' : ''; $('tk-dl-time').value = t ? t.deadline_time || '' : ''; $('tk-time').value = t ? t.due_time || '' : ''; $('tk-time-t').dataset.manual = t && t.due_time ? '1' : ''; $('tk-due-t').dataset.manual = ''; $('tk-plan').value = t && t.plan ? String(t.plan) : ''; if (t && t.plan && $('tk-plan').selectedIndex < 0) { const o = el('option', null, tkMin(Number(t.plan))); o.value = String(t.plan); $('tk-plan').append(o); $('tk-plan').value = String(t.plan); }
     sel.value = t ? t.assignee_id : user.id; if (!sel.value) sel.value = user.id;
-    $('tk-fut-tip').hidden = !tkFut(t);
+    $('tk-fut-tip').hidden = !tkFut(t) && !(tkSerEdit && t.repeat === 'month');
+    $('tk-fut-tip').textContent = tkSerEdit ? 'Это график повтора: новый срок меняет число для всех следующих задач. Перенести срок один раз — откройте саму задачу.' : 'Перенесите срок заранее — следующая задача повтора останется по графику.';
     $('tk-who-wrap').hidden = !t; $('tk-whos-wrap').hidden = !!t || !tkPeople.length;
     // соисполнители общей задачи: видит и меняет постановщик (02.12.2026)
     { const cw = $('tk-co'), co = (t && t.created_by === user.id && t.co_ids) || []; cw.replaceChildren(); $('tk-co-wrap').hidden = !co.length; cw._init = co.slice();
@@ -16031,13 +16033,15 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     list.forEach((t) => {
       const c = card(), rp = t.repeat + ':' + (t.every || 1);
       c.append(el('b', null, t.title));
-      const fu = tkFut(t), bits = [tkRepText(rp, t.due).trim(), fu ? '' : 'текущий срок ' + dRu(t.due) + (t.due_time ? ' ' + t.due_time : '') + (t.status === 'done' ? ' (сделана)' : ''), !fu && t.next ? 'следующая — ' + dRu(t.next) : ''];
+      // текст повтора — от графика серии (число повтора, следующая дата), а не от срока текущей задачи (его могли перенести один раз)
+      const rpt = t.repeat === 'month' && t.rday && (t.every || 1) < 12 ? tkRepText(rp, null).trim() + ' ' + t.rday + '-го числа' : tkRepText(rp, t.next || t.due).trim();
+      const fu = tkFut(t), bits = [rpt, fu ? '' : 'текущий срок ' + dRu(t.due) + (t.due_time ? ' ' + t.due_time : '') + (t.status === 'done' ? ' (сделана)' : ''), !fu && t.next ? 'следующая — ' + dRu(t.next) : ''];
       if (t.assignee_id !== me) bits.push('исполнитель: ' + t.assignee); if (t.created_by !== me) bits.push('поставил(а): ' + t.creator);
       if (t.plan) bits.push('на задачу ' + tkMin(Number(t.plan))); if (t.firms.length) bits.push('фирм: ' + t.firms.length);
       // следующая задача уже создана (будущая) — ссылка на неё: открыть и перенести срок заранее
       if (fu) { const r0 = el('div', 'small'); r0.append(link('следующая — ' + dRu(t.due) + ', появится в задачах ' + dRu(new Date(t.show_from).toLocaleDateString('sv-SE')), () => { if (!tasks.some((x) => x.id === t.id)) return; if (tkShow(t.id)) return; tkFullId = t.id; tasksDraw(); })); c.append(r0); }
       c.append(el('div', 'small muted', bits.filter(Boolean).join(' · ')));
-      if (t.created_by === me) { const r = el('div', 'row small'); r.style.gap = '12px'; r.append(link('Изменить', () => taskDialog(t)), sure(link('Остановить повтор', null), 'Точно остановить?', () => tkDo('task_repeat_stop', { p_id: t.id }))); c.append(r); }
+      if (t.created_by === me) { const r = el('div', 'row small'); r.style.gap = '12px'; r.append(link('Изменить', () => taskDialog(tasks.find((x) => x.id === t.id) || t, null, true)), sure(link('Остановить повтор', null), 'Точно остановить?', () => tkDo('task_repeat_stop', { p_id: t.id }))); c.append(r); }
       box.append(c);
     });
     const own = tkTpls.filter((u) => u.mine), got = tkTpls.filter((u) => !u.mine), hid = tkTplHidden();
@@ -16106,6 +16110,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
         else { const { error: e4 } = await sb.rpc('task_set_deadline_time', { p_task: tid || (tkEdit && tkEdit.id), p_time: $('tk-dl').value && $('tk-dl-time').value ? $('tk-dl-time').value : null }); if (e4) errs.push('Время крайнего срока: ' + (e4.message || errText(e4))); } }
       { const rg = $('tk-reg').value.trim(); if (rg || (tkEdit && tkEdit.reg)) { const { error: e7 } = await sb.rpc('task_set_reg', { p_task: tid || (tkEdit && tkEdit.id), p_reg: rg }); if (e7) errs.push('Регламент: ' + (e7.message || errText(e7))); } }
       if (tkOpts || (tkEdit && tkEdit.opts)) { const { error: e6 } = await sb.rpc('task_set_opts', { p_task: tid || (tkEdit && tkEdit.id), p_opts: tkOpts || {} }); if (e6) errs.push('Правила задачи: ' + (e6.message || errText(e6))); }
+      if (tkSerEdit && tkEdit && $('tk-rep').value) { const { error: e9 } = await sb.rpc('task_series_reset', { p_task: tkEdit.id, p_due: $('tk-due').value || $('tk-dl').value || null, p_deadline: $('tk-dl').value || null }); if (e9) errs.push('График повтора: ' + (e9.message || errText(e9))); }
       if (shared && tid) { const { error: e5 } = await sb.rpc('task_set_co', { p_task: tid, p_co: coIds }); if (e5) errs.push('Соисполнители: ' + (e5.message || errText(e5))); }
       if (tkEdit && !$('tk-co-wrap').hidden) { const keep = [...document.querySelectorAll('#tk-co input:checked')].map((c) => c.value), init = $('tk-co')._init || [];
         if (keep.length !== init.length) { const { error: e5 } = await sb.rpc('task_set_co', { p_task: tkEdit.id, p_co: keep }); if (e5) errs.push('Соисполнители: ' + (e5.message || errText(e5))); } }

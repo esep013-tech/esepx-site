@@ -7,6 +7,7 @@
 # ЭАВР-файлы не трогает. Неожиданная разметка — остановка без записи; повторный запуск на обновлённом — отказ.
 # Запуск: python3 -I patch_daty_sait.py <Main.xaml> <куда записать Main.xaml>
 import os, sys, xml.etree.ElementTree as ET
+sys.dont_write_bytecode = True  # без __pycache__ в репозитории
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import patch_daty_zapreta as P  # noqa: E402

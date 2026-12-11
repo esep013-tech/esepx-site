@@ -83,3 +83,35 @@ begin
 end $$;
 revoke all on function public.my_onec_reconnect() from public, anon;
 grant execute on function public.my_onec_reconnect() to authenticated;
+
+-- 3) Замечание контролёра 1: ИИН и ФИО владельцев ключей ЭЦП — только по фирмам, где у выдавшего код (created_by) есть req_edit
+--    или он администратор ESEP. Остальные фирмы базы — без iin/owner, issue 'not_mine' («профиль ИС ЭСФ создаст владелец этой фирмы
+--    при своём подключении»); обработка при любом issue профиль не создаёт. Одно место — здесь (esf_firm не трогаем: им пользуется esf_pass_list).
+create or replace function public.onec_enroll_esf(p_hash text)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(case when t.mine then t.f else (t.f - 'iin' - 'owner') || jsonb_build_object('issue', 'not_mine') end order by t.name), '[]'::jsonb)
+  from (
+    select co.name, private.esf_firm(co.id) f,
+           e.created_by is not null and (exists (select 1 from public.platform_admins a where a.user_id = e.created_by)
+             or exists (select 1 from public.memberships m where m.company_id = co.id and m.user_id = e.created_by and public.role_can(m.role::text, 'req_edit'))) mine
+      from private.onec_enroll e
+      join public.companies co on co.archived_at is null and co.onec_url is not null and private.onec_base(co.onec_url) = e.base
+     where e.code_hash = p_hash and e.step <> 'cancelled') t;
+$$;
+revoke all on function public.onec_enroll_esf(text) from public, anon, authenticated;
+grant execute on function public.onec_enroll_esf(text) to service_role;
+
+-- итог обработки по профилю ИС ЭСФ: фирма с st 'not_mine' (подключал не её пользователь) сохраняет прежний итог из onec_cred.esf,
+-- прежнего нет — строки нет («не проверен — Подключить заново» у её владельца). Остальное — как в 20261211_profil_is_esf.sql.
+create or replace function public.onec_cred_esf(p_base text, p_esf jsonb)
+returns void language sql security definer set search_path = '' as $$
+  update private.onec_cred c set esf = case when p_esf is null then null else jsonb_build_object('at', now(), 'firms', (
+      select coalesce(jsonb_agg(x.v), '[]'::jsonb) from (
+        select n.v from jsonb_array_elements(p_esf) n(v) where coalesce(n.v->>'st', '') <> 'not_mine'
+        union all
+        select o.v from jsonb_array_elements(coalesce(c.esf->'firms', '[]'::jsonb)) o(v)
+         where o.v->>'bin' in (select n.v->>'bin' from jsonb_array_elements(p_esf) n(v) where n.v->>'st' = 'not_mine')) x)) end
+   where c.base = p_base and c.status = 'ok';
+$$;
+revoke all on function public.onec_cred_esf(text, jsonb) from public, anon, authenticated;
+grant execute on function public.onec_cred_esf(text, jsonb) to service_role;

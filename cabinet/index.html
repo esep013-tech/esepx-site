@@ -562,6 +562,7 @@ input[type=text],input[type=email],input[type=tel],input[type=password],input[ty
 .hist .hrow .tm{font-variant-numeric:tabular-nums;color:var(--muted)}
 .hist .hrow .who{font-weight:600}
 .hist .hrow .fm{color:var(--muted)}
+.hist .hgrp{margin-top:4px;text-align:left}.hist .hgrp>summary{list-style:none;cursor:pointer;display:inline-block;font-size:13px;font-weight:600;color:var(--muted)}.hist .hgrp>summary::-webkit-details-marker{display:none}.hist .hgrp>summary:hover{color:var(--fg)}.hist .hgrp:not([open]) .c,.hist .hgrp[open] .o{display:none}.hist .hgrp ol{margin:6px 0 0;padding-left:22px;text-align:left}.hist .hgrp li{padding:1px 0}
 .debt-sum{white-space:pre-line;font-size:14px;line-height:1.55;padding:10px 12px;border-radius:12px;background:var(--bg-3);border:1px solid var(--line)}
 .tgwrap{position:relative;display:inline-flex}
 .tgmenu{position:absolute;top:100%;left:0;z-index:5;display:grid;gap:4px;margin-top:4px;padding:6px;background:var(--bg-2);border:1px solid var(--line);border-radius:10px;min-width:220px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
@@ -770,7 +771,7 @@ body.has-tasks:not(.tk-dock) main.in{margin-left:var(--tk-off,0px);max-width:min
 .kpi.warn{background:color-mix(in srgb,var(--warn) 18%,var(--bg));border-color:color-mix(in srgb,var(--warn) 55%,transparent)}
 .kpi.ok .kpi-n{color:#2f9e6b}
 .home-kpi{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
-.kpi[draggable="true"]{-webkit-user-drag:element}.kpi.drag,.fg-chip.drag{opacity:.4}.kpi.over,.fg-chip.over{outline:2px dashed var(--violet);outline-offset:2px}
+/* перенос блоков (blkSort, 11.12.2026): блок «поднят» и идёт за мышью или пальцем, место вставки — пунктир; выделение и меню телефона — только на время переноса */.blk-lift{position:relative;z-index:30;opacity:.85;pointer-events:none;box-shadow:0 10px 28px rgba(0,0,0,.25);transition:none!important;touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}.blk-over{outline:2px dashed var(--violet);outline-offset:2px}body.blk-on{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grabbing}
 .home-firms{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.home-firms a{font:600 13px var(--body);color:var(--fg);background:var(--bg-2);border:1px solid var(--line);border-radius:999px;padding:6px 12px;text-decoration:none;white-space:nowrap}.home-firms a:hover{border-color:var(--green)}
 /* главная: группы и выбранные фирмы — компактно в одну строку, хвост за «… ещё N» (решение Жанны 03.12.2026) */
 .lf-one{gap:4px}.lf-one .fg-chip{font-size:12px;padding:4px 10px;gap:4px}.lf-one .fg-chip .fg-n{font-size:11px}.lf-one .fg-lbl{margin:0 2px 0 6px}.lf-one>.linkbtn{font-size:12px;padding:4px 8px}.home-firms.lf-one a{font-size:12px;padding:4px 10px}.home-firms .lf-sel{font-size:12px;margin-right:2px}.lf-more{white-space:nowrap;color:var(--violet)!important}.lf-hide{display:none!important}
@@ -1048,9 +1049,9 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
     <!-- новогодняя акция пробного периода (03.12.2026): пока действует и пробный у пользователя не использован; ниже «Требует решения» и блоков -->
     <div id="home-promo" class="stack" hidden></div>
     <div id="home-ok" class="home-okw" hidden></div>
-    <div id="home-hint" class="small muted" hidden>Нажмите на блок — откроется страница с фирмами. Блоки и свои группы фирм можно перетаскивать мышью: порядок запомнится.</div>
+    <div id="home-hint" class="small muted" hidden>Нажмите на блок — откроется страница с фирмами. Блоки и свои группы фирм можно перетаскивать (на телефоне — долгим нажатием): порядок запомнится на всех ваших устройствах. </div>
     <!-- страница блока -->
-    <div id="hd-head" class="hd-head" hidden><a class="btn ghost small" href="#home">← Главная</a><h2 id="hd-title"></h2></div>
+    <div id="hd-head" class="hd-head" hidden><a class="btn ghost small" href="#home" data-back title="Назад — туда, где были">← Назад</a><h2 id="hd-title"></h2></div>
     <div id="hd-list" class="card stack" hidden style="gap:0"></div>
     <div id="vat-box" class="card stack" hidden style="gap:0"></div>
     <div id="todo" class="card stack" hidden></div>
@@ -1146,11 +1147,11 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
 
   <!-- ФИРМА -->
   <section id="v-firm" class="stack" hidden>
-    <a href="#firms" class="small" id="firm-back">← Фирмы</a>
-    <div id="rb-page-head" class="stack" style="gap:2px" hidden><a class="small" id="rb-back">← к фирме</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0" id="rb-page-title">Робот</h1><a id="rb-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="small muted" id="rb-page-firm"></span><div class="msg tip" id="rb-knp-hint" hidden></div></div>
-    <div id="bank-page-head" class="stack" style="gap:2px" hidden><a class="small" id="bank-back">← к фирме</a><h1 style="margin:0">Выписки банка</h1><span class="small muted" id="bank-page-firm"></span></div>
-    <div id="inv-page-head" class="stack" style="gap:2px" hidden><a class="small" id="inv-back">← к фирме</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0">Счета от поставщиков</h1><a id="inv-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="muted small" id="inv-page-firm"></span></div>
-    <div id="akt-page-head" class="stack" style="gap:2px" hidden><a class="small" id="akt-back">← к фирме</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0">Акты сверки</h1><a id="akt-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="muted small" id="akt-page-firm"></span></div>
+    <a href="#firms" class="small" id="firm-back" data-back title="Назад — туда, где были">← Назад</a>
+    <div id="rb-page-head" class="stack" style="gap:2px" hidden><a class="small" id="rb-back" data-back title="Назад — туда, где были">← Назад</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0" id="rb-page-title">Робот</h1><a id="rb-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="small muted" id="rb-page-firm"></span><div class="msg tip" id="rb-knp-hint" hidden></div></div>
+    <div id="bank-page-head" class="stack" style="gap:2px" hidden><a class="small" id="bank-back" data-back title="Назад — туда, где были">← Назад</a><h1 style="margin:0">Выписки банка</h1><span class="small muted" id="bank-page-firm"></span></div>
+    <div id="inv-page-head" class="stack" style="gap:2px" hidden><a class="small" id="inv-back" data-back title="Назад — туда, где были">← Назад</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0">Счета от поставщиков</h1><a id="inv-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="muted small" id="inv-page-firm"></span></div>
+    <div id="akt-page-head" class="stack" style="gap:2px" hidden><a class="small" id="akt-back" data-back title="Назад — туда, где были">← Назад</a><div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><h1 style="margin:0">Акты сверки</h1><a id="akt-1c" class="btn ghost small" hidden>Открыть 1С ↗</a></div><span class="muted small" id="akt-page-firm"></span></div>
     <div class="stack" style="gap:4px">
       <h1 id="firm-title">—</h1>
       <span class="muted small" id="firm-meta"></span>
@@ -1558,7 +1559,7 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
     <div id="admin-onec" class="stack" hidden>
       <p class="muted" style="margin:0">Автоматизации не нашли в OData базы фирмы нужные объекты 1С — пользователь ждёт. Откройте их в 1С: Администрирование → Настройка автоматического REST-сервиса (в старых версиях — «Настройка стандартного интерфейса OData») → вкладка «Состав», отметьте и сохраните. Потом нажмите «✓ Отработано»: кабинет ещё раз проверит базу, и фирме придёт сообщение «Доступ к 1С открыт».</p>
       <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><div class="sub" id="onec-filter"><button type="button" data-f="open" aria-pressed="true">Ждут</button><button type="button" data-f="done" aria-pressed="false">Отработаны</button></div>
-        <button type="button" class="btn small" id="onec-scan" title="По очереди каждая база 1С фирм: связь «Робота», организации базы, что закрыто в OData для выписок, счетов, доверенностей, актов и роботов, даты запрета. В 1С ничего не меняется">Проверить все фирмы</button><span class="tiny muted" id="onec-scan-st"></span></div>
+        <button type="button" class="btn small" id="onec-scan" disabled title="По очереди каждая база 1С фирм: связь «Робота», организации базы, что закрыто в OData для выписок, счетов, доверенностей, актов и роботов, даты запрета. В 1С ничего не меняется">Проверить все фирмы</button><span class="tiny muted" id="onec-scan-st"></span></div>
       <div id="onec-msg" class="msg" hidden></div>
       <details class="card" id="onec-cred-card" open><summary><b>Пароли «Робота» и копии в хранилище</b> <span class="small muted" id="onec-cred-sum"></span></summary><div id="onec-cred" class="stack" style="gap:6px;margin-top:8px"></div></details>
       <div id="onec-list" class="stack"></div>
@@ -2372,16 +2373,99 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const fgPick = (firms) => fgCalc(fgSel(), fgList(firms), (firms || []).map((f) => f.id));
   function fgCur() { const p = fgPick(fgFirms); return p.ids ? { name: p.name, ids: p.ids, auto: !(p.one && !p.one.auto), g: p.one ? p.one.g : null } : null; }
   const fgIds = () => fgPick(fgFirms).ids;
-  // перетаскивание кнопок одного вида (блоки главной, группы фирм): перенесли на другую — встала на её место
-  let dragCur = null;
-  function dragOrder(b, kind, id, onDrop) {
-    b.draggable = true;
-    b.addEventListener('dragstart', (e) => { dragCur = { kind, id }; b.classList.add('drag'); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); } catch (x) { /* не важно */ } });
-    b.addEventListener('dragend', () => { dragCur = null; b.classList.remove('drag'); document.querySelectorAll('.over').forEach((x) => x.classList.remove('over')); });
-    b.addEventListener('dragover', (e) => { if (!dragCur || dragCur.kind !== kind || dragCur.id === id) return; e.preventDefault(); b.classList.add('over'); });
-    b.addEventListener('dragleave', () => b.classList.remove('over'));
-    b.addEventListener('drop', (e) => { if (!dragCur || dragCur.kind !== kind || dragCur.id === id) return; e.preventDefault(); const from = dragCur.id; dragCur = null; onDrop(from, id); });
+  // ---------- перенос блоков (решение Жанны 11.12.2026: все блоки клиент может переставлять сам, как на Главной) ----------
+  // blkSort(box, area, opts) — одна функция для всех мест: мышь (потянул на 6 px) и палец (долгое нажатие 0,4 с, потом тянуть; обычный свайп листает страницу).
+  // Блоки — прямые дети box с data-k (ключ блока); переносить можно только внутри своего box и своей группы (data-g).
+  // opts.handle — за что можно тянуть (по умолчанию весь блок); кнопки, ссылки, поля, галочки, summary внутри блока перенос не начинают.
+  // Порядок — в личных настройках: prefGet('ord')[area] (profiles.ui_prefs — одинаков на всех устройствах); весь список ключей области,
+  // ключи, которых сейчас нет на экране, остаются на своих местах; новые блоки — в конец своей группы (blkPos → 1e6, дальше прежний порядок).
+  // opts.all() — все ключи области в показанном порядке (если блоки области в нескольких box); opts.drop(from, to, after) — своё хранилище вместо ord.
+  // Слушатели ставятся на box один раз и переживают перерисовку; блок перерисовали посреди переноса — перенос отменяется.
+  let blkCur = null, blkClickT = 0;
+  const blkOrd = (area) => { const o = prefGet('ord', {}) || {}; if (Array.isArray(o[area])) return o[area]; return area === 'home' && Array.isArray(prefGet('homeOrder', null)) ? prefGet('homeOrder', []) : null; };   // прежний homeOrder — начальный порядок Главной
+  const blkPos = (area) => { const o = blkOrd(area) || []; return (k) => { const i = o.indexOf(k); return i < 0 ? 1e6 : i; }; };
+  const blkTip = 'Блок можно перетащить (на телефоне — долгим нажатием)';
+  function blkSet(area, keys) {
+    const o = { ...(prefGet('ord', {}) || {}) }; if (keys) o[area] = keys; else delete o[area]; prefSet('ord', o);
+    if (!keys && area === 'home' && prefGet('homeOrder', null)) prefSet('homeOrder', null);
+    blkResetUpd();
   }
+  const blkResetUpd = () => document.querySelectorAll('.blk-reset').forEach((b) => { b.hidden = !b.dataset.areas.split(' ').some(blkOrd); });
+  // «Вернуть порядок по умолчанию» — видна, только если порядок области менялся; сбрасывает только свои области
+  function blkResetBtn(areas, after) {
+    const b = el('button', 'linkbtn small blk-reset', 'Вернуть порядок по умолчанию'); b.type = 'button'; b.dataset.areas = areas;
+    b.hidden = !areas.split(' ').some(blkOrd); b.onclick = () => { areas.split(' ').forEach((a) => blkSet(a, null)); if (after) after(); };
+    return b;
+  }
+  const blkItems = (box) => [...box.children].filter((x) => x.dataset && x.dataset.k != null);
+  // расставить блоки box по сохранённому порядку (для box, где все дети — блоки); без порядка — как стояли изначально
+  function blkApply(box, area) {
+    if (!box) return; const pos = blkPos(area), its = blkItems(box);
+    its.forEach((x, i) => { if (x._blkI == null) x._blkI = i; });
+    its.slice().sort((a, b) => pos(a.dataset.k) - pos(b.dataset.k) || a._blkI - b._blkI).forEach((x) => box.append(x));
+  }
+  function blkItemAt(box, t) { for (let n = t; n && n !== box; n = n.parentElement) if (n.parentElement === box && n.dataset && n.dataset.k != null) return n; return null; }
+  function blkSort(box, area, opts) {
+    if (!box) return; box._blk = { area, ...(opts || {}) };
+    if (box._blkOn) return; box._blkOn = true;
+    box.addEventListener('pointerdown', (e) => {
+      const o = box._blk; if (blkCur || e.button > 0 || !e.isPrimary) return;
+      const it = blkItemAt(box, e.target); if (!it) return;
+      const ctl = e.target.closest('button,a,input,select,textarea,label,summary,[contenteditable]'); if (ctl && ctl !== it && it.contains(ctl)) return;
+      if (o.handle && !e.target.closest(o.handle)) return;
+      blkCur = { box, it, k: it.dataset.k, g: it.dataset.g || '', x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, sy: window.scrollY, id: e.pointerId, touch: e.pointerType !== 'mouse', on: false, over: null };
+      if (blkCur.touch) { const c = blkCur; c.t = setTimeout(() => blkLift(c), 400); }
+      window.addEventListener('pointermove', blkMove, true); window.addEventListener('pointerup', blkEnd, true); window.addEventListener('pointercancel', blkEnd, true);
+    });
+    // палец: после долгого нажатия страница не прокручивается, пока блок в руке; меню телефона на удержании не всплывает
+    box.addEventListener('touchmove', (e) => { if (blkCur && blkCur.on && blkCur.box === box) e.preventDefault(); }, { passive: false });
+    box.addEventListener('contextmenu', (e) => { if (blkCur && blkCur.box === box && blkCur.touch) e.preventDefault(); });
+  }
+  function blkLift(c) {
+    if (blkCur !== c) return; if (!c.it.isConnected) { blkEnd(); return; }
+    c.on = true; c.it.classList.add('blk-lift'); document.body.classList.add('blk-on');
+    try { getSelection().removeAllRanges(); } catch (e) { /* без выделения */ }
+    if (c.touch && navigator.vibrate) { try { navigator.vibrate(15); } catch (e) { /* без вибрации */ } }
+    // у края окна страница прокручивается сама
+    c.scr = setInterval(() => { const v = c.cy < 50 ? -14 : c.cy > window.innerHeight - 50 ? 14 : 0; if (v) { window.scrollBy(0, v); blkPaint(c); } }, 30);
+    blkPaint(c);
+  }
+  function blkPaint(c) {
+    if (!c.it.isConnected) { blkEnd(); return; }
+    c.it.style.transform = 'translate(' + (c.cx - c.x) + 'px,' + (c.cy - c.y + window.scrollY - c.sy) + 'px)';
+    let t = blkItemAt(c.box, document.elementFromPoint(c.cx, c.cy));
+    if (t && (t === c.it || (t.dataset.g || '') !== c.g)) t = null;   // в другую группу — нельзя
+    if (c.over !== t) { if (c.over) c.over.classList.remove('blk-over'); c.over = t; if (t) t.classList.add('blk-over'); }
+  }
+  function blkMove(e) {
+    const c = blkCur; if (!c || e.pointerId !== c.id) return;
+    c.cx = e.clientX; c.cy = e.clientY;
+    if (!c.on) {
+      if (Math.hypot(c.cx - c.x, c.cy - c.y) < (c.touch ? 8 : 6)) return;
+      if (c.touch) { blkEnd(); return; }   // палец сдвинулся раньше долгого нажатия — это прокрутка
+      blkLift(c); if (!c.on) return;
+    }
+    e.preventDefault(); blkPaint(c);
+  }
+  function blkEnd(e) {
+    const c = blkCur; if (!c || (e && e.pointerId !== c.id)) return;
+    blkCur = null; clearTimeout(c.t); clearInterval(c.scr);
+    window.removeEventListener('pointermove', blkMove, true); window.removeEventListener('pointerup', blkEnd, true); window.removeEventListener('pointercancel', blkEnd, true);
+    document.body.classList.remove('blk-on'); c.it.classList.remove('blk-lift'); c.it.style.transform = '';
+    if (c.over) c.over.classList.remove('blk-over');
+    if (!c.on) return;
+    blkClickT = Date.now();   // щелчок сразу после переноса блок не открывает
+    if (!e || e.type !== 'pointerup' || !c.over || !c.it.isConnected || !c.over.isConnected || c.over.parentElement !== c.box) return;
+    const o = c.box._blk, to = c.over.dataset.k, after = !!(c.it.compareDocumentPosition(c.over) & Node.DOCUMENT_POSITION_FOLLOWING);
+    c.over[after ? 'after' : 'before'](c.it);   // сразу на месте, без перерисовки
+    if (o.drop) { o.drop(c.k, to, after); return; }
+    const base = (blkOrd(o.area) || []).filter((k) => k !== c.k);
+    (o.all ? o.all() : blkItems(c.box).map((x) => x.dataset.k)).forEach((k) => { if (k !== c.k && !base.includes(k)) base.push(k); });
+    const j = base.indexOf(to); base.splice(j < 0 ? base.length : after ? j + 1 : j, 0, c.k);
+    blkSet(o.area, base);
+    if (o.onChange) o.onChange();
+  }
+  document.addEventListener('click', (e) => { if (Date.now() - blkClickT < 400) { e.preventDefault(); e.stopPropagation(); blkClickT = 0; } }, true);
   // одна строка на главной (решение Жанны 03.12.2026): метки, сколько влезает, хвост — за «… ещё N»; раскрыто/свёрнуто запоминается (prefSet).
   // Элементы с классом lf-open (например «Подключить робота…») видны только в раскрытом списке. N — число скрытых меток (кнопки групп и ссылки на фирмы).
   function lineFit(box, key, on) {
@@ -2419,10 +2503,10 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     groups.filter((g) => !g.auto).forEach((g) => {
       const b = chip(g.name, g.ids.size, pk.on(g.key), fgSel().all && !pk.on(g.key) ? 'ex' : ''); b.title = 'Группа «' + g.name + '»: нажмите, чтобы добавить или убрать. Можно выбрать несколько групп';
       b.onclick = () => go(g.key); box.append(b);
-      // свои группы можно перетаскивать: порядок запоминается
-      dragOrder(b, 'fg', g.g.id, (from, to) => { const all = fgCustom().map((x) => ({ id: x.id, name: x.name, ids: x.ids.slice() })), i = all.findIndex((x) => x.id === from), j = all.findIndex((x) => x.id === to); if (i < 0 || j < 0) return; const [m] = all.splice(i, 1); all.splice(j, 0, m); prefSet('fgroups', all); fgBar(); });
-      b.title += '. Порядок групп меняется перетаскиванием';
+      // свои группы можно перетаскивать (blkSort): порядок — в самих группах (fgroups)
+      b.dataset.k = g.g.id; b.title += '. ' + blkTip;
     });
+    blkSort(box, 'fg', { drop: (from, to, after) => { const all = fgCustom().map((x) => ({ id: x.id, name: x.name, ids: x.ids.slice() })), i = all.findIndex((x) => x.id === from); if (i < 0) return; const [m] = all.splice(i, 1), j = all.findIndex((x) => x.id === to); if (j < 0) return; all.splice(after ? j + 1 : j, 0, m); prefSet('fgroups', all); fgBar(); } });
     const add = chip('+ Группа', null, false, 'add'); add.title = 'Собрать свою группу фирм'; add.onclick = () => fgDialog(null); box.append(add);
     if (cur && !cur.auto && cur.g) { const ed = el('button', 'linkbtn', '✎ Изменить «' + cur.name + '»'); ed.type = 'button'; ed.onclick = () => fgDialog(cur.g); box.append(ed); }
     const autos = groups.filter((g) => g.auto);
@@ -2524,7 +2608,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     $('email-send').disabled = true;
     const { error } = await sb.auth.signInWithPassword({ email, password: pass });
     $('email-send').disabled = false;
-    if (!error && !deepHash && location.hash !== '#home') { try { history.replaceState(null, '', location.pathname + location.search + '#home'); } catch (e) { location.hash = '#home'; } }
+    if (!error && !deepHash && location.hash !== '#home') { try { history.replaceState(history.state, '', location.pathname + location.search + '#home'); } catch (e) { location.hash = '#home'; } }
     if (error && /banned/i.test(error.message)) { msg($('email-msg'), '', 'err'); await checkStopped(email); return; }
     if (error) msg($('email-msg'), /invalid login/i.test(error.message) ? 'Почта или пароль не подходят. Если пароль не задан или забыт — нажмите «Забыли пароль?».' : /not confirmed/i.test(error.message) ? 'Почта ещё не подтверждена. Откройте письмо, которое мы прислали при регистрации.' : errText(error), 'err');
   });
@@ -2583,7 +2667,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     $('sp-send').disabled = false;
     if (error) { msg($('sp-msg'), passError(error), 'err'); return; }
     $('f-setpass').reset();
-    if (/[?&]newpass=1/.test(location.search)) { newpassDone = true; history.replaceState(null, '', location.pathname + '#firms'); route(); }
+    if (/[?&]newpass=1/.test(location.search)) { newpassDone = true; history.replaceState(history.state, '', location.pathname + '#firms'); route(); }
   });
   $('f-pass').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -3350,14 +3434,14 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       add('t:' + t.task, n ? '' : 'ok', BL[t.task], n || '✓', sub, null, !n); });
     if (!seenT.has('invoices')) add('t:invoices', 'ok', 'Выданные счета на оплату', '✓', 'необработанных нет', null, true);
     // порядок блоков — как расставил пользователь (перетаскиванием); новые блоки — в конец
-    const ord = Array.isArray(prefGet('homeOrder', null)) ? prefGet('homeOrder', []) : [], pos = (k) => { const i = ord.indexOf(k); return i < 0 ? 999 : i; };
+    const pos = blkPos('home');
     T.forEach((t, i) => { t.i = i; }); T.sort((a, b) => pos(a.k) - pos(b.k) || a.i - b.i);
-    const tile = (t) => { const b = el('button', 'kpi ' + t.cls); b.type = 'button'; b.append(el('b', null, t.label), el('span', 'kpi-n', String(t.n)), el('span', 'kpi-s', t.sub)); b.onclick = t.go; b.title = 'Нажмите — откроется страница блока. Блок можно перетащить на другое место';
-      dragOrder(b, 'kpi', t.k, (from, to) => { const keys = T.map((x) => x.k), i = keys.indexOf(from), j = keys.indexOf(to); if (i < 0 || j < 0) return; keys.splice(j, 0, keys.splice(i, 1)[0]); prefSet('homeOrder', keys); homeDraw(); });
-      return b; };
+    const tile = (t) => { const b = el('button', 'kpi ' + t.cls); b.type = 'button'; b.append(el('b', null, t.label), el('span', 'kpi-n', String(t.n)), el('span', 'kpi-s', t.sub)); b.onclick = t.go; b.title = 'Нажмите — откроется страница блока. ' + blkTip; b.dataset.k = t.k; return b; };
+    // перенос плиток (blkSort, область home): внутри своей группы «Информация» / «Что нужно сделать» / «Готово»; порядок общий для трёх групп
+    const tileSort = (g) => blkSort(g, 'home', { all: () => (homeTiles || []).map((x) => x.k) });
     // три блока: «Информация» — порог НДС, сделано, работа роботов; «Что нужно сделать» — замечания и мои задачи; «Готово» — без замечаний
     const INFO = new Set(['vat', 'snr', 'done', 'work']), isInfo = (t) => INFO.has(t.k), isTodo = (t) => !isInfo(t) && (!t.ok || t.k === 'tasks');
-    const sec = (box, title, list) => { box.replaceChildren(); if (list.length) { const g = el('div', 'home-kpi'); g.append(...list.map(tile)); box.append(el('h2', 'home-sec', title), g); } box.hidden = !fgFirms.length || !list.length; };
+    const sec = (box, title, list) => { box.replaceChildren(); if (list.length) { const g = el('div', 'home-kpi'); g.append(...list.map(tile)); tileSort(g); box.append(el('h2', 'home-sec', title), g); } box.hidden = !fgFirms.length || !list.length; };
     const hfCur = fgCur(), hfList = hfCur && hfCur.ids && hfCur.ids.size ? fgFirms.filter((f) => hfCur.ids.has(f.id)).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true })) : [];
     // плитки и строка выбранных фирм собираются заново, только если изменилось то, что на них написано (07.12.2026: без прыжков)
     const paintTiles = () => {
@@ -3367,11 +3451,14 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
         { const b = el('button', 'linkbtn small lf-open', 'Подключить робота к этим фирмам…'); b.type = 'button'; b.onclick = () => rbmOpen(null, list.map((f) => f.id)); hf.append(b); } }
       hf.hidden = !hf.children.length; lineFit(hf, 'homeFirmsOpen', true); }
     sec($('home-info'), 'Информация', T.filter(isInfo));
-    kb.replaceChildren(...T.filter(isTodo).map(tile));
+    kb.replaceChildren(...T.filter(isTodo).map(tile)); tileSort(kb);
     kb.hidden = !fgFirms.length || !kb.children.length;
     sec($('home-ok'), 'Готово', T.filter((t) => !isInfo(t) && !isTodo(t)));
     $('home-hint').hidden = !fgFirms.length;
     };
+    // ссылка сброса порядка плиток — в подсказке под блоками
+    if (!$('home-reset')) { const r = blkResetBtn('home', homeDraw); r.id = 'home-reset'; $('home-hint').append(r); }
+    blkResetUpd();
     homeTiles = T;
     // «Требует решения»: сначала просроченное, потом важное от роботов, потом то, что сдавать в ближайшие 3 дня
     // строка: [метка, цвет, заголовок, подпись, кнопка, действие, главная кнопка, фирмы [[id, название], …] — для счёта «N фирм» в свёрнутой теме]
@@ -4351,7 +4438,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     $('ft-team').setAttribute('aria-pressed', which === 'team');
     $('firm-bank').hidden = !bankOn(currentFirm); $('firm-inv').hidden = !invOn(currentFirm); $('firm-akt').hidden = !aktOn(currentFirm);
     $('firm-sub').hidden = true;
-    $('firm-back').textContent = '← Фирмы'; $('firm-back').href = '#firms';
+    $('firm-back').href = '#firms';   // «← Назад» — туда, где были (navBack); #firms — если пришли извне
     $('firm-feed').hidden = which !== 'feed';
     $('firm-robots').hidden = which !== 'robots';
     $('firm-team').hidden = which !== 'team';
@@ -4480,7 +4567,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   }
   function c1Show(c) {
     const st = $('fp-1c-st'), det = $('fp-1c-det');
-    if (!c) { st.className = 'c1-st'; st.textContent = currentFirm.onec_url ? 'Связь ещё не проверялась' : ''; det.textContent = ''; return; }
+    if (!c) { st.className = 'c1-st'; st.textContent = currentFirm && currentFirm.onec_url ? 'Связь ещё не проверялась' : ''; det.textContent = ''; return; }
     st.className = 'c1-st ' + (c.ok ? 'ok' : 'err');
     st.textContent = (c.ok ? '✓ ' : '✕ ') + c.message;
     det.textContent = 'Проверено ' + fmt(c.at) + (!c.ok && c.detail ? ' · ' + c.detail : '');
@@ -8450,7 +8537,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (!currentFirm || currentFirm.id !== firmId) return;
     // без прыжков (07.12.2026): отпечаток всего, что рисуется; в фоне и без изменений — только обновить «ждёт … мин» у очереди
     const host = $(BOX);
-    let sig = null; try { sig = JSON.stringify([on, acc, ov, marks, newEv, lastEv, trial, ugd, knPts, Object.entries(doneBy).map(([k, v]) => [k, [...v].sort()]), currentFirm, setup, rbPage, robotsEdit, runNotes, kzDay(new Date()), (robotsCatalog || []).length, ecpSt, c1St && [c1St.status, c1St.full_rights, c1St.esf, c1St.esf_pass]]); } catch (e) { sig = null; }
+    let sig = null; try { sig = JSON.stringify([on, acc, ov, marks, newEv, lastEv, trial, ugd, knPts, Object.entries(doneBy).map(([k, v]) => [k, [...v].sort()]), currentFirm, setup, rbPage, robotsEdit, runNotes, kzDay(new Date()), blkOrd('rb'), (robotsCatalog || []).length, ecpSt, c1St && [c1St.status, c1St.full_rights, c1St.esf, c1St.esf_pass]]); } catch (e) { sig = null; }
     if (bg && calmSame(host, sig, BOX + (rbPage ? '/' + rbPage : ''))) {
       host.querySelectorAll('[data-wt]').forEach((x) => { if (x._re) x.textContent = x._re(); });
       if (host._pending && !robotsEdit && !setup) robotsPoll = setTimeout(robotsPollGo, 10000);
@@ -8564,7 +8651,9 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       // items — новые строки отчёта (после «Оригинал есть» записанные строки уходят из отчёта)
       rbResRefresh = (evId, key, v, items) => { if (evId && items) (lastEv || []).forEach((e) => { if (e.id === evId) e.details = { ...(e.details || {}), items }; }); if (evId) { const st = doneBy[evId] || (doneBy[evId] = new Set()); [].concat(key).forEach((k) => { if (v) st.add(k); else st.delete(k); }); } conn.forEach((rb) => { const old = document.querySelector('[data-rbres="' + rb.id + '"]'); if (!old) return; const nw = resultOf(rb); if (nw) { nw.dataset.rbres = rb.id; old.replaceWith(nw); } }); };
       conn.forEach((rb) => { const r = resultOf(rb), o = over[rb.id] || {}; attn[rb.id] = !!((r && r.classList.contains('res-warn')) || (o.run && o.run.status === 'error')); });
-      conn.sort((a, b) => (attn[b.id] - attn[a.id]) || lastAt(b.id).localeCompare(lastAt(a.id)));
+      // ручной порядок пользователя (blkSort, область rb — один на все его фирмы) — внутри каждой группы; новые роботы — ниже, по времени (11.12.2026)
+      const pos = blkPos('rb');
+      conn.sort((a, b) => (attn[b.id] - attn[a.id]) || (pos(a.code) - pos(b.code)) || lastAt(b.id).localeCompare(lastAt(a.id)));
     }
     if (!conn.length) {
       if (setup) box.append(el('div', 'card empty small', 'Пока ни одного робота. Отметьте нужных ниже, в «Доступных», и нажмите «Сохранить».'));
@@ -8644,6 +8733,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     conn.forEach((rb) => {
       if (grouped) { const g = attn[rb.id] ? 'a' : 'c'; if (g !== grpSeen) { grpSeen = g; const h = el('div', 'rb-grp' + (g === 'a' ? ' attn' : ''), g === 'a' ? 'Требует внимания' : 'Всё в порядке'); h.append(el('span', 'small muted', ' · ' + (g === 'a' ? nAttn : conn.length - nAttn) + ' ' + plural(g === 'a' ? nAttn : conn.length - nAttn, 'робот', 'робота', 'роботов') + (g === 'c' ? ' — открывать не нужно' : ''))); box.append(h); } }
       const c = el('div', 'card robot' + (robotsEdit ? '' : ' solo') + (grouped && !attn[rb.id] ? ' rb-calm' : ''));
+      if (grouped) { c.dataset.k = rb.code; c.dataset.g = attn[rb.id] ? 'a' : 'c'; c.title = blkTip; }   // перенос — только внутри своей группы
       if (robotsEdit) c.append(checkbox(rb, false));
       const body = el('div');
       if (robotsEdit) setTimeout(() => pickCard(c));
@@ -8903,6 +8993,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       } else if (!setup && !robotsEdit && newBy[rb.id]) t.append(el('span', 'nbadge rb-n', String(newBy[rb.id])));
       c.append(body); box.append(c);
     });
+    if (grouped && conn.length > 1) { const r = el('div', 'small'); r.append(blkResetBtn('rb', () => renderRobots())); box.append(r); }
 
     // кнопка «Изменить выбор роботов» — сразу под подключёнными, над доступными
     // (в режиме выбора «Сохранить / Отмена» остаются внизу — после галочек)
@@ -8965,6 +9056,8 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       if (robotsEdit) { box.append(hb); syncBar(); }
       robotsNext(enabled, st);
     }
+    // блоки роботов переставляются (blkSort): тянуть за название или главную строку итога — текст отчётов остаётся выделяемым
+    if (!setup) blkSort(host, 'rb', { handle: '.t, .res' });
     box.done(jobs);   // новое встаёт на место одной заменой, когда догрузились отчёты
     host._pending = pending;
     if (pending && !robotsEdit && !setup) robotsPoll = setTimeout(robotsPollGo, 10000);   // пока есть задание в очереди — обновляем сами каждые 10 с
@@ -9178,7 +9271,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     let mine = put();
     [250, 700, 1500].forEach((ms) => setTimeout(() => { if (calmUserAt === mine && here()) mine = put(); }, ms));
     t.classList.add('ecp-flash'); setTimeout(() => { (find() || t).classList.remove('ecp-flash'); t.classList.remove('ecp-flash'); }, 1800);
-    if (location.hash.indexOf('#f-' + fid + '/') === 0 && /\/(tax|team\/[a-z0-9_]+)$/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search + '#f-' + fid + '/team');
+    if (location.hash.indexOf('#f-' + fid + '/') === 0 && /\/(tax|team\/[a-z0-9_]+)$/.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search + '#f-' + fid + '/team');
     return true;
   }
   // роботы фирмы, которым нужен ключ ЭЦП, и есть ли ключ у ESEP (firm_ecp_state: без секретов — да/нет, дата отчёта хранилища, названия роботов)
@@ -11062,7 +11155,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-11.16';
+  const APP_VER = '2026-12-11.20';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -11425,7 +11518,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   $('fp-1c').addEventListener('change', c1Toggle);
   $('fp-susp').addEventListener('change', c1Toggle);
   $('fp-1c-check').onclick = async () => {
-    const b = $('fp-1c-check');
+    const b = $('fp-1c-check'); if (!currentFirm) return;
     if (($('fp-1curl').value.trim().replace(/\/+$/, '') || null) !== (currentFirm.onec_url || null)) { msg($('fp-msg'), 'Сначала сохраните адрес 1С, потом проверяйте связь.', 'err'); return; }
     if (!currentFirm.onec_url) { msg($('fp-msg'), 'Укажите адрес облачной 1С и сохраните профиль.', 'err'); return; }
     b.disabled = true; $('fp-1c-st').className = 'c1-st'; $('fp-1c-st').textContent = 'Проверяю…'; $('fp-1c-det').textContent = '';
@@ -12867,16 +12960,22 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   let onecFilter = 'open';
   document.querySelectorAll('#onec-filter button').forEach((b) => { b.onclick = () => { onecFilter = b.dataset.f; document.querySelectorAll('#onec-filter button').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderOnec(); }; });
   // «Проверить все фирмы»: по очереди каждая база — то же, что «Проверить» у базы (связь и организации, OData, даты запрета); после — сколько подключить заново
+  // кнопка доступна, когда список баз загрузился (onecCredDraw); ошибка по ходу — текстом рядом, кнопка снова доступна (замечание тестировщика 11.12.2026)
+  let onecScanBusy = false;
   $('onec-scan').onclick = async () => {
-    const b = $('onec-scan'), st = $('onec-scan-st'); b.disabled = true;
-    const { data: bs, error } = await sb.rpc('onec_cred_admin');
-    if (error) { b.disabled = false; st.textContent = '✕ ' + errText(error); return; }
-    let k = 0;
-    for (const x of bs || []) { k++; await onecCredCheck(x, (t) => { st.textContent = 'Проверяю ' + k + ' из ' + bs.length + ': ' + t; }); }
-    await renderOnec(); tasksLoad();
-    const { data: nx } = await sb.rpc('my_onec_reconnect'), bad = Array.isArray(nx) ? nx.length : 0;
-    b.disabled = false; st.textContent = 'Проверено баз: ' + (bs || []).length + ' · подключить заново: ' + bad + ' (сверху в «Пароли «Робота» и копии в хранилище») · ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-    $('onec-cred-card').open = true;
+    const b = $('onec-scan'), st = $('onec-scan-st'); if (onecScanBusy) return; onecScanBusy = true; b.disabled = true;
+    try {
+      const { data, error } = await sb.rpc('onec_cred_admin');
+      if (error) { st.textContent = '✕ ' + errText(error); return; }
+      const bs = (Array.isArray(data) ? data : []).filter((x) => x && x.base);
+      let k = 0;
+      for (const x of bs) { k++; await onecCredCheck(x, (t) => { st.textContent = 'Проверяю ' + k + ' из ' + bs.length + ': ' + t; }); }
+      await renderOnec(); tasksLoad();
+      const { data: nx } = await sb.rpc('my_onec_reconnect'), bad = Array.isArray(nx) ? nx.length : 0;
+      st.textContent = 'Проверено баз: ' + bs.length + ' · подключить заново: ' + bad + ' (сверху в «Пароли «Робота» и копии в хранилище») · ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      $('onec-cred-card').open = true;
+    } catch (e) { st.textContent = '✕ Проверка прервалась: ' + errText(e) + ' — нажмите ещё раз.'; }
+    finally { onecScanBusy = false; b.disabled = false; }
   };
   async function onecCount() { const { count } = await sb.from('onec_issues').select('id', { count: 'exact', head: true }).eq('status', 'open'); $('onec-count').textContent = count ? '(' + count + ')' : ''; }
   // «Пароли «Робота» и копии в хранилище» (только администратор; без паролей). Решение Жанны 11.12.2026 12:48: не широкая таблица, а список по базам —
@@ -12886,9 +12985,10 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     const box = $('onec-cred'); if (!box) return;
     const [{ data, error }, { data: rec }] = await Promise.all([sb.rpc('onec_cred_admin'), sb.rpc('my_onec_reconnect')]);
     box.replaceChildren(); if (error) { box.append(el('div', 'small', errText(error))); return; }
+    if (!onecScanBusy) $('onec-scan').disabled = false;   // список баз загрузился — «Проверить все фирмы» можно нажимать
     // что не так — те же причины и тот же счёт, что в задаче «Подключить 1С заново» (my_onec_reconnect)
     const rb = new Map((Array.isArray(rec) ? rec : []).map((r) => [r.base, r]));
-    const list = (data || []).map((x) => Object.assign(x, { bad: rb.has(x.base) ? onecWhy(rb.get(x.base)) : [] }));
+    const list = (Array.isArray(data) ? data : []).filter((x) => x && x.base).map((x) => Object.assign(x, { bad: rb.has(x.base) ? onecWhy(rb.get(x.base)) : [] }));
     const nBad = list.filter((x) => x.bad.length).length;
     $('onec-cred-sum').textContent = '· баз ' + list.length + (nBad ? ', подключить заново: ' + nBad : ', всё в порядке');
     if (!list.length) { box.append(el('div', 'small muted', 'Нет фирм с адресом 1С.')); return; }
@@ -12951,7 +13051,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   // «Проверить» у базы — только эта база: onec-check по каждой её фирме (связь, организации, подтверждение), onec-need scan (что закрыто в OData),
   // даты запрета (если «Робот» входит своим или общим паролем). Итог — строками под базой. Только чтение 1С.
   async function onecCredCheck(x, st) {
-    const host = x.base.replace(/^https?:\/\//i, ''), res = [], fs = x.firms || [];
+    const host = x.base.replace(/^https?:\/\//i, ''), res = [], fs = (x.firms || []).filter((f) => f && f.id);
     for (const f of fs) {
       st(host + ': проверяю ' + f.name + '…');
       const { data: c } = await sb.functions.invoke('onec-check', { body: { company_id: f.id } }).catch(() => ({}));
@@ -13838,7 +13938,8 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     $('at-count').textContent = d.robots_setup ? '(' + d.robots_setup + ')' : '';
     const T = (v, l, sub, cls, go) => {
       const c = el(go ? 'button' : 'div', 'card tile' + (cls ? ' ' + cls : '')); if (go) { c.type = 'button'; c.onclick = go; }
-      c.append(el('span', 'v', v), el('span', 'l', l)); if (sub) c.append(el('span', 'd' + (/^\+/.test(sub) ? ' up' : ''), sub)); tiles.append(c);
+      c.append(el('span', 'v', v), el('span', 'l', l)); if (sub) c.append(el('span', 'd' + (/^\+/.test(sub) ? ' up' : ''), sub));
+      c.dataset.k = l; c.title = (c.title ? c.title + '. ' : '') + blkTip; tiles.append(c);   // плитки «Сводки» переставляются (blkSort, область admDash)
     };
     const scrollTo = (id) => () => { if ($(id).tagName === 'DETAILS') $(id).open = true; $(id).scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     const toTasks = (f) => () => { adminFilter = f; document.querySelectorAll('#admin-filter button').forEach((x) => x.setAttribute('aria-pressed', x.dataset.f === f)); location.hash = '#admin/tasks'; };
@@ -13848,6 +13949,8 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     T(num(d.errors_open || 0), 'ошибок роботов не разобрано', null, d.errors_open ? 'warn' : '', () => { location.hash = '#admin/errors'; });
     T(d.prices_set ? num(d.mrr) + ' ₸' : '—', 'подписки в месяц', d.prices_set ? null : 'цены роботов ещё не заданы');
     T(num(d.events_open), 'сообщений клиентам не прочитано', num(d.events_30d) + ' сообщений за 30 дней', '', scrollTo('firms-card'));
+    blkApply($('tiles'), 'admDash'); blkSort($('tiles'), 'admDash');
+    if (!$('tiles-reset')) { const r = blkResetBtn('admDash', renderDash); r.id = 'tiles-reset'; $('tiles').after(r); }
     const lead = fresh('robot-leaders');
     const pop = d.by_robot.filter((r) => r.chosen > 0)[0];
     const rich = d.by_robot.filter((r) => r.revenue > 0).sort((a, b) => b.revenue - a.revenue)[0];
@@ -14445,10 +14548,35 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     drawHistory(live);
   }
   let histShow = 50;   // показываем по 50 действий, дальше — «Показать ещё»
+  // Подряд идущие одиночные галочки «отработано» / «Прочитано» одного человека по одной фирме за одну минуту — одной строкой
+  // (старые записи и быстрые клики; данные в базе не меняются). «Отметить все» сервер пишет сам одной строкой: n документов + items
+  // (docs/tasks/2026-12-11-originaly-istoriya-pachkoy.md).
+  const H_GLUE = { mark: ['Отметил(а) отработанными', 'строку', 'строки', 'строк'], unmark: ['Снял(а) отметку «отработано»', 'строку', 'строки', 'строк'], seen: ['Просмотрел(а) отчёты', 'отчёт', 'отчёта', 'отчётов'] };
+  function histGlue(rows) {
+    const out = [];
+    rows.forEach((r) => {
+      const p = out[out.length - 1], min = Math.floor(Date.parse(r.at) / 60000), one = !!H_GLUE[r.kind] && !(r.n > 1);
+      if (one && p && p._rows && p.kind === r.kind && p.actor === r.actor && p.company_id === r.company_id && p._min === min) { p._rows.push(r); return; }
+      out.push(one ? { ...r, _min: min, _rows: [r] } : r);
+    });
+    return out.map((g) => {
+      if (!g._rows) return g;
+      const n = g._rows.length, w = H_GLUE[g.kind];
+      return n === 1 ? g._rows[0] : { ...g, text: w[0] + ': ' + n + ' ' + plural(n, w[1], w[2], w[3]), sub: g._rows.map((x) => String(x.text || '').replace(/^[^:]*:\s*/, '')) };
+    });
+  }
+  // «Показать ▸» под строкой: список раскрывается на самой странице (без своей прокрутки), рисуется при первом раскрытии
+  function histMore(label, lines, k) {
+    const d = el('details', 'hgrp'); d.dataset.k = k;
+    const s = el('summary'); s.append(el('span', 'o', label + ' ▸'), el('span', 'c', 'Свернуть ▾')); d.append(s);
+    d.addEventListener('toggle', () => { if (!d.open || d.querySelector('ol')) return; const ol = el('ol'); lines().forEach((x) => ol.append(el('li', null, x))); d.append(ol); });
+    return d;
+  }
+  const histItem = (it) => it.key || [it.num && '№ ' + it.num, it.date && invD(String(it.date)), it.who].filter(Boolean).join(' · ') || '—';
   function drawHistory(more) {
     if (!more) histShow = 50;
     const actor = $('h-actor').value, kinds = H_KIND[$('h-kind').value];
-    const vis = histRows.filter((r) => (!actor || r.actor === actor) && (!kinds || kinds.includes(r.kind)));
+    const vis = histGlue(histRows.filter((r) => (!actor || r.actor === actor) && (!kinds || kinds.includes(r.kind))));
     $('h-sum').textContent = vis.length ? 'Действий: ' + vis.length + (histRows.length >= 1000 ? ' (показаны последние 1000 — сузьте период)' : '') : '';
     const hc = calm('h-list', { key: 'h', name: 'h-list' }), box = hc.root;
     if (!vis.length) { box.append(el('span', 'small muted', 'Действий за этот период нет.')); hc.done(); return; }
@@ -14460,6 +14588,9 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       row.append(el('span', 'tm', new Date(r.at).toLocaleTimeString('ru-RU', { timeZone: 'Asia/Qyzylorda', hour: '2-digit', minute: '2-digit' })));
       const t = el('div'); t.append(el('span', 'who', r.me ? 'Вы' : r.who), ' — ' + r.text);
       if (r.company) { const f = el('div', 'small fm'); const a = el('a', null, r.company); a.href = '#f-' + r.company_id; f.append(a); t.append(f); }
+      const hk = r.at + '|' + (r.actor || '') + '|' + r.kind;
+      if (r.n > 1 && Array.isArray(r.items) && r.items.length) t.append(histMore('Показать документы', () => r.items.map(histItem), hk));
+      else if (r.sub) t.append(histMore('Показать', () => r.sub, hk));
       row.append(t); box.append(row);
     });
     if (vis.length > histShow) {
@@ -14551,6 +14682,36 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   function testRoleMenuSync() { if (!IS_TEST) return; const dd = $('t-as'); if (!dd) return; const me = String((user && user.email) || '').toLowerCase(); dd.querySelectorAll('button').forEach((x) => { x.disabled = x.dataset.em === me; }); }
 
   // ---------- маршруты ----------
+  // «← Назад» во всём кабинете (Жанна 11.12.2026): возвращает туда, где был, а не на заранее заданную страницу.
+  // У каждой записи истории кабинета — глубина history.state.d: больше 0 — перед ней в истории тоже кабинет, тогда history.back();
+  // иначе (открыли по ссылке, закладке) — запасной адрес (href стрелки). Прокрутка прежней страницы восстанавливается.
+  let histDepth = history.state && typeof history.state.d === 'number' ? history.state.d : 0, histReplace = false, histY = window.scrollY;
+  const histYs = {};
+  const histMark = () => { try { history.replaceState(Object.assign({}, history.state, { d: histDepth }), ''); } catch (e) { /* без истории — запасной адрес */ } };
+  histMark();
+  window.addEventListener('scroll', () => { histY = window.scrollY; }, { passive: true });
+  function histRestore(y) {
+    let n = 0, stop = false; const evs = ['wheel', 'touchstart', 'keydown', 'mousedown'], quit = () => { stop = true; };
+    evs.forEach((t) => window.addEventListener(t, quit, { passive: true }));
+    const go = () => {   // страница дорисовывается не сразу — пробуем 1,5 секунды, пока человек сам не начал листать
+      if (!stop && n++ < 15) { if (document.documentElement.scrollHeight - window.innerHeight >= y - 2 && Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y); setTimeout(go, 100); }
+      else evs.forEach((t) => window.removeEventListener(t, quit));
+    };
+    setTimeout(go, 0);
+  }
+  window.addEventListener('hashchange', () => {   // раньше route: route может заменить адрес (replaceState сохраняет history.state)
+    histYs[histDepth] = histY;
+    const s = history.state, known = !!s && typeof s.d === 'number';
+    if (known) histDepth = s.d; else { if (!histReplace) histDepth += 1; histReplace = false; histMark(); }
+    if (known && histYs[histDepth] > 0) histRestore(histYs[histDepth]);
+  });
+  function navBack(fallback) { if (histDepth > 0) history.back(); else location.hash = fallback || '#home'; }
+  // стрелки «← Назад» с data-back: href — куда идти, если до этого в кабинете ничего не открывали
+  document.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('[data-back]') : null;
+    if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault(); navBack(a.getAttribute('href') || '#home');
+  });
   async function route() {
     if (!user) { show('auth'); return; }
     if (!profile) {
@@ -14591,14 +14752,14 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     // #tasks/<id> — задача отдельной страницей; панель закреплена рядом — задача открывается в ней, страница не нужна
     { const mt = h.match(/^tasks\/(.+)$/); if (mt) { let id = ''; try { id = decodeURIComponent(mt[1]); } catch (e) { id = ''; }   // битый адрес (#tasks/%) — «задача не найдена», а не ошибка
         tkLayout();
-        if (tkDocked() && id) { history.replaceState(null, '', location.pathname + location.search + (tkPageFrom || '#home')); await route(); tkReveal(id); return; }
+        if (tkDocked() && id) { history.replaceState(history.state, '', location.pathname + location.search + (tkPageFrom || '#home')); await route(); tkReveal(id); return; }
         tkPageId = id || '-'; show('task'); tkPageDraw(); return; } }
     if (h === 'billing' && isAdmin) { show('billing'); renderBilling(); return; }
     if (h === 'pay') { show('pay'); renderPayPage(); return; }
     if (h === 'calc' && isAdmin) { show('calc'); if (!$('calc-frame').src) $('calc-frame').src = '/kalkulyator.html?embed=1&v=' + APP_VER; return; }
     if (h === 'useful') { show('useful'); if (!$('useful-frame').src) $('useful-frame').src = '/polezno.html?embed=1&v=' + APP_VER; return; }
     { const ma = h.match(/^admin\/([a-z-]+)\/([a-z0-9_]+)$/);
-      if (ma && isAdmin && Object.prototype.hasOwnProperty.call(ADMIN_ANCHOR, ma[2])) { history.replaceState(null, '', location.pathname + location.search + '#admin/' + ma[1]); await route(); adminReveal(ADMIN_ANCHOR[ma[2]]); return; } }
+      if (ma && isAdmin && Object.prototype.hasOwnProperty.call(ADMIN_ANCHOR, ma[2])) { history.replaceState(history.state, '', location.pathname + location.search + '#admin/' + ma[1]); await route(); adminReveal(ADMIN_ANCHOR[ma[2]]); return; } }
     if ((h === 'admin' || h === 'admin/tasks' || h === 'admin/feedback' || h === 'admin/runs' || h === 'admin/errors' || h === 'admin/users' || h === 'admin/onec' || h === 'admin/secret-out' || h === 'admin/promo' || h === 'admin/ai' || h === 'admin/pay') && isAdmin) { show('admin'); adminTab(h === 'admin' ? 'dash' : h === 'admin/tasks' ? 'tasks' : h === 'admin/runs' ? 'run' : h === 'admin/errors' ? 'err' : h === 'admin/users' ? 'users' : h === 'admin/onec' ? 'onec' : h === 'admin/secret-out' ? 'sout' : h === 'admin/promo' ? 'promo' : h === 'admin/ai' ? 'ai' : h === 'admin/pay' ? 'pay' : 'fb'); onecCount(); loadFbCount(); updateBadges(); return; }
     // #f-<id>/ev/<id события> — переход к конкретному сообщению (09.12.2026): см. evOpen
     { const me = h.match(/^f-([0-9a-f-]{36})\/ev\/([0-9a-f-]{36})$/); if (me) { evOpen(me[1], me[2]); return; } }
@@ -14640,8 +14801,10 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     // открыл сообщение — прочитано (как «Прочитано» в ленте): уходит из «Требует решения» и счётчика «Сообщения»
     if (e) sb.rpc('mark_event_seen', { p_event: eid }).then(() => { updateBadges(); refreshFirmFeedBadge(); });
     if (location.hash !== '#f-' + cid + '/ev/' + eid) return;   // пока искали — ушли в другое место
-    if (rb) { rbFocus(eid); location.replace('#f-' + cid + '/rb/' + rb); }
-    else { feedOnlyNext = e ? eid : ''; location.replace('#f-' + cid + '/feed'); }
+    const to = rb ? '#f-' + cid + '/rb/' + rb : '#f-' + cid + '/feed';
+    histReplace = location.hash !== to;   // адрес заменяется — глубина истории та же (navBack)
+    if (rb) rbFocus(eid); else feedOnlyNext = e ? eid : '';
+    location.replace(to);
   }
   // страница робота: прокрутить к сообщению и подсветить его (блоки отчётов помечены data-ev); страница собирается не сразу — ждём до 8 с
   function rbFocus(eid) {
@@ -14943,7 +15106,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (location.hash === '#tasks/' + encodeURIComponent(id)) tkPageDraw(); else location.hash = '#tasks/' + encodeURIComponent(id);
     return true;
   }
-  const tkPageBack = () => { if (history.length > 1 && tkPageFrom) history.back(); else location.hash = tkPageFrom || '#home'; };
+  const tkPageBack = () => navBack(tkPageFrom || '#home');
   // задача на странице — та же, что в окне «во весь экран» (tkBuild), плюс настройка панели: закрепить / справа-слева
   function tkPageDraw() {
     if ($('v-task').hidden || !tkPageId) return;
@@ -16131,7 +16294,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       const expired = /expired|invalid/i.test(h.get('error_code') + ' ' + h.get('error_description'));
       setTimeout(() => msg($('email-msg'), (expired ? 'Ссылка из письма устарела или уже использована. ' : 'Не получилось войти по ссылке. ')
         + (q.get('invite') ? 'Если пароль ещё не задан — нажмите «Забыли пароль?»: придёт новая ссылка, по ней вы зададите пароль.' : 'Войдите с паролем или нажмите «Забыли пароль?».'), 'err'), 300);
-      history.replaceState(null, '', location.pathname + location.search);
+      history.replaceState(history.state, '', location.pathname + location.search);
     }
   })();
   // ссылка из письма-приглашения ведёт сюда с token_hash (?th=…&t=invite): подтверждаем сами, на странице —
@@ -16142,7 +16305,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     if (!th) return;
     const type = ['invite', 'signup', 'recovery', 'magiclink', 'email_change', 'email'].includes(q.get('t')) ? q.get('t') : 'invite';
     q.delete('th'); q.delete('t');
-    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+    history.replaceState(history.state, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
     const { error } = await sb.auth.verifyOtp({ token_hash: th, type });
     if (error) {
       const { data: s0 } = await sb.auth.getSession();

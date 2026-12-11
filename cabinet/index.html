@@ -13205,9 +13205,10 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   }
   // ---------- «Управление» → «Запуски»: «Сейчас работает» — идущие запуски на компьютере ESEP и их остановка (11.12.2026) ----------
   // синхронизация диагностики (sync_requests) — кнопки diagStop; обычные запуски — runBar с «⏹ Остановить» (run_cancel)
-  let nowT = null;
+  let nowT = null, nowSeq = 0;   // nowSeq: отрисовывает и ставит таймер только последний вызов — одна цепочка обновления
   async function renderNow(depth) {
     clearTimeout(nowT); const card = $('now-card'), box = $('now-list'); if (!card || !isAdmin) return;
+    const my = ++nowSeq;
     const items = [], old = [], rbName = (code) => ((runRobots || []).find((r) => r.code === code) || {}).name;
     // 1) задания на компьютере ESEP — все, каким бы путём ни запустили («Управление», «Запуск и отчёты», расписание, очередь)
     const { data: oj } = await sb.functions.invoke('orchestrator', { body: { action: 'active' } });
@@ -13217,7 +13218,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     const s = s0 && s0.id && !s0.finished_at ? s0 : null;
     if (s && s.job_id && !depth && !jobs.some((x) => x.id === s.job_id)) {
       const { data: st } = await sb.functions.invoke('orchestrator', { body: { action: 'diag_state', request_id: s.id, job_id: s.job_id } });
-      if (st && st.over) return renderNow(1);
+      if (st && st.over) { if (my === nowSeq) renderNow(1); return; }
     }
     // 3) запуски кабинета, которые идут или ждут; ждущие дольше суток — отдельно, «Убрать из очереди»
     const { data: act } = await sb.from('robot_runs').select('id').in('status', ['queued', 'running']).order('created_at', { ascending: false }).limit(50);
@@ -13266,7 +13267,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
         if (!(await askConfirm({ text: q, ok: mode === 'kill' ? 'Прервать' : 'Остановить', danger: true }))) return false;
         btns.forEach((b) => { b.disabled = true; }); out.textContent = 'Отправляю команду…';
         const { data, error } = await sb.functions.invoke('orchestrator', { body: { action: 'job_stop', job_id: x.id, mode } });
-        if (!error && data && data.ok && run && mode === 'kill') await sb.rpc('run_cancel', { p_id: run.id });
+        if (!error && data && data.ok && run && (mode === 'kill' || data.state === 'Pending')) await sb.rpc('run_cancel', { p_id: run.id });   // задание снято целиком — закрыть и запуск кабинета
         btns.forEach((b) => { b.disabled = false; });
         out.textContent = error || !data || !data.ok ? 'Не получилось: ' + ((data && data.error) || (error && error.message) || 'робот не ответил')
           : data.already ? 'Задание уже закончилось.' : mode === 'kill' || data.state === 'Pending' ? 'Задание прервано.' : 'Команда принята — робот остановится после текущей фирмы.';
@@ -13276,11 +13277,12 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     });
     // запуски кабинета роботов компьютера ESEP, которых нет среди заданий (ждут очереди) — обычная шкала с «⏹ Остановить»
     runs.forEach((p) => items.push(runBar(p, { name: true, after: () => { renderNow(); renderRunList(); } })));
-    if (oj && !oj.ok && !oj.need_setup) items.unshift(el('div', 'small err-text', 'Нет связи с компьютером ESEP: видны только запуски, о которых знает кабинет.'));
+    if (!oj || (!oj.ok && !oj.need_setup)) items.unshift(el('div', 'small err-text', 'Нет связи с компьютером ESEP: видны только запуски, о которых знает кабинет.'));
     if (old.length) {
       items.push(el('div', 'small muted', 'Ждут в очереди больше суток — скорее всего зависли:'));
       old.forEach((p) => items.push(runBar(p, { name: true, stop: 'Убрать из очереди', stopOk: 'Убрать', stopQ: 'Убрать из очереди «' + p.robot + '» (ждёт с ' + fmt(p.created_at) + ')?\n\nРобот по нему работать не будет; при необходимости запустите заново.', after: () => { renderNow(); renderRunList(); } })));
     }
+    if (my !== nowSeq) return;   // пока ждали ответы, начался новый вызов — рисует он
     card.hidden = !items.length; box.replaceChildren(...items);
     if ((jobs.length || s || runs.length) && location.hash.startsWith('#admin/runs')) nowT = setTimeout(renderNow, 20000);
   }

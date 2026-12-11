@@ -37,7 +37,7 @@ if [ "${1:-}" = --check ]; then
   echo "сервер на коммите ${S:-?}, на GitHub $BR ${G:-?}$([ -n "$S" ] && [ "$S" = "$G" ] && echo ' — совпадают')"
   [ -f .sync-off ] && echo "ВНИМАНИЕ: синхронизация выключена (.sync-off)"
   n=0; for f in invite confirmation magic_link recovery email_change reauthentication; do
-    curl -fsS -m 20 -o /dev/null "$MAIL/$f.html" 2>/dev/null && n=$((n+1)); done
+    curl -fsS -m 20 "$MAIL/$f.html" 2>/dev/null | grep '{{ *\.' >/dev/null && n=$((n+1)); done
   echo "шаблоны писем с esepx.kz: доступны $n из 6"
   if grep -q 'raw.githubusercontent.com' docker-compose.esep.yml 2>/dev/null; then echo "письма входа берут шаблоны с GitHub — переключить: bash $DIR/ops/mail.sh"
   elif grep -q "$MAIL" docker-compose.esep.yml 2>/dev/null; then echo "письма входа берут шаблоны с esepx.kz"; fi

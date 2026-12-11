@@ -38,7 +38,11 @@
 - #runall по-прежнему не видит «Диагностику», запущенную из «Управления» (не в задаче; можно отдельно — например, запуск «Диагностики» в `orch-go` вести через `sync_request_create`).
 
 ## Сделано
-(см. ниже)
+- Ветка `dev/stop-v-upravlenii`: de405041 (orchestrator: `active`, `job_stop`), 78814e56 (блок «Сейчас работает», `diagStop` общая с #runall, `runBar` opt.stop/stopQ/stopOk), 582a3726 (версия 2026-12-11.3, changelog «(админ) …», GUIDE), bae7ebe4 (карточка). В test — merge b562ebf5.
+- Файлы: `cabinet/index.html`, `cabinet/version.json`, `cabinet/changelog.json`, `supabase/functions/orchestrator/index.ts`, `supabase/functions/assistant/index.ts`.
+- Функции в esep-test загрузчиком с b562ebf5: `orchestrator` (v11, verify_jwt=false как было), `assistant` (v145, verify_jwt=true).
+- SQL: не нужен.
+- Проверил сам: `node --check` основного скрипта кабинета (после merge в test) — ОК; `deno check` orchestrator и assistant — ОК; JSON version/changelog — ОК. В esep-test сейчас нет запусков `queued/running` — блок скрыт; для проверки «зависших» тестировщику нужно завести демо-запуск `robot_runs` со `status='queued'` и `created_at` старше суток. Часть с заданиями UiPath в тесте не проверить (UIPATH_FAKE → `need_setup`).
 
 ## Проверка кода
 

@@ -8,7 +8,7 @@
 #   «База»   — адрес базы, приведённый так же, как в роботе: без пробелов и «#» по краям, нижний регистр, без https:// / http://,
 #              без завершающего «/» (например vc03.vci.kz/680406400261_vc03_bk)
 #   «Пароль» — пароль «Робота» этой базы
-# Записи без пароля, в корзине и без адреса не отдаются; одинаковая база — первая запись. Коллекция — ESEP_VAULT_ONEC_COLLECTION
+# Записи без пароля, в корзине и без адреса не отдаются; несколько записей на одну базу — берётся изменённая последней (revisionDate). Коллекция — ESEP_VAULT_ONEC_COLLECTION
 # (по умолчанию «1С Робот», тест — «1С Робот (тест)»), как в vault-inbox.ps1. Нет коллекции — ошибка (робот пишет предупреждение
 # и по каждой фирме — «нет пароля «Робота» для базы …», без входа в 1С).
 # Разблокирует хранилище один раз, читает, сразу блокирует. Пароли — только в памяти процесса робота: ничего не пишет на диск и в журнал.
@@ -34,7 +34,7 @@ try {
   $col = Get-EsepVaultCollectionId $vault $script:EsepVault.OnecCollection
   if (-not $col) { throw "нет коллекции «$($script:EsepVault.OnecCollection)» или она не видна служебной учётке" }
   $items = @(ConvertFrom-EsepJson (Invoke-EsepBw @('list', 'items', '--collectionid', $col) -Session $vault.Session))
-  $seen = @{}
+  $best = @{}   # база → @{ Pass; Rev }
   foreach ($it in $items) {
     if ($null -eq $it -or -not (Test-EsepItemActive $it)) { continue }
     $pass = Get-EsepItemPassword $it
@@ -45,11 +45,19 @@ try {
     }
     $nm = [string]$it.name
     if (-not $key -and $nm.StartsWith($NamePrefix)) { $key = Get-EsepOnecKey $nm.Substring($NamePrefix.Length) }
-    if (-not $key -or $seen.ContainsKey($key)) { continue }
-    $seen[$key] = $true
+    if (-not $key) { continue }
+    $rev = [DateTime]::MinValue
+    if ($it.PSObject.Properties['revisionDate'] -and $it.revisionDate) {
+      if ($it.revisionDate -is [DateTime]) { $rev = $it.revisionDate.ToUniversalTime() }
+      else { [void][DateTime]::TryParse([string]$it.revisionDate, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]'AdjustToUniversal,AssumeUniversal', [ref]$rev) }
+    }
+    if ($best.ContainsKey($key) -and $best[$key].Rev -ge $rev) { continue }
+    $best[$key] = @{ Pass = $pass; Rev = $rev }
+  }
+  foreach ($k in @($best.Keys | Sort-Object)) {
     $r = $dt.NewRow()
-    $r['База'] = $key
-    $r['Пароль'] = $pass
+    $r['База'] = $k
+    $r['Пароль'] = $best[$k].Pass
     $dt.Rows.Add($r)
   }
 } finally {

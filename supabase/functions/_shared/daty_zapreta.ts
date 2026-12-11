@@ -5,8 +5,9 @@
 //
 // Константы 1С (БП для Казахстана 3.0): ИспользоватьДатыЗапретаИзменения (галочка «Даты запрета изменения») и
 // ПрименятьДатуЗапретаДляПолныхПрав («Применять дату запрета для полных прав»). Ходим через onecFetch — пароль «Робота» этой базы.
-// Чтение: GET Constant_<Имя>, ответ {"Value": …} или {"value": [{"Value": …}]}. Запись: PATCH Constant_<Имя> {"Value": …};
-// 400 / 405 / 501 — PUT с тем же телом. После записи значение всегда перечитывается: «200», но значение другое — ошибка.
+// Чтение: GET Constant_<Имя>, ответ {"Value": …} или {"value": [{"Value": …}]}. Запись — способы по очереди (datyWrite), после записи
+// значение всегда перечитывается: «200», но значение другое — ошибка.
+// Выключается только «Применять дату запрета для полных прав» и только когда включены обе галочки («Робот» — полные права; Жанна 10:20).
 // Исходные значения — в private.daty_zapreta (по базе): выключила — запомнила; уже выключено сайтом (off / error) — исходные не перезаписываются.
 // Пароль и заголовок Authorization сюда не попадают (только в onecFetch); в ответах и журналах — только имена констант и true/false.
 import { onecBase, onecFetch } from './onec_auth.ts';
@@ -52,19 +53,27 @@ export async function datyRead(url: string, name: string): Promise<boolean> {
   return v;
 }
 
-// записать и перечитать; method / status — чем записалось (для кнопки проверки)
-export async function datyWrite(url: string, name: string, value: boolean): Promise<{ method: string; status: number; patch?: number }> {
-  const path = 'Constant_' + name + '?$format=json', body = { Value: value };
-  let method = 'PATCH', r = await call(url, path, { method, body }), patch: number | undefined;
-  if (r.status === 400 || r.status === 405 || r.status === 501) {
-    patch = r.status;
-    console.log('daty: PATCH', name, 'не принят (HTTP ' + r.status + ') — PUT');
-    method = 'PUT'; r = await call(url, path, { method, body });
+// Записать и перечитать. Способы — по очереди, до первого принятого (Жанна 11.12.2026 10:20: на trever PATCH — 405 «Использованный HTTP метод
+// запрещен в данном контексте»): PATCH, PUT, POST по Constant_<Имя>, затем PATCH, PUT по Constant_<Имя>(); тело везде {"Value": …}.
+// 401 / 403 — дальше не пробуем. tries — что ответил каждый способ (для кнопки проверки). Все отказали — DatyError('no_write') со списком.
+type Try = { how: string; status: number; text: string };
+const WAYS: [string, string][] = [['PATCH', ''], ['PUT', ''], ['POST', ''], ['PATCH', '()'], ['PUT', '()']];
+export async function datyWrite(url: string, name: string, value: boolean): Promise<{ method: string; status: number; tries: Try[] }> {
+  const body = { Value: value }, tries: Try[] = [];
+  for (const [method, tail] of WAYS) {
+    const how = method + ' Constant_' + name + tail;
+    const r = await call(url, 'Constant_' + name + tail + '?$format=json', { method, body });
+    tries.push({ how, status: r.status, text: short(r.text) });
+    if (r.status >= 200 && r.status < 300) {
+      if (await datyRead(url, name) !== value) throw Object.assign(new DatyError('not_changed', '1С приняла запись константы ' + name + ' (' + how + ', HTTP ' + r.status + '), но значение не изменилось'), { tries });
+      return { method: how, status: r.status, tries };
+    }
+    if (r.status === 401 || r.status === 403) break;
+    console.log('daty:', how, 'не принят (HTTP ' + r.status + ')');
   }
-  checkCode(r.status, r.text, name);
-  if (await datyRead(url, name) !== value) throw new DatyError('not_changed', '1С приняла запись константы ' + name + ' (' + method + ', HTTP ' + r.status + '), но значение не изменилось');
-  return { method, status: r.status, patch };
+  throw Object.assign(new DatyError('no_write', '1С не принимает запись константы ' + name + ' через OData: ' + tries.map((t) => t.how + ' — HTTP ' + t.status + (t.text ? ' ' + t.text : '')).join('; ')), { tries });
 }
+const triesText = (t: Try[] | undefined) => (t || []).map((x) => x.how + ' — HTTP ' + x.status + (x.status >= 200 && x.status < 300 ? ' ✓' : x.text ? ' (' + x.text + ')' : '')).join('; ');
 
 type Db = { rpc: (fn: string, args?: Record<string, unknown>) => PromiseLike<{ data: any; error: { message: string } | null }> };
 async function rpc(db: Db, fn: string, args: Record<string, unknown>) {
@@ -74,23 +83,35 @@ async function rpc(db: Db, fn: string, args: Record<string, unknown>) {
 }
 const errText = (e: unknown) => String((e as Error)?.message || e).slice(0, 400);
 
-// Выключить на время загрузки. Уже выключено сайтом (запись off / error) — исходные из записи, база снова «выключено».
-// В базе и так выключено, записи нет — ничего не меняем (changed:false). Запись в 1С не удалась — сразу пробуем вернуть.
+// Выключить на время загрузки (Жанна 11.12.2026 10:20). «Робот» — администратор (полные права): даты запрета мешают ему, только если в базе
+// включены обе галочки — «Даты запрета изменения» и «Применять дату запрета для полных прав». Тогда выключается ТОЛЬКО «Применять дату
+// запрета для полных прав» (сотрудников клиента даты запрета продолжают ограничивать). Иначе — ничего не трогаем (skip).
+// Прошлый возврат не удался (error) — сначала вернуть как было, потом новый цикл. Уже выключено сайтом (off) — исходные из записи.
+// Запись в 1С не удалась — сразу пробуем вернуть.
 export async function datyOff(db: Db, url: string, run: string) {
   const base = onecBase(url);
-  const row = await rpc(db, 'daty_get', { p_base: base });
+  let row = await rpc(db, 'daty_get', { p_base: base });
+  if (row && row.status === 'error' && !row.gave_up_at) {
+    await rpc(db, 'daty_begin', { p_base: base, p_use: !!row.use_was, p_full: !!row.full_was, p_run: run });   // новый цикл: новая неудача — снова в «Ошибки»
+    const back = await datyRestore(db, base);
+    if (!back.ok) throw new DatyError('restore', back.error || 'прошлый возврат дат запрета не удался');
+    row = await rpc(db, 'daty_get', { p_base: base });
+  }
   const now = { use: await datyRead(base, DATY_USE), full: await datyRead(base, DATY_FULL) };
-  const prev = !!row && row.status !== 'restored';
-  if (!prev && !now.use) return { ok: true, changed: false, was: now, text: '«Даты запрета изменения» в базе выключены — ничего не меняю' };
+  const prev = !!row && row.status === 'off' && !row.gave_up_at;
+  if (!prev && !(now.use && now.full)) {
+    return { ok: true, changed: false, status: 'skip', was: now,
+      text: !now.use ? '«Даты запрета изменения» в базе выключены — ничего не меняю' : '«Применять дату запрета для полных прав» в базе выключена — «Роботу» (полные права) даты запрета не мешают, ничего не меняю' };
+  }
   const r = await rpc(db, 'daty_begin', { p_base: base, p_use: now.use, p_full: now.full, p_run: run });
   const was = { use: !!r?.use_was, full: !!r?.full_was };
-  if (now.use) {
-    try { await datyWrite(base, DATY_USE, false); }
+  if (now.full) {
+    try { await datyWrite(base, DATY_FULL, false); }
     catch (e) { const back = await datyRestore(db, base); throw new DatyError((e as DatyError).code || 'onec', errText(e) + (back.ok ? '' : '; ' + back.error)); }
   }
-  return { ok: true, changed: true, prev, was,
-    text: '«Даты запрета изменения» выключены на время загрузки (было: ' + DATY_USE + '=' + was.use + ', ' + DATY_FULL + '=' + was.full + ')'
-      + (prev ? '; прошлый раз их не вернули — исходные значения из прошлого раза' : '') };
+  return { ok: true, changed: true, status: 'off', prev, was,
+    text: '«Применять дату запрета для полных прав» выключена на время загрузки (было: ' + DATY_USE + '=' + was.use + ', ' + DATY_FULL + '=' + was.full + ')'
+      + (prev ? '; прошлый раз её не вернули — исходные значения из прошлого раза' : '') };
 }
 
 // Вернуть исходные значения базы и проверить чтением. Записи нет / уже возвращено — нечего делать.
@@ -101,6 +122,7 @@ export async function datyRestore(db: Db, url: string): Promise<{ ok: boolean; n
   let row: any;
   try { row = await rpc(db, 'daty_get', { p_base: base }); } catch (e) { return { ok: false, error: errText(e) }; }
   if (!row || row.status === 'restored') return { ok: true, nothing: true, text: 'даты запрета этой базы сайт не выключал — возвращать нечего' };
+  if (row.gave_up_at) return { ok: true, nothing: true, text: 'сайт отступился от этой базы — даты запрета проверяют вручную' };
   const want: Record<string, boolean> = { [DATY_FULL]: !!row.full_was, [DATY_USE]: !!row.use_was };
   const writes: string[] = [];
   try {
@@ -111,7 +133,7 @@ export async function datyRestore(db: Db, url: string): Promise<{ ok: boolean; n
     return { ok: true, back: { use: want[DATY_USE], full: want[DATY_FULL] }, writes,
       text: 'даты запрета изменения возвращены как были (' + DATY_USE + '=' + want[DATY_USE] + ', ' + DATY_FULL + '=' + want[DATY_FULL] + ')' };
   } catch (e) {
-    const text = '«Даты запрета изменения» в 1С не вернулись как были: ' + errText(e)
+    const text = 'Даты запрета изменения в 1С не вернулись как были: ' + errText(e)
       + '. Сайт повторит сам; срочно — проверьте в 1С: ' + WHERE + '.';
     try {
       const d = await rpc(db, 'daty_done', { p_base: base, p_ok: false, p_error: errText(e) });
@@ -164,16 +186,31 @@ export async function datyWatch(db: Db) {
   return { ok: true, due: items.length, restored, busy, errors, uipath: diag };
 }
 
-// Кнопка администратора ESEP «Проверить даты запрета»: прочитать обе галочки, выключить «Даты запрета изменения» (если включена) и сразу
-// вернуть как было. Галочка уже снята — записать то же «нет» (проверка, что 1С принимает запись константы). Шаги — для показа.
+// Идёт ли сейчас «Диагностика»: UiPath (активное задание) или, если UiPath не спросить, — последний запрос робота моложе 30 минут.
+async function diagBusy(db: Db): Promise<boolean> {
+  if (!uipathFake() && uipathReady()) {
+    try { return (await uipathActive(await uipathToken())).some((j: any) => /Диагност/i.test(String(j.release || ''))); } catch { /* ниже — по запросам робота */ }
+  }
+  const o = await rpc(db, 'daty_open', {});
+  const at = Date.parse(String(o?.last?.at || '')) || 0;
+  return Date.now() - at < 30 * 60e3;
+}
+
+// Кнопка администратора ESEP «Проверить даты запрета»: прочитать обе галочки. Обе включены — выключить «Применять дату запрета для полных прав»
+// и сразу вернуть; иначе — записать в неё то же значение (проверка, что 1С принимает запись). По каждому способу записи — код ответа.
+// Пока по базе статус off / error или идёт «Диагностика» — отказ (не мешать загрузке).
 export async function datyCheck(db: Db, url: string, who: string) {
   const steps: { ok: boolean; text: string }[] = [];
   const base = onecBase(url);
   const row = await rpc(db, 'daty_get', { p_base: base });
-  if (row && row.status !== 'restored') {
+  if (row && row.status !== 'restored' && !row.gave_up_at) {
     const at = row.off_at ? new Date(row.off_at).toLocaleString('ru-RU', { timeZone: 'Asia/Almaty', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
     steps.push({ ok: false, text: 'Даты запрета этой базы сейчас выключены сайтом' + (at ? ' (с ' + at + ')' : '') + (row.status === 'error' ? ', прошлый возврат не удался: ' + (row.error || '') : ', идёт загрузка роботом')
-      + '. Проверку не начинаю — сайт вернёт их сам.' });
+      + '. Проверку не начинаю.' });
+    return { ok: false, steps };
+  }
+  if (await diagBusy(db)) {
+    steps.push({ ok: false, text: 'Сейчас работает «Диагностика поступлений и реализаций» — проверьте после окончания запуска, чтобы не помешать загрузке.' });
     return { ok: false, steps };
   }
   let now: { use: boolean; full: boolean };
@@ -181,19 +218,19 @@ export async function datyCheck(db: Db, url: string, who: string) {
     now = { use: await datyRead(base, DATY_USE), full: await datyRead(base, DATY_FULL) };
     steps.push({ ok: true, text: '1. Было: ' + LABEL[DATY_USE] + ' — ' + yn(now.use) + ', ' + LABEL[DATY_FULL] + ' — ' + yn(now.full) });
   } catch (e) { steps.push({ ok: false, text: '1. Прочитать не удалось: ' + errText(e) }); return { ok: false, steps }; }
-  if (!now.use) {
+  if (!(now.use && now.full)) {
+    steps.push({ ok: true, text: '2. Робот здесь ничего не выключал бы: ' + (!now.use ? LABEL[DATY_USE] + ' снята' : LABEL[DATY_FULL] + ' снята — «Роботу» (полные права) даты запрета не мешают') + '. Проверяю запись — пишу в ' + LABEL[DATY_FULL] + ' то же «' + yn(now.full) + '»' });
     try {
-      const w = await datyWrite(base, DATY_USE, false);
-      steps.push({ ok: true, text: '2. ' + LABEL[DATY_USE] + ' и так снята — записал то же «нет» для проверки: ' + w.method + (w.patch ? ' (PATCH не принят, HTTP ' + w.patch + ')' : '') + ', HTTP ' + w.status + ', перечитано — «нет»' });
-      steps.push({ ok: true, text: '3. Возвращать нечего — в 1С всё как было' });
+      const w = await datyWrite(base, DATY_FULL, now.full);
+      steps.push({ ok: true, text: '3. Запись принята: ' + w.method + ', HTTP ' + w.status + ', перечитано — «' + yn(now.full) + '». Способы: ' + triesText(w.tries) + '. В 1С всё как было' });
       return { ok: true, steps };
-    } catch (e) { steps.push({ ok: false, text: '2. Запись не принята: ' + errText(e) }); return { ok: false, steps }; }
+    } catch (e) { steps.push({ ok: false, text: '3. ' + errText(e) }); return { ok: false, steps }; }
   }
   await rpc(db, 'daty_begin', { p_base: base, p_use: now.use, p_full: now.full, p_run: 'check:' + who });
   let ok = true;
   try {
-    const w = await datyWrite(base, DATY_USE, false);
-    steps.push({ ok: true, text: '2. Выключил ' + LABEL[DATY_USE] + ': ' + w.method + (w.patch ? ' (PATCH не принят, HTTP ' + w.patch + ')' : '') + ', HTTP ' + w.status + ', перечитано — «нет»' });
+    const w = await datyWrite(base, DATY_FULL, false);
+    steps.push({ ok: true, text: '2. Выключил ' + LABEL[DATY_FULL] + ': ' + w.method + ', HTTP ' + w.status + ', перечитано — «нет». Способы: ' + triesText(w.tries) });
   } catch (e) { ok = false; steps.push({ ok: false, text: '2. Выключить не удалось: ' + errText(e) }); }
   const r = await datyRestore(db, base);
   if (r.ok) {

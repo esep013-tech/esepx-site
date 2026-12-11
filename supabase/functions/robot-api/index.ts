@@ -104,13 +104,6 @@
 //      повтор через 15 мин без ответа; onec_vault_done {id} — запись в хранилище сделана: конверт стёрт, у базы «копия в хранилище» с датой;
 //      onec_vault_error {id, code, text} — bad_env окончательно (конверт стёрт, «⚠» в «Управление» → «Доступ к 1С»), иначе — снова ждёт.
 //      Клиентам пароль «Робота» не выдаётся (out_* его не знают); в журнал функции — только id и код.
-// 11.12.2026: «Даты запрета изменения» 1С переключает сайт (решение Жанны 10:01, карточка 2026-12-11-daty-zapreta-sait, логика — _shared/daty_zapreta.ts),
-//      ключ робота, поле robot не нужно; база — адрес 1С действующей фирмы кабинета (onec_url), пароль «Робота» базы — на сервере:
-//      daty_off {onec_url, run?, firm?} -> {ok, changed, status:'off'|'skip', was:{use, full}, text} — обе галочки включены: запомнить исходные
-//        (уже выключено сайтом — исходные не трогать) и выключить «Применять дату запрета для полных прав»; иначе — skip, ничего не трогать; ошибка (констант нет в OData, 1С не ответила) -> {ok:false, code, error} — фирма с ошибкой, 1С не открывать;
-//      daty_restore {onec_url, run?, firm?} -> {ok, nothing?, text | error} — вернуть исходные и проверить; ошибка — сайт сам пишет в «Управление → Ошибки»
-//        и повторяет. run — отметка запуска робота (страховка daty-watch в onec-enroll не трогает базу идущего запуска).
-//      error от «Диагностики» (ошибка по фирме) — даты запрета, выключенные для последнего запуска, сайт возвращает сразу.
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { shortForms, shortDeep } from './short.ts';
 import { robotOn } from '../_shared/robot_on.ts';
@@ -123,8 +116,6 @@ import { BACKUP_BUCKET, BACKUP_LINK_SEC, backupName, backupReport, keyNeed, keyR
 import { gostAdminText, gostCert, gostCode, gostVerdict } from './gost.ts';
 import { firmRef, tgAdminSend } from '../_shared/tg_admin.ts';
 import { uipathFake, uipathJob, uipathToken } from '../_shared/uipath.ts';
-import { onecBase, onecHostPublic } from '../_shared/onec_auth.ts';
-import { datyOff, datyRestore, datyRestoreOpen } from '../_shared/daty_zapreta.ts';
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
@@ -563,36 +554,6 @@ Deno.serve(async (req) => {
       }
       return json(data ?? { ok: false });
     }
-    // 11.12.2026: даты запрета изменения — сайт переключает по просьбе робота «Диагностика поступлений и реализаций»
-    if (p.action === 'daty_off' || p.action === 'daty_restore') {
-      let base = '';
-      try { base = onecBase(String(p.onec_url ?? '')); } catch (e) { return json({ ok: false, code: 'bad_url', error: (e as Error).message }, 400); }
-      // только база действующей фирмы кабинета: ключом робота нельзя трогать чужие адреса
-      const { data: cs, error: ce } = await db.from('companies').select('onec_url').not('onec_url', 'is', null).is('archived_at', null).range(0, 9999);
-      if (ce) return json({ ok: false, code: 'db', error: ce.message }, 500);
-      if (!(cs ?? []).some((c: any) => { try { return onecBase(String(c.onec_url)) === base; } catch { return false; } })) {
-        return json({ ok: false, code: 'unknown_base', error: 'Этой 1С нет у действующих фирм кабинета — даты запрета не трогаю' }, 404);
-      }
-      // имя хоста не должно вести во внутреннюю сеть (как кнопка проверки и подключение 1С)
-      try { await onecHostPublic(base); } catch (e) { return json({ ok: false, code: 'bad_url', error: (e as Error).message }, 400); }
-      const run = String(p.run ?? '').replace(/[^\w.:-]/g, '').slice(0, 100);
-      const host = new URL(base).host;
-      const { error: se } = await db.rpc('daty_seen', { p_run: run });
-      if (se) console.log('robot-api daty_seen error', se.message.slice(0, 200));
-      if (p.action === 'daty_off') {
-        try {
-          const r = await datyOff(db, base, run);
-          console.log('robot-api daty_off', host, r.changed ? 'off' : 'nothing', run);
-          return json(r);
-        } catch (e) {
-          console.log('robot-api daty_off error', host, String((e as Error).message).slice(0, 300));
-          return json({ ok: false, code: (e as any).code || 'error', error: String((e as Error).message || e) });
-        }
-      }
-      const r = await datyRestore(db, base);
-      console.log('robot-api daty_restore', host, r.ok ? (r.nothing ? 'nothing' : 'restored') : 'error', run);
-      return json(r);
-    }
     // 11.12.2026: пароль ИС ЭСФ в 1С пишет компьютер ESEP (ops/esep-pc/esf-pass-sync.ps1, карточка 2026-12-11-profil-is-esf).
     // esf_pass_list — фирмы, где обработка создала пользователя ИС ЭСФ «Робот»: БИН, база, ИИН (найти пользователя ИС ЭСФ). Паролей сервер не знает.
     // В журнал — только число и коды, без ИИН.
@@ -866,12 +827,7 @@ Deno.serve(async (req) => {
         status: 'error', started_at: now, finished_at: now, note: ((firm ? firm + ': ' : '') + text).slice(0, 2000),
       }).select('id').single();
       if (error) return json({ ok: false, error: error.message }, 500);
-      // 11.12.2026 (решение Жанны 10:09): ошибка по фирме у «Диагностики» — даты запрета, выключенные сайтом для этого запуска, вернуть сразу
-      let daty: unknown = undefined;
-      if (robotCode === 'esf_diagnostics') {
-        try { daty = await datyRestoreOpen(db, 'run', 'ошибка фирмы'); } catch (e) { console.log('robot-api error daty', String((e as Error).message).slice(0, 200)); }
-      }
-      return json({ ok: true, error_id: r.id, firms: ids.length, ...(daty ? { daty } : {}) });
+      return json({ ok: true, error_id: r.id, firms: ids.length });
     }
 
     // v22: UiPath синхронизировал фирму с ИС ЭСФ → сразу серверная проверка через OData (esf_diagnostics)

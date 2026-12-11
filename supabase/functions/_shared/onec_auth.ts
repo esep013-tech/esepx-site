@@ -122,9 +122,75 @@ async function auth(base: string): Promise<Auth> {
   return p;
 }
 
-// Готова ли 1С к запросу: '' — да, иначе понятный текст (адрес не https, пароль не задан, ключ…). В 1С не ходит.
+// ---------- Пароль базы — только фирме, подтверждённой в этой базе (Жанна 11.12.2026 12:21, карточка 2026-12-11-parol-robota-po-firme) ----------
+// Пароль «Робота» свой у базы, а не у фирмы. Фирма X с адресом чужой базы не должна получить через роботов и OData доступ к ней.
+// Правило — одно, в SQL private.onec_firm_state: БИН фирмы среди организаций базы, или фирма сама подключала эту базу, или её подтвердил
+// администратор ESEP. Здесь — одно место для всех функций: onecFirm(фирма, адрес) проверяет фирму и отдаёт адрес с меткой фирмы
+// («#firm=<метка>»; метка — случайная, живёт только в памяти функции, по ней — id фирмы). Метку понимают onecFetch и onecAuthErr:
+// каждый запрос снова сверяет фирму (кэш минута) — сняли подтверждение или сменили адрес, и следующий запрос уже не пройдёт.
+// У базы со своим паролем запрос без метки фирмы — отказ (кроме o.base: проверка организаций базы и даты запрета у администратора ESEP).
+// База на общем логине переходного периода — как раньше (метка не обязательна, отказ только при «БИН фирмы нет в базе»).
+export const WRONG_BASE = 'Адрес 1С фирмы не совпадает с подключённой базой — подключите 1С заново';
+const NO_FIRM = 'Запрос в 1С не по фирме — пароль «Робота» этой базы не выдаётся';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TAG = /#firm=([A-Za-z0-9_-]{32})$/;
+const tagFirm = new Map<string, { company: string; base: string }>();   // метка → фирма и база
+const tagOf = new Map<string, string>();                                // «фирма|база» → метка (одна на пару: память не растёт)
+const firmCache = new Map<string, { at: number; p: Promise<void> }>();
+
+async function firmLoad(company: string, base: string): Promise<void> {
+  const { data, error } = await db().rpc('onec_firm_states', { p_ids: [company] });
+  if (error) throw new OnecError('firm_read', 'Не удалось проверить фирму для 1С: ' + error.message);
+  const r = ((data || []) as any[])[0];
+  const st = String(r?.state || 'no_firm');
+  if (st === 'no_firm') throw new OnecError('no_firm', 'Фирма не найдена');
+  if (st === 'no_url') throw new OnecError('bad_url', BAD_URL);
+  if (r.base !== base || st === 'wrong_base' || st === 'unconfirmed') {
+    let host = '?'; try { host = new URL(base).host; } catch { /* без хоста */ }
+    console.warn('onecFirm: wrong_base', company, host, st, r.base === base ? '' : 'адрес фирмы другой');
+    throw new OnecError('wrong_base', WRONG_BASE);
+  }
+  // ok — подтверждена; common — у базы нет своего пароля (общий логин), как раньше
+}
+function firmGate(company: string, base: string): Promise<void> {
+  const k = company + '|' + base, now = Date.now(), c = firmCache.get(k);
+  if (c && now - c.at < 60000) return c.p;
+  const p = firmLoad(company, base); firmCache.set(k, { at: now, p });
+  p.catch(() => firmCache.delete(k));
+  return p;
+}
+// Адрес 1С фирмы с меткой фирмы. Фирма не подтверждена в этой базе — OnecError('wrong_base', WRONG_BASE), пароль не выдаётся.
+export async function onecFirm(company: string, url: string): Promise<string> {
+  if (!UUID.test(String(company || ''))) throw new OnecError('no_firm', 'Не указана фирма');
+  const base = onecBase(url);
+  await firmGate(company, base);
+  const k = company + '|' + base;
+  let t = tagOf.get(k);
+  if (!t) {
+    t = b64(crypto.getRandomValues(new Uint8Array(24))).replace(/\+/g, '-').replace(/\//g, '_');
+    tagOf.set(k, t); tagFirm.set(t, { company, base });
+  }
+  return base + '#firm=' + t;
+}
+// фирма по метке адреса (null — метки нет); чужая или неизвестная метка (например, «#firm=…», вписанная в адрес 1С) — отказ
+function firmOf(url: string, base: string): string | null {
+  const m = String(url || '').match(TAG);
+  if (!m) { if (/#firm=/i.test(String(url || ''))) throw new OnecError('no_firm', NO_FIRM); return null; }
+  const f = tagFirm.get(m[1]);
+  if (!f || f.base !== base) throw new OnecError('no_firm', NO_FIRM);
+  return f.company;
+}
+// доступ к базе: пароль базы + фирма (по метке) подтверждена; без метки — только база на общем логине или o.base
+async function access(url: string, o: { base?: boolean } = {}): Promise<{ base: string; a: Auth }> {
+  const base = onecBase(url), company = firmOf(url, base), a = await auth(base);
+  if (company) await firmGate(company, base);
+  else if (a.own && !o.base) throw new OnecError('no_firm', NO_FIRM);
+  return { base, a };
+}
+
+// Готова ли 1С к запросу: '' — да, иначе понятный текст (адрес не https, пароль не задан, ключ, фирма не подтверждена в базе…). В 1С не ходит.
 export async function onecAuthErr(url: string): Promise<string> {
-  try { await auth(onecBase(url)); return ''; } catch (e) { return (e as Error).message; }
+  try { await access(url); return ''; } catch (e) { return (e as Error).message; }
 }
 // Есть ли у базы свой пароль (для текстов проверки связи)
 export async function onecOwn(url: string): Promise<boolean> {
@@ -133,8 +199,10 @@ export async function onecOwn(url: string): Promise<boolean> {
 
 // Запрос в OData базы: путь после /odata/standard.odata/. Возвращает статус и текст ответа.
 // Ошибки адреса и пароля — OnecError (в 1С при этом ничего не уходит); сеть и таймаут — как у fetch (AbortError).
-export async function onecFetch(url: string, path: string, o: { method?: string; body?: unknown; accept?: boolean; ms?: number } = {}): Promise<{ status: number; text: string }> {
-  const base = onecBase(url), a = await auth(base);
+// url — адрес от onecFirm (с меткой фирмы). o.base — запрос по базе, а не по фирме: только проверка организаций базы (onec-check)
+// и даты запрета у администратора ESEP (onec-enroll daty_check); вызывающий сам отвечает за право.
+export async function onecFetch(url: string, path: string, o: { method?: string; body?: unknown; accept?: boolean; ms?: number; base?: boolean } = {}): Promise<{ status: number; text: string }> {
+  const { base, a } = await access(url, { base: o.base });
   // «../» в пути не должен увести пароль к соседней базе на том же сервере
   const b = new URL(base + '/'), u = new URL(base + '/odata/standard.odata/' + path);
   if (u.origin !== b.origin || !u.pathname.startsWith(b.pathname)) throw new OnecError('bad_url', 'Запрос не к адресу этой 1С');
@@ -300,4 +368,4 @@ function onecIpsCheck(host: string, ips: string[]): void {
   }
   if (ll.length) console.warn('onecHostPublic: link-local пропущен', host, 'ips=', ips.join(', '), 'link-local=', ll.join(', '));
 }
-export const _onecTest = { ipPrivate, ip6Parse, onecIpsCheck };
+export const _onecTest = { ipPrivate, ip6Parse, onecIpsCheck, firmOf };

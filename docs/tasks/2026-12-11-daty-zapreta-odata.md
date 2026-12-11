@@ -81,6 +81,8 @@
 - `deno check` `onec-enroll`, `assistant`; `node --check` скриптов кабинета.
 - Обработка 1С не компилировалась (нет 1С) — проверить при пересборке в Конфигураторе.
 
+Выложено на тест: `test` = `10b1225e` (merge `dev/daty-zapreta-odata`); в esep-test загрузчиком с `10b1225ec2fcde6401c84f34a60348e382d0d1b0`: `onec-enroll` v16 (verify_jwt false), `assistant` v149 (verify_jwt true). SQL нет. Вызвать функции с этого компьютера не удалось (адрес esep-test закрыт для сессии) — сборка у Supabase прошла.
+
 Ждёт ведущую сессию:
 - пересобрать `.epf` в Конфигураторе (`ops/1c/README.md` → «Основной способ»), вшить `node ops/1c/embed.mjs`, записать sha256 в README;
 - положить на компьютер ESEP `ops/uipath/diagnostika/Main.xaml`, `ЭАВР полученные.xaml`, `ЭАВР выданные.xaml` (и `Пароль 1С.xaml`, если там ещё старый), опубликовать 1.0.16;

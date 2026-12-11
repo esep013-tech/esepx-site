@@ -29,6 +29,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
 import { onecBase, onecGenPassword, onecSeal, onecOpen, onecTryGet, onecHostPublic, onecVaultCopy, ONEC_VAULT_STALE } from '../_shared/onec_auth.ts';
 import { datyCheck } from '../_shared/daty_zapreta.ts';
+import { binOf, cleanBins, orgBins, wrongBaseText } from '../_shared/onec_orgs.ts';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const j = (d: unknown, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
@@ -227,10 +228,23 @@ Deno.serve(async (req) => {
         return j({ ok: false, error: 'Обработка запущена не в той базе 1С: код выдан для ' + e.base + '. Откройте эту базу и запустите обработку в ней.' });
       }
       try { await onecHostPublic(e.base); } catch (x) { return j({ ok: false, error: (x as Error).message }); }
+      // фирма кода должна быть среди организаций этой базы (решение Жанны 11.12.2026 11:10) — сверка ДО выдачи пароля.
+      // bins — БИН/ИИН организаций базы от обработки (с 11.12.2026); старая обработка их не шлёт — сверка по OData в verify
+      const bins = cleanBins(p.bins);
+      if (bins && bins.length) {
+        const { data: co } = await srv.from('companies').select('bin').eq('id', e.company_id).maybeSingle();
+        const b = binOf(co?.bin);
+        if (/^\d{12}$/.test(b) && !bins.includes(b)) {
+          const t = wrongBaseText(b);
+          await srv.rpc('onec_enroll_report', { p_hash: hash, p_step: 'error', p_error: t, p_info: null });
+          return j({ ok: false, error: t + ' Пароль «Робота» не выдан, в базе ничего не изменено.' });
+        }
+      }
       const pass = newPassword();
       const s = await onecSeal(e.base, LOGIN, pass);
       const { data: c } = await srv.rpc('onec_enroll_claim', { p_hash: hash, p_base: e.base, p_login: LOGIN, p_ct: s.ct, p_iv: s.iv, p_kid: s.kid });
       if (!c?.ok) return j({ ok: false, error: BAD_CODE });
+      if (bins && bins.length) await srv.rpc('onec_cred_bins', { p_base: e.base, p_bins: bins });
       return j({ ok: true, login: LOGIN, password: pass, esf: await esfFirms(hash, true) });
     }
 
@@ -269,7 +283,7 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
   if (r.status === 403 && !/"odata\.error"|<m:error/i.test(r.text)) return fail('Сервер 1С отказал в доступе (403) не от имени 1С — возможно, адрес сервера ESEP закрыт у хостера 1С.' + AGAIN);
   if (r.status !== 200 && r.status !== 403) return fail('OData 1С ответила ошибкой ' + r.status + ' — проверьте, что в публикации базы включена OData.' + AGAIN);
   const warn: string[] = [];
-  let cred = '';
+  let cred = '', orgs: string[] | null = null;
   // находка 10.12.2026 (trever): OData пускает, а обычный вход «Робота» (так входит UiPath) 1С останавливает окном «Смена пароля».
   // Обработка снимает это требование сама; если не смогла — не «подключён», а понятная ошибка. Пароль остаётся во временных (24 часа).
   if (info && info.must_change) return fail('1С требует у «Робота» сменить пароль при входе — роботы на этом остановятся. Снимите у «Робота» галочку «Потребовать установку пароля при входе» (1С: Администрирование → Настройки пользователей и прав → Пользователи → «Робот») и нажмите в кабинете ESEP «Проверить ещё раз».');
@@ -283,10 +297,22 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
     if (n < 0) return fail('По адресу OData отвечает не 1С — проверьте адрес 1С.' + AGAIN);
     if (n === 0) warn.push('В 1С не выбран состав OData: Администрирование → Обслуживание → «Настройка автоматического REST-сервиса» (в старых версиях — «Настройка стандартного интерфейса OData») → «Состав».');
     else {
-      try {
-        const o = await onecTryGet(t.base, t.login, pass, 'Catalog_%D0%9E%D1%80%D0%B3%D0%B0%D0%BD%D0%B8%D0%B7%D0%B0%D1%86%D0%B8%D0%B8?$top=1&$select=Ref_Key&$format=json', false);
-        if (o.status !== 200) warn.push('Справочник «Организации» не открыт в OData (ответ ' + o.status + ') — откройте его в «Составе» OData.');
-      } catch { /* необязательная проверка */ }
+      // организации базы: фирма кода должна быть среди них (решение Жанны 11.12.2026 11:10); БИН всех организаций — в onec_cred.org_bins
+      let o: { status: number; text: string } | null = null;
+      try { o = await onecTryGet(t.base, t.login, pass, 'Catalog_%D0%9E%D1%80%D0%B3%D0%B0%D0%BD%D0%B8%D0%B7%D0%B0%D1%86%D0%B8%D0%B8?$format=json', true); } catch { /* сеть — без сверки */ }
+      if (o && o.status !== 200) warn.push('Справочник «Организации» не открыт в OData (ответ ' + o.status + ') — откройте его в «Составе» OData.');
+      if (o && o.status === 200) {
+        try { orgs = orgBins(JSON.parse(o.text).value || []); } catch { /* не JSON */ }
+        if (orgs && orgs.length) {
+          const { data: eg } = await srv.rpc('onec_enroll_get', { p_hash: hash });
+          const { data: co } = eg?.company_id ? await srv.from('companies').select('bin').eq('id', eg.company_id).maybeSingle() : { data: null };
+          const b = binOf(co?.bin);
+          if (/^\d{12}$/.test(b) && !orgs.includes(b)) {
+            await srv.rpc('onec_cred_bins', { p_base: t.base, p_bins: orgs });
+            return fail(wrongBaseText(b) + ' Подключение этой фирмы не засчитано.');
+          }
+        }
+      }
       // константы дат запрета изменения (11.12.2026): «Диагностика поступлений и реализаций» выключает их через OData на время загрузки
       // и возвращает как было; без них робот фирму не начинает. Обработка с 11.12.2026 открывает их сама — замечание для старой и «вручную»
       try {
@@ -310,6 +336,7 @@ async function verify(hash: string, info: ReturnType<typeof cleanInfo>) {
   const { data: d } = await srv.rpc('onec_enroll_finish', { p_hash: hash, p_ok: true, p_error: null });
   if (!d?.ok) return { ok: false, error: BAD_CODE };
   await srv.rpc('onec_cred_full', { p_base: t.base, p_full: full, p_src: src || null });
+  if (orgs && orgs.length) await srv.rpc('onec_cred_bins', { p_base: t.base, p_bins: orgs });
   // профиль ИС ЭСФ «Робот» (11.12.2026): итог обработки по БИН; старая обработка и «вручную» — null («не проверен — Подключить заново»)
   await srv.rpc('onec_cred_esf', { p_base: t.base, p_esf: si && Array.isArray(si.esf) ? cleanEsf(si.esf) : null });
   if (cred) await srv.rpc('onec_cred_warn', { p_base: t.base, p_text: cred });

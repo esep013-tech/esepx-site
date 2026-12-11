@@ -11497,6 +11497,8 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     const e = d.enroll || {}, dt = (x) => x ? new Date(x).toLocaleDateString('ru-RU') : '';
     const live = e.step && !e.stale && ['new', 'opened', 'claimed'].includes(e.step);
     if (d.status === 'not_https') return { cls: 'err', text: '✕ Адрес 1С должен начинаться с https://' };
+    // БИН фирмы нет среди организаций базы по этому адресу (решение Жанны 11.12.2026 11:10): подключение этой фирмы не засчитывается
+    if (d.status === 'wrong_base') return { cls: 'err', text: '✕ В базе 1С по этому адресу нет организации с БИН/ИИН этой фирмы — проверьте адрес 1С выше' };
     // сначала — незавершённая смена пароля: в 1С пароль уже новый, роботы с прежним не войдут (даже если у базы был «✓»; круг 2, замечание 2)
     if (c1rNeedCheck(e)) return { cls: 'err', text: '✕ ' + (e.step === 'error' && e.error_text ? e.error_text : 'Пароль «Робота» в 1С сменён, но сервер ESEP его ещё не проверил — нажмите «Проверить ещё раз»') };
     if (live && d.status !== 'ok') return { cls: '', text: '⏳ Подключение начато' };
@@ -12877,10 +12879,11 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     ['База 1С', 'Фирмы', 'Пароль «Робота»', 'Права «Робота»', 'Профиль ИС ЭСФ', 'Задан', 'Последнее подключение', 'Копия в хранилище', 'Даты запрета'].forEach((h) => hr.append(el('th', null, h)));
     const th = el('thead'); th.append(hr); t.append(th); const tb = el('tbody'); t.append(tb);
     list.forEach((x) => { const tr = el('tr'), fs = el('td');
-      (x.firms || []).forEach((f, i) => { if (i) fs.append(', '); const a = el('a', null, f.name); a.href = '#f-' + f.id + '/team'; fs.append(a); });
+      (x.firms || []).forEach((f, i) => { if (i) fs.append(', '); const a = el('a', null, f.name); a.href = '#f-' + f.id + '/team'; fs.append(a);
+        if (f.wrong) fs.append(el('span', 'err-text', ' ⚠ БИН фирмы нет среди организаций базы — чужой адрес 1С?')); });
       const e = x.enroll || {}, ES = { new: 'код выдан', opened: '1С открыта', not_admin: 'не администратор', claimed: 'пароль выдан, ждёт проверки', ok: 'готово', error: 'ошибка', cancelled: 'заменено новым' };
       tr.append(el('td', null, x.base.replace(/^https:\/\//, '')), fs, el('td', null, ST[x.status] || x.status), onecFullCell(x), onecEsfCell(x), el('td', null, x.set_at ? new Date(x.set_at).toLocaleDateString('ru-RU') : '—'),
-        el('td', null, e.step ? (ES[e.step] || e.step) + ' · ' + new Date(e.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (e.error_text ? ' — ' + e.error_text : '') : '—'),
+        onecLastCell(e, ES),
         onecVaultCell(x.vault), onecDatyCell(x, out));
       tb.append(tr); });
     w.append(t); box.append(w, out);
@@ -12896,6 +12899,21 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       st.textContent = 'Отправлено: ' + d.sent + (d.stale ? ' · пароль уже сменён, копию отправило подключение: ' + d.stale : '') + (d.errors && d.errors.length ? ' · не вышло: ' + d.errors.join('; ') : '') + ' — компьютер ESEP заберёт в течение 5 минут';
       setTimeout(onecCredDraw, 1500); };
     r.append(b, st); box.append(r);
+  }
+  // «Последнее подключение» + раскрывающиеся подробности обработки (info.done: что сделано, технические замечания; notes — что сказали клиенту) —
+  // только здесь, администратору ESEP; клиент видит лишь свои действия (11.12.2026)
+  function onecLastCell(e, ES) {
+    const td = el('td'); if (!e.step) { td.textContent = '—'; return td; }
+    td.append((ES[e.step] || e.step) + ' · ' + new Date(e.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (e.error_text ? ' — ' + e.error_text : ''));
+    const done = e.done || [], notes = e.notes || [];
+    if (done.length || notes.length) {
+      const dt = el('details'), sm = el('summary', 'small', 'подробности'); sm.style.cursor = 'pointer'; dt.append(sm);
+      const ul = el('ul', 'small'); ul.style.cssText = 'margin:4px 0;padding-left:18px';
+      done.forEach((t) => ul.append(el('li', /^!/.test(t) ? 'err-text' : null, t)));
+      notes.forEach((t) => ul.append(el('li', 'warn-text', 'Клиенту: ' + t)));
+      dt.append(ul); if (e.platform) dt.append(el('div', 'tiny muted', '1С ' + e.platform)); td.append(dt);
+    }
+    return td;
   }
   // «Проверить даты запрета» (решение Жанны 11.12.2026 10:27): только чтение — обе галочки и записи регистра «Даты запрета изменения»:
   // применяются ли даты к полным правам, есть ли у «Робота» своя дата. Галочки клиента сайт не меняет. Результат по шагам — под таблицей (out).

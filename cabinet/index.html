@@ -11563,17 +11563,26 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     more.append(el('div', 'small', 'Подходит для 1С в браузере, Mac или другого компьютера. Один раз в базе должна стоять галочка: ' + ONEC_EXT_FLAG + ' — её ставит администратор 1С.'), tabs, body);
     const close = el('button', 'btn ghost small', 'Закрыть'); close.type = 'button'; close.onclick = () => d.close();
     box.append(el('h3', null, 'Подключить роботов ESEP к 1С'), el('div', 'tiny muted', 'База 1С: ' + addr), main, m, steps, more, el('div', 'row', null)); box.lastChild.append(close);
+    // один код на окно (баг trever 11.12 11:09: каждое нажатие брало новый код, а помощник нёс прежний): код живёт в окне и в sessionStorage
+    // по фирме — повторное открытие окна берёт тот же, если он ещё не использован (последняя попытка базы — он же, new/opened/not_admin)
+    // и ему больше 10 минут. Сервер прежние неиспользованные коды не отменяет (миграция 20261211_zz_onec_enroll_parallel).
+    const KEY = 'c1r-code:' + f.id;
+    try { const o = JSON.parse(sessionStorage.getItem(KEY) || 'null'), e0 = (c1rLast && c1rLast.enroll) || {};
+      if (o && o.code && new Date(o.exp) - Date.now() > 600000 && ['new', 'opened', 'not_admin'].includes(e0.step) && e0.created_at && Math.abs(new Date(e0.created_at).getTime() - o.t0) < 60000) Object.assign(S, o);
+      else sessionStorage.removeItem(KEY); } catch (x) { /* без sessionStorage — код только в окне */ }
     const start = async (force) => {
-      if (!force && S.code && S.exp && new Date(S.exp) - Date.now() > 60000) return true;
+      if (!force && S.code && S.exp && new Date(S.exp) - Date.now() > 600000) { if (!c1rPoll) poll(); return true; }
       msg(m, 'Готовлю код подключения…', 'tip');
       const { data, error } = await sb.functions.invoke('onec-enroll', { body: { action: 'start', company_id: f.id } });
       if (error || !data || !data.ok) { msg(m, (data && data.error) || errText(error) || 'Не получилось начать подключение', 'err'); return false; }
-      Object.assign(S, { code: data.code, link: data.link, exp: data.expires_at, t0: Date.now() }); msg(m, '', 'ok'); poll(); return true;
+      Object.assign(S, { code: data.code, link: data.link, exp: data.expires_at, t0: Date.now() }); msg(m, '', 'ok'); poll();
+      try { sessionStorage.setItem(KEY, JSON.stringify({ code: S.code, link: S.link, exp: S.exp, t0: S.t0 })); } catch (x) { /* не страшно */ }
+      return true;
     };
     const copy = async (text, b) => { try { await navigator.clipboard.writeText(text); b.textContent = 'Скопировано ✓'; } catch (e) { b.textContent = 'Выделите и скопируйте вручную'; } };
     // код для «в один клик»: ссылка должна пройти проверку помощника; для скачиваемого файла код должен прожить ещё хотя бы 10 минут
-    const linkReady = async (forFile) => {
-      if (!(await start(forFile && (!S.exp || new Date(S.exp) - Date.now() < 600000)))) return false;
+    const linkReady = async () => {
+      if (!(await start())) return false;   // тот же код, что уже выдан этому окну (новый — только если ему осталось меньше 10 минут)
       if (!S.link || !c1rLinkOk(S.link)) { msg(m, 'Для этого адреса 1С способ «в один клик» не подходит — откройте «Другие способы» → «Скачать обработку».', 'err'); return false; }
       return true;
     };
@@ -11584,13 +11593,13 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       const go = el('button', 'btn small', fresh ? 'Подключить' : 'Скачать и подключить'); go.type = 'button';
       go.onclick = async () => { go.disabled = true; S.go = true;
         try {
-          if (!(await linkReady(!fresh))) return;
+          if (!(await linkReady())) return;
           if (fresh) { location.href = S.link; drawSteps(); return; }
           await c1rHelperDl(S.link, S.exp); S.dl = true;
           msg(m, 'Откройте скачанный файл esep-open-1c.js (внизу окна браузера или в «Загрузках»; если браузер предупредит о файле — «Сохранить»).', 'tip'); drawSteps();
         } catch (e) { msg(m, e.message || 'Не получилось', 'err'); } finally { go.disabled = false; } };
       const r = el('div', 'row'); r.style.cssText = 'gap:12px;align-items:center;flex-wrap:wrap'; r.append(go);
-      if (!fresh) { const has = el('a', 'small', 'Помощник уже установлен — открыть 1С'); has.href = '#'; has.onclick = async (ev) => { ev.preventDefault(); S.go = true; if (await linkReady(false)) { location.href = S.link; drawSteps(); } }; r.append(has); }
+      if (!fresh) { const has = el('a', 'small', 'Помощник уже установлен — открыть 1С'); has.href = '#'; has.onclick = async (ev) => { ev.preventDefault(); S.go = true; if (await linkReady()) { location.href = S.link; drawSteps(); } }; r.append(has); }
       main.replaceChildren(el('div', 'small', 'Откроется 1С — войдите администратором и нажмите «Подключить» в окне ESEP.'), r, el('div', 'tiny muted', 'Нужна программа 1С на этом компьютере (Windows).'));
     }
     function draw() {
@@ -11620,7 +11629,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       line(mine && !!e.opened_at, '1С открыта, обработка запущена');
       line(mine && (!!e.claimed_at || ok), 'пароль «Робота» поставлен');
       line(ok, 'вход «Робота» проверен сервером ESEP');
-      if (ok) { steps.append(el('b', null, '✓ Роботы ESEP подключены к 1С. Окно можно закрыть.')); const n = (e.info || {}).notes || []; if (n.length) steps.append(el('div', 'small', 'Что ещё сделать в 1С: ' + n.join(' '))); }
+      if (ok) { try { sessionStorage.removeItem(KEY); } catch (x) { /* — */ } steps.append(el('b', null, '✓ Роботы ESEP подключены к 1С. Окно можно закрыть.')); const n = (e.info || {}).notes || []; if (n.length) steps.append(el('div', 'small', 'Что ещё сделать в 1С: ' + n.join(' '))); }
       if (mine && e.step === 'error' && e.error_text) steps.append(el('div', 'small', '✕ ' + e.error_text));
       if (mine && c1rNeedCheck(e)) steps.append(c1rRecheckBtn(f, (t) => msg(m, t, /^✓/.test(t) ? 'ok' : 'err')));
       if (mine && e.step === 'not_admin') steps.append(c1rNotAdmin(f, () => pick('manual')));

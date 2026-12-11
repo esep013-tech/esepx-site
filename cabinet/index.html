@@ -1965,6 +1965,7 @@ body.tk-page #tk-grip,body.tk-page #tasks .tk-x-btn,body.tk-page #tasks-back{dis
       <button type="button" class="cl-add" id="cl-add">+ Добавить пункт</button>
       <textarea id="tk-cl" maxlength="6000" hidden aria-hidden="true" tabindex="-1"></textarea>
     </div>
+    <div class="msg tip" id="tk-fut-tip" hidden>Перенесите срок заранее — следующая задача повтора останется по графику.</div>
     <div class="grid2 tk-grid">
       <label class="f">Срок<span class="dt-wrap"><input type="text" id="tk-due-t" inputmode="numeric" placeholder="ДД.ММ.ГГГГ" maxlength="10" autocomplete="off"><button type="button" class="dt-btn" id="tk-due-b" title="Выбрать в календаре" aria-label="Выбрать дату в календаре">📅</button><input type="date" id="tk-due" class="dt-nat" tabindex="-1" aria-hidden="true"></span></label>
       <label class="f">Срок — до<span class="dt-wrap"><input type="text" id="tk-time-t" inputmode="numeric" placeholder="ЧЧ:ММ" maxlength="5" autocomplete="off" title="Необязательно: до какого часа сделать. Ставится само: сейчас + время на задачу — можно изменить"><button type="button" class="dt-btn" id="tk-time-b" title="Выбрать время" aria-label="Выбрать время">🕘</button><input type="time" id="tk-time" class="dt-nat" tabindex="-1" aria-hidden="true"></span></label>
@@ -3304,7 +3305,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     const au = autoTasks.map((a) => { const left = a.items.filter((x) => !x.done && x.due && (!G || !x.company_id || G.has(x.company_id))); return { a, late: left.filter((x) => x.due < today), soon: left.filter((x) => x.due >= today) }; });
     const auT = au.filter((x) => x.a.kind === 'fno');   // для блока — только налоговые формы; статистика считается в своём блоке
     const lateN = auT.reduce((t, x) => t + x.late.length, 0), soonN = auT.reduce((t, x) => t + x.soon.length, 0), soonD = auT.flatMap((x) => x.soon.map((i) => i.due)).sort()[0];
-    const mine = tasks.filter((t) => t.assignee_id === me && (t.status === 'new' || t.status === 'work')), lateT = mine.filter((t) => tkLate(t, today)).length, rev = tasks.filter((t) => t.created_by === me && t.status === 'review').length;
+    const mine = tasks.filter((t) => t.assignee_id === me && (t.status === 'new' || t.status === 'work') && !tkFut(t)), lateT = mine.filter((t) => tkLate(t, today)).length, rev = tasks.filter((t) => t.created_by === me && t.status === 'review').length;
     const crit = homeEv ? homeEv.crit.filter((e) => !G || G.has(e.company_id)) : [];
     const inv = homeTodo.find((t) => t.task === 'invoices'), invN = inv ? Number(inv.open) || 0 : 0;
     homeAu = auT; homeCrit = crit;
@@ -3523,7 +3524,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       const late = left.filter((x) => x.due < today), now = left.filter((x) => x.due === today);
       if (late.length) out.push({ g: 'late', tag: 'Просрочено', cls: 'bad', t: a.title, s: (names(late) || 'пунктов: ' + late.length) + ' · срок был ' + dRu(late.map((i) => i.due).sort()[0]), go: openAuto(a) });
       if (now.length) out.push({ g: 'today', tag: 'Сегодня', cls: 'soon', t: a.title, s: (names(now) || 'пунктов: ' + now.length) + ' · срок сегодня', go: openAuto(a) }); });
-    const mine = (tasks || []).filter((t) => t.assignee_id === me && (t.status === 'new' || t.status === 'work'));
+    const mine = (tasks || []).filter((t) => t.assignee_id === me && (t.status === 'new' || t.status === 'work') && !tkFut(t));
     const lateT = mine.filter((t) => tkLate(t, today)), todayT = mine.filter((t) => !tkLate(t, today) && t.due === today), rev = (tasks || []).filter((t) => t.created_by === me && t.status === 'review');
     // у задачи — крайний срок «до ДД.ММ.ГГГГ» (t.due после tasksLoad — крайний срок, если он позже «Срока»; 09.12.2026)
     const tDue = (t) => t.title + ' (до ' + dRu(t.due) + (t.due_time ? ' ' + t.due_time : '') + ')';
@@ -11060,7 +11061,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const newsFor = (notes) => (Array.isArray(notes) ? notes : []).map((t) => String(t)).filter((t) => isAdmin || !(/^\(админ\)/i.test(t) || /\(#admin/.test(t) || /Управление\s*→/.test(t))).map((t) => t.replace(/^\(админ\)\s*/i, ''));
   // ---------- обновления кабинета: помощник один раз говорит «обновите страницу» и коротко — что изменилось ----------
   // При каждой выкладке меняются вместе: APP_VER здесь и "v" + "notes" в cabinet/version.json
-  const APP_VER = '2026-12-11.11';
+  const APP_VER = '2026-12-11.14';
   const updTold = (v) => { try { if (v === undefined) return localStorage.getItem('esep-upd-told'); localStorage.setItem('esep-upd-told', v); } catch (e) { /* без памяти браузера */ } return null; };
   let updTimer = null, updBusy = false, updSeen = '';
   // сигнал из базы: вышла версия sig. Страница на хостинге обновляется не мгновенно, поэтому сверяемся с файлом версии и, пока он старый, пробуем ещё (до 10 минут)
@@ -14840,6 +14841,9 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const tkOpen = new Set();
   const TK_ST = { work: 'в работе', review: 'ждёт проверки' };
   const tkToday = () => new Date().toLocaleDateString('sv-SE');
+  // будущая задача (повтор создал её за месяц): до show_from — только в свёрнутом блоке «Будущие задачи», нигде не считается (11.12.2026)
+  const tkFut = (t) => !!t && !!t.show_from && new Date(t.show_from).getTime() > Date.now();
+  let tkFutOpen = false;   // блок «Будущие задачи» при открытии всегда свёрнут; раскрыли — до перезагрузки
   const tkNowT = () => new Date().toTimeString().slice(0, 5);
   const tkLate = (t, today) => !!t.due && t.status !== 'done' && (t.due < today || (t.due === today && !!t.due_time && t.due_time < tkNowT()));
   const tkMin = (m) => m >= 60 ? Math.floor(m / 60) + ' ч' + (m % 60 ? ' ' + (m % 60) + ' мин' : '') : m + ' мин';
@@ -14856,7 +14860,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     const raw = JSON.stringify([data, au, ecpSrc.miss, ecpSrc.err, onecSrc.list]);
     // есть крайний срок: без срока или когда начало уже наступило — задача живёт до крайнего срока («с 01.11 · крайний срок 25.11»)
     { const td = tkToday(), nx = (data || []).map((t) => { t.due0 = t.due; t.aid = t.assignee_id; { const co = t.co_ids || []; if (co.length) { t.team = [t.assignee, ...(t.co || [])].join(', '); if (co.includes(user.id)) t.assignee_id = user.id; } } if (t.deadline) { if (!t.due) Object.assign(t, { due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); else if (t.due <= td && t.deadline > t.due) Object.assign(t, { start: t.due, due: t.deadline, dlOnly: true, due_time: t.deadline_time || null }); } return t; });
-      const sig = raw + '|' + td + '|' + nx.filter((t) => tkLate(t, td)).map((t) => t.id).join();
+      const sig = raw + '|' + td + '|' + nx.filter((t) => tkLate(t, td)).map((t) => t.id).join() + '|' + nx.filter(tkFut).map((t) => t.id).join();
       if (opt && opt.live && sig === tkSig) { calmLog('skip tasks'); return; }
       tkSig = sig; tasks = nx; } calmLog('draw tasks'); autoRaw = au || []; autoTasks = ecpMerge(autoRaw); tasksReady = true; tasksDraw(); if (tkTab === 'rep') tkRepLoad(); if (!$('v-firms').hidden) homeDraw();
   }
@@ -14974,24 +14978,24 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
   const tkFold = () => new Set(Array.isArray(prefGet('tkFold', [])) ? prefGet('tkFold', []) : []);
   function tkSec(box, key, label, cls, rows) {
     if (tkFullSec && tkFullSec.key === key) Object.assign(tkFullSec, { label, rows });   // раздел открыт во весь экран — обновить его свежими задачами
-    const fold = tkFold(), shut = fold.has(key), w = el('div', 'tk-sec'), h = el('div', 'tk-g tk-gh' + (cls ? ' ' + cls : '')), body = el('div', 'tk-sec-b');
+    const fold = tkFold(), shut = key === 'future' ? !tkFutOpen : fold.has(key), w = el('div', 'tk-sec'), h = el('div', 'tk-g tk-gh' + (cls ? ' ' + cls : '')), body = el('div', 'tk-sec-b');
     const tg = el('button', 'tk-gt', (shut ? '▸ ' : '▾ ') + label); tg.type = 'button'; tg.title = shut ? 'Развернуть раздел' : 'Свернуть раздел';
-    tg.onclick = () => { const f = tkFold(); if (f.has(key)) f.delete(key); else f.add(key); prefSet('tkFold', [...f]); tasksDraw(); };
+    tg.onclick = () => { if (key === 'future') { tkFutOpen = !tkFutOpen; tasksDraw(); return; } const f = tkFold(); if (f.has(key)) f.delete(key); else f.add(key); prefSet('tkFold', [...f]); tasksDraw(); };
     const fu = el('button', 'tk-gf', '⤢ весь раздел'); fu.type = 'button'; fu.title = 'Открыть весь раздел во весь экран'; fu.onclick = () => { tkFullSec = { key, label, rows }; tkFullId = ''; tkFullDraw(); };
     h.append(tg, fu); body.hidden = shut; if (!shut) rows().forEach((n) => body.append(n)); w.append(h, body); box.append(w);
   }
   function tasksDraw0() {
     if (!user) return;
     const me = user.id, today = tkToday(), week = new Date(Date.now() + 7 * 864e5).toLocaleDateString('sv-SE');
-    const todo = tasks.filter((t) => (t.assignee_id === me && (t.status === 'new' || t.status === 'work')) || (t.created_by === me && t.status === 'review')).length;
+    const todo = tasks.filter((t) => !tkFut(t) && ((t.assignee_id === me && (t.status === 'new' || t.status === 'work')) || (t.created_by === me && t.status === 'review'))).length;
     const inFirm0 = !$('v-firm').hidden && currentFirm;
     // задачи от кабинета: срок — самый ранний из неотмеченных пунктов
     const autos = autoTasks.map((a) => { const left = a.items.filter((x) => !x.done), ds = left.map((x) => x.due).filter(Boolean).sort(); return { ...a, left: left.length, due: ds[0] || null }; });
     const todoA = autos.filter((a) => a.left).length;
     ['nb-tasks'].forEach((id) => { const b = $(id); const n = todo + todoA; b.hidden = !n; b.textContent = n > 99 ? '99+' : String(n || ''); });
     const mine = tasks.filter((t) => t.assignee_id === me), set = tasks.filter((t) => t.created_by === me && t.assignee_id !== me);
-    const cnt = (l) => { const n = l.filter((t) => t.status !== 'done').length; return n ? ' · ' + n : ''; };
-    $('tk-tab-mine').textContent = 'Мне' + (mine.filter((t) => t.status !== 'done').length + todoA ? ' · ' + (mine.filter((t) => t.status !== 'done').length + todoA) : ''); $('tk-tab-set').textContent = 'Я поставил(а)' + cnt(set);
+    const cnt = (l) => { const n = l.filter((t) => t.status !== 'done' && !tkFut(t)).length; return n ? ' · ' + n : ''; };
+    $('tk-tab-mine').textContent = 'Мне' + (mine.filter((t) => t.status !== 'done' && !tkFut(t)).length + todoA ? ' · ' + (mine.filter((t) => t.status !== 'done' && !tkFut(t)).length + todoA) : ''); $('tk-tab-set').textContent = 'Я поставил(а)' + cnt(set);
     $('tk-tab-mine').setAttribute('aria-pressed', tkTab === 'mine'); $('tk-tab-set').setAttribute('aria-pressed', tkTab === 'set'); $('tk-tab-rep').setAttribute('aria-pressed', tkTab === 'rep');
     const inFirm = !$('v-firm').hidden && currentFirm, chip = $('tk-firm-chip');
     chip.hidden = !inFirm; if (inFirm) { chip.textContent = (tkFirmOnly ? '✓ ' : '') + 'Только ' + currentFirm.name; chip.setAttribute('aria-pressed', tkFirmOnly); }
@@ -15019,6 +15023,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       if (open.length) { open.sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))); tkSec(box, 'auto', 'От кабинета · ' + open.length, 'auto', () => open.map((a) => tkAutoRow(a))); }
       if (closed.length && tkShowDone) { box.append(el('div', 'tk-g', 'От кабинета — отмечено, ждёт подтверждения робота')); closed.forEach((a) => box.append(tkAutoRow(a))); }
     }
+    const fut = list.filter((t) => t.status !== 'done' && tkFut(t)).sort((a, b) => String(a.show_from).localeCompare(String(b.show_from))); list = list.filter((t) => !tkFut(t));
     const act = list.filter((t) => t.status !== 'done'), done = list.filter((t) => t.status === 'done').sort((a, b) => String(b.done_at).localeCompare(String(a.done_at)));
     const rev = act.filter((t) => t.status === 'review'), rest = act.filter((t) => t.status !== 'review');
     // задачи, которые я поставила и которые ждут моей проверки, видны сразу на вкладке «Мне» (на главной они считаются в «ждут проверки»)
@@ -15034,11 +15039,13 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
       [tkTab === 'mine' ? 'На проверке у постановщика' : null, tkTab === 'mine' ? rev.filter((t) => t.created_by !== me) : []],
     ];
     groups.forEach(([name, l, cls]) => { if (!name || !l.length) return; const pm = l.reduce((a, t) => a + (Number(t.plan) || 0), 0); tkSec(box, name, name + ' · ' + l.length + (pm ? ' · ⏱ ' + tkMin(pm) : ''), cls, () => l.map((t) => tkRow(t))); });
+    // повторы «месяц / квартал / полгода / год» создаются за месяц — последним разделом, при открытии всегда свёрнут (решение Жанны 11.12.2026)
+    if (fut.length) tkSec(box, 'future', 'Будущие задачи · ' + fut.length, 'fut', () => fut.map((t) => tkRow(t)));
     { const secs = box.querySelectorAll('.tk-sec'); if (secs.length > 1) { const bar = el('div', 'tk-foldall'), f = tkFold(), keys = [...secs].map((x) => x.querySelector('.tk-gt').textContent);
         const all = el('button', 'linkbtn', 'развернуть все'), none = el('button', 'linkbtn', 'свернуть все'); all.type = none.type = 'button'; all.title = 'Развернуть все разделы'; none.title = 'Свернуть все разделы';
-        all.onclick = () => { prefSet('tkFold', []); tasksDraw(); }; none.onclick = () => { prefSet('tkFold', ['auto', ...groups.map((g) => g[0]).filter(Boolean)]); tasksDraw(); };
+        all.onclick = () => { tkFutOpen = true; prefSet('tkFold', []); tasksDraw(); }; none.onclick = () => { tkFutOpen = false; prefSet('tkFold', ['auto', ...groups.map((g) => g[0]).filter(Boolean)]); tasksDraw(); };
         bar.append(el('span', null, 'Разделы:'), all, el('span', null, '·'), none); box.prepend(bar); } }
-    if (!act.length && !revMine.length && !box.children.length) box.append(el('div', 'tk-empty', inFirm && tkFirmOnly ? 'По этой фирме задач нет.' : tkTab === 'mine' ? 'Задач нет. Нажмите «+ Задача», чтобы поставить себе или коллеге.' : 'Вы никому не ставили задач.'));
+    if (!act.length && !revMine.length && !fut.length && !box.children.length) box.append(el('div', 'tk-empty', inFirm && tkFirmOnly ? 'По этой фирме задач нет.' : tkTab === 'mine' ? 'Задач нет. Нажмите «+ Задача», чтобы поставить себе или коллеге.' : 'Вы никому не ставили задач.'));
     const doneA = tkTab === 'mine' ? autos.filter((a) => !a.left).length : 0;
     if (done.length || doneA) {
       const b = el('button', 'tk-chip', (tkShowDone ? 'Скрыть' : 'Показать') + ' выполненные · ' + (done.length + doneA)); b.type = 'button'; b.style.marginTop = '12px';
@@ -15305,6 +15312,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     const m = el('div', 'tk-m');
     if (t.due) m.append(el('span', 'due' + (tkLate(t, today) ? ' bad' : t.status !== 'done' && t.due === today ? ' today' : ''), (t.dlOnly ? (t.start ? 'с ' + dRu(t.start) + ' · ' : '') + 'крайний срок ' + (t.due === today ? 'сегодня' : dRu(t.due)) + (t.due_time ? ' до ' + t.due_time : '') : t.deadline && t.deadline > t.due ? 'с ' + dRu(t.due) : (t.due === today ? 'сегодня' : 'до ' + dRu(t.due)) + (t.due_time ? (t.due === today ? ' до ' : ' ') + t.due_time : ''))));
     if (t.deadline && !t.dlOnly && t.deadline !== t.due) m.append(el('span', 'due' + (t.status !== 'done' && t.deadline < today ? ' bad' : t.status !== 'done' && t.deadline === today ? ' today' : ''), 'крайний ' + (t.deadline === today ? 'сегодня' : dRu(t.deadline)) + (t.deadline_time ? ' до ' + t.deadline_time : '')));
+    if (tkFut(t) && t.status !== 'done') { const sp = el('span', null, 'появится в задачах ' + dRu(new Date(t.show_from).toLocaleDateString('sv-SE'))); sp.title = 'Будущая задача повтора: до этого дня видна только в «Будущих задачах». Срок можно перенести заранее'; m.append(sp); }
     if (t.plan) m.append(el('span', null, '⏱ ' + tkMin(Number(t.plan))));
     if (t.firms.length === 1) m.append(el('span', null, t.firms[0].name)); else if (t.firms.length) m.append(el('span', null, 'фирмы: ' + (t.firms.length - left) + ' из ' + t.firms.length));
     const who = tkWho(t), open = tkInFull || (tkOpen.has(t.id) && !tkPhone());   // раскрыта — «с кем» и «поставил» только строкой «Исполнители»
@@ -15671,10 +15679,10 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
         + (tkOpts.last ? ' Крайний срок — последний рабочий день месяца' + ($('tk-dl-time').value ? ', ' + $('tk-dl-time').value : '') + '.' : '')
         + (tkOpts.pf ? ' Время на задачу — ' + tkOpts.pf + ' минут на фирму' + (n ? ': отмечено ' + n + ' — ' + tkMin(n * tkOpts.pf) : '') + '; считается само.' : '')
         + (tkOpts.mq ? ' В названии месяц и год меняются сами; в последний месяц квартала добавляется квартал («за декабрь и 4 квартал»).' : ' Месяц и год в названии меняются сами.')
-        + ' Даты ставит кабинет по этим правилам.';
+        + ' Даты ставит кабинет по этим правилам.' + ' Следующая задача создаётся за месяц — в свёрнутом блоке «Будущие задачи»: там её срок можно перенести заранее.';
       return; }
     const rep = $('tk-rep').value, due = $('tk-due').value || $('tk-dl').value, h = $('tk-rep-hint'); h.hidden = !rep; if (!rep) return;
-    h.textContent = due ? '↻ Повтор: ' + tkRepText(rep, due).trim() + ' — считается от срока. Следующая задача появится сама за 3 рабочих дня до своего срока' + (rep === 'day:1' ? ' (ежедневная — утром в день срока)' : '') + '.' + (/^month:/.test(rep) ? ' Если срок или крайний срок выпадает на выходной или праздник, он переносится на следующий рабочий день.' : '') : 'Для повтора укажите срок — от него считается расписание.';
+    h.textContent = due ? '↻ Повтор: ' + tkRepText(rep, due).trim() + ' — считается от срока. Следующая задача появится сама за 3 рабочих дня до своего срока' + (rep === 'day:1' ? ' (ежедневная — утром в день срока)' : '') + '.' + (/^month:/.test(rep) ? ' Если срок или крайний срок выпадает на выходной или праздник, он переносится на следующий рабочий день.' + ' Следующая задача создаётся за месяц — в свёрнутом блоке «Будущие задачи»: там её срок можно перенести заранее.' : '') : 'Для повтора укажите срок — от него считается расписание.';
   }
   // окно «Новая задача / Изменить»
   // исполнители: при изменении — один (список), в новой задаче — несколько (галочки); фирмы — общие со всеми выбранными
@@ -15731,6 +15739,7 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     $('tk-d-title').textContent = t ? 'Изменить задачу' : tkFrom ? 'Поручить задачу кабинета' : 'Новая задача'; $('tk-save').textContent = t ? 'Сохранить' : 'Поставить задачу';
     $('tk-title').value = t ? t.title : ''; $('tk-body').value = t ? t.body || '' : ''; $('tk-due').value = t ? t.due0 || '' : ''; $('tk-dl').value = t ? t.deadline || '' : ''; $('tk-dl-time').value = t ? t.deadline_time || '' : ''; $('tk-time').value = t ? t.due_time || '' : ''; $('tk-time-t').dataset.manual = t && t.due_time ? '1' : ''; $('tk-due-t').dataset.manual = ''; $('tk-plan').value = t && t.plan ? String(t.plan) : ''; if (t && t.plan && $('tk-plan').selectedIndex < 0) { const o = el('option', null, tkMin(Number(t.plan))); o.value = String(t.plan); $('tk-plan').append(o); $('tk-plan').value = String(t.plan); }
     sel.value = t ? t.assignee_id : user.id; if (!sel.value) sel.value = user.id;
+    $('tk-fut-tip').hidden = !tkFut(t);
     $('tk-who-wrap').hidden = !t; $('tk-whos-wrap').hidden = !!t || !tkPeople.length;
     // соисполнители общей задачи: видит и меняет постановщик (02.12.2026)
     { const cw = $('tk-co'), co = (t && t.created_by === user.id && t.co_ids) || []; cw.replaceChildren(); $('tk-co-wrap').hidden = !co.length; cw._init = co.slice();
@@ -15828,9 +15837,11 @@ function askText(o) { return askDlg({ ok: 'Сохранить', ...(typeof o ===
     list.forEach((t) => {
       const c = card(), rp = t.repeat + ':' + (t.every || 1);
       c.append(el('b', null, t.title));
-      const bits = [tkRepText(rp, t.due).trim(), 'текущий срок ' + dRu(t.due) + (t.due_time ? ' ' + t.due_time : '') + (t.status === 'done' ? ' (сделана)' : ''), t.next ? 'следующая — ' + dRu(t.next) : ''];
+      const fu = tkFut(t), bits = [tkRepText(rp, t.due).trim(), fu ? '' : 'текущий срок ' + dRu(t.due) + (t.due_time ? ' ' + t.due_time : '') + (t.status === 'done' ? ' (сделана)' : ''), !fu && t.next ? 'следующая — ' + dRu(t.next) : ''];
       if (t.assignee_id !== me) bits.push('исполнитель: ' + t.assignee); if (t.created_by !== me) bits.push('поставил(а): ' + t.creator);
       if (t.plan) bits.push('на задачу ' + tkMin(Number(t.plan))); if (t.firms.length) bits.push('фирм: ' + t.firms.length);
+      // следующая задача уже создана (будущая) — ссылка на неё: открыть и перенести срок заранее
+      if (fu) { const r0 = el('div', 'small'); r0.append(link('следующая — ' + dRu(t.due) + ', появится в задачах ' + dRu(new Date(t.show_from).toLocaleDateString('sv-SE')), () => { if (!tasks.some((x) => x.id === t.id)) return; if (tkShow(t.id)) return; tkFullId = t.id; tasksDraw(); })); c.append(r0); }
       c.append(el('div', 'small muted', bits.filter(Boolean).join(' · ')));
       if (t.created_by === me) { const r = el('div', 'row small'); r.style.gap = '12px'; r.append(link('Изменить', () => taskDialog(t)), sure(link('Остановить повтор', null), 'Точно остановить?', () => tkDo('task_repeat_stop', { p_id: t.id }))); c.append(r); }
       box.append(c);

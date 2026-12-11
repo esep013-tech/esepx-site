@@ -3,11 +3,12 @@
 # С 10.12.2026 у каждой базы 1С свой пароль пользователя «Робот» (копия — Vaultwarden, коллекция «1С Робот»). Роботы UiPath входили
 # в 1С зашитой константой Pmypassword (старый общий пароль) — в окно 1cv8c.exe (/P) и в OData (Basic). Правка Main.xaml:
 #   1) значение константы Pmypassword удаляется (переменная остаётся пустой — на неё ещё могут ссылаться отключённые куски);
-#   2) в корень процесса — переменные Пароли1С (Dictionary(Of String, String)) и ТаблицаПаролей1С (DataTable);
+#   2) в корень процесса — переменные Пароли1С (Dictionary(Of String, String)), ТаблицаПаролей1С (DataTable), ОшибкаХранилища1С;
 #   3) перед каждым действием, которое входит в 1С, — шаг «Пароль «Робота» 1С»:
 #        - пароли ещё не прочитаны (Пароли1С Is Nothing) — Invoke Workflow File «Пароль 1С.xaml» (vault-1c.ps1) → словарь
 #          «база → пароль» (один раз за запуск); хранилище недоступно — пустой словарь и предупреждение (Warn) в журнал;
-#        - нет пароля этой базы — Throw «нет пароля «Робота» для базы <база> в хранилище»: вход в 1С не делается, ошибку ловит
+#        - нет пароля этой базы — Throw «нет пароля «Робота» для базы <база> в хранилище» (если хранилище не прочиталось —
+#          «не удалось прочитать хранилище паролей «Робота»: <ошибка>»): вход в 1С не делается, ошибку ловит
 #          обработка ошибок робота. Запасного общего пароля нет (решение Жанны 11.12.2026): у непереведённых баз — свои записи;
 #   4) каждое использование Pmypassword в выражениях (аргументы 1cv8c.exe, Password у HTTP Request, аргументы Invoke Code) →
 #      «пароль этой базы из словаря».
@@ -24,6 +25,7 @@ WF = 'Пароль 1С.xaml'
 VAR = 'Pmypassword'
 DICT = 'Пароли1С'
 TABLE = 'ТаблицаПаролей1С'
+ERR = 'ОшибкаХранилища1С'
 
 
 def stop(msg):
@@ -138,7 +140,8 @@ def main(src, dst):
 
     # 2) переменные в корень
     newvars = ('<Variable x:TypeArguments="scg:Dictionary(x:String, x:String)" Name="%s" />\n{i}'
-               '<Variable x:TypeArguments="sd:DataTable" Name="%s" />' % (DICT, TABLE))
+               '<Variable x:TypeArguments="sd:DataTable" Name="%s" />\n{i}'
+               '<Variable x:TypeArguments="x:String" Name="%s" />' % (DICT, TABLE, ERR))
     head = s[:s.index('>', s.index('<Activity')) + 1]
     for pfx, ns in (('scg', 'clr-namespace:System.Collections.Generic;'), ('sd', 'clr-namespace:System.Data;'),
                     ('s', 'clr-namespace:System;'), ('ui', 'http://schemas.uipath.com/workflow/activities')):
@@ -239,7 +242,8 @@ def guard(n, i, key):
     cnt = '"Пароль 1С: баз в хранилище " + %s.Count.ToString' % DICT
     warn = '"Пароль 1С: хранилище не прочитано — " + ошибкаПароля1С.Message'
     nopwd = 'Not %s.ContainsKey(%s)' % (DICT, key)
-    thr = 'New Exception("нет пароля «Робота» для базы " & %s & " в хранилище (коллекция «1С Робот»)")' % key
+    thr = ('New Exception(If(String.IsNullOrEmpty(%s), "нет пароля «Робота» для базы " & %s & " в хранилище (коллекция «1С Робот»)", '
+           '"не удалось прочитать хранилище паролей «Робота»: " & %s))' % (ERR, key, ERR))
     sfx = 'Parol1C_%d' % n
     L = [
         '<Sequence DisplayName="Пароль «Робота» 1С" sap2010:WorkflowViewState.IdRef="Sequence_%s">' % sfx,
@@ -278,6 +282,14 @@ def guard(n, i, key):
         '                  </Assign.To>',
         '                  <Assign.Value>',
         '                    <InArgument x:TypeArguments="%s">[%s]</InArgument>' % (dict_type, q(empty)),
+        '                  </Assign.Value>',
+        '                </Assign>',
+        '                <Assign DisplayName="%s" sap2010:WorkflowViewState.IdRef="Assign_%sc">' % (ERR, sfx),
+        '                  <Assign.To>',
+        '                    <OutArgument x:TypeArguments="x:String">[%s]</OutArgument>' % ERR,
+        '                  </Assign.To>',
+        '                  <Assign.Value>',
+        '                    <InArgument x:TypeArguments="x:String">[%s]</InArgument>' % q('If(ошибкаПароля1С.Message, "ошибка без текста")'),
         '                  </Assign.Value>',
         '                </Assign>',
         '                <ui:LogMessage DisplayName="Хранилище недоступно" Level="Warn" Message="[%s]" sap2010:WorkflowViewState.IdRef="LogMessage_%sb" />' % (q(warn), sfx),
